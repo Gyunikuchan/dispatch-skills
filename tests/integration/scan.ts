@@ -1,5 +1,4 @@
-// Shared overlay file table and import extractor for the static guards. Guards take in-memory tables
-// so their failure paths are tested without writing violating files.
+// Guards take in-memory tables, so their failure paths are tested without writing violating files.
 
 import fs from "node:fs";
 import path from "node:path";
@@ -9,7 +8,6 @@ import { createScanner } from "typescript/ast/scanner";
 
 import { CONFIG_CANDIDATES } from "../../skills/dispatch/scripts/lib/config.ts";
 
-/** Absolute path of the shipped repository root. */
 export const OVERLAY_ROOT = path.resolve(import.meta.dirname, "..", "..");
 
 /** The text of one repository file, with LF line ends. */
@@ -101,13 +99,12 @@ const STATIC_IMPORT =
 
 const DYNAMIC_IMPORT = /\bimport\(\s*['"](?<specifier>[^'"]+)['"]\s*\)/gu;
 
-/** The specifiers of static, type-only, re-export, side-effect and literal dynamic imports. */
 export const extractImports = (text: string) =>
   [STATIC_IMPORT, DYNAMIC_IMPORT].flatMap((pattern) =>
     [...text.matchAll(pattern)].map(({ groups }) => groups?.["specifier"] ?? "")
   );
 
-/** Resolves a relative specifier against an overlay-relative importer; null for bare/builtin specifiers. */
+/** `null` for a bare or builtin specifier. */
 export const resolveRelative = (importer: string, specifier: string) => {
   if (!specifier.startsWith(".")) {
     return null;
@@ -124,7 +121,6 @@ export const isTestSource = (file: string) =>
 export interface Token {
   kind: SyntaxKind;
   text: string;
-  /** Offset of the token in the source. */
   start: number;
 }
 
@@ -183,6 +179,3 @@ export const tokensOf = (source: string) => {
 
   return tokens;
 };
-
-export const lineAt = (source: string, offset: number) =>
-  source.slice(0, offset).split("\n").length;

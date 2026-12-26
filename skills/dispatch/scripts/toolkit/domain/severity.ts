@@ -2,7 +2,11 @@
 
 import { isRecord } from "../../lib/json.ts";
 import type { JsonObject } from "../../lib/json.ts";
-import { reviewSubject, reviewSubjectPrefix } from "./ids.ts";
+import {
+  FINDING_ID_SOURCE,
+  reviewSubject,
+  reviewSubjectPrefix,
+} from "./ids.ts";
 import type { ReviewTag } from "./quality-families.ts";
 
 export const IMPACTS = ["critical", "blocks", "degrades", "minor"] as const;
@@ -26,6 +30,12 @@ const TABLE: Readonly<Record<Impact, Readonly<Record<Trigger, Severity>>>> = {
 
 export type SeverityCounts = Record<Severity, number>;
 
+export const noSeverities = (): SeverityCounts => ({
+  MUST: 0,
+  SHOULD: 0,
+  CONSIDER: 0,
+});
+
 export const RANK: Readonly<Record<Severity, number>> = {
   MUST: 2,
   SHOULD: 1,
@@ -48,6 +58,42 @@ export type FindingRuling = (typeof RULINGS)[number];
 export const isRuling = (value: unknown): value is FindingRuling =>
   RULINGS.some((ruling) => ruling === value);
 
+/** The states of a finding in a round count; `open` has no ruling. */
+export const RULING_STATES = [...RULINGS, "open"] as const;
+
+export type RulingState = (typeof RULING_STATES)[number];
+
+export const byRulingState = <V>(
+  valueOf: (state: RulingState) => V
+): Record<RulingState, V> => ({
+  accepted: valueOf("accepted"),
+  rejected: valueOf("rejected"),
+  duplicate: valueOf("duplicate"),
+  deferred: valueOf("deferred"),
+  open: valueOf("open"),
+});
+
+export const DECISIVE_RULINGS = ["accepted", "rejected"] as const;
+
+export type DecisiveRuling = (typeof DECISIVE_RULINGS)[number];
+
+export const isDecisiveRuling = (value: unknown): value is DecisiveRuling =>
+  DECISIVE_RULINGS.some((ruling) => ruling === value);
+
+const DUPLICATE_OF = new RegExp(
+  String.raw`duplicate\s+of\s+(?<original>${FINDING_ID_SOURCE})`,
+  "iu"
+);
+
+const CITED_FINDING = new RegExp(String.raw`\b${FINDING_ID_SOURCE}\b`, "gu");
+
+/** The finding that a `duplicate` rationale repeats: the one it labels "duplicate of", else the first other finding it cites. */
+export const duplicateOriginal = (rationale: string, id: string) =>
+  [
+    DUPLICATE_OF.exec(rationale)?.groups?.["original"],
+    ...(rationale.match(CITED_FINDING) ?? []),
+  ].find((cited) => cited !== undefined && cited !== id);
+
 // Rulings that may override `impact` or `trigger`; a duplicate resolves through its primary finding.
 export const RATED_RULINGS: readonly FindingRuling[] = [
   "accepted",
@@ -57,14 +103,10 @@ export const RATED_RULINGS: readonly FindingRuling[] = [
 
 const RATING_DIMENSIONS = ["impact", "trigger"] as const;
 
-export const isDecisiveRuling = (data: unknown) =>
-  isRecord(data) &&
-  (data["ruling"] === "accepted" || data["ruling"] === "rejected");
-
 /** A ruling matters to a round only when it settles a fix or a rejection, or corrects a rating; a deferral or duplicate leaves every reply valid. */
 export const shapesRound = ({ data }: Ruling) =>
-  isDecisiveRuling(data) ||
-  (isRecord(data) &&
+  isRecord(data) &&
+  (isDecisiveRuling(data["ruling"]) ||
     RATING_DIMENSIONS.some((key) => typeof data[key] === "string"));
 
 export const severityOf = (impact: Impact, trigger: Trigger) =>

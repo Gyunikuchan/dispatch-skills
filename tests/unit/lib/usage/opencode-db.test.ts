@@ -52,7 +52,6 @@ const threeAssistantMessages: MessageSeed[] = [
   },
 ];
 
-// The messages of threeAssistantMessages with no toolCalls key; token counters are still read.
 const expectedMessagesWithoutToolCounts = [
   {
     depth: 0,
@@ -694,7 +693,6 @@ const partRow = (id: string, messageId: string, type = "tool") =>
 const sessionPartRow = (id: string, messageId: string, type = "tool") =>
   `INSERT INTO session_part VALUES ('${id}', '${messageId}', '${type}')`;
 
-/** The messages of threeAssistantMessages read beside the parts tables that `statements` create. */
 const messagesWithParts = (t: TestContext, statements: string[]) => {
   const db = openDatabase(t);
   seedOpencodeDb(db, [{ id: "root" }], threeAssistantMessages);

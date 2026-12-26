@@ -15,6 +15,7 @@ import { testedTree } from "./evidence.ts";
 import {
   diffPaths,
   git,
+  gitDetail,
   gitOk,
   gitPaths,
   headCommit,
@@ -31,8 +32,8 @@ import {
 } from "./integration-state.ts";
 import { withPostFold } from "./ledger-append.ts";
 import { capSummary, result } from "./output.ts";
-import { rowsOf } from "./records.ts";
-import type { Fold, PhaseOf } from "./records.ts";
+import { followsLanding, rowsOf } from "./records.ts";
+import type { Fold } from "./records.ts";
 import { abandonedRef, candidateRef } from "./refs.ts";
 import { isRegistered, registeredPaths } from "./session-checkout.ts";
 import {
@@ -48,22 +49,20 @@ import {
 import { writerLaunches } from "./writer-state.ts";
 import type { Launch } from "./writer-state.ts";
 
-/** Undefined: not terminal. `source`: terminal once the checkout holds this delivered source. An abandoned candidate counts as settled, because cleanup releases no ref that keeps it. */
+/** Undefined: not terminal. `delivered`: terminal once the checkout holds the delivered source. An abandoned candidate counts as settled, because cleanup releases no ref that keeps it. */
 export const integrationTerminal = (
   fold: Fold,
   all: readonly Launch[]
-): { closed: true } | { source: string } | undefined => {
+): "closed" | "delivered" | undefined => {
   if (integrationClosed(fold)) {
-    return { closed: true };
+    return "closed";
   }
 
-  const delivered = landedDelivery(fold)?.record;
-
-  return !delivered ||
+  return !landedDelivery(fold) ||
     pendingMove(fold) ||
     all.some(({ state }) => state === "open" || state === "submitted")
     ? undefined
-    : { source: delivered.data.source };
+    : "delivered";
 };
 
 /** A superseded launch is absent: the launch that took its worktree over decides. */
@@ -97,8 +96,10 @@ const errorFields = (
   recoveryPath?: unknown;
 } => (typeof error === "object" && error !== null ? error : {});
 
-const gitRefusal = ({ exit, stdout, stderr }: GitResult, silent: string) =>
-  Object.assign(new Error(stderr || stdout || silent), { gitExit: exit });
+const gitRefusal = (refused: GitResult, silent: string) =>
+  Object.assign(new Error(gitDetail(refused) || silent), {
+    gitExit: refused.exit,
+  });
 
 const strandedFault = (error: unknown, recovery: string, fallback: string) => {
   const { code, message } = errorFields(error);
@@ -362,14 +363,6 @@ const attempt = async <T>(
   }
 };
 
-/** The rows that can follow a landed delivery without a change to the integration. */
-const PHASES_AFTER_LANDING: ReadonlySet<PhaseOf<"integrate">> = new Set([
-  "closed",
-  "committed",
-  "move-started",
-  "squashed",
-]);
-
 /** Git cannot report the state of a deregistered directory, so only the ledger can show that it holds nothing else. */
 const isMergedRemnant = (
   { fold, writerAt, delivered, settled }: CleanupView,
@@ -385,26 +378,25 @@ const isMergedRemnant = (
     delivered !== undefined &&
     settled !== undefined &&
     rowsOf(fold, "integrate").every(
-      ({ seq, data: { phase } }) =>
-        seq <= delivered.seq || PHASES_AFTER_LANDING.has(phase)
+      (row) => row.seq <= delivered.seq || followsLanding(row)
     )
   );
 };
 
 const isSpentIntegration = async (view: CleanupView) => {
-  const { opened, settled } = view;
+  const { opened, delivered, settled } = view;
 
   if (!opened || !settled) {
     return false;
   }
 
-  if ("closed" in settled) {
+  if (settled === "closed") {
     return true;
   }
 
   const head = await integrationBranchHead(view, opened.data.branch);
 
-  return head === undefined || head === settled.source;
+  return head === undefined || head === delivered?.source;
 };
 
 const ignoredPaths = async (deps: CliDeps, cwd: string) => {
@@ -494,7 +486,8 @@ const judgeRegistered = async (
 
   const terminal = writer
     ? TERMINAL_STATES.has(writer.state)
-    : settled !== undefined && ("closed" in settled || head === settled.source);
+    : settled === "closed" ||
+      (settled === "delivered" && head === delivered?.source);
 
   if (!terminal) {
     return keep({ path: relative, reason: "non-terminal" });
@@ -862,10 +855,9 @@ export const cleanup = async (ctx: HandlerContext) =>
 
     return value.kept.some((row) => row.code !== undefined)
       ? {
-          ok: false,
+          ok: false as const,
           value,
-          exit: 2,
-          reason: "cleanup-incomplete",
+          reason: "cleanup-incomplete" as const,
           summary: capSummary(JSON.stringify(value)),
         }
       : result(value);

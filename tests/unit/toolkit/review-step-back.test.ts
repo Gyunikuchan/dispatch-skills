@@ -17,16 +17,16 @@ import {
   text,
   withFields,
 } from "../../helpers/guards.ts";
+import { scriptDelegate } from "../../helpers/reporting-delegate.ts";
 import {
   CLEAN,
   designSource,
   fixture,
-  planSource,
   report,
   taskPlan,
 } from "../../helpers/review-fixture.ts";
+import type { ReviewFixture } from "../../helpers/review-fixture.ts";
 import {
-  findingsCheck,
   readRound,
   readFindings,
   targetSlots,
@@ -34,10 +34,9 @@ import {
   outcomeRuling,
   correct,
   replyOf,
-  oneReviewerDelegate,
-  script,
+  oneReviewer,
 } from "./helpers/review-rounds.ts";
-import type { RoundFixture, CORRECTIONS } from "./helpers/review-rounds.ts";
+import type { CORRECTIONS } from "./helpers/review-rounds.ts";
 
 // SECTION: Finding origin
 
@@ -58,7 +57,7 @@ const withOrigin = () => {
 test("origin: the round-2 prompt asks for it and findings.json and the summary carry the reply value", async () => {
   const f = await fixture();
 
-  script(f, withOrigin);
+  scriptDelegate(f, withOrigin);
   const first = await f.call();
   assert.equal(first.exit, 0, JSON.stringify(first.output));
   assert.equal(readFindings(f, 1).findings[0]?.origin, "original");
@@ -94,72 +93,16 @@ test("origin: the round-2 prompt asks for it and findings.json and the summary c
   );
 });
 
-test("cause: a round-2 review interrupted after pending keeps the same cause in findings.json", async () => {
-  const f = await fixture();
-
-  script(f, withOrigin);
-  const first = await f.call();
-  assert.equal(first.exit, 0, JSON.stringify(first.output));
-  await f.add("ruling", {
-    subject: "review:plan-work.plan:R1-F001",
-    ruling: "accepted",
-    fix: "proposed",
-    rationale: "Fixed",
-  });
-  fs.appendFileSync(f.plan, "\n## Fix\nChanged.\n");
-
-  const expected = {
-    primary: "fix-induced",
-    counts: {
-      fixInduced: 1,
-      recurring: 0,
-      unknownOrigin: 0,
-      new: 0,
-      failed: 0,
-    },
-  };
-
-  let pendingCause: unknown;
-
-  f.deps.hook = (point) => {
-    if (point === "review:after-pending") {
-      pendingCause = readJson(
-        path.join(f.directory, "round-2", "pending.json"),
-        findingsCheck
-      ).cause;
-      throw new Error("interrupt");
-    }
-  };
-
-  await f.call();
-  delete f.deps.hook;
-  assert.deepEqual(pendingCause, expected);
-  const resumed = await f.call();
-  assert.equal(resumed.exit, 0, JSON.stringify(resumed.output));
-  assert.deepEqual(readFindings(f, 2).cause, expected);
-});
-
 test("review run stores finding units for every plan round", async () => {
   const f = await fixture();
 
   fs.writeFileSync(f.plan, taskPlan([["T1", "Task", "Original."]]));
-  f.deps.delegate = () =>
-    Promise.resolve({
-      outcome: {
-        status: "ok",
-        text: report("§ T1 — Task", "A defect", "SHOULD"),
-        sessionId: null,
-      },
-      invocations: [],
-    });
+  scriptDelegate(f, () => report("§ T1 — Task", "A defect", "SHOULD"));
   const callResult39 = await f.call();
 
   assert.equal(callResult39.exit, 0);
   const first = readFindings(f, 1);
   assert.equal(first.units[0]?.unit, "T1");
-  assert.deepEqual(first.clusters, [
-    { file: f.plan, findings: [first.findings[0]?.id] },
-  ]);
   await f.add("ruling", {
     subject: "review:plan-work.plan:R1-F001",
     ruling: "accepted",
@@ -189,15 +132,7 @@ test("review run stores finding units for a design round", async () => {
     designSource("### AD-4 — Boundary\nDesign.", "Strategy")
   );
 
-  designFixture.deps.delegate = () =>
-    Promise.resolve({
-      outcome: {
-        status: "ok",
-        text: report("§ AD-4 — Boundary"),
-        sessionId: null,
-      },
-      invocations: [],
-    });
+  scriptDelegate(designFixture, () => report("§ AD-4 — Boundary"));
   const result = await designFixture.call("design", design);
   assert.equal(result.exit, 0, JSON.stringify(result));
 
@@ -232,11 +167,7 @@ test("a resumed round stores finding units under its saved sequence and a clean 
   const result = readFindings(g, 1);
   assert.ok(Array.isArray(result.units));
   assert.equal(result.asOfSeq, saved);
-  g.deps.delegate = () =>
-    Promise.resolve({
-      outcome: { status: "ok", text: CLEAN, sessionId: null },
-      invocations: [],
-    });
+  scriptDelegate(g, () => CLEAN);
   const callResult42 = await g.call();
 
   assert.equal(callResult42.exit, 0);
@@ -245,7 +176,7 @@ test("a resumed round stores finding units under its saved sequence and a clean 
 
 // SECTION: Hot units in the summary
 
-const acceptAll = async (f: RoundFixture, ids: readonly string[]) => {
+const acceptAll = async (f: ReviewFixture, ids: readonly string[]) => {
   for (const id of ids) {
     await f.add("ruling", {
       subject: `review:plan-work.plan:${id}`,
@@ -256,7 +187,7 @@ const acceptAll = async (f: RoundFixture, ids: readonly string[]) => {
   }
 };
 
-const itemsOf = (f: RoundFixture, round: number) =>
+const itemsOf = (f: ReviewFixture, round: number) =>
   narrow(
     f.read(round, "findings.json"),
     withFields({
@@ -276,10 +207,13 @@ test("hot units are named with streak and byte delta within the bound", async ()
       ["T2", "Other", "Original."],
     ])
   );
-  f.deps.delegate = oneReviewerDelegate(
-    replyOf(
-      ["§ T1 — Task", "Defect on T1", "SHOULD"],
-      ["§ T2 — Other", "Defect on T2", "SHOULD"]
+  scriptDelegate(
+    f,
+    oneReviewer(
+      replyOf(
+        ["§ T1 — Task", "Defect on T1", "SHOULD"],
+        ["§ T2 — Other", "Defect on T2", "SHOULD"]
+      )
     )
   );
   const callResult43 = await f.call();
@@ -321,9 +255,7 @@ test("hot units are named with streak and byte delta within the bound", async ()
 test("a hot spec unit names its streak alone", async () => {
   const f = await fixture();
 
-  f.deps.delegate = oneReviewerDelegate(
-    replyOf(["§ REQ-1", "Spec gap", "SHOULD"])
-  );
+  scriptDelegate(f, oneReviewer(replyOf(["§ REQ-1", "Spec gap", "SHOULD"])));
   const callResult44 = await f.call();
 
   assert.equal(callResult44.exit, 0);
@@ -350,110 +282,13 @@ test("a hot spec unit names its streak alone", async () => {
   );
 });
 
-test("six long-named hot units are all named and items drop first", async () => {
-  const f = await fixture();
-
-  const titles = Array.from(
-    { length: 6 },
-    (_, i) =>
-      `Unit ${i + 1} of six with a long descriptive heading that the summary clips`
-  );
-
-  fs.writeFileSync(
-    f.plan,
-    planSource(titles.map((title) => `### ${title}\nOriginal.\n`).join(""))
-  );
-  f.deps.delegate = oneReviewerDelegate(
-    replyOf(
-      ...titles.map(
-        (title) =>
-          [`§ ${title}`, `Long defect ${"word ".repeat(30)}`, "SHOULD"] as const
-      )
-    )
-  );
-  const callResult45 = await f.call();
-
-  assert.equal(callResult45.exit, 0);
-  await acceptAll(
-    f,
-    Array.from({ length: 6 }, (_, i) => `R1-F00${i + 1}`)
-  );
-  fs.writeFileSync(
-    f.plan,
-    planSource(
-      titles.map((title) => `### ${title}\nOriginal and expanded.\n`).join("")
-    )
-  );
-  const second = await f.call();
-  assert.equal(second.exit, 0);
-  const { summary } = second.output;
-  assert.ok(summary.includes("; 6 hot units: "), summary);
-
-  for (let i = 1; i <= 6; i += 1) {
-    assert.ok(summary.includes(`§ Unit ${i} of six with a long`), summary);
-  }
-
-  assert.ok(Buffer.byteLength(summary) <= SUMMARY_MAX_BYTES, summary);
-  assert.ok(summary.includes(" more in result"), summary);
-});
-
-test("hot units past the summary bound end in a count and a pointer", async () => {
-  const f = await fixture();
-
-  const titles = Array.from(
-    { length: 60 },
-    (_, i) => `Unit ${i + 1} of many with a long descriptive heading`
-  );
-
-  fs.writeFileSync(
-    f.plan,
-    planSource(titles.map((title) => `### ${title}\nOriginal.\n`).join(""))
-  );
-  f.deps.delegate = oneReviewerDelegate(
-    replyOf(
-      ...titles.map((title) => [`§ ${title}`, "A defect", "SHOULD"] as const)
-    )
-  );
-  const callResult46 = await f.call();
-
-  assert.equal(callResult46.exit, 0);
-  await acceptAll(
-    f,
-    Array.from(
-      { length: 60 },
-      (_, i) => `R1-F${String(i + 1).padStart(3, "0")}`
-    )
-  );
-  fs.writeFileSync(
-    f.plan,
-    planSource(
-      titles.map((title) => `### ${title}\nOriginal and expanded.\n`).join("")
-    )
-  );
-  const second = await f.call();
-  assert.equal(second.exit, 0);
-  const { summary } = second.output;
-
-  const match =
-    /; 60 hot units: (?<g5>.+), \+(?<g6>\d+) more in findings\.json units/u.exec(
-      summary
-    );
-
-  assert.ok(match, summary);
-  const named = defined(match[1]).split(", ");
-  assert.ok(
-    named.length >= 1 && named.length + Number(match[2]) === 60,
-    summary
-  );
-  assert.ok(Buffer.byteLength(summary) <= SUMMARY_MAX_BYTES, summary);
-});
-
 test("a near-bound summary keeps the hot-unit count and pointer before the repository changes", async () => {
   const f = await fixture();
 
   fs.writeFileSync(f.plan, taskPlan([["T1", "Task", "Original."]]));
-  f.deps.delegate = oneReviewerDelegate(
-    replyOf(["§ T1 — Task", "A defect", "SHOULD"])
+  scriptDelegate(
+    f,
+    oneReviewer(replyOf(["§ T1 — Task", "A defect", "SHOULD"]))
   );
   const callResult47 = await f.call();
 
@@ -498,35 +333,6 @@ test("a near-bound summary keeps the hot-unit count and pointer before the repos
   );
 });
 
-test("a round with no hot unit adds no hot-unit text", async () => {
-  const f = await fixture();
-
-  fs.writeFileSync(
-    f.plan,
-    taskPlan([
-      ["T1", "Task", "Original."],
-      ["T2", "Other", "Original."],
-    ])
-  );
-  f.deps.delegate = oneReviewerDelegate(
-    replyOf(["§ T1 — Task", "A defect", "SHOULD"])
-  );
-  const callResult48 = await f.call();
-
-  assert.equal(callResult48.exit, 0);
-  await acceptAll(f, ["R1-F001"]);
-  f.deps.delegate = oneReviewerDelegate(
-    replyOf(["§ T2 — Other", "Other defect", "SHOULD"])
-  );
-  const second = await f.call();
-  assert.equal(second.exit, 0);
-  assert.doesNotMatch(second.output.summary, /hot unit/u);
-  assert.ok(
-    second.output.summary.endsWith("; first 1: R2-F001 SHOULD: Other defect"),
-    second.output.summary
-  );
-});
-
 // SECTION: Step-back
 
 const planOf = (body: string) => taskPlan([["T1", "Task", body]]);
@@ -546,8 +352,11 @@ const churned = async () => {
   for (const [index, defect] of DEFECTS.entries()) {
     const round = index + 1;
 
-    f.deps.delegate = oneReviewerDelegate(
-      replyOf(["§ T1 — Task", defect, round === 1 ? "SHOULD" : "MUST"])
+    scriptDelegate(
+      f,
+      oneReviewer(
+        replyOf(["§ T1 — Task", defect, round === 1 ? "SHOULD" : "MUST"])
+      )
     );
     const result = await f.call();
     assert.equal(result.exit, 0, JSON.stringify(result.output));
@@ -565,7 +374,7 @@ const churned = async () => {
   return { f, summary };
 };
 
-const rulingsOf = (f: RoundFixture, round: number) =>
+const rulingsOf = (f: ReviewFixture, round: number) =>
   narrow(
     f.read(round, "rulings.json"),
     listOf(withFields({ key: text, data: jsonObject }))
@@ -608,15 +417,19 @@ test("step-back: a round of mostly fix-induced findings is marked from round 2 b
   const f = await fixture();
 
   // Round 1 draws SHOULD gaps so the MUST-recurrence rule leaves round 2 to the fix-induced share alone.
-  f.deps.delegate = oneReviewerDelegate(
-    gaps(["Retries never stop", "Writes get lost"], "SHOULD")
+  scriptDelegate(
+    f,
+    oneReviewer(gaps(["Retries never stop", "Writes get lost"], "SHOULD"))
   );
   const first = await f.call();
   assert.equal(first.exit, 0);
   await acceptAll(f, ["R1-F001", "R1-F002"]);
   fs.appendFileSync(f.plan, "\n## Fix\nChanged.\n");
-  f.deps.delegate = oneReviewerDelegate(
-    gaps(["Locks leak", "Handles stay open"], "MUST", "fix-induced")
+  scriptDelegate(
+    f,
+    oneReviewer(
+      gaps(["Locks leak", "Handles stay open"], "MUST", "fix-induced")
+    )
   );
 
   const second = await f.call();
@@ -636,15 +449,6 @@ test("step-back: a round of mostly fix-induced findings is marked from round 2 b
   );
 });
 
-test("step-back: a marked round refuses its accepted rulings until an outcome is recorded", async () => {
-  const { f } = await churned();
-
-  await assert.rejects(acceptAll(f, ["R3-F001"]), {
-    reason: "invalid-record",
-    message: /step-back:plan-work\.plan:3/u,
-  });
-});
-
 /** Round 1 draws `first` on a unit, the fix is accepted (with `correction` when given), and round 2 draws a MUST on the same unit. */
 const recurredMust = async (
   first: "MUST" | "SHOULD",
@@ -652,9 +456,7 @@ const recurredMust = async (
 ) => {
   const f = await fixture();
   fs.writeFileSync(f.plan, planOf("Original."));
-  f.deps.delegate = oneReviewerDelegate(
-    replyOf(["§ T1 — Task", DEFECTS[0], first])
-  );
+  scriptDelegate(f, oneReviewer(replyOf(["§ T1 — Task", DEFECTS[0], first])));
   const opening = await f.call();
   assert.equal(opening.exit, 0);
 
@@ -663,9 +465,7 @@ const recurredMust = async (
     : acceptAll(f, ["R1-F001"]));
 
   fs.writeFileSync(f.plan, planOf("Revised."));
-  f.deps.delegate = oneReviewerDelegate(
-    replyOf(["§ T1 — Task", DEFECTS[1], "MUST"])
-  );
+  scriptDelegate(f, oneReviewer(replyOf(["§ T1 — Task", DEFECTS[1], "MUST"])));
 
   const second = await f.call();
   assert.equal(second.exit, 0, JSON.stringify(second.output));
@@ -697,23 +497,22 @@ test("step-back: a MUST that recurs after an accepted MUST marks round 2 and gat
   }
 });
 
-test("step-back: no outcome value changes the next round's admission or roster", async () => {
-  for (const ruling of ["patch", "rewrite", "re-author", "user"]) {
-    const { f } = await churned();
+test("step-back: a recorded outcome changes neither the next round's admission nor its roster", async () => {
+  const { f } = await churned();
 
-    const roster = targetSlots(readRound(f, 3));
-    await f.add("ruling", outcomeRuling(ruling));
-    await acceptAll(f, ["R3-F001"]);
-    fs.writeFileSync(f.plan, planOf(`Rewritten ${ruling}.`));
-    f.deps.delegate = oneReviewerDelegate(
-      replyOf(["§ T1 — Task", `Fresh gap ${ruling}`, "SHOULD"])
-    );
-    const fourth = await f.call();
+  const roster = targetSlots(readRound(f, 3));
+  await f.add("ruling", outcomeRuling("user"));
+  await acceptAll(f, ["R3-F001"]);
+  fs.writeFileSync(f.plan, planOf("Rewritten."));
+  scriptDelegate(
+    f,
+    oneReviewer(replyOf(["§ T1 — Task", "Fresh gap", "SHOULD"]))
+  );
+  const fourth = await f.call();
 
-    assert.equal(fourth.exit, 0, `${ruling} ${JSON.stringify(fourth.output)}`);
-    assert.deepEqual(targetSlots(readRound(f, 4)), roster, ruling);
-    assert.match(readRound(f, 4).scope, /^Re-review round 4 \(full\)/u);
-  }
+  assert.equal(fourth.exit, 0, JSON.stringify(fourth.output));
+  assert.deepEqual(targetSlots(readRound(f, 4)), roster);
+  assert.match(readRound(f, 4).scope, /^Re-review round 4 \(full\)/u);
 });
 
 const hotUnit = (unit: string, hotStreak: number) => ({

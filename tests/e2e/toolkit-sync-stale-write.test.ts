@@ -4,11 +4,10 @@ import path from "node:path";
 import { describe, it } from "node:test";
 
 import { crashAt } from "../helpers/session-call.ts";
-import { rows, tree, refused } from "./helpers/delivery-run.ts";
+import { rows, tree, refused, callerCommit } from "./helpers/delivery-run.ts";
 import {
   prepared,
   integrationHead,
-  callerCommit,
   resolveInIntegration,
   checked,
   noteSyncReview,

@@ -1,20 +1,18 @@
 import { saveRound } from "../../../helpers/review-round.ts";
 import type { SlotFile } from "../../../helpers/review-round.ts";
 
-export const rosterSlot = (
+export const rosterSlot = <P extends string>(
   slot: string,
-  platform: string,
+  platform: P,
   options: { native?: boolean; reserve?: boolean; model?: string } = {}
 ) => ({
   slot,
   platform,
-  index: 0,
   native: options.native ?? false,
   reserve: options.reserve ?? false,
   model: options.model ?? "model-a",
 });
 
-/** Saves a round of a high-level run whose slot outcomes and findings the diagnostics read. */
 export const saveReviewedRound = ({
   session,
   review,
@@ -49,5 +47,5 @@ export const saveReviewedRound = ({
     },
     slots: outcomes,
     findings,
-    result: { cap, level: "high", clusters: [], ...result },
+    ...(result && { result }),
   });

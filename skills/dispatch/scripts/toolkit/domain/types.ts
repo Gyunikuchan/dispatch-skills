@@ -127,7 +127,6 @@ export type TaskTier = "coding" | "utility";
 export interface TaskSection {
   id: string;
   title: string;
-  /** The line of the section heading. */
   line: number;
   behaviour: readonly string[];
   /** Task-specific instructions for its writer. */
@@ -183,8 +182,6 @@ export interface ParsedPlan {
   changes: readonly PlanChange[];
   /** Every command that `check run` runs, each once, as listed under `### Checks & Seams`. */
   checks: readonly string[];
-  /** Plan-level test entry points that criteria verify through. */
-  seams: readonly string[];
   /** `Test paths:` entries for tests that the standard patterns miss; absent unless declared, so plans without the field keep their shape. */
   testPaths?: readonly string[];
   traceability: Readonly<Record<string, string>> | null;
@@ -196,6 +193,25 @@ export interface ParsedPlan {
 
 // SECTION: Design
 
+// NOTE: visible behaviour bullets above `<details>` are the single home for an increment's outcome and observable behaviour.
+export const INCREMENT_FIELDS = [
+  "Scope",
+  "Non-scope",
+  "Affected contracts",
+  "Validation",
+  "Rollback boundary",
+] as const;
+
+/** The relation fields and `Grounding leads` are optional; an omitted relation reads as `none`. */
+export const CONTRACT_FIELDS = [
+  ...INCREMENT_FIELDS,
+  "Parallel with",
+  "Conflicts with",
+  "Grounding leads",
+] as const;
+
+export type ContractField = (typeof CONTRACT_FIELDS)[number];
+
 export interface DesignIncrement {
   id: string;
   summary: string;
@@ -206,8 +222,8 @@ export interface DesignIncrement {
   requirements: readonly string[];
   parallelWith: "all" | readonly string[];
   conflictsWith: readonly string[];
-  /** Every authored contract field, in order; the design template's spelling names a known field. */
-  contract: Readonly<Record<string, string>>;
+  /** Every authored contract field, in order, also a label outside the known set; the design template's spelling names a known field. */
+  contract: Readonly<Partial<Record<ContractField, string>>>;
 }
 
 export interface ParsedDesign {
@@ -215,8 +231,6 @@ export interface ParsedDesign {
   approachRequirements: readonly string[];
   increments: readonly DesignIncrement[];
 }
-
-// SECTION: Review recovery
 
 /** The integration review round and generation a resume route selected for one target. */
 export interface RecoverySelection {
@@ -252,7 +266,7 @@ export interface ClaimRow {
   issue?: string;
 }
 
-export const CRITERION_STATES = [
+const CRITERION_STATES = [
   "verified",
   "inspected",
   "manual",

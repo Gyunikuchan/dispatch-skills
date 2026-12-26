@@ -1,3 +1,4 @@
+import { sha256 } from "../lib/hash.ts";
 import { containedSessionPath } from "./contained-path.ts";
 import { parseCommitNote } from "./domain/fix-review-lite.ts";
 import {
@@ -65,9 +66,18 @@ export const pendingMove = (fold: Fold) => {
   return ended ? undefined : started;
 };
 
+/** Counts the ended moves up to row `through`, those of dropped follow-ups too, so a saved folder or ref never takes a used number. */
+export const finishedMoves = (
+  fold: Fold,
+  phase: IntegrateRow<"move-started">["data"]["end"]["phase"],
+  through = Number.POSITIVE_INFINITY
+) =>
+  rowsOf({ records: allRows(fold) }, "integrate", phase).filter(
+    ({ seq }) => seq <= through
+  ).length;
+
 const reopenings = (fold: Fold) => openingRows(fold, "reopened");
 
-/** The commit that holds the content of `commit` now, after each squash that replaced it. */
 const squashedInto = (fold: Fold, commit: string) => {
   let current = commit;
 
@@ -87,7 +97,7 @@ interface LandedDelivery {
   commit: string;
 }
 
-/** The delivery that landed after `after` and before `before`, with the commit as it landed. */
+/** `commit` is the commit as it landed, before a squash replaced it. */
 const landingBetween = (
   fold: Fold,
   after: number,
@@ -114,7 +124,6 @@ const landingBetween = (
     : undefined;
 };
 
-/** Each reopening of the open integration, with the delivery that landed its follow-up. */
 export const followUpLandings = (fold: Fold) =>
   reopenings(fold).map((row, index, all) => ({
     row,
@@ -142,13 +151,11 @@ export const unlandedWrite = (fold: Fold) => {
   return write && !landedDelivery(fold) ? write : undefined;
 };
 
-/** `n` counts the dropped follow-ups too, so a saved folder or ref never takes a used number. */
 export const openFollowUp = (fold: Fold) => {
   const row = reopenings(fold).at(-1);
-  const started = rowsOf({ records: allRows(fold) }, "integrate", "reopened");
 
   return row && !landedDelivery(fold)
-    ? { ...row, n: started.filter(({ seq }) => seq <= row.seq).length }
+    ? { ...row, n: finishedMoves(fold, "reopened", row.seq) }
     : undefined;
 };
 
@@ -211,7 +218,6 @@ interface WorkHistory {
   followUps: number;
 }
 
-/** The commits of the whole work, over every delivery of the open integration. */
 export const workHistory = (fold: Fold): WorkHistory => {
   const followUps = reopenings(fold);
   const fixes = openingFixes(fold);
@@ -319,7 +325,6 @@ export const generatedPaths = (plan: ParsedPlan | undefined) =>
   );
 
 export interface OwedSyncReview {
-  /** The merge commit of the sync that owes the review. */
   merge: string;
   /** Hand-resolved paths of the sync: a `resolved` path that the plan does not mark `[GENERATED]`. */
   paths: string[];
@@ -414,6 +419,12 @@ export const integratedTasks = (fold: Fold) => [
   ...new Set(rowsOf(fold, "integrate", "done").map((row) => row.data.task)),
 ];
 
+/** A rerun that meets the same paths in the same attempt records nothing new. */
+export const conflictKey = (
+  attempt: { seq: number },
+  paths: readonly string[]
+) => `${attempt.seq}:${sha256(JSON.stringify(paths.toSorted())).slice(0, 16)}`;
+
 export const pendingIntegration = (fold: Fold) =>
   rowsOf(fold, "integrate", "started").findLast(
     (row) => !integrationEnded(fold, row.data.task, row.seq)
@@ -429,4 +440,10 @@ export const completionNote = (fold: Fold) => {
     key: `report-complete:${seq}`,
     data: { text: `report complete ${seq}` },
   } as const;
+};
+
+export const completionRecorded = (fold: Fold) => {
+  const { key } = completionNote(fold);
+
+  return fold.records.some((row) => row.key === key);
 };

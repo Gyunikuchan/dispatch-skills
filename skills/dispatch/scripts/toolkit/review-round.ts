@@ -6,18 +6,14 @@ import { ToolError } from "../lib/tool-error.ts";
 import { resolveWrapUp } from "../policy/roster.ts";
 import type { RosterSlot } from "../policy/roster.ts";
 import { repositoryReader } from "./contained-path.ts";
-import { failureReasonEvidence } from "./domain/blocker.ts";
+import { blockedRejection } from "./domain/blocker.ts";
 import {
   isArtifactReviewKind,
   INTEGRATION_REVIEW,
-  reviewPhase,
+  REVIEW_PHASE,
   worktreeSeries,
 } from "./domain/ids.ts";
-import {
-  parseReport,
-  requestAliases,
-  slotRequests,
-} from "./domain/review-reply.ts";
+import { parseSlotReport, slotRequests } from "./domain/review-reply.ts";
 import { fanOut } from "./fanout.ts";
 import {
   fallbackNote,
@@ -25,6 +21,7 @@ import {
   underfillNote,
 } from "./fanout/launch.ts";
 import type { SlotOutcome, Validation } from "./fanout/store.ts";
+import { phasesOf } from "./host-config.ts";
 import { integratedTasks } from "./integration-state.ts";
 import { loadPlan } from "./plan-view.ts";
 import {
@@ -66,7 +63,6 @@ import {
 } from "./review-state.ts";
 import type { Round } from "./review-state.ts";
 
-/** A warning for a `worktree` review of an implement session, whose code review targets the integration. */
 const worktreeWarnings = (fold: Fold) =>
   binding(fold)?.plan !== undefined && integratedTasks(fold).length > 0
     ? ["implement code review targets integration, not worktree"]
@@ -214,28 +210,14 @@ const fanOutRound = async (
   };
 
   const validate = (text: string, logicalSlot: string): Validation => {
-    const parsed = parseReport({
-      kind,
-      source: logicalSlot,
-      text,
-      expectedRequests: requestAliases(
-        slotRequests(round.requests, logicalSlot)
-      ),
-    });
+    const parsed = parseSlotReport(kind, round.requests, logicalSlot, text);
 
     if (parsed.ok) {
-      return { ok: true };
+      return { ok: true, text };
     }
 
     if (parsed.failure.kind === "blocked") {
-      const blocked = failureReasonEvidence(parsed.failure.detail.trim());
-
-      return {
-        ok: false,
-        cls: "blocked",
-        reason: `blocked: ${blocked.reason}`,
-        blocked,
-      };
+      return blockedRejection(parsed.failure.detail.trim());
     }
 
     const cls =
@@ -250,7 +232,6 @@ const fanOutRound = async (
     };
   };
 
-  // Fail open: a missing directory only sends each launch to its per-attempt spill file.
   const spillDir = path.join(directory, "spill");
 
   try {
@@ -259,7 +240,10 @@ const fanOutRound = async (
     // The runner falls back to `${logPath}.spill.md`.
   }
 
-  const wrapUp = resolveWrapUp(ctx.phases[reviewPhase(kind)], round.level);
+  const wrapUp = resolveWrapUp(
+    phasesOf(ctx.config)[REVIEW_PHASE[kind]],
+    round.level
+  );
 
   // A confirmation-only voice continues the session that round n-1 left in its source slot.
   const previousDir = reviewRoundDirectory(directory, n - 1);
@@ -345,7 +329,6 @@ const fanOutRound = async (
 
 // SECTION: Round
 
-// The phases keep their durable order: admit, capture, choose, fan out, settle, publish.
 export const runReviewRound = async (env: ReviewRoundEnv) => {
   const { ctx, review, series, target } = env;
   const admitted = await admit(env);

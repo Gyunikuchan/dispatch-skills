@@ -34,21 +34,25 @@ export const readStored = (file: string): Stored<unknown> => {
   }
 };
 
-/** A value of another shape reads as malformed. */
-export const readStoredAs = <T>(
-  file: string,
+export const shapedAs = <T>(
+  read: Stored<unknown>,
   guard: (value: unknown) => value is T
 ): Stored<T> => {
-  const read = readStored(file);
-
   if (read.state !== "ok") {
     return read;
   }
 
-  return guard(read.value)
-    ? { file, state: "ok", value: read.value }
+  const { file, value } = read;
+
+  return guard(value)
+    ? { file, state: "ok", value }
     : { file, state: "malformed", error: new TypeError("unexpected shape") };
 };
+
+export const readStoredAs = <T>(
+  file: string,
+  guard: (value: unknown) => value is T
+) => shapedAs(readStored(file), guard);
 
 export const corruptReview = (file: string): never => {
   throw new ToolError("review-corrupt", `Malformed review JSON at ${file}`);

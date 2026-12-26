@@ -1,11 +1,9 @@
 import { toPosixPath } from "../lib/fs-ext.ts";
-import { validSessionId } from "../lib/session-id.ts";
 import { mustSpill } from "./process-policy.ts";
 import { formatSafetyPrompt } from "./sensitive-paths.ts";
 import type {
   DelegateRequest,
   LaunchRequest,
-  ModeId,
   PlatformSpec,
   RunnerFs,
 } from "./types.ts";
@@ -36,7 +34,7 @@ export const firstPrompt = (
   notice: string,
   fs: RunnerFs
 ) =>
-  req.nudge !== undefined && validSessionId(req.resume) !== null
+  req.nudge !== undefined && req.resume !== null
     ? nudgeLine(notice, req.nudge.trim())
     : formatSafetyPrompt(`${fs.readText(req.promptPath)}\n\n${notice}`, fs, {
         workspaceRoot: req.cwd,
@@ -79,16 +77,13 @@ const spill = (
 
 export const withPrompt = (
   spec: PlatformSpec,
-  mode: ModeId,
   launch: LaunchRequest,
   prompt: string,
   fs: RunnerFs,
   stable?: string
 ): LaunchRequest => {
   // The batch ceiling covers the whole command line, so fixed arguments spend budget too.
-  const reserved = bytes(
-    spec.argv({ ...launch, prompt: "" }, mode).argv.join(" ")
-  );
+  const reserved = bytes(spec.argv({ ...launch, prompt: "" }).join(" "));
 
   if (!mustSpill(prompt, launch.osEnv, launch.binary, reserved)) {
     return { ...launch, prompt, briefFile: null };

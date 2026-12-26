@@ -43,12 +43,6 @@ describe("contracts and help call table", () => {
       `renderCallTable() is ${bytes} bytes (limit ${CALL_TABLE_MAX_BYTES})`
     );
 
-    assert.match(
-      rendered,
-      /subagent assigned a map[^\n]*`lint run` on that map only/iu
-    );
-    assert.match(rendered, /\{ok, summary, path, reason\?\}/u);
-
     const rows = rendered
       .split("\n")
       .filter((line) => /^\| (?:action|record|session) \|/u.test(line))

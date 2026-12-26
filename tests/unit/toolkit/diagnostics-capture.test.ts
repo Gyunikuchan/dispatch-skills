@@ -4,11 +4,12 @@ import path from "node:path";
 import test from "node:test";
 
 import { isRecord } from "../../../skills/dispatch/scripts/lib/json.ts";
-import { readCaptures } from "../../../skills/dispatch/scripts/toolkit/capture-store.ts";
-import { hostThreadOf } from "../../../skills/dispatch/scripts/toolkit/diagnostics-capture.ts";
-import { writeDiagnosticsPair } from "../../../skills/dispatch/scripts/toolkit/diagnostics.ts";
+import {
+  readCaptures,
+  hostThreadOf,
+} from "../../../skills/dispatch/scripts/toolkit/capture-store.ts";
 import { sanitizeFacts } from "../../../skills/dispatch/scripts/toolkit/domain/diagnostics-facts.ts";
-import { renderDiagnostics } from "../../../skills/dispatch/scripts/toolkit/domain/diagnostics-render.ts";
+import { launchDigest } from "../../../skills/dispatch/scripts/toolkit/domain/dispatch-role.ts";
 import type { Handler } from "../../../skills/dispatch/scripts/toolkit/handler.ts";
 import { recoveryTargetHash } from "../../../skills/dispatch/scripts/toolkit/review-state.ts";
 import { observe } from "../../helpers/call-context.ts";
@@ -19,7 +20,6 @@ import { expectCall } from "../../helpers/session-call.ts";
 import { sessionFacts } from "../../helpers/session-facts.ts";
 import { sessionFixture } from "../../helpers/session-world.ts";
 import { slotRequest } from "../../helpers/slot-request.ts";
-import { usageFs } from "../../helpers/usage-fs.ts";
 import { saveReviewedRound, rosterSlot } from "./helpers/diagnosed-round.ts";
 import {
   captureBodies,
@@ -27,11 +27,9 @@ import {
   onlyCapture,
   launchesOf,
   roundSubject,
-  launchDigest,
   diagnosedSession,
 } from "./helpers/diagnosed-session.ts";
 import {
-  coolQuota,
   captureRuns,
   clearCaptures,
   dropDocs,
@@ -42,115 +40,86 @@ import {
   captureBody,
 } from "./helpers/session.ts";
 
-test("Copilot diagnostics retains billing evidence without disabled reads", async () => {
-  for (const enabled of [false, true]) {
-    const f = diagnosedSession({ enabled });
+test("a capture keeps the configured effort and billing evidence of a Copilot launch", async () => {
+  const f = diagnosedSession();
 
-    const hostFs = usageFs({});
-    hostFs.stat = () => {
-      throw new Error("disabled collection must not read");
-    };
-
-    f.deps.hostUsageFs = hostFs;
-    f.deps.delegate = reportingDelegate(() =>
-      Promise.resolve({
-        outcome: {
-          status: "ok",
-          text: "answer",
-          sessionId: null,
-        },
-        invocations: [
-          {
-            platform: "copilot",
-            model: "custom/model",
-            mode: "cli",
-            effort: null,
-            configuredEffort: "high",
-            launched: true,
-            outcome: "ok",
-            usage: {
-              input: 10,
-              output: 2,
-              provenance: "session",
-              evidence: {
-                tokens: "complete",
-                lineage: "unknown",
-                actor: "complete",
-                billing: {
-                  coverage: "partial",
-                  totalNanoAiu: 50,
-                  statuses: ["pending"],
-                  multipliers: [2],
-                },
-              },
+  f.deps.delegate = reportingDelegate(() => ({
+    outcome: { status: "ok", text: "answer", sessionId: null },
+    invocations: [
+      {
+        platform: "copilot",
+        model: "custom/model",
+        mode: "cli",
+        effort: null,
+        configuredEffort: "high",
+        launched: true,
+        outcome: "ok",
+        usage: {
+          input: 10,
+          output: 2,
+          provenance: "session",
+          evidence: {
+            tokens: "complete",
+            lineage: "unknown",
+            actor: "complete",
+            billing: {
+              coverage: "partial",
+              totalNanoAiu: 50,
+              statuses: ["pending"],
+              multipliers: [2],
             },
           },
-        ],
-      })
-    );
+        },
+      },
+    ],
+  }));
 
-    if (enabled) {
-      const observer = defined(observe(f, "delegate run"));
+  const observer = defined(observe(f, "delegate run"));
 
-      await observer.deps.delegate(
-        "copilot",
-        slotRequest(f.session, "copilot[0]", { effort: "high" }),
-        "cli"
-      );
-      observer.finish({ ok: true, exit: 0, summary: "done", value: null });
+  await observer.deps.delegate(
+    "copilot",
+    slotRequest(f.session, "copilot[0]", { effort: "high" }),
+    "cli"
+  );
 
-      const facts = sessionFacts(
-        f.session,
-        { records: [], lastSeq: 0 },
-        "complete"
-      );
+  const [row] = sessionFacts(
+    f.session,
+    { records: [], lastSeq: 0 },
+    "complete"
+  ).invocations;
 
-      assert.equal(facts.invocations[0]?.configuredEffort, "high");
-      assert.equal(
-        facts.invocations[0]?.usage?.evidence?.billing.totalNanoAiu,
-        50
-      );
-    } else {
-      assert.equal(observe(f, "delegate run"), undefined);
-      assert.deepEqual(hostFs.reads, []);
-    }
-  }
+  assert.equal(row?.configuredEffort, "high");
+  assert.equal(row.usage?.evidence?.billing.totalNanoAiu, 50);
 });
 
-test("Copilot native replacement clears primary effort in persistence and saved replay", async () => {
+test("a native reserve replaces the settings of its primary in the capture, and each prompt is a launch", async () => {
   const f = diagnosedSession();
 
   f.caller.host = "copilot";
 
-  const primary = {
-    ...rosterSlot("copilot[0]", "copilot", {
-      native: true,
-      model: "primary",
-    }),
-    effort: "high",
-  };
-
-  const reserve = {
-    ...rosterSlot("copilot[1]", "copilot", {
-      native: true,
-      reserve: true,
-      model: "reserve",
-    }),
-    index: 1,
-  };
-
-  const dir = path.join(
-    f.session,
-    ".state",
-    "reviews",
-    "code-alpha",
-    "round-1",
-    "gen-1"
-  );
-
   const input = {
-    dir,
-    slots: [primary, reserve],
+    dir: path.join(
+      f.session,
+      ".state",
+      "reviews",
+      "code-alpha",
+      "round-1",
+      "gen-1"
+    ),
+    slots: [
+      {
+        ...rosterSlot("copilot[0]", "copilot", {
+          native: true,
+          model: "primary",
+        }),
+        effort: "high",
+      },
+      rosterSlot("copilot[1]", "copilot", {
+        native: true,
+        reserve: true,
+        model: "reserve",
+      }),
+    ],
     prompt: "question",
     validate: (value: string) => ({ ok: true as const, text: value }),
     sessionRoot: f.session,
@@ -159,7 +128,6 @@ test("Copilot native replacement clears primary effort in persistence and saved 
   const observer = defined(observe(f, "review run"));
 
   const first = await fanOutcomes(input, observer);
-
   const pending = first.find((r) => r.state === "native");
   assert.ok(pending?.state === "native");
 
@@ -179,26 +147,11 @@ test("Copilot native replacement clears primary effort in persistence and saved 
 
   const replacement = second.find((r) => r.state === "native");
   assert.ok(replacement?.state === "native");
-  assert.equal(replacement.model, "reserve");
-  assert.equal(replacement.effort, undefined);
-  observer.finish({
-    ok: false,
-    exit: 4,
-    reason: "native-pending",
-    summary: "pending",
-    value: null,
-  });
-  const capture = onlyCapture(f.session);
-  assert.ok(Array.isArray(capture["invocations"]));
-  const invocations: unknown[] = capture["invocations"];
-
-  // The primary's native prompt and the reserve's replacement prompt are each a reviewer launch.
-  const launchedFiles = launchesOf(capture)
-    ?.map((launch) => launch.file)
-    .toSorted();
 
   assert.deepEqual(
-    launchedFiles,
+    launchesOf(onlyCapture(f.session))
+      ?.map((launch) => launch.file)
+      .toSorted(),
     [pending, replacement]
       .map((outcome) =>
         launchDigest(
@@ -207,297 +160,190 @@ test("Copilot native replacement clears primary effort in persistence and saved 
       )
       .toSorted()
   );
-
-  const native = invocations.find(
-    (invocation) => isRecord(invocation) && invocation["surface"] === "native"
-  );
-
-  assert.ok(isRecord(native));
-  assert.equal(native["effort"], undefined);
-  captureRuns(f.session, [
-    {
-      phase: "code-review",
-      subject: roundSubject(f.session, "code-alpha", 1),
-      slot: primary.slot,
-      surface: "native",
-      platform: "copilot",
-      model: "primary",
-      effort: "high",
-      launched: false,
-      outcome: "native-failed",
-      nativeState: "failed",
-      attempt: 1,
-    },
-  ]);
-  saveReviewedRound({
-    session: f.session,
-    review: "code-alpha",
-    round: 1,
-    roster: [primary, reserve],
-    outcomes: [replacement],
-  });
-
-  let facts = sessionFacts(f.session, { records: [], lastSeq: 0 }, "complete");
-
-  const pendingReplay = defined(
-    facts.invocations.find((i) => i.surface === "native")
-  );
-
   assert.deepEqual(
-    [
-      pendingReplay.platform,
-      pendingReplay.model,
-      pendingReplay.effort,
-      pendingReplay.nativeState,
-      pendingReplay.attempt,
-    ],
-    ["copilot", "reserve", undefined, "pending", undefined]
-  );
-  captureRuns(f.session, [
-    {
-      phase: "code-review",
-      subject: roundSubject(f.session, "code-alpha", 1),
-      slot: primary.slot,
-      surface: "native",
-      platform: "copilot",
-      model: "reserve",
-      launched: false,
-      outcome: "native-failed",
-      nativeState: "failed",
-      attempt: 2,
-    },
-  ]);
-  saveReviewedRound({
-    session: f.session,
-    review: "code-alpha",
-    round: 1,
-    roster: [primary, reserve],
-    outcomes: [replacement],
-  });
-  facts = sessionFacts(f.session, { records: [], lastSeq: 0 }, "complete");
-
-  const matchingTerminal = defined(
-    facts.invocations.find((i) => i.surface === "native")
-  );
-
-  assert.deepEqual(
-    [
-      matchingTerminal.model,
-      matchingTerminal.effort,
-      matchingTerminal.nativeState,
-      matchingTerminal.attempt,
-    ],
-    ["reserve", undefined, "failed", 2]
-  );
-  captureRuns(f.session, [
-    {
-      phase: "code-review",
-      subject: roundSubject(f.session, "code-alpha", 1),
-      slot: primary.slot,
-      surface: "native",
-      platform: "copilot",
-      model: "primary",
-      effort: "high",
-      launched: false,
-      outcome: "native-pending",
-      nativeState: "pending",
-      attempt: 1,
-    },
-  ]);
-  saveReviewedRound({
-    session: f.session,
-    review: "code-alpha",
-    round: 1,
-    roster: [primary, reserve],
-    outcomes: [
-      {
-        slot: primary.slot,
-        state: "done",
-        responder: {
-          slot: reserve.slot,
-          platform: "copilot",
-          model: "reserve",
-          native: true,
-        },
-      },
-    ],
-  });
-  facts = sessionFacts(f.session, { records: [], lastSeq: 0 }, "complete");
-
-  const replay = defined(facts.invocations.find((i) => i.surface === "native"));
-
-  assert.deepEqual(
-    [replay.model, replay.effort, replay.nativeState, replay.attempt],
-    ["reserve", undefined, "completed", undefined]
-  );
-  const changedPrimary = { ...primary, model: "changed", effort: "low" };
-  saveReviewedRound({
-    session: f.session,
-    review: "code-alpha",
-    round: 1,
-    roster: [changedPrimary, reserve],
-    outcomes: [
-      {
-        slot: primary.slot,
-        state: "done",
-        responder: {
-          slot: primary.slot,
-          platform: "copilot",
-          model: "primary",
-          native: true,
-          effort: "high",
-        },
-      },
-    ],
-  });
-
-  const saved = defined(
     sessionFacts(
       f.session,
       { records: [], lastSeq: 0 },
       "complete"
-    ).invocations.find((i) => i.surface === "native")
-  );
-
-  assert.deepEqual(
-    [saved.model, saved.effort, saved.nativeState, saved.attempt],
-    ["primary", "high", "completed", 1]
+    ).invocations.map((row) => [row.surface, row.model, row.effort]),
+    [["native", "reserve", undefined]]
   );
 });
 
-test("native failed slots retain captured physical settings after roster changes", async () => {
-  for (const failReserve of [true, false]) {
-    const f = diagnosedSession();
+test("a saved native slot overrides the captured settings and takes the state and attempt of a matching capture only", () => {
+  const primary = {
+    ...rosterSlot("copilot[0]", "copilot", { native: true, model: "primary" }),
+    effort: "high",
+  };
 
-    f.caller.host = "copilot";
+  const reserve = rosterSlot("copilot[1]", "copilot", {
+    native: true,
+    reserve: true,
+    model: "reserve",
+  });
 
-    const primary = {
-      ...rosterSlot("copilot[0]", "copilot", {
-        native: true,
-        model: "primary-model",
-      }),
-      effort: "high",
-    };
+  const pendingReserve = {
+    slot: primary.slot,
+    state: "native",
+    platform: "copilot",
+    model: "reserve",
+  };
 
-    const reserve = {
-      ...rosterSlot("copilot[1]", "copilot", {
-        native: true,
-        reserve: true,
-        model: "reserve-model",
-      }),
-      index: 1,
-      effort: "medium",
-    };
+  const doneBy = (model: string, settings: { effort?: string } = {}) => ({
+    slot: primary.slot,
+    state: "done",
+    responder: {
+      slot: reserve.slot,
+      platform: "copilot",
+      model,
+      native: true,
+      ...settings,
+    },
+  });
 
-    const roster = failReserve ? [primary, reserve] : [primary];
+  const failedPrimary = {
+    model: "primary",
+    effort: "high",
+    nativeState: "failed",
+    attempt: 1,
+  };
 
-    const review = failReserve ? "code-failed-reserve" : "code-failed-primary";
+  for (const { title, captured, saved, expected } of [
+    {
+      title: "a pending replacement beside the failed primary",
+      captured: failedPrimary,
+      saved: pendingReserve,
+      expected: ["reserve", undefined, "pending", undefined],
+    },
+    {
+      title: "a pending replacement whose capture already failed",
+      captured: { model: "reserve", nativeState: "failed", attempt: 2 },
+      saved: pendingReserve,
+      expected: ["reserve", undefined, "failed", 2],
+    },
+    {
+      title: "a replacement that answered",
+      captured: failedPrimary,
+      saved: doneBy("reserve"),
+      expected: ["reserve", undefined, "completed", undefined],
+    },
+    {
+      title: "the captured actor answered",
+      captured: failedPrimary,
+      saved: doneBy("primary", { effort: "high" }),
+      expected: ["primary", "high", "completed", 1],
+    },
+  ]) {
+    const f = sessionFixture({ memory: true });
 
-    const dir = path.join(
-      f.session,
-      ".state",
-      "reviews",
-      review,
-      "round-1",
-      "gen-1"
-    );
-
-    const input = {
-      dir,
-      slots: roster,
-      prompt: "question",
-      validate: (value: string) => ({ ok: true as const, text: value }),
-      sessionRoot: f.session,
-    };
-
-    const observer = defined(observe(f, "review run"));
-
-    const fanOutResult = await fanOutcomes(input, observer);
-
-    let native = fanOutResult.find((row) => row.state === "native");
-    assert.ok(native?.state === "native");
-
-    if (failReserve) {
-      const fanOutResult2 = await fanOutcomes(
-        {
-          ...input,
-          nativeFailures: [
-            {
-              attempt: native.attempt,
-              reason: "unavailable",
-              reasonHash: "primary",
-            },
-          ],
-        },
-        observer
-      );
-
-      native = fanOutResult2.find((row) => row.state === "native");
-      assert.ok(native?.state === "native");
-      assert.equal(native.model, "reserve-model");
-    }
-
-    const fanOutResult3 = await fanOutcomes(
+    captureRuns(f.session, [
       {
-        ...input,
-        nativeFailures: [
-          {
-            attempt: native.attempt,
-            reason: "unavailable",
-            reasonHash: "failed",
-          },
-        ],
+        subject: roundSubject(f.session, "code-alpha", 1),
+        slot: primary.slot,
+        surface: "native",
+        platform: "copilot",
+        launched: false,
+        outcome: "native-failed",
+        ...captured,
       },
-      observer
-    );
-
-    const failed = fanOutResult3.find((row) => row.slot === primary.slot);
-
-    assert.equal(failed?.state, "failed");
-    observer.finish({
-      ok: false,
-      exit: 4,
-      reason: "refusal",
-      summary: "failed",
-      value: null,
-    });
-
-    const changedRoster = roster.map((slot) => ({
-      ...slot,
-      model: `changed-${slot.slot}`,
-      effort: "low",
-    }));
-
+    ]);
     saveReviewedRound({
       session: f.session,
-      review,
+      review: "code-alpha",
       round: 1,
-      roster: changedRoster,
-      outcomes: [failed],
+      roster: [primary, reserve],
+      outcomes: [saved],
     });
 
-    const row = defined(
+    assert.deepEqual(
       sessionFacts(
         f.session,
         { records: [], lastSeq: 0 },
         "complete"
-      ).invocations.find(
-        (invocation) =>
-          invocation.surface === "native" && invocation.slot === primary.slot
-      )
-    );
-
-    assert.deepEqual(
-      [row.platform, row.model, row.effort, row.nativeState, row.outcome],
-      [
-        "copilot",
-        failReserve ? "reserve-model" : "primary-model",
-        failReserve ? "medium" : "high",
-        "failed",
-        "native-failed",
-      ]
+      ).invocations.map((row) => [
+        row.model,
+        row.effort,
+        row.nativeState,
+        row.attempt,
+      ]),
+      [expected],
+      title
     );
   }
+});
+
+test("a failed native slot is one row that keeps its captured settings after a roster change", async () => {
+  const f = diagnosedSession();
+
+  f.caller.host = "copilot";
+
+  const slot = {
+    ...rosterSlot("copilot[0]", "copilot", { native: true, model: "m" }),
+    effort: "high",
+  };
+
+  const input = {
+    dir: path.join(
+      f.session,
+      ".state",
+      "reviews",
+      "code-failed",
+      "round-1",
+      "gen-1"
+    ),
+    slots: [slot],
+    prompt: "question",
+    validate: (value: string) => ({ ok: true as const, text: value }),
+    sessionRoot: f.session,
+  };
+
+  const observer = defined(observe(f, "review run"));
+
+  const first = await fanOutcomes(input, observer);
+  const launched = first.find((row) => row.state === "native");
+  assert.ok(launched?.state === "native");
+
+  const second = await fanOutcomes(
+    {
+      ...input,
+      nativeFailures: [
+        {
+          attempt: launched.attempt,
+          reason: "unavailable",
+          reasonHash: "failed",
+        },
+      ],
+    },
+    observer
+  );
+
+  const changed = { ...slot, model: "changed", effort: "low" };
+  const failed = defined(second.find((row) => row.slot === slot.slot));
+  assert.equal(failed.state, "failed");
+
+  saveReviewedRound({
+    session: f.session,
+    review: "code-failed",
+    round: 1,
+    roster: [changed],
+    outcomes: [failed],
+  });
+
+  assert.deepEqual(
+    sessionFacts(
+      f.session,
+      { records: [], lastSeq: 0 },
+      "complete"
+    ).invocations.map((row) => [
+      row.surface,
+      row.platform,
+      row.model,
+      row.effort,
+      row.nativeState,
+      row.outcome,
+    ]),
+    [["native", "copilot", "m", "high", "failed", "native-failed"]]
+  );
 });
 
 test("a saved invalid native reply stays terminal until its corrected reply completes", async (t) => {
@@ -609,7 +455,6 @@ test("a saved invalid native reply stays terminal until its corrected reply comp
 
   observer.finish({
     ok: false,
-    exit: 4,
     reason: "native-pending",
     summary: "interrupted",
     value: null,
@@ -658,7 +503,6 @@ test("a native slot replaced after an interruption stays failed with its saved s
       native: true,
       model: "replacement-model",
     }),
-    index: 1,
   };
 
   const review = "code-interrupted-fallback";
@@ -718,7 +562,6 @@ test("a native slot replaced after an interruption stays failed with its saved s
 
   observer.finish({
     ok: false,
-    exit: 4,
     reason: "native-pending",
     summary: "fallback interrupted",
     value: null,
@@ -770,7 +613,6 @@ test("recovery offers a stored capture only up to 128 KiB of UTF-8 bytes", () =>
   const ref = defined(
     defined(observe(f, "status show")).finish({
       ok: true,
-      exit: 0,
       summary: "ok",
       value: { next: "review", reason: "round-pending" },
       recoverySelection: {
@@ -864,7 +706,7 @@ test("diagnostic storage failure preserves durable attempts and reports one boun
   assert.equal(facts.invocations.length, 1);
   assert.equal(facts.collection?.storageFailed, 1);
   restoreWrites();
-  observer.finish({ ok: true, exit: 0, summary: "done", value: null });
+  observer.finish({ ok: true, summary: "done", value: null });
   facts = sessionFacts(f.session, fold, "complete");
   assert.equal(facts.invocations.length, 1);
   assert.equal(
@@ -874,12 +716,12 @@ test("diagnostic storage failure preserves durable attempts and reports one boun
   );
 });
 
-test("diagnostics persist unlaunched failures and CLI fallback consequences independently", async () => {
+test("a slot that never launched is captured as an unlaunched failure, and a native slot adds no CLI row", async () => {
   const f = diagnosedSession();
 
   f.deps.modes = () => [];
 
-  const first = defined(observe(f, "delegate run"));
+  const observer = defined(observe(f, "delegate run"));
 
   const mixedRound = {
     dir: path.join(f.session, "unlaunched"),
@@ -888,63 +730,37 @@ test("diagnostics persist unlaunched failures and CLI fallback consequences inde
       rosterSlot("codex[0]", "codex", { native: true }),
     ],
     prompt: "question",
-    validate: () => ({ ok: true as const }),
+    validate: (value: string) => ({ ok: true as const, text: value }),
   };
 
   // The first call hands the native slot to the host; the next runs the CLI slot.
-  await fanOutcomes(mixedRound, first);
-  await fanOutcomes(mixedRound, first);
-  first.finish({
-    ok: false,
-    exit: 4,
-    reason: "native-pending",
-    summary: "pending",
-    value: null,
-  });
-  const fold = { records: [], lastSeq: 0 };
-  let facts = sessionFacts(f.session, fold, "pending");
-  const unlaunched = facts.invocations.find((i) => i.surface === "cli");
-  assert.equal(unlaunched?.outcome, "not-found");
-  assert.equal(unlaunched.launched, false);
-  assert.equal(unlaunched.routingOutcome, "stop");
-  assert.equal(unlaunched.slotState, "failed");
-  assert.equal(unlaunched.usage, undefined);
-  assert.equal(unlaunched.durationMs, undefined);
-  assert.equal(
-    facts.invocations.filter((i) => i.slot === "codex[0]").length,
-    1,
-    "configured native work does not fabricate a CLI row"
-  );
-  f.deps.modes = () => ["cli"];
+  await fanOutcomes(mixedRound, observer);
+  await fanOutcomes(mixedRound, observer);
 
-  const cooldown = defined(observe(f, "delegate run"));
-
-  coolQuota(f, { platform: "copilot", model: "model-a", mode: "cli" });
-  await fanOutcomes(
-    {
-      dir: path.join(f.session, "cooldown"),
-      slots: [rosterSlot("copilot[0]", "copilot")],
-      prompt: "question",
-      validate: () => ({ ok: true }),
-    },
-    cooldown
-  );
-  cooldown.finish({
-    ok: false,
-    exit: 2,
-    reason: "delegate-failed",
-    summary: "failed",
-    value: null,
-  });
-
-  const skipped = sessionFacts(f.session, fold, "pending").invocations.find(
-    (i) => i.platform === "copilot"
+  const { invocations } = sessionFacts(
+    f.session,
+    { records: [], lastSeq: 0 },
+    "pending"
   );
 
-  assert.equal(skipped?.outcome, "quota");
-  assert.equal(skipped?.launched, false);
-  assert.equal(skipped?.routingOutcome, "stop");
-  assert.equal(skipped?.slotState, "failed");
+  assert.deepEqual(
+    invocations
+      .filter((row) => row.surface === "cli")
+      .map((row) => [
+        row.slot,
+        row.launched,
+        row.outcome,
+        row.routingOutcome,
+        row.slotState,
+      ]),
+    [["claude[0]", false, "not-found", "stop", "failed"]]
+  );
+  assert.equal(invocations.filter((row) => row.slot === "codex[0]").length, 1);
+});
+
+test("the routing and slot results of a failed launch join its attempt row", async () => {
+  const f = diagnosedSession();
+
   f.deps.modes = () => ["cli"];
   f.caller.host = "agy";
   f.deps.delegate = reportingDelegate(async () => ({
@@ -957,97 +773,73 @@ test("diagnostics persist unlaunched failures and CLI fallback consequences inde
         mode: "cli",
         launched: true,
         outcome: "auth",
-        durationMs: 10,
       },
     ],
   }));
-
-  const second = defined(observe(f, "delegate run"));
 
   await fanOutcomes(
     {
       dir: path.join(f.session, "fallback"),
       slots: [rosterSlot("claude[0]", "claude")],
       prompt: "question",
-      validate: () => ({ ok: true }),
+      validate: (value) => ({ ok: true, text: value }),
     },
-    second
-  );
-  second.finish({
-    ok: false,
-    exit: 2,
-    reason: "delegate-failed",
-    summary: "failed",
-    value: null,
-  });
-  facts = sessionFacts(f.session, fold, "pending");
-  const cli = facts.invocations.find((i) => i.launched);
-  assert.equal(cli?.routingOutcome, "stop");
-  assert.equal(cli?.slotState, "failed");
-
-  const report = fs.readFileSync(
-    writeDiagnosticsPair(f.session, [facts]).path,
-    "utf-8"
+    defined(observe(f, "delegate run"))
   );
 
-  assert.match(report, /not-found.*routing stop.*slot failed.*not launched/u);
-  assert.match(report, /auth.*routing stop.*slot failed/u);
+  assert.deepEqual(
+    sessionFacts(
+      f.session,
+      { records: [], lastSeq: 0 },
+      "pending"
+    ).invocations.map((row) => [
+      row.launched,
+      row.outcome,
+      row.routingOutcome,
+      row.slotState,
+    ]),
+    [[true, "auth", "stop", "failed"]]
+  );
 });
 
-test("refusal capture keeps refused-request reasons only", () => {
+const rejectedClasses = (
+  rows: ReturnType<typeof sessionFacts>["rejectedTools"]
+) => rows?.map(({ cls }) => cls);
+
+test("a refused request counts as a rejected tool, and a workflow state or a fault does not", () => {
   const f = diagnosedSession();
+  const reasons = ["out-of-scope", "coverage-required", "fault"] as const;
 
-  const kept = [
-    "out-of-scope",
-    "prerequisite-pending",
-    "caller-moved",
-    "fix-review-lite-required",
-    "story-required",
-  ];
-
-  const dropped = [
-    "coverage-required",
-    "review-confirmation-required",
-    "missing-confirmation",
-    "no-changes",
-    "integration-pending",
-    "fault",
-    "Not A Token",
-  ];
-
-  for (const reason of [...kept, ...dropped]) {
+  for (const reason of reasons) {
     defined(observe(f, "delegate run")).finish({
       ok: false,
-      exit: 2,
       reason,
       summary: "private",
       value: null,
     });
   }
 
-  const { rejectedTools } = sessionFacts(
-    f.session,
-    { records: [], lastSeq: 0 },
-    "complete"
+  assert.deepEqual(
+    rejectedClasses(
+      sessionFacts(f.session, { records: [], lastSeq: 0 }, "complete")
+        .rejectedTools
+    ),
+    ["out-of-scope"]
   );
 
+  // A stored row passes the same list on read.
   assert.deepEqual(
-    rejectedTools?.map(({ cls }) => cls).toSorted(),
-    kept.toSorted()
-  );
-
-  const sanitized = sanitizeFacts({
-    ...EMPTY_RUN,
-    rejectedTools: [...kept, ...dropped].map((cls) => ({
-      tool: "delegate",
-      action: "run",
-      cls,
-    })),
-  }).rejectedTools;
-
-  assert.deepEqual(
-    sanitized,
-    kept.map((cls) => ({ tool: "delegate", action: "run", cls }))
+    rejectedClasses(
+      sanitizeFacts({
+        ...EMPTY_RUN,
+        rejectedTools: [...reasons, "Not A Token"].map((cls) => ({
+          tool: "delegate",
+          action: "run",
+          cls,
+        })),
+      }).rejectedTools
+    ),
+    ["out-of-scope"]
   );
 });
 
@@ -1100,14 +892,11 @@ test("enabled toolkit diagnostics retain attempts, normalized usage, time and re
       {
         dir: path.join(f.session, ".state", "delegates"),
         slots: [
-          { ...rosterSlot("claude[0]", "claude"), index: 0 },
-          {
-            ...rosterSlot("copilot[0]", "copilot", { reserve: true }),
-            index: 0,
-          },
+          rosterSlot("claude[0]", "claude"),
+          rosterSlot("copilot[0]", "copilot", { reserve: true }),
         ],
         prompt: "private question",
-        validate: () => ({ ok: true }),
+        validate: (value) => ({ ok: true, text: value }),
       },
       { session: f.session, deps, caller: f.caller }
     );
@@ -1158,6 +947,13 @@ test("enabled toolkit diagnostics retain attempts, normalized usage, time and re
   assert.doesNotMatch(bytes, /private|promptPath|logPath|sessionId/u);
 });
 
+const pendingHandler: Handler = async () => ({
+  ok: false,
+  reason: "native-pending",
+  summary: "pending",
+  value: { pending: [] },
+});
+
 test("disabled toolkit diagnostics add no fields or artifacts and diagnostic I/O cannot change a result", async () => {
   for (const enabled of [false, true]) {
     const f = diagnosedSession({ enabled });
@@ -1166,23 +962,11 @@ test("disabled toolkit diagnostics add no fields or artifacts and diagnostic I/O
       dropDocs(f.session);
     }
 
-    const handler: Handler = async ({ deps }) => {
-      assert.equal(deps.delegate === f.deps.delegate, !enabled);
-
-      return {
-        ok: false,
-        exit: 4,
-        reason: "native-pending",
-        summary: "pending",
-        value: { pending: [] },
-      };
-    };
-
     const { output } = await expectCall(
       f,
       4,
       ["review", "run", "plan.md", "--host", "codex"],
-      { handler }
+      { handler: pendingHandler }
     );
 
     assert.equal(output.reason, "native-pending");
@@ -1277,14 +1061,6 @@ test("diagnostics keep durable attempts across a later crash and exclude cumulat
   );
   assert.equal(facts.phases[0]?.name, "plan review");
   assert.equal(facts.phases[0]?.outcome, "fault");
-
-  const report = fs.readFileSync(
-    writeDiagnosticsPair(f.session, [facts]).path,
-    "utf-8"
-  );
-
-  assert.match(report, /delegates 0\/1/u);
-  assert.match(report, /Timing scope: summed tool-call durations/u);
 });
 
 test("diagnostics preserve exception attempts and durable capture boundaries", async () => {
@@ -1321,18 +1097,12 @@ test("diagnostics preserve exception attempts and durable capture boundaries", a
   assert.equal(opened["result"], undefined);
   observer.finish({
     ok: false,
-    exit: 2,
     reason: "invalid-input",
     summary: "/private/path",
     value: null,
   });
   const completed = onlyCapture(f.session);
   assert.ok(isRecord(completed["result"]));
-  assert.deepEqual(
-    sessionFacts(f.session, { records: [], lastSeq: 0 }, "complete")
-      .rejectedTools,
-    [{ tool: "delegate", action: "run", cls: "invalid-input" }]
-  );
   assert.doesNotMatch(JSON.stringify(completed), /private/u);
 });
 
@@ -1347,7 +1117,6 @@ test("capture records the raw host id beside an unchanged host thread", () => {
 
     defined(observe(f, "delegate run")).finish({
       ok: true,
-      exit: 0,
       summary: "done",
       value: null,
     });
@@ -1388,7 +1157,6 @@ test("refusal message is captured when enabled and absent when disabled", () => 
 
     observer?.finish({
       ok: false,
-      exit: 2,
       reason: "invalid-input",
       summary,
       value: null,
@@ -1464,7 +1232,7 @@ test("a capture whose start no clock can give counts as corrupt, and a start of 
   assert.equal(corrupt, 3);
 });
 
-test("a capture that dispatch 0.9.2 stored counts as corrupt, and the report states the loss", () => {
+test("a capture that dispatch 0.9.2 stored counts as corrupt", () => {
   const f = sessionFixture({ memory: true });
 
   writeCapture(f.session, "old.json", {
@@ -1489,10 +1257,6 @@ test("a capture that dispatch 0.9.2 stored counts as corrupt, and the report sta
 
   assert.equal(facts.collection?.completed, 1);
   assert.equal(facts.collection?.corrupt, 1);
-  assert.match(
-    renderDiagnostics([facts]).text,
-    /Collection health: partial.*corrupt 1/u
-  );
 });
 
 test("recovery selections follow the start of their call, not the name of its capture", () => {

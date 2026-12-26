@@ -19,48 +19,47 @@ import {
   text,
   withFields,
 } from "../../helpers/guards.ts";
-import { recordOpened, integrationDir } from "../../helpers/ledger-setup.ts";
+import {
+  recordOpened,
+  integrationDir,
+  recordLanded,
+} from "../../helpers/ledger-setup.ts";
+import { scriptDelegate } from "../../helpers/reporting-delegate.ts";
 import {
   CLEAN,
   CONTEXT_MAP,
   designSource,
   fixture,
   report,
+  reviewConfig,
 } from "../../helpers/review-fixture.ts";
+import type { ReviewFixture } from "../../helpers/review-fixture.ts";
 import { callTool, expectCall } from "../../helpers/session-call.ts";
-import {
-  roundCheck,
-  script,
-  roomy,
-  roundBudget,
-} from "./helpers/review-rounds.ts";
-import type { RoundFixture } from "./helpers/review-rounds.ts";
+import { roundCheck, roundBudget } from "./helpers/review-rounds.ts";
 import { patchManifest } from "./helpers/session.ts";
 
 // SECTION: Dead-CLI breaker
 
 // The quota store checks the manifest's repository root against the canonical root.
-const canonicalQuotaRoot = (f: RoundFixture) => {
+const canonicalQuotaRoot = (f: ReviewFixture) => {
   patchManifest(f.session, {
     repositoryRoot: canonicalRepositoryRoot(f.root),
   });
 };
 
-// claude returns no output on every alias; every other provider reports one defect per step.
 const deadClaude = (
-  f: RoundFixture,
+  f: ReviewFixture,
   step: () => number,
   providers = ["claude", "agy", "copilot"]
 ) => {
   canonicalQuotaRoot(f);
-  roomy(f, providers);
-  script(f, (platform) =>
+  reviewConfig(f, { platforms: providers, plan: { rounds: 6 } });
+  scriptDelegate(f, (platform) =>
     platform === "claude" ? "" : report("§ Work", `Defect ${step()}`, "SHOULD")
   );
 };
 
-// One review round: run it and report which providers launched and the summary.
-const deadRound = async (f: RoundFixture, pins?: string) => {
+const deadRound = async (f: ReviewFixture, pins?: string) => {
   f.launches.length = 0;
 
   const { output } = await expectCall(f, 0, [
@@ -83,7 +82,7 @@ const deadRound = async (f: RoundFixture, pins?: string) => {
 };
 
 // Accepting the round's finding and editing the plan makes the next round a full re-review of every target.
-const settleRound = async (f: RoundFixture, step: number) => {
+const settleRound = async (f: ReviewFixture, step: number) => {
   await f.add("ruling", {
     subject: `review:plan-work.plan:R${step}-F001`,
     ruling: "accepted",
@@ -97,7 +96,7 @@ const count = (platforms: readonly string[], platform: string) =>
   platforms.filter((name) => name === platform).length;
 
 // The round-level breaker keeps one verdict row per voice call under each physical slot's key.
-const deadCliVerdicts = (f: RoundFixture) =>
+const deadCliVerdicts = (f: ReviewFixture) =>
   readDb(f.session, (db) => listDocs(db, "dead_cli", ".state/quota/dead-cli/"))
     .length;
 
@@ -241,39 +240,13 @@ const deadCoverage = async (
 ) => {
   const f = await fixture();
 
-  fs.writeFileSync(
-    path.join(f.deps.skillRoot, "config.jsonc"),
-    JSON.stringify({
-      reasoning: Object.fromEntries(
-        providers.map((provider) => [
-          provider,
-          { targets: [{ low: { model: "fake" } }] },
-        ])
-      ),
-      phases: {
-        "plan-review": {
-          targets: { low: 0, medium: 2 },
-          rounds: { low: 0, medium: 6 },
-        },
-        "code-review": { targets: { low: 3 }, rounds: { low: rounds } },
-      },
-    })
-  );
+  reviewConfig(f, { platforms: providers, code: { targets: 3, rounds } });
 
   fs.mkdirSync(integrationDir(f.session), { recursive: true });
 
   await recordOpened(f, "a".repeat(40));
 
-  await appendRecords(
-    f.session,
-    {
-      kind: "integrate",
-      by: "tool",
-      key: "integrate:done:T1",
-      data: { phase: "done", task: "T1", commit: "b".repeat(40) },
-    },
-    f.deps
-  );
+  await recordLanded(f, "T1", "b".repeat(40));
 
   let head = "head-0";
 
@@ -294,7 +267,7 @@ const deadCoverage = async (
     silent.map((provider) => [provider, ""])
   );
 
-  script(f, (platform) => replies.get(platform) ?? CLEAN);
+  scriptDelegate(f, (platform) => replies.get(platform) ?? CLEAN);
 
   canonicalQuotaRoot(f);
   const review = "code-integration";
@@ -303,7 +276,6 @@ const deadCoverage = async (
   return {
     f,
     replies,
-    // One review round on a new head; reports which providers launched.
     run: async () => {
       round += 1;
       head = `head-${round}`;

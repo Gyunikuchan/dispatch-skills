@@ -10,6 +10,7 @@ import {
   cliPathFor,
   dispatchRulesFor,
   frictionRequest,
+  nextBriefPath,
   publishBrief,
   renderBriefTemplate,
   resolveHost,
@@ -142,7 +143,6 @@ const cycleWarnings = ({ highest, recheckOpen }: CycleState, cycle: number) =>
 
 // SECTION: Re-check scope
 
-/** The commits that this brief's re-check covers; none for any other brief. */
 const recheckCommits = (
   fold: Fold,
   { highest, recheckOpen }: CycleState,
@@ -385,8 +385,8 @@ export const renderVerifierBrief = async (ctx: HandlerContext) => {
   const values = verifierValues(given, verifierDefaults(ctx, fold, cycles));
   const cycle = requireCycle(values.cycle);
   const evidenceDir = path.join(ctx.session, VERIFICATION_DIR);
-  const cycleDir = path.join(evidenceDir, values.cycle);
   const cycleRel = cycleRelOf(values.cycle);
+  const cycleDir = path.join(ctx.session, cycleRel);
 
   // Every refusal runs before the first write, so a refusal leaves the session untouched.
   assertCycleContained(ctx.session, cycleRel);
@@ -487,7 +487,8 @@ export const renderVerifierBrief = async (ctx: HandlerContext) => {
   fs.mkdirSync(cycleDir, { recursive: true });
 
   const published = publishBrief(ctx, {
-    kind: "verifier",
+    file: nextBriefPath(ctx.session, "verifier"),
+    title: "verifier brief",
     role: "verifier-lead",
     text,
     resolved,

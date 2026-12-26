@@ -9,16 +9,16 @@ import {
 } from "./git.ts";
 import type { HandlerContext } from "./handler.ts";
 import { readJsonPayload, readRequiredReason } from "./input.ts";
+import { ensureIntegration } from "./integration.ts";
+import { withPostFold } from "./ledger-append.ts";
+import type { LedgerTransaction } from "./ledger-append.ts";
+import { refuse, result } from "./output.ts";
 import {
-  ensureIntegration,
   refuseIntegrationPending,
   refuseLanded,
   refuseMovePending,
   refuseSyncPending,
-} from "./integration.ts";
-import { withPostFold } from "./ledger-append.ts";
-import type { LedgerTransaction } from "./ledger-append.ts";
-import { refuse, result } from "./output.ts";
+} from "./pending-guards.ts";
 import { recordedHead, rowsOf, validateReviewFix } from "./records.ts";
 import type { ReviewFix } from "./records.ts";
 

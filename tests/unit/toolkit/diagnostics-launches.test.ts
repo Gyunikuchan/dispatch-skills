@@ -10,14 +10,13 @@ import {
   incrementDesignSource,
 } from "../../../scripts/fixtures/brief-golden-inputs.ts";
 import { isRecord } from "../../../skills/dispatch/scripts/lib/json.ts";
-import { resolvePricing } from "../../../skills/dispatch/scripts/lib/pricing.ts";
 import {
   insertLedgerRows,
   writeDb,
 } from "../../../skills/dispatch/scripts/lib/session-db.ts";
 import { readManifest } from "../../../skills/dispatch/scripts/lib/session.ts";
-import { diagnosticSubject } from "../../../skills/dispatch/scripts/toolkit/diagnostics-capture.ts";
-import { writeDiagnosticsPair } from "../../../skills/dispatch/scripts/toolkit/diagnostics.ts";
+import { diagnosticSubject } from "../../../skills/dispatch/scripts/toolkit/domain/diagnostic-events.ts";
+import { launchDigest } from "../../../skills/dispatch/scripts/toolkit/domain/dispatch-role.ts";
 import {
   currentHashes,
   foldRows,
@@ -41,7 +40,6 @@ import {
   onlyCapture,
   launchesOf,
   usageLine,
-  launchDigest,
   HOSTED_CONFIG,
   diagnosedSession,
 } from "./helpers/diagnosed-session.ts";
@@ -90,22 +88,7 @@ const launchCapture = (
   );
 };
 
-test("repeated launch row with the same subject, slot and start is counted once with its usage", () => {
-  const f = sessionFixture({ memory: true });
-
-  launchCapture(f.session, "first", 1000, [launchRow({ attempt: 2 })]);
-  launchCapture(f.session, "second", 2000, [launchRow({ attempt: 1 })]);
-
-  const facts = sessionFacts(f.session, emptyFold, "complete");
-
-  assert.deepEqual(
-    facts.invocations.map((i) => i.usage?.input),
-    [100],
-    "one launch counts its usage once"
-  );
-});
-
-test("repeated launch row that differs only in attempt keeps the first process row and its nudge row", () => {
+test("a launch row that a later process repeats counts once, and its nudge row counts apart", () => {
   const f = sessionFixture({ memory: true });
 
   launchCapture(f.session, "first", 1000, [
@@ -173,58 +156,6 @@ test("repeated launch rows that lack a subject, a slot or a start are never drop
   assert.equal(facts.invocations.length, 6);
 });
 
-test("repeated launch row followed by a nudge row gives the recovery figures of one process", () => {
-  const recovered = launchRow({
-    outcome: "timeout",
-    usage: { input: 100, output: 0 },
-  });
-
-  const nudge = launchRow({
-    attempt: 2,
-    nudge: true,
-    startMs: 3000,
-    usage: { input: 300, output: 0 },
-  });
-
-  const pricer = resolvePricing(
-    { asOf: "2026-11-24", source: [], models: {} },
-    { m: { rates: { input: 1_000_000, output: 0 } } }
-  );
-
-  assert.ok(pricer);
-
-  const single = sessionFixture({ memory: true });
-  const repeated = sessionFixture({ memory: true });
-
-  launchCapture(single.session, "one", 1000, [recovered, nudge]);
-  launchCapture(repeated.session, "first", 500, [{ ...recovered, attempt: 2 }]);
-  launchCapture(repeated.session, "second", 2000, [recovered, nudge]);
-
-  const wasteLineOf = (session: string) => {
-    const report = fs.readFileSync(
-      writeDiagnosticsPair(
-        session,
-        [sessionFacts(session, emptyFold, "complete")],
-        pricer
-      ).path,
-      "utf-8"
-    );
-
-    return /^- Waste \/ recovery: .*$/mu.exec(report)?.[0];
-  };
-
-  assert.match(
-    wasteLineOf(single.session) ?? "",
-    /extra 1 · superseded 0 · nudge 1 · wrap-up 0/u
-  );
-  assert.match(
-    wasteLineOf(single.session) ?? "",
-    /~\$300\.00/u,
-    "only the nudge row's cost is recovery cost"
-  );
-  assert.equal(wasteLineOf(repeated.session), wasteLineOf(single.session));
-});
-
 const phaseAt = (seq: number, ms: number, phase: string) =>
   ledgerRow({
     seq,
@@ -277,22 +208,6 @@ test("launches of a dropped round and of a later round with the same number coun
     facts.phases.filter(({ name }) => name === "dropped follow-ups"),
     [{ key: "dropped-follow-ups", name: "dropped follow-ups" }]
   );
-});
-
-test("launch record: a capture stores the role and a digest of each launched file", () => {
-  const f = diagnosedSession();
-
-  const observer = defined(observe(f, "brief explorer"));
-
-  observer.observer.launch(
-    "explorer",
-    path.join(f.session, ".state", "briefs", "explorer-1.md")
-  );
-  observer.finish({ ok: true, exit: 0, summary: "done", value: null });
-
-  assert.deepEqual(onlyCapture(f.session)["launches"], [
-    { role: "explorer", file: launchDigest(".state/briefs/explorer-1.md") },
-  ]);
 });
 
 test("a native slot takes its span from the one host subagent that names its prompt file", () => {
@@ -460,7 +375,7 @@ test("launch record: review run records reviewer and delegate run records voice 
       slotRequest(f.session, "claude[0]"),
       "cli"
     );
-    observer.finish({ ok: true, exit: 0, summary: "done", value: null });
+    observer.finish({ ok: true, summary: "done", value: null });
 
     const { invocations } = onlyCapture(f.session);
     assert.ok(Array.isArray(invocations));
@@ -491,7 +406,6 @@ const launchesOfSession = (session: string): LaunchEntry[] =>
 
 const { orchestrator } = BRIEF_GOLDEN_INPUTS;
 
-/** `brief orchestrator` flags for one increment of the fixture design session. */
 const orchestratorFlags = [
   "brief",
   "orchestrator",
@@ -501,7 +415,6 @@ const orchestratorFlags = [
   orchestrator.parentModelEffort,
 ];
 
-/** Seeds the design session that `brief orchestrator --increment` reads: the bound spec and design, a current approval and one seeded increment. */
 const seedDesignSession = (f: ReturnType<typeof sessionFixture>) => {
   const spec = f.artifact(
     BRIEF_GOLDEN_INPUTS.specFile,

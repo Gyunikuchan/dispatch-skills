@@ -1,32 +1,30 @@
 import { sha256 } from "../lib/hash.ts";
 import { ToolError } from "../lib/tool-error.ts";
-import { requireGate } from "./gates.ts";
+import { planGate, requireGate } from "./gates.ts";
 import {
   git,
+  gitDetail,
   gitOk,
   gitRaw,
   headCommit,
   headMessage,
-  pathsDigest,
   refCommit,
   unmergedPaths,
 } from "./git.ts";
 import type { HandlerContext } from "./handler.ts";
 import { readRequiredReason } from "./input.ts";
-import { pendingIntegration } from "./integration-state.ts";
-import {
-  ensureIntegration,
-  refuseIntegrationPending,
-  refuseSyncPending,
-} from "./integration.ts";
+import { conflictKey, pendingIntegration } from "./integration-state.ts";
+import { ensureIntegration } from "./integration.ts";
 import { withPostFold } from "./ledger-append.ts";
 import type { LedgerTransaction } from "./ledger-append.ts";
-import { currentHashes, foldLedger } from "./ledger.ts";
+import { foldLedger } from "./ledger.ts";
 import { present } from "./narrow.ts";
 import { refuse, result } from "./output.ts";
+import {
+  refuseIntegrationPending,
+  refuseSyncPending,
+} from "./pending-guards.ts";
 import { loadPlan, taskSection } from "./plan-view.ts";
-import { binding } from "./records.ts";
-import type { Fold } from "./records.ts";
 import { abandonedRef } from "./refs.ts";
 import { requireClean, uncommittedMessage } from "./session-checkout.ts";
 import { candidate, isStale } from "./writer-state.ts";
@@ -36,14 +34,6 @@ const plannedTask = (ctx: HandlerContext) => {
   taskSection(loadPlan(foldLedger(ctx.session), ctx.manifest), id);
 
   return id;
-};
-
-const checkGate = (ctx: HandlerContext, fold: Fold) => {
-  requireGate(
-    fold,
-    currentHashes(ctx.manifest.repositoryRoot, binding(fold)),
-    ctx.phases["plan-review"]
-  );
 };
 
 const refuseForeignPick = (rerun: string): never =>
@@ -126,13 +116,12 @@ const conflicts = async (
   await tx.event(
     "integrate",
     { phase: "conflict", task: id, paths },
-    `${attempt.seq}:${pathsDigest(paths)}`
+    conflictKey(attempt, paths)
   );
 
   return {
     ok: false as const,
-    exit: 0,
-    reason: "conflict",
+    reason: "conflict" as const,
     summary: JSON.stringify({ task: id, paths }),
     value: { task: id, paths, reason: "conflict" },
   };
@@ -141,7 +130,7 @@ const conflicts = async (
 /** A rerun records a pick that committed before its record. */
 export const integrate = async (ctx: HandlerContext, id: string) =>
   await withPostFold(ctx.session, ctx.deps, async (tx) => {
-    checkGate(ctx, tx.fold);
+    requireGate(planGate(ctx, tx.fold));
     refuseIntegrationPending(tx.fold, id);
     refuseSyncPending(tx.fold);
 
@@ -219,7 +208,7 @@ export const integrate = async (ctx: HandlerContext, id: string) =>
         return await conflicts(tx, id, unmerged);
       }
 
-      throw new ToolError("fault", picked.stderr || picked.stdout);
+      throw new ToolError("fault", gitDetail(picked));
     }
 
     await ctx.deps.hook?.("integrate:after-pick");
@@ -231,7 +220,7 @@ export const continueIntegration = async (ctx: HandlerContext) => {
   const id = plannedTask(ctx);
 
   return await withPostFold(ctx.session, ctx.deps, async (tx) => {
-    checkGate(ctx, tx.fold);
+    requireGate(planGate(ctx, tx.fold));
     const active = pendingIntegration(tx.fold);
     const cwd = await ensureIntegration(tx, ctx);
 

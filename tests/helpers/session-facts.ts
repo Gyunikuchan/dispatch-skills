@@ -4,8 +4,7 @@ import { usageFs } from "./usage-fs.ts";
 
 type HostContext = Parameters<typeof readSessionFacts>[3];
 
-/** The context of a render that no host runs: it detects no host session, and its host stores are empty. */
-export const noHost = (session: string): HostContext => ({
+const noHost = (session: string): HostContext => ({
   manifest: readManifest(session),
   host: null,
   deps: { env: {}, clock: () => 0, hostUsageFs: usageFs({}) },

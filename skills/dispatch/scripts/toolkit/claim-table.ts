@@ -375,7 +375,7 @@ export const parseClaimDocument = (
   }
 
   const textList = (key: "limits" | "retire") => {
-    // An explicit null is a wrong value, not an absent key; only absence defaults to [].
+    // An explicit null is a wrong value, not an absent key.
     const list = Object.hasOwn(parsed, key) ? parsed[key] : [];
 
     if (!isTextList(list, isNonBlank)) {
@@ -513,7 +513,6 @@ export const assembleTable = (
 
       const prior = carriedRows.get(row.id);
 
-      // NOTE: one entry per ID, so a later row of the same ID reports no second reuse.
       if (prior && (prior.req !== row.req || prior.claim !== row.claim)) {
         reused.push(
           `row ${row.id} replaces a carried row of ${prior.req}: ${prior.claim}`

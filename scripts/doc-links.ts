@@ -54,7 +54,6 @@ export const linkTargets = (source: string, text: string) =>
     ([, target = ""]) => resolveLink(source, target) ?? []
   );
 
-/** The text of `source` as `copy` holds it: each link to another file names the same target from the copy's directory. */
 export const rebaseLinks = (text: string, source: string, copy: string) =>
   text.replaceAll(LINK, (link, target: string) => {
     const resolved = target.startsWith("#")
@@ -111,8 +110,6 @@ export const requiredLinks = (
     prose.flatMap(({ target, conditional }) => (conditional ? [] : [target]))
   );
 };
-
-// SECTION: Validation
 
 export const linkErrors = (source: string, read: Read) =>
   [...new Set(linkTargets(source, read(source)))].flatMap((target) =>

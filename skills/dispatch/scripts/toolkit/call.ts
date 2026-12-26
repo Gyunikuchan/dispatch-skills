@@ -1,8 +1,7 @@
 import { observeCall } from "./diagnostics-capture.ts";
 import type { ToolCall } from "./diagnostics-capture.ts";
 import type { HandlerContext, HandlerResult } from "./handler.ts";
-import { phasesOf } from "./host-config.ts";
-import { skeletonSummary, stepPrefix, toolFailure } from "./output.ts";
+import { skeletonSummary, toolFailure } from "./output.ts";
 
 const refusalOf = (error: unknown): HandlerResult => {
   const fault = toolFailure(error, "fault");
@@ -18,15 +17,8 @@ const refusalOf = (error: unknown): HandlerResult => {
     summary:
       fault.skeleton === undefined
         ? head
-        : skeletonSummary(
-            head,
-            fault.skeleton,
-            fault.step === undefined
-              ? 0
-              : Buffer.byteLength(stepPrefix(fault.step))
-          ),
+        : skeletonSummary(head, fault.skeleton, fault.step),
     reason: fault.reason,
-    exit: fault.exit,
     value: {
       reason: fault.reason,
       message: fault.message,
@@ -37,12 +29,11 @@ const refusalOf = (error: unknown): HandlerResult => {
 };
 
 export const runCall = async <T extends HandlerResult>(
-  given: Omit<HandlerContext, "observer" | "phases">,
+  given: Omit<HandlerContext, "observer">,
   call: ToolCall,
   handler: (ctx: HandlerContext) => Promise<T>
 ) => {
-  const context = { ...given, phases: phasesOf(given.config) };
-  const observation = observeCall(context, call);
+  const observation = observeCall(given, call);
 
   const settle = <R extends HandlerResult>(outcome: R) => ({
     outcome,
@@ -52,7 +43,7 @@ export const runCall = async <T extends HandlerResult>(
   try {
     return settle(
       await handler({
-        ...context,
+        ...given,
         ...(observation && {
           deps: observation.deps,
           observer: observation.observer,

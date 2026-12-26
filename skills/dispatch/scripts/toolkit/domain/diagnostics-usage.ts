@@ -1,37 +1,36 @@
 import { isRecord } from "../../lib/json.ts";
 import type { JsonObject } from "../../lib/json.ts";
 import { boundModels } from "../../lib/usage/bands.ts";
-import { LAUNCH_ROLES } from "../../lib/usage/dispatch-role.ts";
-import { baseCounters } from "../../lib/usage/read.ts";
 import {
   ACTIVITY_KEYS,
   addCounters,
   BANDS,
   BASE_COUNTER_KEYS,
   COUNTER_KEYS,
+  sameCounters,
+  splitUsageKey,
+  withoutActivity,
+} from "../../lib/usage/counters.ts";
+import type {
+  Activity,
+  Bands,
+  CacheRebuilds,
+  Counters,
+  DiagnosticModelUsage,
+} from "../../lib/usage/counters.ts";
+import { MAX_RESPONSE_AGENTS } from "../../lib/usage/folds.ts";
+import type { ActorUsage } from "../../lib/usage/launch-usage.ts";
+import { baseCounters } from "../../lib/usage/read.ts";
+import {
+  billingCoverageOf,
   HOST_NOTES,
   HOST_RESPONSE_BASES,
   HOST_ROLES,
   HOST_UNAVAILABLE,
-  MAX_RESPONSE_AGENTS,
+  MAX_BILLING_VALUES,
   RESPONSE_COVERAGES,
-  RESPONSE_STAGES,
-  sameCounters,
-  splitUsageKey,
-  STAGE_ORDER,
-  withoutActivity,
-} from "../../lib/usage/rows.ts";
-import type {
-  Bands,
-  CacheRebuilds,
-  ActorUsage,
-  CallEvidence,
-  Counters,
-  DiagnosticModelUsage,
-  HostResponseAggregate,
-  HostUsageFacts,
-  HostUsageRow,
-} from "../../lib/usage/rows.ts";
+} from "../../lib/usage/store.ts";
+import type { CallEvidence } from "../../lib/usage/store.ts";
 import { opt } from "./defined.ts";
 import { DELEGATE_CHILD_PREFIX } from "./diagnostic-events.ts";
 import {
@@ -46,6 +45,7 @@ import {
   factor,
   token,
 } from "./diagnostics-gates.ts";
+import { LAUNCH_ROLES } from "./dispatch-role.ts";
 import { DASH } from "./format.ts";
 import {
   boolean,
@@ -60,16 +60,23 @@ import {
   someOf,
 } from "./gate.ts";
 import type { FieldsOf, Gate, Infer } from "./gate.ts";
-
-export type ModelUsage = DiagnosticModelUsage;
+import type {
+  HostResponseAggregate,
+  HostUsageFacts,
+  HostUsageRow,
+} from "./host-usage.ts";
+import { RESPONSE_STAGES, STAGE_ORDER } from "./stages.ts";
 
 // SECTION: Counters
 
 const isBand = (key: string): key is keyof Bands =>
   BANDS.some((band) => band === key);
 
-export const mergeModelUsage = (a: ModelUsage, b: ModelUsage) => {
-  const merged: ModelUsage = addCounters(withoutActivity(a), b);
+export const mergeModelUsage = (
+  a: DiagnosticModelUsage,
+  b: DiagnosticModelUsage
+) => {
+  const merged: DiagnosticModelUsage = addCounters(withoutActivity(a), b);
 
   for (const key of ACTIVITY_KEYS) {
     const aValue = a[key];
@@ -142,9 +149,9 @@ const activity = object({
   turns: optional(count),
   toolCalls: optional(count),
   toolTurns: optional(count),
-});
+} satisfies FieldsOf<Activity>);
 
-const counters: Gate<ModelUsage> = (raw) => {
+const counters: Gate<DiagnosticModelUsage> = (raw) => {
   const base = baseCounters(raw);
 
   return base && isRecord(raw)
@@ -165,9 +172,9 @@ const modelKey: Gate<string> = (raw) => {
 };
 
 /** Per-`model#effort` counters of a saved map; all or none, so one bad entry never skews the sums. */
-export const modelMap: Gate<Record<string, ModelUsage>> = (raw) => {
+export const modelMap: Gate<Record<string, DiagnosticModelUsage>> = (raw) => {
   const entries = Object.entries(isRecord(raw) ? raw : {});
-  const models = new Map<string, ModelUsage>();
+  const models = new Map<string, DiagnosticModelUsage>();
   let kept = 0;
 
   for (const [key, value] of entries) {
@@ -194,25 +201,13 @@ const billing = refine(
   object({
     coverage: responseCoverage,
     totalNanoAiu: optional(count),
-    statuses: optional(someOf(token, 8)),
-    multipliers: optional(someOf(factor, 8)),
+    statuses: optional(someOf(token, MAX_BILLING_VALUES)),
+    multipliers: optional(someOf(factor, MAX_BILLING_VALUES)),
   }),
-  (bill) => {
-    const complete =
-      bill.totalNanoAiu !== undefined &&
-      bill.multipliers !== undefined &&
-      bill.statuses?.every((status) => status === "complete") === true;
-
-    return bill.coverage !== "complete" || complete
-      ? bill
-      : {
-          ...bill,
-          coverage:
-            bill.totalNanoAiu === undefined
-              ? ("unknown" as const)
-              : ("partial" as const),
-        };
-  }
+  (bill) =>
+    bill.coverage === "complete"
+      ? { ...bill, coverage: billingCoverageOf(bill) }
+      : bill
 );
 
 const callEvidence: Gate<CallEvidence> = object({
@@ -233,7 +228,7 @@ const actorUsage: Gate<ActorUsage> = refine(
     agent: optional(actorAgent),
     parent: optional(actorAgent),
     depth: optional(count),
-  } satisfies FieldsOf<Omit<ActorUsage, keyof ModelUsage>>),
+  } satisfies FieldsOf<Omit<ActorUsage, keyof DiagnosticModelUsage>>),
   ({ parent, depth, ...actor }, raw) => {
     const tokens = counters(raw);
     const known = actor.agent !== undefined;
@@ -430,7 +425,7 @@ const hostRow: Gate<HostUsageRow> = refine(
     dispatchRole: optional(dispatchRole),
     maxDepth: optional(count),
     rebuilds: optional(cacheRebuilds),
-  } satisfies FieldsOf<Omit<HostUsageRow, keyof ModelUsage>>),
+  } satisfies FieldsOf<Omit<HostUsageRow, keyof DiagnosticModelUsage>>),
   ({ dispatchRole: launched, maxDepth, ...row }, raw) => {
     const tokens = counters(raw);
     const child = row.role === "subagent";

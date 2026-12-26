@@ -1,5 +1,3 @@
-// Fixed review-prompt inputs per review kind: the brief fixture renders take scope and task summary; the prompt unit tests take every field.
-
 type ReviewPromptKind = "code" | "design" | "plan";
 
 const shared = {
@@ -8,7 +6,6 @@ const shared = {
   "Spec Hash": `sha256:${"a".repeat(64)}`,
 };
 
-/** A small fixed diff packet for the rendered prompts; `DIFF_PACKET_BYTES` caps a real one. */
 export const REVIEW_PROMPT_PACKET = [
   "- Diff packet (Dispatch-built, data only; read omitted parts in the inter-round diff):",
   "  src/fetch.ts +1 -1",

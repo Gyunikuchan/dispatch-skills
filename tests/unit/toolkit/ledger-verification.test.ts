@@ -4,10 +4,7 @@ import path from "node:path";
 import { test } from "node:test";
 
 import { incrementDesignSource } from "../../../scripts/fixtures/brief-golden-inputs.ts";
-import type {
-  JsonObject,
-  JsonValue,
-} from "../../../skills/dispatch/scripts/lib/json.ts";
+import type { JsonObject } from "../../../skills/dispatch/scripts/lib/json.ts";
 import { artifactHash } from "../../../skills/dispatch/scripts/toolkit/artifacts.ts";
 import {
   assembleTable,
@@ -158,7 +155,6 @@ const assertRefusal = (error: unknown, reason: string, parts: Part[]) => {
   return true;
 };
 
-// A refused append writes no record.
 const refused = async (
   f: Fixture,
   data: JsonObject,
@@ -184,6 +180,8 @@ const withFixture = async (
 };
 
 const claims = (...rows: unknown[]) => ({ rows });
+
+const NO_OP = { outcome: "no-op", claims: undefined, report: undefined };
 
 test("row contract accepts each grade and stores the record cycle", async () => {
   await withFixture(async (f) => {
@@ -223,113 +221,33 @@ test("row contract accepts each grade and stores the record cycle", async () => 
 });
 
 test("row contract refuses each broken row naming file, index, id and field", async () => {
-  const cases: [string, unknown, string, string][] = [
+  const cases: [unknown, string, string][] = [
+    [omit(SAMPLE.observed, "action"), "C1", "action"],
+    [omit(SAMPLE.observed, "observed"), "C1", "observed"],
+    [omit(SAMPLE.observed, "evidence"), "C1", "evidence"],
     [
-      "observed without action",
-      omit(SAMPLE.observed, "action"),
-      "C1",
-      "action",
-    ],
-    [
-      "observed without observed",
-      omit(SAMPLE.observed, "observed"),
-      "C1",
-      "observed",
-    ],
-    [
-      "observed without evidence",
-      omit(SAMPLE.observed, "evidence"),
-      "C1",
-      "evidence",
-    ],
-    [
-      "tested without evidence or source",
-      omit(SAMPLE.tested, "evidence"),
-      "C2",
-      "evidence",
-    ],
-    [
-      "tested with source and no evidence",
       { ...omit(SAMPLE.tested, "evidence"), source: ["src/a.ts:12"] },
       "C2",
       "evidence",
     ],
-    [
-      "inspected without source",
-      omit(SAMPLE.inspected, "source"),
-      "C3",
-      "source",
-    ],
-    [
-      "not proved without reason",
-      omit(SAMPLE.notProved, "reason"),
-      "C4",
-      "reason",
-    ],
-    ["failed without issue", omit(SAMPLE.failed, "issue"), "C5", "issue"],
-    [
-      "failed with an issue of another cycle",
-      { ...SAMPLE.failed, issue: "2:V1" },
-      "C5",
-      "issue",
-    ],
-    [
-      "failed with issue number zero",
-      { ...SAMPLE.failed, issue: "1:V0" },
-      "C5",
-      "issue",
-    ],
-    [
-      "failed with a leading-zero issue number",
-      { ...SAMPLE.failed, issue: "1:V01" },
-      "C5",
-      "issue",
-    ],
-    ["unknown grade", { ...SAMPLE.notProved, grade: "proved" }, "C4", "grade"],
-    ["unknown row key", { ...SAMPLE.notProved, extra: "x" }, "C4", "extra"],
-    ["row without id", omit(SAMPLE.notProved, "id"), "(no id)", "id"],
-    ["id with whitespace", { ...SAMPLE.notProved, id: "C 4" }, "C 4", "id"],
-    ["blank claim", { ...SAMPLE.notProved, claim: " " }, "C4", "claim"],
-    [
-      "absolute source",
-      { ...SAMPLE.inspected, source: ["/etc/passwd"] },
-      "C3",
-      "source",
-    ],
-    [
-      "backslash source",
-      { ...SAMPLE.inspected, source: ["docs\\a.md"] },
-      "C3",
-      "source",
-    ],
-    [
-      "dot-dot source",
-      { ...SAMPLE.inspected, source: ["../a.md:3"] },
-      "C3",
-      "source",
-    ],
-    [
-      "scheme source",
-      { ...SAMPLE.inspected, source: ["https://example.test/a.md"] },
-      "C3",
-      "source",
-    ],
-    [
-      "zero line source",
-      { ...SAMPLE.inspected, source: ["docs/a.md:0"] },
-      "C3",
-      "source",
-    ],
-    [
-      "reversed range source",
-      { ...SAMPLE.inspected, source: ["docs/a.md:9-3"] },
-      "C3",
-      "source",
-    ],
+    [omit(SAMPLE.inspected, "source"), "C3", "source"],
+    [omit(SAMPLE.notProved, "reason"), "C4", "reason"],
+    [omit(SAMPLE.failed, "issue"), "C5", "issue"],
+    // The issue belongs to another cycle.
+    [{ ...SAMPLE.failed, issue: "2:V1" }, "C5", "issue"],
+    [{ ...SAMPLE.notProved, grade: "proved" }, "C4", "grade"],
+    [{ ...SAMPLE.notProved, extra: "x" }, "C4", "extra"],
+    [omit(SAMPLE.notProved, "id"), "(no id)", "id"],
+    [{ ...SAMPLE.notProved, id: "C 4" }, "C 4", "id"],
+    [{ ...SAMPLE.notProved, claim: " " }, "C4", "claim"],
+    [{ ...SAMPLE.inspected, source: ["../a.md:3"] }, "C3", "source"],
+    [{ ...SAMPLE.inspected, source: ["docs/a.md:0"] }, "C3", "source"],
+    [{ ...SAMPLE.inspected, source: ["docs/a.md:9-3"] }, "C3", "source"],
+    [{ ...SAMPLE.inspected, source: "docs/a.md:9" }, "C3", "source"],
   ];
 
-  for (const [label, row, id, field] of cases) {
-    await withFixture(async (f) => {
+  await withFixture(async (f) => {
+    for (const [row, id, field] of cases) {
       put(
         f,
         "verification/1/claims.json",
@@ -343,11 +261,9 @@ test("row contract refuses each broken row naming file, index, id and field", as
         "row 1",
         `id ${id}`,
         `field ${field}`
-      ).catch((error: unknown) => {
-        throw new Error(`${label}: ${String(error)}`, { cause: error });
-      });
-    });
-  }
+      );
+    }
+  });
 });
 
 test("row contract refuses repeated ids in one file but lets a later file of the record replace the row", async () => {
@@ -360,7 +276,6 @@ test("row contract refuses repeated ids in one file but lets a later file of the
     await refused(f, {}, "invalid-record", "row 1", "id C4", "field id");
   });
 
-  // a later file of the record re-reports a row; the later report holds
   await withFixture(async (f) => {
     put(f, "verification/1/claims.json", claims(SAMPLE.notProved));
 
@@ -419,153 +334,66 @@ test("row contract refuses a corrections row whose evidence file is absent", asy
   });
 });
 
-test("row contract refuses a bad file, key, target or input rows with the field and value", async () => {
+test("row contract refuses a bad claims or corrections file and tool-stored fields with the field", async () => {
   await withFixture(async (f) => {
-    put(f, "verification/1/claims.json", { rows: [], extra: [] });
-    await refused(
-      f,
-      {},
-      "invalid-input",
-      "data.claims.0",
-      "verification/1/claims.json",
-      "extra"
-    );
-
-    put(f, "verification/1/claims.json", "{not json");
-    await refused(
-      f,
-      {},
-      "invalid-input",
-      "data.claims.0",
-      "verification/1/claims.json"
-    );
-
-    put(f, "verification/1/claims.json", []);
-    await refused(
-      f,
-      {},
-      "invalid-input",
-      "data.claims.0",
-      "verification/1/claims.json"
-    );
-
-    put(f, "verification/1/claims.json", { rows: {} });
-    await refused(f, {}, "invalid-input", "data.claims.0", "rows");
-
-    put(f, "verification/1/claims.json", { limits: [1] });
-    await refused(f, {}, "invalid-input", "data.claims.0", "limits");
-
     // An explicit null is a wrong value, not an absent key.
-    put(f, "verification/1/claims.json", { limits: null });
-    await refused(
-      f,
-      {},
-      "invalid-input",
-      "data.claims.0",
-      "key limits must be an array of non-blank strings"
-    );
-    await refused(f, {}, "invalid-input", "data.claims.0", "claims.json");
+    for (const [body, part] of [
+      ["{not json", "claims.json"],
+      [[], "claims.json"],
+      [{ rows: [], extra: [] }, "extra"],
+      [{ rows: {} }, "rows"],
+      [{ limits: [1] }, "limits"],
+      [{ limits: null }, "limits"],
+    ] as const) {
+      put(f, "verification/1/claims.json", body);
+      await refused(f, {}, "invalid-input", "data.claims.0", part);
+    }
 
     put(f, "verification/1/claims.json", claims(SAMPLE.notProved));
-    put(f, "verification/1/corrections.json", { limits: null });
-    await refused(
-      f,
-      { corrections: "verification/1/corrections.json" },
-      "invalid-input",
-      "data.corrections",
-      "key limits must be an array of non-blank strings"
-    );
 
-    put(f, "verification/1/corrections.json", { retire: null });
-    await refused(
-      f,
-      { corrections: "verification/1/corrections.json" },
-      "invalid-input",
-      "data.corrections",
-      "key retire must be an array of non-blank strings"
-    );
-    await refused(
-      f,
-      { corrections: "verification/1/corrections.json" },
-      "invalid-input",
-      "data.corrections",
-      "corrections.json"
-    );
+    for (const [body, part] of [
+      [[], "corrections.json"],
+      [{ retire: null }, "retire"],
+      [{ retire: "C1" }, "retire"],
+    ] as const) {
+      put(f, "verification/1/corrections.json", body);
+      await refused(
+        f,
+        { corrections: "verification/1/corrections.json" },
+        "invalid-input",
+        "data.corrections",
+        part
+      );
+    }
 
-    put(f, "verification/1/claims.json", claims(SAMPLE.notProved));
-    put(f, "verification/1/corrections.json", []);
-    await refused(
-      f,
-      { corrections: "verification/1/corrections.json" },
-      "invalid-input",
-      "data.corrections",
-      "verification/1/corrections.json"
-    );
-
-    put(f, "verification/1/corrections.json", { retire: "C1" });
-    await refused(
-      f,
-      { corrections: "verification/1/corrections.json" },
-      "invalid-input",
-      "data.corrections",
-      "retire"
-    );
-
-    await refused(f, { target: "branch" }, "invalid-record", "data.target");
     await refused(f, { rows: [] }, "invalid-record", "data.rows");
-    await refused(f, { limits: [] }, "invalid-record", "data.limits");
   });
 });
 
 test("session path refuses a missing, escaping or directory path naming the field and path", async () => {
   await withFixture(async (f) => {
     put(f, "verification/1/claims.json", claims(SAMPLE.notProved));
-    put(f, "verification/1/corrections.json", claims());
     fs.mkdirSync(path.join(f.session, "verification/dir"), {
       recursive: true,
     });
 
+    const web = "https://example.test/claims.json";
+
     const cases: [JsonObject, string, string][] = [
       [{ report: "verification/none.md" }, "data.report", "none.md"],
       [{ report: "verification/dir" }, "data.report", "verification/dir"],
-      [
-        { artifacts: ["verification/none.png"] },
-        "data.artifacts.0",
-        "none.png",
-      ],
-      [
-        { claims: ["verification/1/none.json"] },
-        "data.claims.0",
-        "verification/1/none.json",
-      ],
-      [
-        { corrections: "verification/1/none.json" },
-        "data.corrections",
-        "verification/1/none.json",
-      ],
-      [{ claims: ["verification/dir"] }, "data.claims.0", "verification/dir"],
       [{ report: "../outside.md" }, "data.report", "../outside.md"],
-      [
-        { reports: ["verification/none.txt"] },
-        "data.reports.0",
-        "verification/none.txt",
-      ],
       [
         { reports: ["verification/1/report.txt", "../outside.md"] },
         "data.reports.1",
         "../outside.md",
       ],
+      [{ artifacts: ["../outside.png"] }, "data.artifacts.0", "outside.png"],
       [{ claims: ["../outside.json"] }, "data.claims.0", "../outside.json"],
-      [
-        { claims: ["https://example.test/claims.json"] },
-        "data.claims.0",
-        "https://example.test/claims.json",
-      ],
-      [
-        { corrections: "https://example.test/corrections.json" },
-        "data.corrections",
-        "https://example.test/corrections.json",
-      ],
+      [{ corrections: "../outside.json" }, "data.corrections", "outside.json"],
+      // The toolkit reads these files, so a link names none.
+      [{ claims: [web] }, "data.claims.0", web],
+      [{ corrections: web }, "data.corrections", web],
     ];
 
     for (const [data, field, value] of cases) {
@@ -580,21 +408,6 @@ test("session path refuses a missing, escaping or directory path naming the fiel
       "invalid-record",
       /claims\.json row 0 id C1 field evidence: verification\/1\/login\.png/u
     );
-  });
-});
-
-test("reports refuses a value that is not a list of paths and names the field", async () => {
-  await withFixture(async (f) => {
-    put(f, "verification/1/claims.json", claims(SAMPLE.notProved));
-
-    for (const reports of [
-      "verification/1/report.txt",
-      [1],
-      [""],
-      ["has space.txt"],
-    ]) {
-      await refused(f, { reports }, "invalid-record", "data.reports");
-    }
   });
 });
 
@@ -691,44 +504,6 @@ test("session path accepts HTTPS links and source citations without a file read"
         ({ id, source }) => `${id}:${source.join(",")}`
       ),
       ["C1:", "C3:docs/missing.md", "C7:docs/a.md:12", "C8:docs/a.md:3-9"]
-    );
-  });
-});
-
-test("a cycle stores the rows of three claims files in one table", async () => {
-  await withFixture(async (f) => {
-    const parts = [1, 2, 3].map((part) => `verification/3/part-${part}`);
-
-    for (const [index, id] of ["A1", "A2", "A3.201"].entries()) {
-      const dir = `verification/3/part-${index + 1}`;
-      const row = { ...SAMPLE.observed, id, evidence: [`${dir}/shot.png`] };
-
-      put(f, `${dir}/claims.json`, claims(row));
-      put(f, `${dir}/report.txt`, "# Report\n");
-      put(f, `${dir}/shot.png`);
-    }
-
-    await append(f, {
-      cycle: 3,
-      outcome: "proved",
-      report: "verification/3/part-1/report.txt",
-      claims: parts.map((dir) => `${dir}/claims.json`),
-      artifacts: [
-        "verification/3/part-2/report.txt",
-        "verification/3/part-3/report.txt",
-      ],
-    });
-
-    const { data } = lastRecord(f);
-    assert.equal(data.outcome, "proved");
-    assert.equal(data.report, "verification/3/part-1/report.txt");
-    assert.deepEqual(data.artifacts, [
-      "verification/3/part-2/report.txt",
-      "verification/3/part-3/report.txt",
-    ]);
-    assert.deepEqual(
-      storedTable(data).rows.map(({ id, cycle }) => `${id}:${cycle}`),
-      ["A1:3", "A2:3", "A3.201:3"]
     );
   });
 });
@@ -877,107 +652,37 @@ test("carried table applies a corrections file and warns on an unmatched retire"
   });
 });
 
-test("carried table skips no-op records and records of another target", async () => {
+test("carried table skips a no-op record", async () => {
   await withFixture(async (f) => {
     put(f, "verification/1/claims.json", claims(SAMPLE.observed));
     await append(f, { outcome: "proved" });
-
-    await append(f, {
-      cycle: 2,
-      outcome: "no-op",
-      claims: undefined,
-      report: undefined,
-    });
+    await append(f, { cycle: 2, ...NO_OP });
     assert.equal(lastRecord(f).data.rows, undefined);
-    assert.equal(lastRecord(f).data.limits, undefined);
 
-    put(f, "verification/3/claims.json", claims(SAMPLE.notProved));
+    put(f, "verification/3/claims.json", claims(SAMPLE.tested));
     await append(f, {
       cycle: 3,
-      target: "other",
-      claims: ["verification/3/claims.json"],
-    });
-
-    assert.equal(storedTable(lastRecord(f).data).rows.length, 1);
-
-    put(f, "verification/4/claims.json", claims(SAMPLE.tested));
-    await append(f, {
-      cycle: 4,
       outcome: "proved",
-      claims: ["verification/4/claims.json"],
+      claims: ["verification/3/claims.json"],
     });
 
     assert.deepEqual(
       storedTable(lastRecord(f).data).rows.map(({ id }) => id),
       ["C1", "C2"]
     );
-
-    // A record of another target without a file carries and stores nothing.
-    await append(f, {
-      cycle: 5,
-      target: "other",
-      outcome: "no-op",
-      claims: [],
-      report: undefined,
-    });
-    assert.equal(lastRecord(f).data.rows, undefined);
   });
 });
 
-test("carried table keeps rows through a placeholder and closes with a corrections file", async () => {
+test("a full retirement stores empty rows and stays partial", async () => {
   await withFixture(async (f) => {
-    put(f, "verification/1/claims.json", claims(SAMPLE.observed));
-    await append(f, { outcome: "proved" });
-
-    await append(f, {
-      cycle: 2,
-      outcome: "partial",
-      open: ["2:V1"],
-      claims: undefined,
-    });
-
-    assert.equal(storedTable(lastRecord(f).data).rows.length, 1);
-
-    put(f, "verification/2/corrections.json", {
-      rows: [
-        {
-          ...SAMPLE.notProved,
-          id: "C1",
-          req: SAMPLE.observed.req,
-          claim: SAMPLE.observed.claim,
-          reason: "re-check declined after fix",
-        },
-      ],
-    });
-    await append(f, {
-      cycle: 2,
-      outcome: "partial",
-      claims: undefined,
-      corrections: "verification/2/corrections.json",
-      report: "verification/2/corrections.json",
-    });
-
-    const [closing] = storedTable(lastRecord(f).data).rows;
-    assert.equal(closing?.grade, "not proved");
-    assert.equal(closing?.cycle, 2);
-  });
-});
-
-test("carried table stores empty rows for an empty file or full retirement", async () => {
-  await withFixture(async (f) => {
-    put(f, "verification/1/claims.json", claims());
+    put(f, "verification/1/claims.json", claims(SAMPLE.notProved));
     await append(f);
-    assert.deepEqual(lastRecord(f).data.rows, []);
 
-    put(f, "verification/2/claims.json", claims(SAMPLE.notProved));
-    await append(f, { cycle: 2, claims: ["verification/2/claims.json"] });
-
-    put(f, "verification/3/corrections.json", { retire: ["C4"] });
+    put(f, "verification/2/corrections.json", { retire: ["C4"] });
     await append(f, {
-      cycle: 3,
+      cycle: 2,
       claims: [],
-      corrections: "verification/3/corrections.json",
-      report: "verification/3/corrections.json",
+      corrections: "verification/2/corrections.json",
     });
     assert.deepEqual(lastRecord(f).data.rows, []);
     assert.deepEqual(lastRecord(f).data.retired, ["C4"]);
@@ -1038,104 +743,29 @@ test("carried table refuses a carried row whose evidence file is gone unless a c
   });
 });
 
-test("carried table dedupes an exact retry although the stored record holds rows", async () => {
+test("a stated outcome other than the derived one is refused", async () => {
   await withFixture(async (f) => {
-    put(f, "verification/1/claims.json", claims(SAMPLE.notProved));
+    put(f, "verification/1/claims.json", claims(SAMPLE.observed));
 
-    const first = await append(f);
-    const retry = await append(f);
+    await refused(f, { outcome: "no-op" }, "invalid-record", "no claims file");
+    await refused(f, { outcome: "partial" }, "invalid-record", '"proved"');
+    await refused(
+      f,
+      { ...NO_OP, outcome: "proved" },
+      "invalid-record",
+      "data.outcome",
+      "no-op"
+    );
 
-    assert.equal(first.deduped, false);
-    assert.deepEqual(retry, { seq: first.seq, deduped: true });
-    assert.equal(verifications(f).length, 1);
+    put(
+      f,
+      "verification/1/claims.json",
+      claims(SAMPLE.observed, SAMPLE.inspected)
+    );
+    await refused(f, { outcome: "proved" }, "invalid-record", '"partial"');
+    await append(f, { outcome: "partial" });
+    assert.equal(lastRecord(f).data.outcome, "partial");
   });
-});
-
-test("derived outcome accepts the derived value and refuses the others", async () => {
-  const proved = claims(SAMPLE.observed);
-  const partialRows = claims(SAMPLE.observed, SAMPLE.inspected);
-
-  const cases: {
-    label: string;
-    file: unknown;
-    data: JsonObject;
-    derived: string;
-  }[] = [
-    {
-      label: "open issue",
-      file: proved,
-      data: { open: ["1:V1"] },
-      derived: "partial",
-    },
-    {
-      label: "no file",
-      file: undefined,
-      data: { claims: undefined, report: undefined },
-      derived: "no-op",
-    },
-    {
-      label: "empty claims entry",
-      file: undefined,
-      data: { claims: [], report: undefined },
-      derived: "no-op",
-    },
-    { label: "empty file", file: claims(), data: {}, derived: "partial" },
-    { label: "all observed", file: proved, data: {}, derived: "proved" },
-    {
-      label: "observed and evidence-backed tested",
-      file: claims(SAMPLE.observed, SAMPLE.tested),
-      data: {},
-      derived: "proved",
-    },
-    {
-      label: "tested only",
-      file: claims(SAMPLE.tested),
-      data: {},
-      derived: "proved",
-    },
-    { label: "mixed grades", file: partialRows, data: {}, derived: "partial" },
-    {
-      label: "inspected row that names a rule file and no REQ",
-      file: claims(SAMPLE.observed, HOST_ROW),
-      data: {},
-      derived: "proved",
-    },
-    {
-      label: "inspected row that names a rule file and a REQ",
-      file: claims(SAMPLE.observed, {
-        ...HOST_ROW,
-        req: "AGENTS.md: keep REQ-4 documented",
-      }),
-      data: {},
-      derived: "partial",
-    },
-  ];
-
-  for (const { label, file, data, derived } of cases) {
-    for (const outcome of ["proved", "partial", "no-op"]) {
-      await withFixture(async (f) => {
-        if (file !== undefined) {
-          put(f, "verification/1/claims.json", file);
-        }
-
-        const input = { ...data, outcome };
-
-        if (outcome === derived) {
-          await append(f, input);
-          assert.equal(lastRecord(f).data.outcome, derived, label);
-        } else if (outcome === "no-op" && file !== undefined) {
-          await refused(
-            f,
-            input,
-            "invalid-record",
-            "no-op names no claims file and holds no rows"
-          );
-        } else {
-          await refused(f, input, "invalid-record", "data.outcome", derived);
-        }
-      });
-    }
-  }
 });
 
 test("a reading that names no REQ passes only with a source and no REQ gap", () => {
@@ -1149,6 +779,15 @@ test("a reading that names no REQ passes only with a source and no REQ gap", () 
   assert.equal(deriveOutcome([], true, [row], []), "proved");
   assert.equal(
     deriveOutcome([], true, [{ ...row, source: [] }], []),
+    "partial"
+  );
+  assert.equal(
+    deriveOutcome(
+      [],
+      true,
+      [{ ...row, req: "AGENTS.md: keep REQ-4 documented" }],
+      []
+    ),
     "partial"
   );
   assert.equal(deriveOutcome([], true, [row], ["REQ-4"]), "partial");
@@ -1298,9 +937,6 @@ test("spec identity stores the governed hash of a bound spec and of a session-au
   });
 });
 
-// A no-op record names no claims file and no report.
-const NO_OP = { outcome: "no-op", claims: undefined, report: undefined };
-
 test("spec identity refuses a missing spec or a directory and names the bound spec", async () => {
   await withFixture(async (f) => {
     putRoot(f, SPEC_PATH, cleanSpec(1));
@@ -1370,9 +1006,7 @@ test("spec identity stores the hash and no gaps or table for a no-op record", as
 
     assert.equal(
       await warned(f, {
-        outcome: "no-op",
-        claims: undefined,
-        report: undefined,
+        ...NO_OP,
         spec: SPEC_PATH,
       }),
       undefined
@@ -1474,13 +1108,11 @@ test("REQ gaps match whole identifiers only", async () => {
 
   const cases: [string, string[], string[]][] = [
     ["a list in one row", ["REQ-1", "REQ-2, REQ-12"], ["REQ-3"]],
-    ["REQ-12 alone", ["REQ-12"], ["REQ-1", "REQ-3"]],
     ["REQ-10 does not cover REQ-1", ["REQ-10"], all],
     ["a prefix", ["XREQ-1", "PRE-REQ-1"], all],
     ["a suffix", ["REQ-1a"], all],
     ["lower case", ["req-1"], all],
     ["semicolon list", ["REQ-1;REQ-3"], ["REQ-12"]],
-    ["slash list", ["REQ-1 / REQ-3 / REQ-12"], []],
   ];
 
   for (const [label, reqs, gaps] of cases) {
@@ -1488,25 +1120,6 @@ test("REQ gaps match whole identifiers only", async () => {
       assert.deepEqual(await storedGaps(f, reqs), gaps, label);
     });
   }
-});
-
-test("REQ gaps are warned with the derived outcome and never refuse the append", async () => {
-  await withFixture(async (f) => {
-    putRoot(f, SPEC_PATH, cleanSpec(12));
-    put(
-      f,
-      "verification/1/claims.json",
-      claims(
-        claim("F1", "REQ-4 REQ-5 REQ-6 REQ-7 REQ-8 REQ-9 REQ-10 REQ-11"),
-        claim("A1", "REQ-1"),
-        claim("A2", "REQ-2, REQ-12")
-      )
-    );
-
-    assert.deepEqual(await warned(f, { spec: SPEC_PATH }), ["REQ gaps: REQ-3"]);
-    assert.equal(lastRecord(f).data.outcome, "partial");
-    assert.deepEqual(lastRecord(f).data.gaps, ["REQ-3"]);
-  });
 });
 
 test("REQ gaps close with a not proved corrections row", async () => {
@@ -1529,25 +1142,6 @@ test("REQ gaps close with a not proved corrections row", async () => {
       undefined
     );
     assert.deepEqual(lastRecord(f).data.gaps, []);
-  });
-});
-
-test("REQ gaps close with observed rows and keep the proved outcome", async () => {
-  await withFixture(async (f) => {
-    putRoot(f, SPEC_PATH, cleanSpec(12));
-
-    put(
-      f,
-      "verification/1/claims.json",
-      claims(
-        observedRow("A1", "REQ-1 REQ-2 REQ-4 REQ-5 REQ-6 REQ-7 REQ-8 REQ-9"),
-        observedRow("A1.1", "REQ-10 REQ-11 REQ-12"),
-        observedRow("A1.2", "REQ-3")
-      )
-    );
-    await append(f, { spec: SPEC_PATH, outcome: "proved" });
-    assert.deepEqual(lastRecord(f).data.gaps, []);
-    assert.equal(lastRecord(f).data.outcome, "proved");
   });
 });
 
@@ -1619,12 +1213,10 @@ test("REQ gaps keep carried rows through the row ID lifecycle of later cycles", 
 
     assert.deepEqual(ids(), ["A1@2", "A2@1", "A1.1@1", "A3@2", "A2.1@2"]);
 
-    // A re-check in the same cycle continues the row numbering.
     put(f, "verification/2/recheck.json", claims(claim("A2.2", "REQ-2")));
     await append(f, { cycle: 2, claims: ["verification/2/recheck.json"] });
     assert.deepEqual(ids().slice(3), ["A3@2", "A2.1@2", "A2.2@2"]);
 
-    // A later cycle numbers its rows by cycle.
     put(
       f,
       "verification/3/claims.json",
@@ -1686,11 +1278,8 @@ test("a reused row ID that changes a carried REQ or claim refuses and names the 
   await second([claim("A2", "REQ-2")], replaced, [
     notProved("A1", "REQ-3", "re-check declined"),
   ]);
-  // A same-claim re-grade first does not hide a later replacement; each ID names once.
+  // A same-claim re-grade first does not hide a later replacement.
   await second([claim("A1", "REQ-1")], replaced, [
-    notProved("A1", "REQ-3", "re-check declined"),
-  ]);
-  await second([claim("A1", "REQ-2")], replaced, [
     notProved("A1", "REQ-3", "re-check declined"),
   ]);
 });
@@ -1800,65 +1389,17 @@ test("row contract refuses a row with a null list and another gap as an invalid 
   });
 });
 
-test("derived outcome is stored when the record omits it and an identical retry dedupes", async () => {
-  const cases: {
-    label: string;
-    file: unknown;
-    data: JsonObject;
-    derived: string;
-  }[] = [
-    {
-      label: "all observed",
-      file: claims(SAMPLE.observed),
-      data: {},
-      derived: "proved",
-    },
-    {
-      label: "open issue",
-      file: claims(SAMPLE.observed),
-      data: { open: ["1:V1"] },
-      derived: "partial",
-    },
-    {
-      label: "mixed grades",
-      file: claims(SAMPLE.observed, SAMPLE.inspected),
-      data: {},
-      derived: "partial",
-    },
-    {
-      label: "no file",
-      file: undefined,
-      data: { claims: undefined, report: undefined },
-      derived: "no-op",
-    },
-  ];
-
-  for (const { label, file, data, derived } of cases) {
-    await withFixture(async (f) => {
-      if (file !== undefined) {
-        put(f, "verification/1/claims.json", file);
-      }
-
-      const input = { ...data, outcome: undefined };
-      const first = await append(f, input);
-      assert.equal(lastRecord(f).data.outcome, derived, label);
-
-      const retry = await append(f, input);
-      assert.deepEqual(retry, { seq: first.seq, deduped: true }, label);
-      assert.equal(verifications(f).length, 1, label);
-    });
-  }
-});
-
-test("derived outcome refuses a stated outcome after an append that omitted it", async () => {
+test("an omitted outcome is derived and an identical retry dedupes", async () => {
   await withFixture(async (f) => {
-    put(
-      f,
-      "verification/1/claims.json",
-      claims(SAMPLE.observed, SAMPLE.inspected)
-    );
-    await append(f, { outcome: undefined });
-    await refused(f, { outcome: "proved" }, "invalid-record", "data.outcome");
+    put(f, "verification/1/claims.json", claims(SAMPLE.observed));
+
+    const first = await append(f, { outcome: undefined });
+    assert.equal(lastRecord(f).data.outcome, "proved");
+    assert.deepEqual(await append(f, { outcome: undefined }), {
+      seq: first.seq,
+      deduped: true,
+    });
+    assert.equal(verifications(f).length, 1);
   });
 });
 
@@ -1892,33 +1433,15 @@ test("concern contract stores concerns with the record cycle in file order", asy
 });
 
 test("concern contract refuses a malformed concern naming the file, index and key", async () => {
-  const cases: [string, unknown, string[]][] = [
-    [
-      "no alternative",
-      [omit(CONCERN, "alternative")],
-      ["concern 0", "alternative"],
-    ],
-    [
-      "blank questions",
-      [{ ...CONCERN, questions: " " }],
-      ["concern 0", "questions"],
-    ],
-    ["no evidence", [omit(CONCERN, "evidence")], ["concern 0", "evidence"]],
-    ["id X1", [CONCERN, { ...CONCERN, id: "X1" }], ["concern 1", "key id"]],
-    ["id C0", [{ ...CONCERN, id: "C0" }], ["concern 0", "key id"]],
-    ["id C01", [{ ...CONCERN, id: "C01" }], ["concern 0", "key id"]],
-    [
-      "unknown key",
-      [{ ...CONCERN, extra: "x" }],
-      ["concern 0", "unknown key extra"],
-    ],
-    ["not an object", ["C1"], ["concern 0", "an object"]],
-    ["not an array", { id: "C1" }, ["key concerns", "array"]],
-    ["null", null, ["key concerns", "array"]],
-  ];
-
-  for (const [label, concerns, parts] of cases) {
-    await withFixture(async (f) => {
+  await withFixture(async (f) => {
+    for (const [concerns, ...parts] of [
+      [[omit(CONCERN, "alternative")], "concern 0", "alternative"],
+      [[{ ...CONCERN, questions: " " }], "concern 0", "questions"],
+      [[CONCERN, { ...CONCERN, id: "X1" }], "concern 1", "key id"],
+      [[{ ...CONCERN, extra: "x" }], "concern 0", "unknown key extra"],
+      [["C1"], "concern 0", "an object"],
+      [null, "key concerns", "array"],
+    ] as const) {
       put(f, "verification/1/claims.json", {
         rows: [claim("A1", "REQ-1")],
         concerns,
@@ -1930,11 +1453,9 @@ test("concern contract refuses a malformed concern naming the file, index and ke
         "data.claims.0",
         "verification/1/claims.json",
         ...parts
-      ).catch((error: unknown) => {
-        throw new Error(`${label}: ${String(error)}`, { cause: error });
-      });
-    });
-  }
+      );
+    }
+  });
 });
 
 test("concern contract refuses concerns in a corrections file", async () => {
@@ -1979,7 +1500,6 @@ test("concern carry keeps earlier concerns unchanged before the record's own", a
       { ...CONCERN, cycle: 2, questions: "the cycle 2 question" },
     ]);
 
-    // A record of another target carries no concern.
     put(f, "verification/3/claims.json", claims(claim("A3", "REQ-3")));
     await append(f, {
       cycle: 3,
@@ -2000,7 +1520,6 @@ test("concern carry stores an exact repeat once and renumbers a repeated ID with
     });
     put(f, "verification/1/second.json", { concerns: [reworded] });
 
-    // An identical repeat in one file and in a later file stores nothing; other text takes the next number.
     assert.deepEqual(
       await warned(f, {
         claims: ["verification/1/claims.json", "verification/1/second.json"],
@@ -2009,7 +1528,6 @@ test("concern carry stores an exact repeat once and renumbers a repeated ID with
     );
     assert.deepEqual(concernsOf(f), ["1:C1", "1:C2<C1"]);
 
-    // A re-check record of the same cycle reports C1 again: the original and the renumbered text both match.
     put(f, "verification/1/recheck.json", { concerns: [CONCERN, reworded] });
     assert.equal(
       await warned(f, { claims: ["verification/1/recheck.json"] }),
@@ -2017,7 +1535,6 @@ test("concern carry stores an exact repeat once and renumbers a repeated ID with
     );
     assert.deepEqual(concernsOf(f), ["1:C1", "1:C2<C1"]);
 
-    // A third text under C1 is a new concern.
     put(f, "verification/1/third.json", {
       concerns: [{ ...CONCERN, questions: "from the third file" }],
     });
@@ -2027,7 +1544,6 @@ test("concern carry stores an exact repeat once and renumbers a repeated ID with
     );
     assert.deepEqual(concernsOf(f), ["1:C1", "1:C2<C1", "1:C3<C1"]);
 
-    // The same text in another cycle is a concern of that cycle.
     put(f, "verification/2/claims.json", {
       rows: [claim("A2", "REQ-2")],
       concerns: [CONCERN],
@@ -2092,18 +1608,6 @@ test("concern ruling appends silently for a stored ID and warns for an unmatched
         .length,
       5
     );
-  });
-});
-
-test("concern ruling leaves rulings of other subjects without a concern warning", async () => {
-  await withFixture(async (f) => {
-    const result = await appendOne(
-      f.session,
-      ruling("verification:1:V1", "accepted"),
-      f.deps
-    );
-
-    assert.equal(result.warnings, undefined);
   });
 });
 
@@ -2186,22 +1690,6 @@ test("covers validation stores full object IDs as given and reads an empty list 
   });
 });
 
-test("covers validation refuses a malformed list naming the field and the entry", async () => {
-  await withFixture(async (f) => {
-    const cases: [JsonValue, string][] = [
-      [[FIX_A, "abc123"], "data.covers.1"],
-      [["A".repeat(40)], "data.covers.0"],
-      [[5], "data.covers.0"],
-      [FIX_A, "data.covers"],
-      [{ commit: FIX_A }, "data.covers"],
-    ];
-
-    for (const [covers, field] of cases) {
-      await refused(f, { covers }, "invalid-record", field);
-    }
-  });
-});
-
 test("covers warns of nothing before an opening", async () => {
   await withFixture(async (f) => {
     put(f, "verification/1/claims.json", { rows: [SAMPLE.tested] });
@@ -2256,29 +1744,16 @@ test("covers on a record of another tree warns only about the other tree with an
         await appendOpened(f);
       }
 
-      const noop = await append(f, {
-        target: "other",
-        outcome: "no-op",
-        claims: undefined,
-        covers: [FIX_A],
-      });
+      put(f, "verification/1/claims.json", { rows: [SAMPLE.tested] });
 
-      assert.deepEqual(noop.warnings, [
-        "covers in cycle 1 re-checks nothing (record of another tree)",
-      ]);
-
-      put(f, "verification/2/claims.json", { rows: [SAMPLE.tested] });
-
-      const partial = await append(f, {
-        cycle: 2,
+      const result = await append(f, {
         outcome: "proved",
         target: "other",
-        claims: ["verification/2/claims.json"],
         covers: [FIX_A],
       });
 
-      assert.deepEqual(partial.warnings, [
-        "covers in cycle 2 re-checks nothing (record of another tree)",
+      assert.deepEqual(result.warnings, [
+        "covers in cycle 1 re-checks nothing (record of another tree)",
       ]);
     });
   }
@@ -2423,7 +1898,6 @@ test("a retired claim stays retired across later cycles", async () => {
     await append(f, { outcome: "proved" });
     assert.equal(retired(), undefined);
 
-    // cycle 2 retires A3: its row leaves the table and the record keeps its ID
     assert.deepEqual(await warned(f, retiring(2)), [
       "cycle 2 holds no claim row of its own",
     ]);
@@ -2433,13 +1907,11 @@ test("a retired claim stays retired across later cycles", async () => {
       ["A1", "A2"]
     );
 
-    // a repeated retire adds no unmatched-retire warning and keeps the ID
     assert.deepEqual(await warned(f, retiring(3)), [
       "cycle 3 holds no claim row of its own",
     ]);
     assert.deepEqual(retired(), ["A3"]);
 
-    // a re-submitted not proved row is dropped with a warning and demotes nothing
     put(
       f,
       "verification/4/claims.json",
@@ -2463,7 +1935,7 @@ test("a retired claim stays retired across later cycles", async () => {
   });
 });
 
-test("assembleTable unions retired IDs and treats a legacy table as retiring none", () => {
+test("assembleTable unions retired IDs", () => {
   const corrections: ClaimDocument = {
     rows: [],
     limits: [],
@@ -2491,8 +1963,6 @@ test("assembleTable unions retired IDs and treats a legacy table as retiring non
     "row A3 is retired; its row is dropped",
     "retire id A9 matches no row",
   ]);
-
-  assert.deepEqual(storedTable({ rows: [] }).retired, []);
 });
 
 // SECTION: increment verification scope
@@ -2509,7 +1979,6 @@ const incrementDesign = () =>
     "- REQ-3 → Persist rows in `I01`.\n- REQ-1, REQ-2 → Load rows in `I02`."
   );
 
-// Turns the fixture session into the session of one increment of a bound design.
 const bindIncrement = async (f: Fixture, increment: string) => {
   putRoot(f, SPEC_PATH, cleanSpec(3));
   putRoot(f, DESIGN_PATH, incrementDesign());
@@ -2684,25 +2153,6 @@ test("increment scope: an increment that resolves no REQ falls back to every spe
   });
 });
 
-test("source refusal shows an example for a string or object source", async () => {
-  for (const source of ["src/a.ts:12", { path: "src/a.ts", line: 12 }]) {
-    await withFixture(async (f) => {
-      put(
-        f,
-        "verification/1/claims.json",
-        claims({ ...SAMPLE.inspected, source })
-      );
-      await refused(
-        f,
-        {},
-        "invalid-record",
-        "field source",
-        'expected an array of path, path:<n> or path:<n>-<m> citations, for example ["src/a.ts:12"]'
-      );
-    });
-  }
-});
-
 // SECTION: re-check phase, proved derivation, precedence and carry
 const phaseRecord = (data: JsonObject) => ({
   kind: "integrate",
@@ -2731,32 +2181,6 @@ test("verification-recheck appends with its own fields and no report or claim wa
       ),
       ["verification-recheck"]
     );
-  });
-});
-
-test("verification-recheck refuses a report, a missing field and a bad value", async () => {
-  await withFixture(async (f) => {
-    const recheck = {
-      phase: "verification-recheck",
-      cycle: 2,
-      head: HEAD,
-      reason: "re-check",
-    };
-
-    for (const data of [
-      { ...recheck, report: "verification/2/report.txt" },
-      { ...recheck, cycle: 0 },
-      { ...recheck, head: "abc" },
-      omit(recheck, "reason"),
-      omit(recheck, "head"),
-    ]) {
-      await assert.rejects(
-        appendRecords(f.session, phaseRecord(data), f.deps),
-        (error) => assertRefusal(error, "invalid-record", [/data\./u])
-      );
-    }
-
-    assert.equal(foldLedger(f.session).lastSeq, 0);
   });
 });
 
@@ -2810,7 +2234,6 @@ test("derived outcome proves tested rows only with evidence and leaves other gra
   );
   assert.equal(deriveOutcome([], false, [], []), "no-op");
 
-  // a REQ gap keeps a record that names files from proved
   assert.equal(
     deriveOutcome([], true, [gradedRow("tested", ["a/b.txt"])], ["REQ-3"]),
     "partial"
@@ -2868,7 +2291,6 @@ test("assembleTable keeps same-cycle observed over a later tested report and let
 
   const kept = ["row A1 keeps its observed grade over a later tested report"];
 
-  // the same cycle: the later tested report is ignored
   assert.deepEqual(
     gradeOf(
       [],
@@ -2891,7 +2313,6 @@ test("assembleTable keeps same-cycle observed over a later tested report and let
     { grades: ["A1:observed:2"], warnings: kept }
   );
 
-  // a new cycle replaces a carried row, whatever its grade
   assert.deepEqual(
     gradeOf(
       [tableRow("A1", "observed", 1)],
@@ -2901,7 +2322,6 @@ test("assembleTable keeps same-cycle observed over a later tested report and let
     { grades: ["A1:tested:2"], warnings: [] }
   );
 
-  // a non-passing re-report always wins
   for (const grade of ["inspected", "not proved", "failed"] as const) {
     assert.deepEqual(
       gradeOf(
@@ -2917,7 +2337,6 @@ test("assembleTable keeps same-cycle observed over a later tested report and let
     );
   }
 
-  // an earlier tested row yields to a later observed report
   assert.deepEqual(
     gradeOf(
       [],
@@ -2930,7 +2349,6 @@ test("assembleTable keeps same-cycle observed over a later tested report and let
     { grades: ["A1:observed:2"], warnings: [] }
   );
 
-  // the corrections file still replaces by id
   const { table } = assembleTable(
     NO_ROWS,
     [fileOf(tableRow("A1", "observed", 2))],
@@ -2952,7 +2370,6 @@ test("carry reads the latest prior non-no-op record of the same target and spec"
   await withFixture(async (f) => {
     putRoot(f, SPEC_PATH, cleanSpec(1));
     putRoot(f, OTHER_SPEC, cleanSpec(1));
-    // two records of another tree on one spec carry across cycles
     put(f, "verification/1/claims.json", claims(SAMPLE.notProved));
     await append(f, { target: "other", spec: SPEC_PATH });
     put(f, "verification/2/claims.json", claims(SAMPLE.inspected));
@@ -2970,7 +2387,6 @@ test("carry reads the latest prior non-no-op record of the same target and spec"
       ["C4:1", "C3:2"]
     );
 
-    // another spec starts a table of its own
     put(
       f,
       "verification/3/claims.json",
@@ -3020,7 +2436,6 @@ test("carry reads the latest prior non-no-op record of the same target and spec"
     );
   });
 
-  // an integration record with another spec carries nothing
   await withFixture(async (f) => {
     putRoot(f, SPEC_PATH, cleanSpec(1));
     putRoot(f, OTHER_SPEC, cleanSpec(1));

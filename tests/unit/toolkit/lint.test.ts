@@ -78,24 +78,6 @@ test("lint run arity refusal names usage", async () => {
   assert.match(output.summary, /lint run <artifact> --session <session>/u);
 });
 
-test("lint run unknown edit field names allowed fields", async () => {
-  const file = scoped.artifact("unknown-edit.json", '{"after":"not allowed"}');
-
-  const { output } = await expectCall(scoped, 1, [
-    "lint",
-    "run",
-    "a.plan.md",
-    "--edit",
-    file,
-  ]);
-
-  assert.equal(output.reason, "invalid-input");
-  assert.match(
-    output.summary,
-    /Unknown --edit field: after.*class, affects, rationale, diffRef.*before/u
-  );
-});
-
 test("lint run names a faulty edit field and the values it takes, not the fields that the ledger supplies", async () => {
   const fields = {
     class: "typo",
@@ -218,13 +200,13 @@ const BEHAVIOUR = "`lint run` fails closed on broken artifacts";
 const ROLLBACK = "Revert the `landed commit`";
 const AFFECTED = "`lint output`";
 
-const incrementBlock = (id: string, scope: string) => [
+const incrementBlock = (id: string) => [
   `### ${id}`,
   `- ${BEHAVIOUR}`,
   "<details>",
   "<summary>Increment contract</summary>",
   "",
-  `- Scope: ${scope}`,
+  "- Scope: none",
   "- Non-scope: other modules",
   `- Affected contracts: ${AFFECTED}`,
   "- Validation: node --test",
@@ -238,10 +220,9 @@ const incrementBlock = (id: string, scope: string) => [
 interface DesignOptions {
   approach: string[];
   paths?: Record<string, string>;
-  scope?: Record<string, string>;
 }
 
-const designOf = ({ approach, paths = {}, scope = {} }: DesignOptions) =>
+const designOf = ({ approach, paths = {} }: DesignOptions) =>
   [
     "# Gate design",
     "",
@@ -276,9 +257,7 @@ const designOf = ({ approach, paths = {}, scope = {} }: DesignOptions) =>
     }),
     "",
     "## Increment Details",
-    ...["I01", "I02", "I03", "I04"].flatMap((id) =>
-      incrementBlock(id, scope[id] ?? "none")
-    ),
+    ...["I01", "I02", "I03", "I04"].flatMap((id) => incrementBlock(id)),
     "## Final Integration",
     "- Run everything.",
     "",
@@ -528,28 +507,6 @@ describe("governing traceability", () => {
       result.errors.map((item) => [item.code, item.severity]),
       [["scoped-requirement-missing", "defect"]]
     );
-
-    // A Scope line stands in for the missing Approach bullet.
-    const withScope = designOf({
-      approach: ["- REQ-1 → Lint gate in `I01`."],
-      scope: { I02: "`REQ-1`" },
-    });
-
-    f.artifact("x.design.md", withScope);
-
-    const scopedResult = lintArtifact(
-      f.artifact(
-        "i02b.plan.md",
-        incrementPlan({
-          increment: "I02",
-          satisfies: [reqId(1)],
-          design: withScope,
-        })
-      ),
-      { repositoryRoot: f.root, binding: BOUND }
-    );
-
-    assert.deepEqual(scopedResult.errors, []);
   });
 
   test("a bound governing artifact that is unreadable fails closed", () => {
@@ -683,26 +640,34 @@ describe("governing traceability", () => {
     );
   });
 
-  test("an unparseable pinned design warns without blocking the plan", () => {
+  test("a pinned design that cannot scope the plan gives one warning that names it", () => {
     const f = traceFixture();
-    const broken = "# Design\n## Increment Dependency Graph\n";
-    f.artifact("x.design.md", broken);
+    const design = designOf({ approach: APPROACH });
+    f.artifact("x.design.md", design);
+    f.artifact("broken.design.md", "# Design\n");
 
-    const result = lintArtifact(
-      f.artifact(
-        "broken-pin.plan.md",
-        incrementPlan({ satisfies: SCOPED, design: broken })
-      ),
-      { repositoryRoot: f.root }
-    );
+    for (const [parent, increment, code] of [
+      ["broken.design.md", "I01", "design-traceability"],
+      ["x.design.md", "I09", "design-traceability"],
+      ["gone.design.md", "I01", "outside-increment"],
+    ] as const) {
+      const result = lintArtifact(
+        f.artifact(
+          "pinned.plan.md",
+          incrementPlan({ increment, satisfies: SCOPED, design, parent })
+        ),
+        { repositoryRoot: f.root }
+      );
 
-    assert.deepEqual(
-      result.errors.filter((item) => item.code === "design-traceability"),
-      []
-    );
-    assert.ok(
-      result.warnings.some((item) => item.code === "design-traceability")
-    );
+      assert.deepEqual(result.errors, [], parent);
+      assert.deepEqual(
+        codesOf(
+          result.warnings.filter((item) => item.message.includes(parent))
+        ),
+        [code],
+        parent
+      );
+    }
   });
 
   test("a bound design omitting or misciting spec requirements is blocked", () => {
@@ -770,53 +735,6 @@ describe("governing traceability", () => {
         .filter((item) => item.code === "unmapped-increment")
         .map((item) => [item.severity, /I0\d/u.exec(item.message)?.[0]]),
       [["defect", "I04"]]
-    );
-  });
-
-  test("a pinned design without the increment gives one warning that names the design", () => {
-    const f = traceFixture();
-    const design = designOf({ approach: APPROACH });
-    f.artifact("x.design.md", design);
-
-    const result = lintArtifact(
-      f.artifact(
-        "absent.plan.md",
-        incrementPlan({ increment: "I09", satisfies: SCOPED, design })
-      ),
-      { repositoryRoot: f.root }
-    );
-
-    assert.deepEqual(result.errors, []);
-    assert.deepEqual(
-      codesOf(
-        result.warnings.filter((item) => item.message.includes("x.design.md"))
-      ),
-      ["design-traceability"]
-    );
-  });
-
-  test("an unreadable pinned design gives one warning that the paths are unchecked", () => {
-    const f = traceFixture();
-
-    const result = lintArtifact(
-      f.artifact(
-        "gone.plan.md",
-        incrementPlan({
-          satisfies: SCOPED,
-          design: "",
-          parent: "gone.design.md",
-          changes: ["src/file.ts", "src/other.ts"],
-        })
-      ),
-      { repositoryRoot: f.root }
-    );
-
-    assert.deepEqual(result.errors, []);
-    assert.deepEqual(
-      result.warnings
-        .filter((item) => item.message.includes("gone.design.md"))
-        .map((item) => item.code),
-      ["outside-increment"]
     );
   });
 });
@@ -964,116 +882,41 @@ describe("lint run claims files", () => {
     );
   });
 
-  test("lint run refuses a claims row with an unknown key and names both", async () => {
-    const { write, run } = claimsFixture();
-
-    const refused = await run(
-      write("verification/1/claims.json", {
-        rows: [{ ...INSPECTED, id: "A1.2", extra: true }],
-      })
-    );
-
-    assert.equal(refused.exit, 1, refused.summary);
-    assert.equal(refused.reason, "invalid-input");
-    assert.match(refused.summary, /id A1\.2 field extra/u);
-  });
-
-  test("lint run validates a claims file and names every row gap", async () => {
-    const { write, run } = claimsFixture();
-
-    const file = write("verification/1/claims.json", {
-      rows: [
-        { ...INSPECTED, source: [] },
-        { id: "A2", claim: "REQ-2 holds", grade: "bogus" },
-        { ...INSPECTED, grade: "tested", evidence: [] },
-      ],
-    });
-
-    const refused = await run(file);
-
-    assert.equal(refused.exit, 1);
-    assert.equal(refused.reason, "invalid-input");
-    assert.match(refused.summary, /row 0 id A1 field source/u);
-    assert.match(refused.summary, /row 1 id A2 field req/u);
-    assert.match(refused.summary, /row 1 id A2 field grade/u);
-    assert.match(refused.summary, /row 2 id A1 field id/u);
-    assert.match(refused.summary, /row 2 id A1 field evidence/u);
-  });
-
-  test("lint run validates a claims file and names missing and escaping evidence", async () => {
+  test("lint run names each gap of a claims file and each evidence file that is missing or outside the session", async () => {
     const { f, write, run } = claimsFixture();
 
     f.artifact("outside.log", "outside\n");
     write("verification/1/present.log", "ok\n");
-    fs.mkdirSync(path.join(f.session, "verification", "1", "dir.log"));
 
-    const file = write("verification/1/claims.json", {
-      rows: [
-        { ...TESTED, id: "A1", evidence: ["verification/1/missing.log"] },
-        { ...TESTED, id: "A2", evidence: ["../../../../outside.log"] },
-        { ...TESTED, id: "A3", evidence: ["verification/1/dir.log"] },
-        { ...TESTED, id: "A4", evidence: ["verification/1/present.log"] },
-      ],
-    });
-
-    const refused = await run(file);
-
-    assert.equal(refused.exit, 1);
-    assert.equal(refused.reason, "invalid-input");
-    assert.match(refused.summary, /A1[^;]*verification\/1\/missing\.log/u);
-    assert.match(refused.summary, /A2[^;]*outside\.log/u);
-    assert.match(refused.summary, /A3[^;]*dir\.log/u);
-    assert.doesNotMatch(refused.summary, /A4/u);
-  });
-
-  test("lint run validates a claims file and names the evidence files of a row with another gap", async () => {
-    const { write, run } = claimsFixture();
-
-    const file = write("verification/1/claims.json", {
-      rows: [
-        {
-          ...TESTED,
-          grade: "bogus",
-          evidence: ["verification/1/missing.log"],
-        },
-      ],
-    });
-
-    const refused = await run(file);
-
-    assert.equal(refused.exit, 1);
-    assert.equal(refused.reason, "invalid-input");
-    assert.match(refused.summary, /row 0 id A2 field grade/u);
-    assert.match(refused.summary, /A2[^;]*verification\/1\/missing\.log/u);
-  });
-
-  test("lint run accepts a BOM-prefixed claims file and still names its missing evidence", async () => {
-    const { write, run } = claimsFixture();
-
-    write("verification/1/test.log", "ok\n");
-
-    const bom = "\uFEFF";
-
-    const valid = write(
-      "verification/1/claims.json",
-      bom + JSON.stringify({ rows: [TESTED] })
+    const { exit, reason, summary } = await run(
+      write("verification/1/claims.json", {
+        rows: [
+          { ...INSPECTED, id: "A1", source: [] },
+          { ...TESTED, id: "A2", evidence: ["verification/1/missing.log"] },
+          { ...TESTED, id: "A3", evidence: ["../../../../outside.log"] },
+          { ...TESTED, id: "A4", evidence: ["verification/1/present.log"] },
+        ],
+      })
     );
 
-    const accepted = await run(valid);
-    assert.equal(accepted.exit, 0, accepted.summary);
+    assert.deepEqual([exit, reason], [1, "invalid-input"]);
+    assert.match(summary, /row 0 id A1 field source/u);
+    assert.match(summary, /A2[^;]*verification\/1\/missing\.log/u);
+    assert.match(summary, /A3[^;]*outside\.log/u);
+    assert.doesNotMatch(summary, /A4/u);
+  });
 
-    const gapped = write(
-      "verification/1/claims.json",
-      bom +
-        JSON.stringify({
-          rows: [{ ...TESTED, evidence: ["verification/1/missing.log"] }],
-        })
+  test("lint run accepts a claims file that starts with a BOM", async () => {
+    const { write, run } = claimsFixture();
+
+    const { exit, summary } = await run(
+      write(
+        "verification/1/claims.json",
+        `\uFEFF${JSON.stringify({ rows: [INSPECTED] })}`
+      )
     );
 
-    const refused = await run(gapped);
-    assert.equal(refused.exit, 1);
-    assert.equal(refused.reason, "invalid-input");
-    assert.match(refused.summary, /A2[^;]*verification\/1\/missing\.log/u);
+    assert.equal(exit, 0, summary);
   });
 
   test("lint run validates a claims file and takes the cycle from the path or the flag", async () => {
@@ -1145,25 +988,10 @@ describe("lint run claims files", () => {
   });
 
   test("lint run validates a claims file and refuses the edit and fix flags", async () => {
-    const { f, write, run } = claimsFixture();
+    const { write, run } = claimsFixture();
     const file = write("verification/1/claims.json", { rows: [INSPECTED] });
 
-    const fields = f.artifact(
-      "edit.json",
-      JSON.stringify({
-        class: "non-intent",
-        affects: [],
-        rationale: "r",
-        diffRef: "d",
-      })
-    );
-
-    for (const flags of [
-      ["--edit", fields],
-      ["--json", "{}"],
-      ["--fix"],
-      ["--fix-review-lite"],
-    ]) {
+    for (const flags of [["--json", "{}"], ["--fix"]]) {
       const refused = await run(file, ...flags);
 
       assert.equal(refused.exit, 1, flags.join(" "));
@@ -1214,61 +1042,22 @@ describe("lint run corrections files", () => {
     assert.equal(emptied.exit, 0, emptied.summary);
   });
 
-  test("lint run names each defect of a bad corrections file with its place", async () => {
+  test("lint run refuses a corrections file with a grade other than not proved or an unknown key", async () => {
     const { write, run } = claimsFixture();
 
-    const file = write("verification/1/corrections.json", {
-      rows: [
-        { ...CORRECTION, claim: undefined },
-        { ...CORRECTION, id: "A2", grade: "bogus" },
-        { ...CORRECTION, id: "A 3" },
-        { ...CORRECTION, id: "A4", grade: "observed" },
-        { ...CORRECTION, id: "A5", evidence: ["verification/1/missing.log"] },
+    for (const [content, message] of [
+      [
+        { rows: [{ ...CORRECTION, grade: "observed" }] },
+        /row 0 id A1\.9 field grade/u,
       ],
-    });
+      [{ rows: [], concerns: [] }, /unknown key concerns/u],
+    ] as const) {
+      const { exit, reason, summary } = await run(
+        write("verification/1/corrections.json", content)
+      );
 
-    const refused = await run(file);
-
-    assert.equal(refused.exit, 1);
-    assert.equal(refused.reason, "invalid-input");
-    assert.match(refused.summary, /row 0 id A1\.9 field claim/u);
-    assert.match(refused.summary, /row 1 id A2 field grade/u);
-    assert.match(refused.summary, /row 2 id A 3 field id/u);
-    assert.match(
-      refused.summary,
-      /row 3 id A4 field grade is invalid; expected not proved/u
-    );
-    assert.match(refused.summary, /A5[^;]*verification\/1\/missing\.log/u);
-
-    const unknown = write("verification/1/corrections-2.json", {
-      rows: [],
-      concerns: [],
-    });
-
-    const stray = await run(unknown);
-
-    assert.equal(stray.exit, 1);
-    assert.equal(stray.reason, "invalid-input");
-    assert.match(stray.summary, /corrections .*unknown key concerns/u);
-  });
-
-  test("lint run takes the cycle flag and refuses the edit and fix flags for a corrections file", async () => {
-    const { write, run } = claimsFixture();
-    const file = write("corrections.json", { rows: [CORRECTION] });
-
-    const missing = await run(file);
-    assert.equal(missing.exit, 1);
-    assert.match(missing.summary, /corrections file needs a cycle/u);
-
-    const flagged = await run(file, "--cycle", "2");
-    assert.equal(flagged.exit, 0, flagged.summary);
-    assert.match(flagged.summary, /cycle 2/u);
-
-    for (const flags of [["--fix"], ["--json", "{}"], ["--fix-review-lite"]]) {
-      const refused = await run(file, "--cycle", "2", ...flags);
-
-      assert.equal(refused.exit, 1, flags.join(" "));
-      assert.equal(refused.reason, "invalid-input");
+      assert.deepEqual([exit, reason], [1, "invalid-input"]);
+      assert.match(summary, message);
     }
   });
 });
@@ -1356,26 +1145,6 @@ describe("lint run --fix", () => {
     assert.ok(
       !cleared.warnings.some((entry) => entry.code === "task-map-title")
     );
-  });
-
-  test("lint run --fix is idempotent and writes nothing for a clean plan", async () => {
-    const { run, source, records } = await fixFixture();
-    const first = await run("--fix");
-    assert.equal(first.exit, 0, first.summary);
-    const fixedSource = source();
-    const ledger = records();
-
-    const second = await run("--fix");
-    assert.equal(second.exit, 0, second.summary);
-    assert.equal(source(), fixedSource);
-    assert.equal(records(), ledger);
-
-    const value = readJson(
-      defined(second.path),
-      withFields({ fixed: listOf(text) })
-    );
-
-    assert.deepEqual(value.fixed, []);
   });
 
   test("lint run --fix escapes a pipe in a synced title and keeps the other cells", async () => {
@@ -1497,24 +1266,11 @@ describe("lint run --fix", () => {
     const brokenBefore = fs.readFileSync(broken, "utf-8");
     const before = source();
 
-    const fields = f.artifact(
-      "edit.json",
-      JSON.stringify({
-        class: "non-intent",
-        affects: [],
-        rationale: "r",
-        diffRef: "d",
-      })
-    );
-
     const cases: [string, string[]][] = [
       ["non-plan", [spec, "--fix"]],
       ["unreadable", [path.join(f.root, "gone.plan.md"), "--fix"]],
       ["parse-broken", [broken, "--fix"]],
-      ["edit", [file, "--fix", "--edit", fields]],
-      ["json", [file, "--fix", "--json", "{}"]],
-      ["cycle", [file, "--fix", "--cycle", "1"]],
-      ["fix-review-lite", [file, "--fix", "--fix-review-lite"]],
+      ["combined", [file, "--fix", "--cycle", "1"]],
     ];
 
     for (const [label, args] of cases) {

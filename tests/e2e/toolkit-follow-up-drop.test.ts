@@ -7,17 +7,19 @@ import { droppedRef } from "../../skills/dispatch/scripts/toolkit/refs.ts";
 import { writeFiles } from "../helpers/files.ts";
 import { narrow, text, withFields } from "../helpers/guards.ts";
 import { roundDirectory } from "../helpers/review-round.ts";
-import { head } from "./helpers/delivery-run.ts";
+import {
+  head,
+  succeeds,
+  resume,
+  callerCommit,
+} from "./helpers/delivery-run.ts";
 import {
   DROP,
-  succeeds,
   reopen,
-  resume,
   resumesAt,
   stopAt,
   delivered,
   finished,
-  callerCommit,
   tweak,
   settle,
   read,
@@ -66,7 +68,6 @@ describe("dropping a follow-up", { concurrency: true }, () => {
 
     let moved = head(r);
 
-    // Each rerun recovers from the stop before it.
     for (const point of [
       "after-start",
       "after-withdraw",
@@ -78,13 +79,14 @@ describe("dropping a follow-up", { concurrency: true }, () => {
       await stopAt(r, DROP, `drop:${point}`);
       // oxlint-disable-next-line eslint/no-await-in-loop -- as above.
       assert.deepEqual(await resume(r), {
+        next: "continue",
         reason: "move-pending",
         action: "worktree drop",
         guide: "references/follow-up.md",
       });
 
       if (point === "after-withdraw") {
-        moved = callerCommit(r, "in between", { "other.txt": "other\n" });
+        moved = callerCommit(r, { "other.txt": "other\n" }, "in between");
       }
     }
 
@@ -104,7 +106,6 @@ describe("dropping a follow-up", { concurrency: true }, () => {
     const cycle = path.join(r.session, "verification/cycle-9.md");
     const round = roundDirectory(r.session, "code-integration", 2);
 
-    /** One follow-up with every kind of file; returns its commit and the key of its light review. */
     const work = async (content: string) => {
       assert.ok(!fs.existsSync(round), "a dropped round left its number");
       assert.ok(!fs.existsSync(cycle), "a dropped cycle left its number");

@@ -13,9 +13,7 @@ export const VERBS = [
 
 type Verb = (typeof VERBS)[number];
 
-/** The guides of a verb, and what `SKILL.md` and those guides do not state about the reads of a normal run. */
 interface VerbReads {
-  /** The guide files that a normal run reads. */
   guides: readonly string[];
   /** `SKILL.md` links that every normal run of the verb follows. */
   skill: readonly string[];

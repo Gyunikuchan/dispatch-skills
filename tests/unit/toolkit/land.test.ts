@@ -3,6 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { describe, test } from "node:test";
 
+import { readConfig } from "../../../skills/dispatch/scripts/lib/config.ts";
 import { readManifest } from "../../../skills/dispatch/scripts/lib/session.ts";
 import { deliveryReadiness } from "../../../skills/dispatch/scripts/toolkit/delivery-gates.ts";
 import type { Handler } from "../../../skills/dispatch/scripts/toolkit/handler.ts";
@@ -25,6 +26,7 @@ import {
   text,
   withFields,
 } from "../../helpers/guards.ts";
+import { recordEdit } from "../../helpers/ledger-setup.ts";
 import { saveIntegrationRound } from "../../helpers/review-round.ts";
 import { crashAt } from "../../helpers/session-call.ts";
 import { taskStep } from "../../helpers/task-step.ts";
@@ -62,7 +64,6 @@ type Files = readonly (readonly [task: string, file: string, body: string])[];
 
 const ONE: Files = [["T1", "src/file.ts", "writer\n"]];
 
-/** Runs only one step of `worktree land` for `task`, which leaves the records and commits that the step makes. */
 const landStep = async (r: CheckRepo, task: string, handler: Handler) => {
   const done = await r.run(["worktree", "land", task], undefined, { handler });
 
@@ -70,7 +71,6 @@ const landStep = async (r: CheckRepo, task: string, handler: Handler) => {
   assert.equal(done.output.ok, true, JSON.stringify(done));
 };
 
-/** Each task writes its file in its own worktree and finishes with one candidate commit. */
 const submitted = async (r: CheckRepo, files: Files) => {
   skipLowApproval(r);
   await r.level();
@@ -103,7 +103,6 @@ const integrated = async (r: CheckRepo, files: Files) => {
   }
 };
 
-/** The first delivery gate that fails on the integration, as `worktree deliver` reads it. */
 const gate = async (r: CheckRepo) => {
   const head = await r.gitOut(["rev-parse", "HEAD"], r.integration);
 
@@ -116,7 +115,7 @@ const gate = async (r: CheckRepo) => {
       session: r.session,
       manifest: readManifest(r.session),
       deps: r.deps,
-      phases: {},
+      config: readConfig("", () => null),
     },
     fold,
     r.integration
@@ -310,7 +309,7 @@ describe("worktree land on the Git model", () => {
       defined(binding(foldLedger(r.session)), "bind")
     );
 
-    await r.edit({
+    await recordEdit(r, {
       artifact: "plan",
       before: plan,
       after: plan,
@@ -368,7 +367,7 @@ describe("worktree land on the Git model", () => {
       defined(binding(foldLedger(r.session)), "bind")
     );
 
-    await r.edit({
+    await recordEdit(r, {
       artifact: "plan",
       before: plan,
       after: plan,

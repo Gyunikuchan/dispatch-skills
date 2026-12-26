@@ -1,9 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 
-import type { JsonObject } from "../../../../skills/dispatch/scripts/lib/json.ts";
 import type { CliDeps } from "../../../../skills/dispatch/scripts/toolkit/handler.ts";
-import { appendRecords } from "../../../../skills/dispatch/scripts/toolkit/ledger-append.ts";
 import { foldLedger } from "../../../../skills/dispatch/scripts/toolkit/ledger.ts";
 import { rowsOf as foldedRows } from "../../../../skills/dispatch/scripts/toolkit/records.ts";
 import type { Kind } from "../../../../skills/dispatch/scripts/toolkit/records.ts";
@@ -30,7 +28,6 @@ interface ShellResult {
   stderr?: string;
 }
 
-/** What a plan command does in `cwd`: the files it writes, and its result. */
 type ShellScript = (
   cwd: string
 ) => ShellResult | undefined | Promise<ShellResult | undefined>;
@@ -96,7 +93,6 @@ const SNIPPETS: {
   },
 ];
 
-/** Runs a plan command of the form `node -e "<code>"` that `SNIPPETS` names; anything else is unscripted. */
 const runSnippet = (command: string, cwd: string): ShellResult | undefined => {
   const code = /^node -e "(?<code>.*)"$/su.exec(command)?.groups?.["code"];
 
@@ -186,21 +182,8 @@ export const checkRepo = async (
     ...f,
     git,
     run: exec,
-    /** Appends the orchestrator's `level` record, as a plan with a brief needs. */
+    /** A plan with a brief needs this record. */
     level: async (value = "low") => await recordLevel(f, value),
-    /** Appends an orchestrator `edit` record; without a change of the hash it only marks the affected tasks stale. */
-    edit: async (data: JsonObject) =>
-      await appendRecords(
-        f.session,
-        {
-          kind: "edit",
-          by: "orchestrator",
-          key: `edit:${foldLedger(f.session).lastSeq}`,
-          data,
-        },
-        f.deps
-      ),
-    /** Trimmed output of a Git command that must succeed; the working directory is the caller's repository unless named. */
     gitOut: async (args: string[], cwd = f.root) => {
       const result = await run(["git", ...args], { cwd });
 
@@ -211,7 +194,7 @@ export const checkRepo = async (
       return result.stdout.trim();
     },
     integration,
-    /** Writes `file` in the integration worktree and commits it there, as a verifier or fix commit lands between check runs. */
+    /** Stands for a verifier or fix commit that lands between two check runs. */
     commitInIntegration: (file: string, body = "changed\n") => {
       const target = path.join(integration, file);
 
@@ -219,7 +202,6 @@ export const checkRepo = async (
       fs.writeFileSync(target, body);
       git.commit(integration, `change ${file}`);
     },
-    /** Registers what `command` does in its working directory. */
     script: (command: string, body: ShellScript) => {
       scripts.set(command, body);
     },

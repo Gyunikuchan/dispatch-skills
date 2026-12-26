@@ -1,7 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
 
-/** Writes a file under a directory that may not exist yet. */
 export const writeFile = (file: string, content: string) => {
   fs.mkdirSync(path.dirname(file), { recursive: true });
   fs.writeFileSync(file, content);
@@ -17,7 +16,6 @@ export const writeFiles = (
   }
 };
 
-/** Writes `value` as one JSON line. */
 export const writeJson = (file: string, value: unknown) => {
   writeFile(file, `${JSON.stringify(value)}\n`);
 };

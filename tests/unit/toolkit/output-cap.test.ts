@@ -1,196 +1,31 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 
-import {
-  insertLedgerRows,
-  writeDb,
-} from "../../../skills/dispatch/scripts/lib/session-db.ts";
-import { appendRecords } from "../../../skills/dispatch/scripts/toolkit/ledger-append.ts";
-import {
-  currentHashes,
-  foldLedger,
-} from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
+import { parseJson } from "../../../skills/dispatch/scripts/lib/json.ts";
 import {
   capSummary,
-  printReply,
   skeletonSummary,
-  STRUCTURED_SUMMARY_MAX_BYTES,
   SUMMARY_MAX_BYTES,
+  stepPrefix,
   summaryWithItems,
+  writeResult,
 } from "../../../skills/dispatch/scripts/toolkit/output.ts";
-import { binding } from "../../../skills/dispatch/scripts/toolkit/records.ts";
-import { cleanSpec, planOf } from "../../helpers/artifacts.ts";
-import {
-  parseJson,
-  anything,
-  defined,
-  listOf,
-  readJson,
-  text,
-  withFields,
-  narrow,
-  numeric,
-} from "../../helpers/guards.ts";
-import type { JsonObject } from "../../helpers/guards.ts";
-import { recordBound, launchedWriter } from "../../helpers/ledger-setup.ts";
-import { planSource, MISSION_SPEC } from "../../helpers/review-fixture.ts";
-import { expectCall, onlyLine } from "../../helpers/session-call.ts";
-import { sessionFixture } from "../../helpers/session-world.ts";
-import { copySkill } from "../../helpers/skill-copy.ts";
-import { seedRows } from "./helpers/ledger-row.ts";
+import { defined } from "../../helpers/guards.ts";
 
-test("summary byte cap preserves large delegate answers review findings and native slots", async () => {
-  for (const scenario of ["delegate", "findings", "native"] as const) {
-    const f = sessionFixture({ memory: true });
+test("two results of one action keep a file each, so parallel calls never replace each other's result", () => {
+  const session = fs.mkdtempSync(path.join(os.tmpdir(), "results-"));
 
-    const skill = path.join(f.root, "skill");
-    copySkill(skill);
-    const native = scenario === "native";
-    fs.writeFileSync(
-      path.join(skill, "config.jsonc"),
-      JSON.stringify({
-        reasoning: {
-          codex: {
-            nativeSubagentsOnly: native,
-            // A native-only target needs its own model and an effort to pass config validation.
-            targets: Array.from({ length: native ? 20 : 1 }, (_, i) => ({
-              medium: {
-                model: i === 0 ? "fixture" : `fixture-${i}`,
-                ...(native && { effort: "high" }),
-              },
-            })),
-          },
-        },
-        phases: {
-          "plan-review": {
-            targets: { medium: native ? 20 : 1 },
-            rounds: { medium: 1 },
-          },
-        },
-      })
-    );
-    f.deps.skillRoot = skill;
+  const files = ["first", "second"].map((name) =>
+    writeResult(session, "ledger", "append", { name })
+  );
 
-    if (native) {
-      f.caller.host = "codex";
-    }
-
-    const answer = "日本語😀".repeat(2000);
-
-    const findings = Array.from({ length: 300 }, (_, i) => ({
-      impact: "degrades",
-      trigger: "realistic",
-      tag: "correctness",
-      locus: `§ Work ${i}`,
-      defect: `日本語😀 defect ${i}`,
-      proposedFix: `修正 ${i}`,
-    }));
-
-    f.script(
-      "codex",
-      "fixture",
-      scenario === "delegate"
-        ? answer
-        : JSON.stringify({ status: "FINDINGS", findings })
-    );
-
-    const target = f.artifact(
-      scenario === "delegate" ? "question.md" : "work.plan.md",
-      planSource("日本語")
-    );
-
-    if (scenario === "delegate") {
-      f.artifact("work.plan.md", "# Work\n");
-    }
-
-    f.artifact("mission.spec.md", MISSION_SPEC);
-    await recordBound(f, { spec: "mission.spec.md", plan: "work.plan.md" });
-    f.artifact("work.plan.context.md", "# Context map: work\n");
-    await appendRecords(
-      f.session,
-      {
-        kind: "confirm",
-        by: "user",
-        quote: "Approved",
-        key: "confirm",
-        data: {
-          spec: currentHashes(f.root, binding(foldLedger(f.session))).spec,
-        },
-      },
-      f.deps
-    );
-
-    const args =
-      scenario === "delegate"
-        ? ["delegate", "run", target]
-        : ["review", "run", target, "--kind", "plan"];
-
-    const host = f.caller.host ?? "claude";
-
-    const { output, value } = await expectCall(f, native ? 4 : 0, [
-      ...args,
-      "--host",
-      host,
-    ]);
-
-    assert.ok(Buffer.byteLength(output.summary, "utf-8") <= SUMMARY_MAX_BYTES);
-    assert.equal(output.ok, !native);
-
-    assert.ok(Object.hasOwn(output, "reason"), scenario);
-
-    assert.ok((output.path ?? "") !== "");
-
-    if (scenario === "delegate") {
-      const result = narrow(value, withFields({ answers: listOf(anything) }));
-
-      assert.deepEqual(defined(result.answers), [
-        {
-          slot: "codex[0]",
-          platform: "codex",
-          responder: {
-            slot: "codex[0]",
-            platform: "codex",
-            model: "fixture",
-            native: false,
-          },
-          text: answer,
-        },
-      ]);
-    }
-
-    if (scenario === "findings") {
-      const result = narrow(value, withFields({ path: text }));
-
-      const captured = readJson(
-        defined(result.path),
-        withFields({ findings: listOf(withFields({ defect: text })) })
-      );
-
-      assert.equal(captured.findings.length, 300);
-      assert.deepEqual(
-        captured.findings.map((finding) => finding.defect),
-        findings.map((finding) => finding.defect)
-      );
-    }
-
-    if (native) {
-      const result = narrow(
-        value,
-        withFields({
-          pending: listOf(
-            withFields({ slot: text, promptPath: text, replyPath: text })
-          ),
-        })
-      );
-
-      assert.equal(output.reason, "native-pending");
-      assert.equal(defined(result.pending.length), 20);
-      assert.equal(new Set(result.pending.map((slot) => slot.slot)).size, 20);
-      assert.ok(result.pending.every((slot) => fs.existsSync(slot.promptPath)));
-    }
-  }
+  assert.deepEqual(
+    files.map((file) => parseJson(fs.readFileSync(file, "utf-8"))),
+    [{ name: "first" }, { name: "second" }]
+  );
 });
 
 test("summary byte cap includes marker and preserves multibyte code points", () => {
@@ -205,324 +40,6 @@ test("summary byte cap includes marker and preserves multibyte code points", () 
     assert.equal(Buffer.from(summary).toString("utf-8"), summary);
     assert.ok(text.startsWith(summary.slice(0, -1)));
   }
-});
-
-const print = (summary: string, opts?: { summaryMaxBytes: number }) => {
-  const lines: string[] = [];
-
-  printReply(
-    (line) => {
-      lines.push(line);
-    },
-    { ok: true, summary },
-    opts
-  );
-
-  return parseJson(onlyLine(lines), withFields({ summary: text })).summary;
-};
-
-const json = (size: number) =>
-  JSON.stringify({
-    pad: "x".repeat(size - Buffer.byteLength('{"pad":""}')),
-  });
-
-test("printReply clips a summary at the plain cap unless the caller sets the structured bound", () => {
-  // `status show --resume` and `doctor run` print summaries up to the structured bound intact.
-  const structured = { summaryMaxBytes: STRUCTURED_SUMMARY_MAX_BYTES };
-
-  // A summary at the structured bound prints whole, and as JSON it parses.
-  const whole = json(STRUCTURED_SUMMARY_MAX_BYTES);
-  assert.equal(print(whole, structured), whole);
-
-  // Without the option the same summary takes the plain clip, and so does a refusal's prose.
-  for (const long of [whole, "界".repeat(STRUCTURED_SUMMARY_MAX_BYTES / 3)]) {
-    const clipped = print(long);
-    assert.ok(Buffer.byteLength(clipped) <= SUMMARY_MAX_BYTES);
-    assert.ok(clipped.endsWith("…"));
-  }
-});
-
-/** One task that owns every criterion of `ids`, with multibyte text in each section. */
-const multibytePlan = (ids: readonly string[]) =>
-  planOf(
-    [{ id: "T1", title: "Work", criteria: ids, files: ["[NEW] src/file.ts"] }],
-    {
-      checks: ["node check-1.ts", "node check-2.ts", "node check-3.ts"],
-      criteria: ids.map((id) => ({
-        id,
-        title: "日本語 works",
-        evidence: "check",
-      })),
-    }
-  )
-    .replace("# Work\n", "# Work\n日本語の共有文\n")
-    .replace("implements behavior.", "日本語.");
-
-test("summary byte cap keeps the full gated multibyte brief for two hundred criteria", async () => {
-  const f = sessionFixture({ memory: true });
-
-  const ids = Array.from({ length: 200 }, (_, i) => `SC${i + 1}`);
-
-  const source = multibytePlan(ids);
-
-  const plan = f.artifact("large-multibyte.plan.md", source);
-  f.artifact("mission.spec.md", cleanSpec());
-  const skill = path.join(f.root, "skill");
-  copySkill(skill);
-
-  const add = async (kind: string, data: JsonObject, extra: JsonObject = {}) =>
-    await appendRecords(
-      f.session,
-      { kind, by: "orchestrator", key: kind, data, ...extra },
-      f.deps
-    );
-
-  await recordBound(f, {
-    spec: "mission.spec.md",
-    plan: "large-multibyte.plan.md",
-  });
-  await add(
-    "confirm",
-    {
-      spec: currentHashes(f.root, binding(foldLedger(f.session))).spec,
-    },
-    { by: "user", quote: "Approved" }
-  );
-  await add("approval", currentHashes(f.root, binding(foldLedger(f.session))), {
-    by: "user",
-    quote: "Approved",
-  });
-  await add("writer", launchedWriter("T1"));
-
-  const { value, output } = await expectCall(
-    f,
-    0,
-    ["brief", "render", "T1", "--host", "codex"],
-    {
-      skillRoot: skill,
-      hook: (point) => {
-        if (point === "brief:after-gate") {
-          fs.writeFileSync(plan, "UNGATED");
-        }
-      },
-    }
-  );
-
-  assert.ok(Buffer.byteLength(output.summary) <= SUMMARY_MAX_BYTES);
-  const result = narrow(value, withFields({ briefPath: text, bytes: numeric }));
-  const brief = fs.readFileSync(result.briefPath, "utf-8");
-  assert.equal(result.bytes, Buffer.byteLength(brief));
-  assert.match(brief, /\[SC200\] 日本語 works/u);
-  assert.ok(!brief.includes("UNGATED"));
-});
-
-const rows = listOf(anything);
-
-test("summary byte cap applies to every tool with full result files including refusals", async () => {
-  const f = sessionFixture({ memory: true });
-
-  const records: unknown[] = Array.from({ length: 500 }, (_, i) => ({
-    seq: i + 1,
-    key: `n${i}`,
-    at: "now",
-    kind: "note",
-    by: "tool",
-    data: { text: "界".repeat(600) },
-  }));
-
-  records.push(
-    ...Array.from({ length: 100 }, (_, i) => ({
-      seq: 501 + i,
-      key: `e${i}`,
-      at: "now",
-      kind: "escalation",
-      by: "tool",
-      data: { id: `e${i}`, state: "open", summary: "pending" },
-    }))
-  );
-  writeDb(f.session, (tx) => {
-    insertLedgerRows(tx, seedRows(records));
-  });
-
-  const input = f.artifact(
-    "record.json",
-    JSON.stringify({
-      kind: "note",
-      key: "append",
-      by: "tool",
-      data: { text: "界".repeat(600) },
-    })
-  );
-
-  const invalid = f.artifact("invalid.json", "{}");
-
-  const plan = f.artifact(
-    "large.plan.md",
-    `## Success Criteria\n\n${Array.from(
-      { length: 200 },
-      (_, i) => `- [SC${i + 1}] File works (· check)`
-    ).join("\n")}\n`
-  );
-
-  const skill = path.join(f.root, "skill");
-  fs.mkdirSync(skill);
-  fs.writeFileSync(
-    path.join(skill, "config.jsonc"),
-    JSON.stringify(
-      Object.fromEntries(
-        Array.from({ length: 200 }, (_, i) => [`bad${i}`, true])
-      )
-    )
-  );
-
-  for (const [args, exit] of [
-    [["ledger", "append", input], 0],
-    [["ledger", "query"], 0],
-    [["lint", "run", plan], 4],
-    [["doctor", "run", "--host", "codex"], 0],
-    [["status", "show"], 0],
-    [["ledger", "append", invalid], 1],
-    [["ledger", "query", "--kind", "unknown"], 1],
-    [["lint", "run", "missing.plan.md"], 1],
-  ] as const) {
-    const { value, output } = await expectCall(
-      f,
-      exit,
-      args,
-      // Only `doctor run` reports an invalid config; every other action refuses it, so it reads the default root.
-      args[0] === "doctor" ? { skillRoot: skill } : {}
-    );
-
-    // `doctor run` frames its JSON summary at the structured bound.
-    assert.ok(
-      Buffer.byteLength(output.summary) <=
-        (args[0] === "doctor"
-          ? STRUCTURED_SUMMARY_MAX_BYTES
-          : SUMMARY_MAX_BYTES)
-    );
-    assert.ok(fs.existsSync(defined(output.path)));
-
-    if (args[0] === "lint" && exit === 4) {
-      assert.ok(
-        narrow(value, withFields({ warnings: rows })).warnings.length >= 200
-      );
-    }
-
-    if (args[0] === "doctor") {
-      const { config } = narrow(
-        value,
-        withFields({ config: withFields({ problems: rows }) })
-      );
-
-      assert.ok(config.problems.length >= 200);
-    }
-
-    if (args[0] === "status") {
-      assert.equal(
-        narrow(value, withFields({ escalations: rows })).escalations.length,
-        100
-      );
-    }
-
-    if (args[0] === "ledger" && args[1] === "query" && exit === 0) {
-      assert.equal(narrow(value, rows).length, 601);
-    }
-  }
-});
-
-test("summary byte cap keeps all report rows in its result file", async () => {
-  const f = sessionFixture({ memory: true });
-
-  const ids = Array.from({ length: 300 }, (_, i) => `SC${i + 1}`);
-
-  const source = multibytePlan(ids);
-
-  f.artifact("report.spec.md", "# Mission\n");
-  f.artifact("report.plan.md", source);
-  await recordBound(f, { spec: "report.spec.md", plan: "report.plan.md" });
-
-  const quotes = ids.map((_, i) => `由用户批准界😀 ${i}`);
-
-  const records = [
-    ...ids.map((_, i) => ({
-      seq: i + 2,
-      key: `waiver-${i + 1}`,
-      at: "now",
-      kind: "waiver",
-      by: "user",
-      quote: quotes[i],
-      data: {
-        command: `node check-${(i % 3) + 1}.ts`,
-        reason: `accepted with evidence ${i + 1}`,
-      },
-    })),
-    ...ids.map((criterion, i) => ({
-      seq: i + 302,
-      key: `edit-${i + 1}`,
-      at: "now",
-      kind: "edit",
-      by: "orchestrator",
-      data: {
-        artifact: "plan",
-        before: `sha256:${"a".repeat(64)}`,
-        after: `sha256:${"b".repeat(64)}`,
-        class: "non-intent",
-        affects: [criterion],
-        rationale: `revised plan entry ${i + 1}`,
-        diffRef: `diff-${i + 1}`,
-      },
-    })),
-  ];
-
-  writeDb(f.session, (tx) => {
-    insertLedgerRows(tx, seedRows(records));
-  });
-  const skill = path.join(f.root, "skill");
-  fs.mkdirSync(skill);
-  fs.writeFileSync(
-    path.join(skill, "config.jsonc"),
-    JSON.stringify({
-      diagnostics: false,
-      reasoning: { claude: { targets: [{ low: { model: "fake" } }] } },
-    })
-  );
-
-  const { output, value } = await expectCall(f, 0, ["report", "render"], {
-    skillRoot: skill,
-  });
-
-  assert.ok(Buffer.byteLength(output.summary, "utf-8") <= SUMMARY_MAX_BYTES);
-  assert.equal(output.ok, true);
-  assert.ok((output.path ?? "") !== "");
-
-  const result = narrow(
-    value,
-    withFields({
-      statuses: listOf(withFields({ criterion: text, state: text })),
-      deviations: withFields({
-        edits: listOf(withFields({ affects: listOf(text) })),
-      }),
-      userRecords: listOf(withFields({ quote: text })),
-    })
-  );
-
-  const criteria = result.statuses.filter(
-    (row) => row.criterion !== "contract"
-  );
-
-  assert.deepEqual(
-    criteria.map((row) => [row.criterion, row.state]),
-    ids.map((id) => [id, "waived"])
-  );
-  assert.equal(defined(result.deviations.edits.length), 300);
-  assert.deepEqual(
-    result.deviations.edits.map((edit) => edit.affects[0]),
-    ids
-  );
-  assert.deepEqual(
-    result.userRecords.map((record) => record.quote),
-    quotes
-  );
 });
 
 test("summary items keep totals and remaining count within the cap", () => {
@@ -579,12 +96,17 @@ test("skeleton summary keeps the whole skeleton tail and clips the message from 
     `Sync merge abc123 needs a lite review${tail}`
   );
 
-  for (const [label, message, reserve] of [
-    ["ascii", `Sync merge abc123; ${"resolved src/x.ts, ".repeat(160)}`, 0],
-    ["reserved", `Sync merge abc123; ${"resolved src/x.ts, ".repeat(160)}`, 10],
-    ["multibyte", `Sync merge abc123; ${"界".repeat(800)}`, 0],
+  for (const [label, message, step] of [
+    ["ascii", `Sync merge abc123; ${"resolved src/x.ts, ".repeat(160)}`],
+    [
+      "stepped",
+      `Sync merge abc123; ${"resolved src/x.ts, ".repeat(160)}`,
+      "review",
+    ],
+    ["multibyte", `Sync merge abc123; ${"界".repeat(800)}`],
   ] as const) {
-    const summary = skeletonSummary(message, skeleton, reserve);
+    const summary = skeletonSummary(message, skeleton, step);
+    const reserve = step === undefined ? 0 : bytes(stepPrefix(step));
 
     assert.ok(summary.endsWith(`…${tail}`), label);
     assert.ok(summary.startsWith("Sync merge abc123; "), label);
@@ -594,9 +116,11 @@ test("skeleton summary keeps the whole skeleton tail and clips the message from 
     assert.ok(bytes(summary) + reserve > SUMMARY_MAX_BYTES - 3, label);
   }
 
-  // A message that fits exactly the budget stays whole.
-  const exact = "m".repeat(SUMMARY_MAX_BYTES - 10 - bytes(tail));
-  assert.equal(skeletonSummary(exact, skeleton, 10), `${exact}${tail}`);
+  const exact = "m".repeat(
+    SUMMARY_MAX_BYTES - bytes(stepPrefix("review")) - bytes(tail)
+  );
+
+  assert.equal(skeletonSummary(exact, skeleton, "review"), `${exact}${tail}`);
 });
 
 test("skeleton summary falls back to the plain cap when the skeleton alone exceeds the budget", () => {

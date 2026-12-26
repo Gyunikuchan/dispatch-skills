@@ -1,5 +1,6 @@
 // What references/templates/plan.md fixes for the plan parser and lint: headings, summary box and code severities.
 
+import { unnamedSource } from "../../lib/escape-regexp.ts";
 import {
   DESIGN_PIN_VALUE,
   linter,
@@ -53,12 +54,8 @@ export const PROSE_PLACEHOLDER = new RegExp(
   "iu"
 );
 
-// NOTE: names are stripped because Node 22 (V8 12.4) rejects duplicate named groups, even across alternatives.
-const unnamed = (pattern: RegExp) =>
-  pattern.source.replaceAll(/\(\?<[A-Za-z]\w*>/gu, "(");
-
 const PARENT_VALUE = new RegExp(
-  `(?:${unnamed(SPEC_PIN_VALUE)})|(?:${unnamed(DESIGN_PIN_VALUE)})`,
+  `(?:${unnamedSource(SPEC_PIN_VALUE)})|(?:${unnamedSource(DESIGN_PIN_VALUE)})`,
   "u"
 );
 

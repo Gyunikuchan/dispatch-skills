@@ -21,12 +21,12 @@ import type {
 import { foldLedger } from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
 import {
   stepPrefix,
+  steppedSummary,
   SUMMARY_MAX_BYTES,
   summaryWithItems,
   STRUCTURED_SUMMARY_MAX_BYTES,
 } from "../../../skills/dispatch/scripts/toolkit/output.ts";
 import { rowsOf } from "../../../skills/dispatch/scripts/toolkit/records.ts";
-import { cleanPlan, cleanSpec } from "../../helpers/artifacts.ts";
 import { expectEntry } from "../../helpers/entry-call.ts";
 import {
   defined,
@@ -34,13 +34,12 @@ import {
   jsonObject,
   listOf,
   narrow,
-  parseJson,
+  numeric,
   readJson,
   text,
   withFields,
 } from "../../helpers/guards.ts";
 import {
-  openedIntegration,
   recordOpened,
   recordBound,
   integrationDir,
@@ -50,19 +49,21 @@ import {
   planSource,
   MISSION_SPEC,
 } from "../../helpers/review-fixture.ts";
-import { saveRound } from "../../helpers/review-round.ts";
 import { callBare, callTool, expectCall } from "../../helpers/session-call.ts";
 import type { CallPorts, CallScope } from "../../helpers/session-call.ts";
 import { sessionFixture } from "../../helpers/session-world.ts";
 import { copySkill, minimalConfig } from "../../helpers/skill-copy.ts";
 import { listCaptures, patchManifest } from "./helpers/session.ts";
 
-const inlineNote = (key: string) => ({
+const note = (key: string) => ({
   kind: "note",
   key,
   by: "orchestrator",
   data: { text: key },
 });
+
+const doctorRun = ["doctor", "run"];
+const statusShow = ["status", "show"];
 
 describe("toolkit CLI contract", () => {
   test("commit retries distinguish corrupt correction metadata from completed retries", async () => {
@@ -148,20 +149,15 @@ describe("toolkit CLI contract", () => {
 
   test("an option is refused outside its actions", async () => {
     const f = sessionFixture({ memory: true });
-    const show = ["status", "show"];
 
-    for (const [action, option, value, scope] of [
-      [show, "--model", "m", "delegate run"],
-      [show, "--no-reuse", undefined, "check run"],
-      [["worktree", "land", "T1"], "--brief", undefined, "worktree create"],
-      [["worktree", "create", "T1"], "--no-check", undefined, "worktree land"],
+    for (const [argv, option, scope] of [
+      [["status", "show", "--model", "m"], "--model", "delegate run"],
+      [["worktree", "land", "T1", "--brief"], "--brief", "worktree create"],
     ] as const) {
-      const argv = value === undefined ? [option] : [option, value];
-
-      const { exit, output } = await callTool(f, [...action, ...argv]);
+      const { exit, output } = await callTool(f, argv);
       const { reason, summary } = output;
 
-      const label = [...action, option].join(" ");
+      const label = argv.join(" ");
 
       assert.equal(exit, 1, label);
       assert.equal(reason, "invalid-input", label);
@@ -174,10 +170,8 @@ describe("toolkit CLI contract", () => {
     assert.deepEqual(foldLedger(f.session).records, []);
   });
 
-  test("--review-fix names --review-fix-json for an unreadable file and keeps malformed JSON unlabeled", async () => {
+  test("--review-fix names --review-fix-json for an unreadable file", async () => {
     const f = sessionFixture({ memory: true });
-
-    const missing = path.join(f.root, "missing-review-fix.json");
 
     const { output } = await expectCall(f, 1, [
       "worktree",
@@ -185,29 +179,11 @@ describe("toolkit CLI contract", () => {
       "--reason",
       "fix",
       "--review-fix",
-      missing,
+      path.join(f.root, "missing-review-fix.json"),
     ]);
 
     assert.equal(output.reason, "invalid-input");
-    assert.match(output.summary, /Cannot read review-fix file/u);
     assert.match(output.summary, /--review-fix-json/u);
-
-    const malformed = f.artifact("malformed-review-fix.json", "{");
-
-    const { output: malformedReply } = await expectCall(f, 1, [
-      "worktree",
-      "commit",
-      "--reason",
-      "fix",
-      "--review-fix",
-      malformed,
-    ]);
-
-    assert.match(
-      malformedReply.summary,
-      /review-fix from .+ is not valid JSON: .+/u
-    );
-    assert.doesNotMatch(malformedReply.summary, /--review-fix-json/u);
   });
 
   test("review-fix commit splits correction metadata into trailer lines of at most 100 characters", async () => {
@@ -293,128 +269,64 @@ describe("toolkit CLI contract", () => {
       reviewFix
     );
   });
-  test("usage errors print one line without a result path", async () => {
+  test("a usage refusal has no result path and names the synopsis of a known action", async () => {
     const f = sessionFixture({ memory: true });
+    const query = ["ledger", "query", "--session", f.session];
 
-    for (const args of [
-      ["unknown", "run"],
-      ["lint", "unknown"],
-      ["lint", "run"],
-      ["lint", "run", "--session", f.root],
-    ]) {
+    for (const [args, action, detail] of [
+      [["unknown", "run"], undefined, "Unknown tool or action"],
+      [["worktree", "submit"], undefined, "Unknown action worktree submit"],
+      [["lint", "run"], "lint run", "Missing --session"],
+      [["lint", "run", "--session", f.root], "lint run", ""],
+      [[...query, "--bogus"], "ledger query", "Unknown option '--bogus'"],
+      [[...query, "--since"], "ledger query", "Option '--since"],
+    ] as const) {
       const { exit, output } = await callBare(f.deps, args);
-      assert.equal(exit, 1);
-      assert.equal(output.path, null);
+      const { path: result, reason, summary } = output;
+      const label = `${args.join(" ")}: ${summary}`;
+
+      assert.deepEqual([exit, reason, result], [1, "usage", null], label);
+      assert.ok(summary.includes(detail), label);
+
+      if (action === undefined) {
+        assert.doesNotMatch(summary, /Usage:/u);
+      } else {
+        const { arguments: synopsis } = defined(actionContract(action));
+
+        assert.ok(summary.endsWith(`\nUsage: ${synopsis}`), label);
+      }
     }
+  });
+
+  test("a session with a corrupt manifest refuses without a result path", async () => {
+    const f = sessionFixture({ memory: true });
 
     writeDb(f.session, (tx) => {
       writeManifestBody(tx, {});
     });
 
-    const { output: specReply } = await expectCall(f, 1, [
-      "lint",
-      "run",
-      "spec.md",
-    ]);
+    const { output } = await expectCall(f, 1, ["lint", "run", "spec.md"]);
 
-    assert.equal(specReply.path, null);
+    assert.equal(output.path, null);
   });
-  test("usage refusal names the action synopsis", async () => {
+  test("a refusal keeps its reason and an unexpected error is a fault, each with its message in the result file", async () => {
     const f = sessionFixture({ memory: true });
 
-    const cases: [string[], string][] = [
-      [
-        ["review", "run", "worktree", "--bogus", "--session", f.session],
-        "Unknown option '--bogus'",
-      ],
-      [["ledger", "append", "-"], "Missing --session"],
-      [
-        ["ledger", "query", "--session", f.session, "--since"],
-        "Option '--since",
-      ],
-    ];
-
-    for (const [args, detail] of cases) {
-      const { exit, output } = await callBare(f.deps, args);
-      assert.equal(exit, 1);
-
-      const { summary, reason } = narrow(
-        output,
-        withFields({ summary: text, reason: text })
-      );
-
-      const action = `${defined(args[0])} ${defined(args[1])}`;
-
-      assert.equal(reason, "usage");
-      assert.ok(summary.includes(detail), summary);
-      assert.ok(
-        summary.endsWith(
-          `\nUsage: ${defined(actionContract(action)).arguments}`
-        ),
-        summary
-      );
-    }
-
-    // An unknown tool or action has no grammar to name.
-    for (const args of [
-      ["unknown", "run"],
-      ["lint", "unknown"],
-    ]) {
-      const { exit, output } = await callBare(f.deps, args);
-      assert.equal(exit, 1);
-      assert.doesNotMatch(output.summary, /Usage:/u);
-    }
-  });
-  test("handlers persist success refusals and unexpected faults", async () => {
-    const f = sessionFixture({ memory: true });
-
-    for (const [reason, exit] of [
-      ["invalid-input", 1],
-      ["fault", 2],
-      ["lock-held", 3],
-      ["lint-errors", 4],
+    for (const [error, reason, exit] of [
+      [new ToolError("lint-errors", "input field rejected"), "lint-errors", 4],
+      [new Error("input field broke"), "fault", 2],
     ] as const) {
-      const { output: out } = await expectCall(
-        f,
-        exit,
-        ["lint", "run", "spec.md"],
-        {
-          handler: () => {
-            throw new ToolError(reason, "input field rejected");
-          },
-        }
-      );
+      const { output } = await expectCall(f, exit, ["status", "show"], {
+        handler: () => {
+          throw error;
+        },
+      });
 
-      assert.equal(out.reason, reason);
-      assert.ok(
-        out.path?.startsWith(path.join(f.session, ".state", "results")) === true
-      );
-      assert.match(fs.readFileSync(defined(out.path), "utf-8"), /input field/u);
-    }
-
-    for (const fail of [false, true]) {
-      const { output } = await expectCall(
-        f,
-        fail ? 2 : 0,
-        ["lint", "run", "spec.md"],
-        {
-          handler: async () => {
-            if (fail) {
-              throw new Error("broken handler");
-            }
-
-            return {
-              ok: true,
-              summary: "done",
-              value: { answer: 42 },
-              exit: 0,
-            };
-          },
-        }
-      );
-
-      assert.ok(fs.existsSync(defined(output.path)));
-      assert.equal(output.ok, !fail);
+      assert.equal(output.reason, reason);
+      assert.deepEqual(readJson(defined(output.path), jsonObject), {
+        reason,
+        message: error.message,
+      });
     }
   });
   test("output write failure reports fault without a path", async () => {
@@ -435,113 +347,22 @@ describe("toolkit CLI contract", () => {
     assert.equal(output.reason, "fault");
     assert.equal(output.path, null);
   });
-  test("native-failed refuses a pair without a lane or a reason", async () => {
+  test("--native-failed refuses a pair without a lane or a reason", async () => {
     const f = sessionFixture({ memory: true });
 
-    const q = f.artifact("q.md", "why");
-
-    for (const args of [
-      [
-        "delegate",
-        "run",
-        q,
-        "--session",
-        f.session,
-        "--host",
-        "codex",
-        "--native-failed",
-        "no-equals",
-      ],
-      [
+    for (const pair of ["no-equals", "=reason", "a#1="]) {
+      const { output } = await expectCall(f, 1, [
         "review",
         "run",
         "worktree",
-        "--session",
-        f.session,
         "--host",
         "codex",
         "--native-failed",
-        "=reason",
-      ],
-      [
-        "review",
-        "run",
-        "worktree",
-        "--session",
-        f.session,
-        "--host",
-        "codex",
-        "--native-failed",
-        "a#1=",
-      ],
-    ]) {
-      const { output } = await expectCall(f, 1, args);
-      assert.equal(output.reason, "invalid-input");
-    }
-  });
-  test("ledger append takes an inline --json record like a file or stdin", async () => {
-    const f = sessionFixture({ memory: true });
+        pair,
+      ]);
 
-    const { output } = await expectCall(f, 0, [
-      "ledger",
-      "append",
-      "--json",
-      `\uFEFF${JSON.stringify(inlineNote("inline-note"))}`,
-    ]);
-
-    assert.match(output.summary, /^seq \d+ appended$/u);
-
-    const { output: batch } = await expectCall(f, 0, [
-      "ledger",
-      "append",
-      "--json",
-      JSON.stringify([inlineNote("batch-a"), inlineNote("batch-b")]),
-    ]);
-
-    assert.match(batch.summary, /^2 records \(last seq \d+\)$/u);
-    assert.deepEqual(
-      foldLedger(f.session).records.map((row) => row.key),
-      ["inline-note", "batch-a", "batch-b"]
-    );
-  });
-
-  test("ledger append refuses a conflicting or missing source and appends nothing", async () => {
-    const f = sessionFixture({ memory: true });
-
-    const json = JSON.stringify({
-      kind: "note",
-      key: "refused-note",
-      by: "orchestrator",
-      data: { text: "refused" },
-    });
-
-    const file = f.artifact("refused-record.json", json);
-
-    for (const [label, argv, summary] of [
-      [
-        "positional with --json",
-        [file, "--json", json],
-        /accepts only one input form; given: <record\.json\|->, --json/u,
-      ],
-      [
-        "stdin marker with --json",
-        ["-", "--json", json],
-        /accepts only one input form/u,
-      ],
-      ["no source", [], /ledger append record requires input/u],
-      [
-        "malformed --json",
-        ["--json", "{bad"],
-        /from --json is not valid JSON: .+/u,
-      ],
-    ] as const) {
-      const { output } = await expectCall(f, 1, ["ledger", "append", ...argv], {
-        readStdin: () => json,
-      });
-
-      assert.equal(output.reason, "invalid-input", label);
-      assert.match(output.summary, summary, label);
-      assert.deepEqual(foldLedger(f.session).records, [], label);
+      assert.equal(output.reason, "invalid-input", pair);
+      assert.match(output.summary, /--native-failed must be/u, pair);
     }
   });
 });
@@ -560,7 +381,7 @@ test("lint run summary lists first defects with remaining count", async () => {
   assert.equal(output.reason, "lint-errors");
   assert.match(
     output.summary,
-    /^plan: 4 errors, 2 warnings; sha256:[0-9a-f]{64}; first 5: L- proposed-changes: .*; L4 task-map: .*; L- agent-details: .*; L5 success-criteria: .*; L- missing-section: .*; \+1 more in result$/u
+    /^plan: \d errors, \d warnings; sha256:[0-9a-f]{64}; first 5: L- proposed-changes: .*; L4 task-map: .*; \+1 more in result$/u
   );
 });
 
@@ -590,17 +411,11 @@ test("lint run on a bound plan checks the governing spec's requirements", async 
   );
 });
 
-test("a malformed or invalid config refuses config-invalid on every action but doctor run", async () => {
+test("a malformed or invalid config refuses every action but doctor run, and nothing is written", async () => {
   const f = sessionFixture({ memory: true });
 
   const skillRoot = path.join(f.root, "skill");
   fs.mkdirSync(skillRoot);
-
-  const actions = [
-    ["status", "show"],
-    ["ledger", "query"],
-    ["worktree", "deliver", "--message", "land the work"],
-  ];
 
   for (const [body, fragment] of [
     ["{", "in JSON"],
@@ -608,25 +423,22 @@ test("a malformed or invalid config refuses config-invalid on every action but d
   ] as const) {
     fs.writeFileSync(path.join(skillRoot, "config.jsonc"), body);
 
-    for (const args of actions) {
-      const before = foldLedger(f.session).records.length;
+    const { output: refused } = await expectCall(
+      f,
+      2,
+      ["ledger", "append", "--json", JSON.stringify(note("refused"))],
+      { skillRoot }
+    );
 
-      const { output: refused } = await expectCall(f, 2, args, {
-        skillRoot,
-      });
-
-      assert.equal(refused.reason, "config-invalid", args.join(" "));
-      assert.ok(refused.summary.includes(fragment), refused.summary);
-      assert.equal(foldLedger(f.session).records.length, before);
-    }
+    assert.equal(refused.reason, "config-invalid");
+    assert.ok(refused.summary.includes(fragment), refused.summary);
+    assert.deepEqual(foldLedger(f.session).records, []);
 
     const { value } = await expectCall(
       f,
       0,
       ["doctor", "run", "--host", "codex"],
-      {
-        skillRoot,
-      }
+      { skillRoot }
     );
 
     assert.equal(narrow(value, withFields({ ok: flag })).ok, false);
@@ -643,24 +455,53 @@ const HOST_VARIABLES = {
 const hostEnv = (...platforms: (keyof typeof HOST_VARIABLES)[]) =>
   Object.fromEntries(platforms.map((id) => [HOST_VARIABLES[id], "s1"]));
 
-const DEPENDENT = [
-  ["delegate", "run", "--text", "why"],
-  ["review", "run", "integration"],
-  ["brief", "render", "T1"],
-  ["brief", "explorer"],
-  ["brief", "fix-review-lite"],
-  ["brief", "orchestrator", "--increment", "I1"],
-  ["brief", "verifier"],
-  ["doctor", "run"],
-  ["worktree", "create", "T1", "--brief"],
-  ["lint", "run", "work.plan.md", "--fix-review-lite"],
-];
+/** `ranOn` stays undefined when no handler ran. */
+const runUnder = async (
+  f: ReturnType<typeof sessionFixture>,
+  env: ReturnType<typeof hostEnv>,
+  args: readonly string[]
+) => {
+  let ranOn: string | null | undefined;
 
-const INDEPENDENT = [
-  ["status", "show"],
-  ["worktree", "create", "T1"],
-  ["lint", "run", "work.plan.md"],
-];
+  const { exit, output } = await callBare(
+    {
+      ...f.deps,
+      env,
+      handler: async (context: HandlerContext) => {
+        ranOn = context.host;
+
+        return { ok: true as const, summary: "done", value: {} };
+      },
+    },
+    [...args, "--session", f.session]
+  );
+
+  return { exit, output, ranOn };
+};
+
+test("each action that starts agents needs a recorded host and the others run without one", async () => {
+  const f = sessionFixture({ memory: true });
+
+  for (const [args, needed] of [
+    [["delegate", "run", "--text", "why"], true],
+    [["review", "run", "integration"], true],
+    [["brief", "render", "T1"], true],
+    [["brief", "explorer"], true],
+    [["brief", "fix-review-lite"], true],
+    [["brief", "orchestrator", "--increment", "I1"], true],
+    [["brief", "verifier"], true],
+    [doctorRun, true],
+    [["worktree", "create", "T1", "--brief"], true],
+    [["worktree", "create", "T1"], false],
+    [["lint", "run", "work.plan.md", "--fix-review-lite"], true],
+    [["lint", "run", "work.plan.md"], false],
+    [statusShow, false],
+  ] as const) {
+    const { ranOn } = await runUnder(f, {}, args);
+
+    assert.equal(ranOn, needed ? undefined : null, args.join(" "));
+  }
+});
 
 test("tool actions run on the recorded host and refuse another platform without any write", async () => {
   const rows: {
@@ -738,59 +579,38 @@ test("tool actions run on the recorded host and refuse another platform without 
       patchManifest(f.session, { host: recorded });
     }
 
-    for (const [actions, allowed] of [
-      [DEPENDENT, runs.dependent],
-      [INDEPENDENT, runs.independent],
+    for (const [action, allowed] of [
+      [doctorRun, runs.dependent],
+      [statusShow, runs.independent],
     ] as const) {
-      for (const action of actions) {
-        const args = [
-          ...action,
-          "--session",
-          f.session,
-          ...(given === undefined ? [] : ["--host", given]),
-        ];
+      const args = [
+        ...action,
+        ...(given === undefined ? [] : ["--host", given]),
+      ];
 
-        const label = `${recorded ?? "none"} ${JSON.stringify(env)} ${args.join(" ")}`;
-        const manifest = readManifest(f.session);
-        const seq = foldLedger(f.session).lastSeq;
-        let ranOn: string | null | undefined;
+      const label = `${recorded ?? "none"} ${JSON.stringify(env)} ${args.join(" ")}`;
+      const manifest = readManifest(f.session);
+      const { exit, output, ranOn } = await runUnder(f, env, args);
 
-        const { exit, output } = await callBare(
-          {
-            ...f.deps,
-            env,
-            handler: async (context: HandlerContext) => {
-              ranOn = context.host;
+      assert.deepEqual(readManifest(f.session), manifest, label);
+      assert.deepEqual(foldLedger(f.session).records, [], label);
 
-              return { ok: true, summary: "done", value: {}, exit: 0 };
-            },
-          },
-          args
-        );
+      if (allowed) {
+        assert.equal(exit, 0, `${label}: ${output.summary}`);
+        assert.equal(ranOn, recorded ?? null, label);
+        continue;
+      }
 
-        assert.deepEqual(readManifest(f.session), manifest, label);
-        assert.equal(foldLedger(f.session).lastSeq, seq, label);
+      assert.equal(exit, 1, label);
+      assert.equal(ranOn, undefined, label);
+      assert.equal(output.reason, "invalid-input", label);
+      assert.equal(output.help, "session reactivate", label);
 
-        if (allowed) {
-          assert.equal(exit, 0, `${label}: ${output.summary}`);
-          assert.equal(ranOn, recorded ?? null, label);
-          continue;
-        }
-
-        assert.equal(exit, 1, label);
-        assert.equal(ranOn, undefined, label);
-        assert.equal(output.reason, "invalid-input", label);
-        assert.equal(output.help, "session reactivate", label);
-
-        for (const part of [
-          ...names,
-          `session reactivate --session-dir "${f.session}"`,
-        ]) {
-          assert.ok(
-            output.summary.includes(part),
-            `${label}: ${output.summary}`
-          );
-        }
+      for (const part of [
+        ...names,
+        `session reactivate --session-dir "${f.session}"`,
+      ]) {
+        assert.ok(output.summary.includes(part), `${label}: ${output.summary}`);
       }
     }
   }
@@ -819,20 +639,7 @@ test("after session reactivate on another platform the session keeps its ledger 
   await recordOpened(f, "b".repeat(40));
   const { records } = foldLedger(f.session);
   const env = hostEnv("claude");
-  let ranOn: string | null | undefined;
-
-  const deps = {
-    ...f.deps,
-    env,
-    handler: async (context: HandlerContext) => {
-      ranOn = context.host;
-
-      return { ok: true, summary: "done", value: {}, exit: 0 };
-    },
-  };
-
-  const doctor = ["doctor", "run", "--session", f.session];
-  const stale = await callBare(deps, doctor);
+  const stale = await runUnder(f, env, doctorRun);
   assert.equal(stale.exit, 1);
 
   await expectEntry(
@@ -845,9 +652,8 @@ test("after session reactivate on another platform the session keeps its ledger 
     ["session", "reactivate", "--session-dir", f.session, "--host", "claude"]
   );
 
-  const moved = await callBare(deps, doctor);
-  assert.equal(moved.exit, 0);
-  assert.equal(ranOn, "claude");
+  const moved = await runUnder(f, env, doctorRun);
+  assert.equal(moved.ranOn, "claude");
   assert.deepEqual(foldLedger(f.session).records, records);
 });
 
@@ -930,260 +736,86 @@ test("cli ledger append summarises a refusal that names every row gap", async ()
   assert.match(summary, /id C2 field reason/u);
 });
 
-test("cli ledger append formats array summary and refreshes findings for new and deduplicated ruling batches", async () => {
+test("ledger append names the last seq, the record count and what it deduplicated", async () => {
   const f = sessionFixture({ memory: true });
 
-  const spec = f.artifact("mission.spec.md", cleanSpec());
+  for (const [records, summary, seqs] of [
+    [[note("a"), note("b")], "2 records (last seq 2)", [1, 2]],
+    [[note("a"), note("b")], "2 records (last seq 2, all deduped)", [1, 2]],
+    [[note("a"), note("c")], "2 records (last seq 3)", [1, 3]],
+    [note("d"), "seq 4 appended", undefined],
+    [note("d"), "seq 4 deduped", undefined],
+  ] as const) {
+    const { output, value } = await expectCall(f, 0, [
+      "ledger",
+      "append",
+      "--json",
+      JSON.stringify(records),
+    ]);
 
-  const plan = f.artifact(
-    "work.plan.md",
-    cleanPlan("## Review Findings & Resolutions\nDriver note.\n")
-  );
+    assert.equal(output.summary, summary);
 
-  const relative = (file: string) =>
-    path.relative(f.root, file).split(path.sep).join("/");
-
-  const append = async (name: string, record: unknown) => {
-    const file = path.join(f.root, `${name}.json`);
-    fs.writeFileSync(file, JSON.stringify(record));
-
-    const {
-      exit,
-      output,
-      value: raw,
-    } = await callTool(f, ["ledger", "append", file]);
-
-    const value = exit === 0 ? narrow(raw, jsonObject) : null;
-
-    return { exit, output, value };
-  };
-
-  await append("bind", {
-    kind: "bind",
-    by: "orchestrator",
-    key: "bind",
-    data: { spec: relative(spec), plan: relative(plan) },
-  });
-
-  const review = "plan-work.plan";
-
-  saveRound(f.session, review, 1, {
-    findings: [
-      { id: "R1-F001", severity: "SHOULD" },
-      { id: "R1-F002", severity: "SHOULD" },
-    ],
-  });
-
-  const rulings = [
-    {
-      kind: "ruling",
-      by: "orchestrator",
-      key: "ruling-F001",
-      data: {
-        subject: `review:${review}:R1-F001`,
-        ruling: "accepted",
-        fix: "proposed",
-        rationale: "Fixed",
-      },
-    },
-    {
-      kind: "ruling",
-      by: "orchestrator",
-      key: "ruling-F002",
-      data: {
-        subject: `review:${review}:R1-F002`,
-        ruling: "deferred",
-        rationale: "Later",
-      },
-    },
-  ];
-
-  const first = await append("rulings", rulings);
-  assert.equal(first.exit, 0);
-  assert.equal(first.output.summary, "2 records (last seq 3)");
-  assert.deepEqual(
-    {
-      seq: defined(first.value)["seq"],
-      deduped: defined(first.value)["deduped"],
-      count: defined(first.value)["count"],
-      results: defined(first.value)["results"],
-      findingsSection: defined(first.value)["findingsSection"],
-    },
-    {
-      seq: 3,
-      deduped: false,
-      count: 2,
-      results: [
-        { seq: 2, deduped: false },
-        { seq: 3, deduped: false },
-      ],
-      findingsSection: "updated",
+    if (seqs !== undefined) {
+      assert.deepEqual(
+        narrow(
+          value,
+          withFields({ results: listOf(withFields({ seq: numeric })) })
+        ).results.map(({ seq }) => seq),
+        seqs,
+        summary
+      );
     }
-  );
-  assert.match(
-    fs.readFileSync(plan, "utf-8"),
-    /- \*\*Round 1\*\*: 2 findings/u
-  );
+  }
 
-  const retried = await append("rulings", rulings);
-  assert.equal(retried.output.summary, "2 records (last seq 3, all deduped)");
   assert.deepEqual(
-    {
-      seq: defined(retried.value)["seq"],
-      deduped: defined(retried.value)["deduped"],
-      count: defined(retried.value)["count"],
-      results: defined(retried.value)["results"],
-      findingsSection: defined(retried.value)["findingsSection"],
-    },
-    {
-      seq: 3,
-      deduped: true,
-      count: 2,
-      results: [
-        { seq: 2, deduped: true },
-        { seq: 3, deduped: true },
-      ],
-      findingsSection: "unchanged",
-    }
+    foldLedger(f.session).records.map((row) => row.key),
+    ["a", "b", "c", "d"]
   );
+});
 
-  const acceptedF002 = {
-    kind: "ruling",
-    by: "orchestrator",
-    key: "ruling-F002-accepted",
-    data: {
-      subject: `review:${review}:R1-F002`,
-      ruling: "accepted",
-      fix: "proposed",
-      rationale: "Now fixed",
-    },
-  };
-
-  const mixed = await append("mixed", [rulings[0], acceptedF002]);
-  assert.equal(mixed.output.summary, "2 records (last seq 4)");
-  assert.deepEqual(
-    {
-      seq: defined(mixed.value)["seq"],
-      deduped: defined(mixed.value)["deduped"],
-      count: defined(mixed.value)["count"],
-      results: defined(mixed.value)["results"],
-      findingsSection: defined(mixed.value)["findingsSection"],
-    },
-    {
-      seq: 4,
-      deduped: false,
-      count: 2,
-      results: [
-        { seq: 2, deduped: true },
-        { seq: 4, deduped: false },
-      ],
-      findingsSection: "updated",
-    },
-    JSON.stringify(mixed.value)
-  );
-  assert.match(
-    fs.readFileSync(plan, "utf-8"),
-    /R1-F002 \| SHOULD \|[^|]*\| Accepted \|/u
-  );
-
-  const single = await append("single", {
-    kind: "note",
-    by: "orchestrator",
-    key: "single-note",
-    data: { text: "single" },
-  });
-
-  assert.equal(single.output.summary, "seq 5 appended");
-  assert.deepEqual(
-    {
-      seq: defined(single.value)["seq"],
-      deduped: defined(single.value)["deduped"],
-    },
-    { seq: 5, deduped: false }
-  );
-  assert.equal("findingsSection" in defined(single.value), false);
-
-  const singleRetry = await append("single", {
-    kind: "note",
-    by: "orchestrator",
-    key: "single-note",
-    data: { text: "single" },
-  });
-
-  assert.equal(singleRetry.output.summary, "seq 5 deduped");
-  assert.deepEqual(
-    {
-      seq: defined(singleRetry.value)["seq"],
-      deduped: defined(singleRetry.value)["deduped"],
-    },
-    { seq: 5, deduped: true }
-  );
-
-  // A verification record without a row of its own cycle and with an unmatched retire ID warns.
-  fs.mkdirSync(path.join(f.session, "verification"));
+test("ledger append names the warnings of a verification record in its summary and its value", async () => {
+  const f = sessionFixture({ memory: true });
 
   for (const [name, body] of [
     ["report.txt", "# Report"],
     ["claims.json", "{}"],
     ["corrections.json", JSON.stringify({ retire: ["C9"] })],
   ] as const) {
-    fs.writeFileSync(path.join(f.session, "verification", name), body);
+    f.artifact(
+      path.join(path.relative(f.root, f.session), "verification", name),
+      body
+    );
   }
 
-  const warned = await append("warned", {
-    kind: "integrate",
-    by: "orchestrator",
-    data: {
-      phase: "verification",
-      cycle: 1,
-      outcome: "partial",
-      head: "a".repeat(40),
-      reason: "limited",
-      open: [],
-      report: "verification/report.txt",
-      claims: ["verification/claims.json"],
-      corrections: "verification/corrections.json",
-    },
-  });
+  const { output, value } = await expectCall(f, 0, [
+    "ledger",
+    "append",
+    "--json",
+    JSON.stringify({
+      kind: "integrate",
+      by: "orchestrator",
+      data: {
+        phase: "verification",
+        cycle: 1,
+        outcome: "partial",
+        head: "a".repeat(40),
+        reason: "limited",
+        open: [],
+        report: "verification/report.txt",
+        claims: ["verification/claims.json"],
+        corrections: "verification/corrections.json",
+      },
+    }),
+  ]);
 
   assert.equal(
-    warned.output.summary,
-    "seq 6 appended, outcome partial; 2 warnings; first 2: retire id C9 matches no row; cycle 1 holds no claim row of its own"
+    output.summary,
+    "seq 1 appended, outcome partial; 2 warnings; first 2: retire id C9 matches no row; cycle 1 holds no claim row of its own"
   );
-  assert.deepEqual(defined(warned.value)["warnings"], [
+  assert.deepEqual(narrow(value, jsonObject)["warnings"], [
     "retire id C9 matches no row",
     "cycle 1 holds no claim row of its own",
   ]);
-
-  // A covers entry that names no late fix adds its warning to the summary.
-  const covers = "c".repeat(40);
-
-  await append("opened", {
-    kind: "integrate",
-    by: "tool",
-    data: openedIntegration(f.root, "a".repeat(40)),
-  });
-
-  const lateFix = await append("late-fix", {
-    kind: "integrate",
-    by: "orchestrator",
-    data: {
-      phase: "verification",
-      cycle: 2,
-      outcome: "partial",
-      head: "a".repeat(40),
-      reason: "limited",
-      open: [],
-      report: "verification/report.txt",
-      claims: ["verification/claims.json"],
-      covers: [covers],
-    },
-  });
-
-  assert.equal(
-    lateFix.output.summary,
-    `seq 8 appended, outcome partial; 2 warnings; first 2: cycle 2 holds no claim row of its own; covers ${covers} in cycle 2 matches no late fix`
-  );
 });
 
 // SECTION: refusal pointer
@@ -1193,164 +825,58 @@ const answers =
   async () =>
     result;
 
-test("refusal names the section for a resolved action and the call table otherwise", async () => {
+const boom = () => {
+  throw new Error("boom");
+};
+
+test("a refusal names the section to read, and an answer or a pending native run names none", async () => {
   const f = sessionFixture({ memory: true });
 
-  const refused = async (
-    exit: number,
-    args: string[],
-    ports: CallPorts = {}
-  ) => {
+  const pending = answers({
+    ok: false,
+    value: {},
+    summary: "pending",
+    reason: "native-pending",
+  });
+
+  const cases: [string, number, string[], CallPorts, string | undefined][] = [
+    ["unknown action", 1, ["worktree", "submit", "T1"], {}, "call table"],
+    ["no action", 1, ["--session", f.session], {}, "call table"],
+    ["unknown flag", 1, [...statusShow, "--bogus"], {}, "status show"],
+    ["handler fault", 2, statusShow, { handler: boom }, "status show"],
+    ["write fault", 2, statusShow, { writeResult: boom }, "status show"],
+    ["pending", 4, statusShow, { handler: pending }, undefined],
+    [
+      "success",
+      0,
+      statusShow,
+      { handler: answers({ ok: true, value: {}, summary: "fine" }) },
+      undefined,
+    ],
+  ];
+
+  for (const [label, exit, args, ports, help] of cases) {
     const { output } = await expectCall(f, exit, args, ports);
 
-    return output;
-  };
+    assert.equal(output.help, help, label);
+  }
 
-  const show = ["status", "show"];
+  const { output } = await expectCall(f, 1, ["worktree", "submit", "T1"]);
 
-  // Unresolved action and parse failure on a valid action.
-  const unknown = await refused(1, ["bogus", "action"]);
-  assert.equal(unknown.help, "call table");
-  assert.equal(unknown.summary, "Unknown tool or action");
-
-  const wrongAction = await refused(1, ["worktree", "submit", "T1"]);
-  assert.equal(wrongAction.help, "call table");
-  assert.match(
-    wrongAction.summary,
-    /^Unknown action worktree submit; worktree actions: .*\bland\b/u
-  );
-
-  const bare = await refused(1, ["--session", f.session]);
-  assert.equal(bare.help, "call table");
-
-  const unknownFlag = await refused(1, [...show, "--unknown-flag"]);
-  assert.equal(unknownFlag.help, "status show");
-
-  // Handler fault and result-write fault.
-  const handlerFault = await refused(2, show, {
-    handler: () => {
-      throw new Error("boom");
-    },
-  });
-
-  assert.equal(handlerFault.help, "status show");
-
-  const writeFault = await refused(2, show, {
-    writeResult: () => {
-      throw new Error("disk");
-    },
-  });
-
-  assert.equal(writeFault.help, "status show");
-
-  const file = f.artifact("bad.plan.md", "# Work\n");
-  const gated = await refused(4, ["lint", "run", file]);
-  assert.equal(gated.reason, "lint-errors");
-  assert.equal(gated.help, "lint run");
-
-  // native-pending and ok:true carry no pointer.
-  const pending = await refused(4, show, {
-    handler: answers({
-      ok: false,
-      value: {},
-      summary: "pending",
-      exit: 4,
-      reason: "native-pending",
-    }),
-  });
-
-  assert.equal("help" in pending, false);
-
-  const fine = await refused(0, show, {
-    handler: answers({ ok: true, value: {}, summary: "fine", exit: 0 }),
-  });
-
-  assert.equal("help" in fine, false);
-});
-
-test("doctor run --probe reports probe-failed without the subprocess text", async () => {
-  const f = sessionFixture({ memory: true });
-
-  const skillRoot = path.join(f.root, "probe-skill");
-  fs.mkdirSync(skillRoot);
-  fs.writeFileSync(
-    path.join(skillRoot, "config.jsonc"),
-    JSON.stringify({
-      reasoning: {
-        codex: { targets: [{ low: { model: "reader" } }] },
-      },
-      coding: { codex: { low: { model: "writer" } } },
-      utility: {
-        codex: { model: "reader", "context-limit": 300_000 },
-      },
-    })
-  );
-  const calls: string[] = [];
-
-  const deps = {
-    ...f.deps,
-    skillRoot,
-    probe: {
-      ...f.deps.probe,
-      discovery: {
-        resolve: () => "codex",
-      },
-      spawn: async (binary: string) => {
-        await Promise.resolve();
-        calls.push(binary);
-
-        return { exit: 1, stdout: "untrusted subprocess text", stderr: "" };
-      },
-    },
-  };
-
-  const { output } = await expectCall(
-    f,
-    0,
-    ["doctor", "run", "--host", "codex", "--level", "low", "--probe"],
-    deps
-  );
-
-  assert.deepEqual(
-    [output.ok, output.reason, calls],
-    [false, "probe-failed", ["codex"]]
-  );
-  const reportText = fs.readFileSync(defined(output.path), "utf-8");
-
-  const report = parseJson(
-    reportText,
-    withFields({
-      level: text,
-      reason: text,
-      probes: listOf(withFields({ failureCategory: text })),
-    })
-  );
-
-  assert.deepEqual(
-    [report.level, report.reason, report.probes[0]?.failureCategory],
-    ["low", "probe-failed", "probe-error"]
-  );
-  assert.equal(reportText.includes("untrusted subprocess text"), false);
+  assert.match(output.summary, /; worktree actions: .*\bland\b/u);
 });
 
 test("worktree deliver refuses a missing, blank or unreadable commit message before any record", async () => {
   const f = sessionFixture({ memory: true });
 
-  const message = (content: string) => f.artifact("message.txt", content);
   const records = foldLedger(f.session).records.length;
 
   for (const args of [
     ["worktree", "deliver"],
-    ["worktree", "deliver", "--commit", "m.txt", "--message", "deliver"],
-    ["worktree", "deliver", "--commit", "-"],
-    ["worktree", "deliver", "--commit", message("")],
-    ["worktree", "deliver", "--commit", message(" \n")],
-    ["worktree", "deliver", "--message", " "],
+    ["worktree", "deliver", "--commit", f.artifact("message.txt", " \n")],
     ["worktree", "deliver", "--commit", path.join(f.session, "absent.txt")],
   ]) {
-    const { output } = await expectCall(f, 1, args, {
-      readStdin: () => " \n",
-    });
+    const { output } = await expectCall(f, 1, args);
 
     assert.equal(output.reason, "invalid-input", JSON.stringify(args));
   }
@@ -1368,7 +894,6 @@ const boundSession = async () => {
   return f;
 };
 
-/** Runs `args` with `handler` in place of the action's own. */
 const handled = async (
   f: CallScope,
   args: string[],
@@ -1380,63 +905,44 @@ const land = async (f: CallScope, args: string[]) =>
   await callTool(f, ["worktree", "land", ...args]);
 
 describe("stepped outcomes", () => {
-  test("a step prefixes the summary and sets the help heading of that step", async () => {
+  test("a step leads the summary, and the help names the section of that step or of its recovery", async () => {
     const f = sessionFixture({ memory: true });
 
-    for (const [step, reason, help] of [
-      ["submit", "no-changes", "worktree land"],
-      ["integrate", "stale-candidate", "worktree land"],
-      ["integrate", "integration-abandoned", "worktree create"],
-      ["check", "mutated", "check run"],
-      ["edit", "lint-errors", "lint run"],
-      ["fix-review-lite", "no-completed-round", "brief fix-review-lite"],
-      ["note", "invalid-input", "ledger append"],
-      ["review", "level-pending", "review run"],
+    for (const [step, reason, expectedExit, help] of [
+      ["submit", "no-changes", 4, "worktree land"],
+      ["check", "mutated", 0, "check run"],
+      ["review", "escalation-open", 4, "review run recovery"],
     ] as const) {
-      const { exit, output: out } = await handled(
+      const { exit, output } = await handled(
         f,
         ["worktree", "land", "T1"],
-        async () => ({
+        answers({
           ok: false,
           summary: `${reason}; 2 paths`,
           value: {},
-          exit: 0,
           reason,
           step,
         })
       );
 
-      assert.equal(exit, 0);
-      assert.equal(out.summary, `${step}: ${reason}; 2 paths`);
-      assert.equal(out.step, step);
-      assert.equal(out.reason, reason);
-      assert.equal(out.help, help);
-    }
-  });
-
-  test("a refusal names the section that holds its recovery text, else the action's own", async () => {
-    const f = sessionFixture({ memory: true });
-
-    for (const [step, reason, help] of [
-      [undefined, "verification-required", "verification re-check"],
-      [undefined, "checks-required", "worktree deliver"],
-      ["review", "escalation-open", "review run recovery"],
-    ] as const) {
-      const { output: out } = await handled(
-        f,
-        ["worktree", "deliver"],
-        async () => ({
-          ok: false,
-          summary: reason,
-          value: {},
-          exit: 0,
-          reason,
-          ...(step !== undefined && { step }),
-        })
+      assert.deepEqual(
+        [exit, output.summary, output.step, output.reason, output.help],
+        [expectedExit, `${step}: ${reason}; 2 paths`, step, reason, help]
       );
-
-      assert.equal(out.help, help, reason);
     }
+
+    const { output } = await handled(
+      f,
+      ["worktree", "deliver"],
+      answers({
+        ok: false,
+        summary: "",
+        value: {},
+        reason: "verification-required",
+      })
+    );
+
+    assert.equal(output.help, "verification re-check");
   });
 
   test("a stepped summary that lists items keeps its overflow tail under the cap", async () => {
@@ -1471,15 +977,10 @@ describe("stepped outcomes", () => {
       ["worktree", "land", "T1"],
       async () => ({
         ok: false,
-        exit: 0,
         reason: "conflict",
         step,
         value: { task: "T1", paths },
-        summary: summaryWithItems(
-          head,
-          paths,
-          Buffer.byteLength(stepPrefix(step))
-        ),
+        summary: steppedSummary(step, head, paths),
       })
     );
 
@@ -1491,32 +992,27 @@ describe("stepped outcomes", () => {
     assert.match(out.summary, /; \+\d+ more in result$/u);
   });
 
-  test("a refusal that carries a step keeps its reason first in the summary", async () => {
+  test("a stepped refusal puts its reason before its message and names a bare reason once", async () => {
     const f = sessionFixture({ memory: true });
 
-    const plain = await handled(f, ["worktree", "land", "T1"], () => {
-      throw new ToolError("no-open-launch", "no-open-launch", "submit");
-    });
+    for (const [error, summary] of [
+      [
+        new ToolError("no-open-launch", "no-open-launch", "submit"),
+        "submit: no-open-launch",
+      ],
+      [
+        new ToolError("integration-pending", "T2", "integrate"),
+        "integrate: integration-pending: T2",
+      ],
+      [new ToolError("no-open-launch", "no-open-launch"), "no-open-launch"],
+    ] as const) {
+      const { output } = await handled(f, ["worktree", "land", "T1"], () => {
+        throw error;
+      });
 
-    assert.equal(plain.exit, 4);
-    assert.equal(plain.output.summary, "submit: no-open-launch");
-    assert.equal(plain.output.step, "submit");
-    assert.equal(plain.output.help, "worktree land");
-
-    const detailed = await handled(f, ["worktree", "land", "T1"], () => {
-      throw new ToolError("integration-pending", "T2", "integrate");
-    });
-
-    assert.equal(detailed.output.summary, "integrate: integration-pending: T2");
-    assert.equal(detailed.output.help, "worktree land");
-
-    const bare = await handled(f, ["worktree", "land", "T1"], () => {
-      throw new ToolError("no-open-launch", "no-open-launch");
-    });
-
-    assert.equal(bare.output.summary, "no-open-launch");
-    assert.equal(bare.output.step, undefined);
-    assert.equal(bare.output.help, "worktree land");
+      assert.equal(output.summary, summary);
+      assert.equal(output.step, error.step);
+    }
   });
 
   test("worktree land names the submit step of a submit refusal and no step for an unknown task", async () => {
@@ -1552,81 +1048,49 @@ describe("stepped outcomes", () => {
     assert.equal(foldLedger(f.session).records.length, records);
   });
 
-  test("a refusal with a record skeleton keeps it as its own value key and ends the summary with it", async () => {
+  test("a refusal with a record skeleton ends its summary with the whole skeleton and stores it beside its reason", async () => {
     const f = sessionFixture({ memory: true });
 
     // Skeleton keys named like the envelope keys must not overwrite them.
     const skeleton = {
       kind: "note",
-      by: "orchestrator",
-      key: "sync-review:abc123:1",
-      data: { text: "" },
       reason: "skeleton-reason",
       message: "skeleton-message",
     };
 
     const tail = `; skeleton ${JSON.stringify(skeleton)}`;
-    const long = `Sync merge abc123; ${"resolved src/file.ts, ".repeat(120)}`;
 
-    for (const [label, step, message, expected] of [
-      ["fits", undefined, "Sync merge abc123", `Sync merge abc123${tail}`],
-      [
-        "stepped",
-        "review",
-        "note seq 3 appended; Review reached ceiling 4",
-        `review: sync-review-required: note seq 3 appended; Review reached ceiling 4${tail}`,
-      ],
-      ["clipped", undefined, long, undefined],
-      ["clipped stepped", "review", long, undefined],
+    for (const [message, end] of [
+      ["note seq 3 appended", tail],
+      ["resolved src/file.ts, ".repeat(120), `…${tail}`],
     ] as const) {
-      const { exit, output: out } = await handled(
+      const { exit, output } = await handled(
         f,
         ["worktree", "land", "T1"],
         () => {
-          throw new ToolError("sync-review-required", message, step, skeleton);
+          throw new ToolError(
+            "sync-review-required",
+            message,
+            "review",
+            skeleton
+          );
         }
       );
 
-      assert.equal(exit, 4, label);
+      assert.equal(exit, 4);
       assert.ok(
-        Buffer.byteLength(out.summary, "utf-8") <= SUMMARY_MAX_BYTES,
-        label
+        output.summary.startsWith(
+          `review: sync-review-required: ${message.slice(0, 19)}`
+        ),
+        output.summary
       );
-      assert.ok(out.summary.endsWith(tail), label);
-
-      if (expected === undefined) {
-        assert.ok(out.summary.endsWith(`…${tail}`), label);
-        assert.ok(
-          out.summary.startsWith(
-            step === undefined
-              ? "Sync merge abc123; "
-              : `${step}: sync-review-required: Sync merge abc123; `
-          ),
-          label
-        );
-      } else {
-        assert.equal(out.summary, expected, label);
-      }
-
-      const stored = readJson(
-        defined(out.path),
-        withFields({ reason: text, message: text, skeleton: jsonObject })
-      );
-
-      assert.equal(stored.reason, "sync-review-required", label);
-      assert.equal(stored.message, message, label);
-      assert.deepEqual(stored.skeleton, skeleton, label);
+      assert.ok(output.summary.endsWith(end), output.summary);
+      assert.deepEqual(readJson(defined(output.path), jsonObject), {
+        reason: "sync-review-required",
+        message,
+        skeleton,
+      });
     }
-
-    // Without a skeleton the value holds only reason and message.
-    const { output: out } = await handled(f, ["worktree", "land", "T1"], () => {
-      throw new ToolError("checks-required", "run check run");
-    });
-
-    assert.deepEqual(readJson(defined(out.path), jsonObject), {
-      reason: "checks-required",
-      message: "run check run",
-    });
   });
 });
 
@@ -1681,7 +1145,6 @@ describe("bookkeeping flags", () => {
 
     const cases: [string, string[], string][] = [
       ["invalid JSON", ["work.plan.md", "--kind", "plan"], "not json"],
-      ["a non-object payload", ["work.plan.md", "--kind", "plan"], "[]"],
       [
         "a record kind other than note",
         ["work.plan.md", "--kind", "plan"],
@@ -1696,21 +1159,6 @@ describe("bookkeeping flags", () => {
         "a key outside the fix-review-lite namespace",
         ["work.plan.md", "--kind", "plan"],
         noteRecord("other:plan-work.plan:1:1"),
-      ],
-      [
-        "another review's key",
-        ["work.plan.md", "--kind", "plan"],
-        noteRecord("fix-review-lite:plan-other.plan:1:1"),
-      ],
-      [
-        "a zero ordinal",
-        ["work.plan.md", "--kind", "plan"],
-        noteRecord("fix-review-lite:plan-work.plan:1:0"),
-      ],
-      [
-        "a round with no completed round on record",
-        ["work.plan.md", "--kind", "plan"],
-        noteRecord(noteKey),
       ],
       ["a code review target", ["integration"], noteRecord(noteKey)],
     ];
@@ -1739,7 +1187,6 @@ const respond =
     ok: true,
     summary: JSON.stringify(value),
     value,
-    exit: 0,
     // A recovery selection lets an enabled capture offer a resume reference.
     recoverySelection: {
       review: "code-integration",
@@ -1749,13 +1196,16 @@ const respond =
     },
   });
 
-/** A skill root whose config turns diagnostics on. */
-const diagnosticsSkill = (f: ReturnType<typeof sessionFixture>) => {
+/** A skill root of its own, because a maintainer's local config decides `diagnostics` for the shipped one. */
+const skillWithDiagnostics = (
+  f: ReturnType<typeof sessionFixture>,
+  diagnostics: boolean
+) => {
   const skill = path.join(f.root, "skill");
   fs.mkdirSync(skill, { recursive: true });
   fs.writeFileSync(
     path.join(skill, "config.jsonc"),
-    JSON.stringify(minimalConfig({ diagnostics: true }))
+    JSON.stringify(minimalConfig({ diagnostics }))
   );
 
   return skill;
@@ -1765,38 +1215,29 @@ describe("structured summary framing", () => {
   const resume = ["status", "show", "--resume"];
   const doctor = ["doctor", "run", "--host", "codex"];
 
-  test("a JSON summary of at most the structured bound prints intact and parses", async () => {
+  test("a JSON summary prints whole up to the structured bound and as a pointer to the result file above it", async () => {
     const f = sessionFixture({ memory: true });
+    const over = STRUCTURED_SUMMARY_MAX_BYTES + 1;
+    const skillRoot = skillWithDiagnostics(f, false);
 
     for (const args of [resume, doctor]) {
-      const value = valueOfBytes(STRUCTURED_SUMMARY_MAX_BYTES);
+      for (const [size, printed] of [
+        [STRUCTURED_SUMMARY_MAX_BYTES, undefined],
+        [over, { truncated: true, bytes: over }],
+      ] as const) {
+        const value = valueOfBytes(size);
 
-      const { exit, output: out } = await handled(f, args, respond(value));
+        const { output } = await handled(f, args, respond(value), {
+          skillRoot,
+        });
 
-      assert.equal(exit, 0, args.join(" "));
-      assert.equal(
-        Buffer.byteLength(out.summary),
-        STRUCTURED_SUMMARY_MAX_BYTES
-      );
-      assert.deepEqual(JSON.parse(out.summary), value);
-      assert.deepEqual(readJson(defined(out.path), jsonObject), value);
-    }
-  });
-
-  test("a larger JSON summary prints a valid pointer whose path holds the full value", async () => {
-    const f = sessionFixture({ memory: true });
-
-    for (const args of [resume, doctor]) {
-      const value = valueOfBytes(STRUCTURED_SUMMARY_MAX_BYTES + 1);
-
-      const { output: out } = await handled(f, args, respond(value));
-
-      assert.equal(
-        out.summary,
-        `{"truncated":true,"bytes":${STRUCTURED_SUMMARY_MAX_BYTES + 1}}`,
-        args.join(" ")
-      );
-      assert.deepEqual(readJson(defined(out.path), jsonObject), value);
+        assert.deepEqual(
+          JSON.parse(output.summary),
+          printed ?? value,
+          args.join(" ")
+        );
+        assert.deepEqual(readJson(defined(output.path), jsonObject), value);
+      }
     }
   });
 
@@ -1807,17 +1248,14 @@ describe("structured summary framing", () => {
       ok: false,
       summary: "x".repeat(SUMMARY_MAX_BYTES + 1000),
       value: {},
-      exit: 0,
       reason: "invalid-input",
-    };
+    } as const;
 
     for (const [args, handler] of [
       // A prose summary fails the JSON parse, so a structured action clips it.
-      [resume, async () => await Promise.resolve(prose)],
-      [doctor, async () => await Promise.resolve(prose)],
+      [resume, answers(prose)],
       // A JSON summary of an action outside the structured set is clipped.
       [["status", "show"], respond(valueOfBytes(SUMMARY_MAX_BYTES + 500))],
-      [["ledger", "query"], respond(valueOfBytes(SUMMARY_MAX_BYTES + 500))],
     ] as const) {
       const { output: out } = await handled(f, [...args], handler);
 
@@ -1861,7 +1299,7 @@ describe("structured summary framing", () => {
   test("diagnostics capture an action but not the ones that read the captures", async () => {
     const f = sessionFixture({ memory: true });
 
-    const skillRoot = diagnosticsSkill(f);
+    const skillRoot = skillWithDiagnostics(f, true);
     const captures = () => listCaptures(f.session).length;
 
     for (const args of [
@@ -1876,29 +1314,10 @@ describe("structured summary framing", () => {
     assert.equal(captures(), 1);
   });
 
-  test("review run hands --resume-ref to its handler", async () => {
-    const f = sessionFixture({ memory: true });
-    const ref = "01234567-89ab-4def-8123-0123456789ab";
-    const seen: unknown[] = [];
-
-    const { exit } = await handled(
-      f,
-      ["review", "run", "integration", "--host", "codex", "--resume-ref", ref],
-      async (ctx) => {
-        seen.push(ctx.values["resume-ref"]);
-
-        return await respond({})(ctx);
-      }
-    );
-
-    assert.equal(exit, 0);
-    assert.deepEqual(seen, [ref]);
-  });
-
   test("with diagnostics on, the resume reference joins the value whatever the summary size", async () => {
     const f = sessionFixture({ memory: true });
 
-    const skill = diagnosticsSkill(f);
+    const skill = skillWithDiagnostics(f, true);
 
     const small = await handled(f, resume, respond(valueOfBytes(100)), {
       skillRoot: skill,

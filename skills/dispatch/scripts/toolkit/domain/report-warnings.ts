@@ -7,6 +7,7 @@ import type {
   ReconcileValues,
 } from "./diagnostics-types.ts";
 import { num } from "./format.ts";
+import { cappedText, plainText } from "./report-values.ts";
 import { plural } from "./sanitize.ts";
 
 const PARTIAL_COVERAGE = "- Coverage warning: partial";
@@ -20,8 +21,7 @@ interface WarningFacts {
   cover: CostCoverage;
   reconcile: readonly ReconcileValues[];
   provenance: ProvenanceValues;
-  hostsText: string;
-  retroStates: string;
+  hostCut: Parameters<typeof cappedText>[0];
 }
 
 export const warningLines = ({
@@ -29,9 +29,8 @@ export const warningLines = ({
   pricer,
   cover: { coverage, rateBasis },
   reconcile,
-  provenance: { collection },
-  hostsText,
-  retroStates,
+  provenance: { collection, retroState },
+  hostCut,
 }: WarningFacts) => {
   const overrides = rateBasis.originCounts.override;
 
@@ -53,7 +52,7 @@ export const warningLines = ({
     ...(runs.some((r) =>
       (r.hostUsages ?? []).some((host) => host.unavailable !== undefined)
     )
-      ? [`- Host warning: ${hostsText}`]
+      ? [`- Host warning: ${cappedText(hostCut)}`]
       : []),
     ...(collection.state === "partial"
       ? [`- Collection warning: partial · ${collectionCountsText(collection)}`]
@@ -61,7 +60,7 @@ export const warningLines = ({
     ...(runs.some((r) =>
       ["invalid", "malformed", "unreadable"].includes(r.retroState)
     )
-      ? [`- Retro warning: ${retroStates}`]
+      ? [`- Retro warning: ${plainText(retroState)}`]
       : []),
   ];
 };

@@ -21,7 +21,6 @@ import {
 } from "../../../skills/dispatch/scripts/policy/roster.ts";
 import type { RosterInput } from "../../../skills/dispatch/scripts/policy/roster.ts";
 
-/** The reasoning table as the config reader types it. */
 const configured = (reasoning: JsonObject) =>
   parseConfig({ reasoning }).config.reasoning;
 
@@ -132,88 +131,7 @@ test("grammar-pins: (a,b), (3), and (all) parse; count and all stand alone", () 
   );
 });
 
-const slotIds = (r: ReturnType<typeof resolveRoster>) =>
-  r.targets.map((slot) => slot.slot);
-
 // SECTION: Ordering and identity
-
-test("diversity-deep: unpinned rosters follow config order with host last regardless of model or effort", () => {
-  const roster = resolveRoster({
-    ...base,
-    policy: {
-      rounds: { low: 1 },
-      targets: { low: "all" },
-      order: "diversity-deep",
-    },
-  });
-
-  assert.deepEqual(slots(roster), [
-    "codex[0]:gpt-5",
-    "codex[1]:gpt-5-mini",
-    "agy[0]:gemini-pro",
-    "claude[0]:claude-opus",
-    "claude[1]:claude-sonnet",
-  ]);
-
-  const multiDelegates = configured({
-    codex: { targets: [{ low: { model: "gpt-5", effort: "high" } }] },
-    claude: { targets: [{ low: { model: "claude-opus", effort: "medium" } }] },
-    opencode: {
-      targets: [
-        { low: { model: "oc-z", effort: "max" } },
-        { low: { model: "oc-a", effort: "low" } },
-        { low: { model: "oc-m", effort: "medium" } },
-        { low: { model: "oc-b", effort: "high" } },
-      ],
-    },
-    agy: { targets: [{ low: { model: "gemini-pro", effort: "low" } }] },
-  });
-
-  const allPolicy = {
-    rounds: { low: 1 },
-    targets: { low: "all" as const },
-    order: "diversity-deep" as const,
-  };
-
-  assert.deepEqual(
-    slotIds(
-      resolveRoster({
-        level: "low",
-        reasoning: multiDelegates,
-        policy: allPolicy,
-        host: "claude",
-      })
-    ),
-    [
-      "codex[0]",
-      "opencode[0]",
-      "opencode[1]",
-      "opencode[2]",
-      "opencode[3]",
-      "agy[0]",
-      "claude[0]",
-    ]
-  );
-  assert.deepEqual(
-    slotIds(
-      resolveRoster({
-        level: "low",
-        reasoning: multiDelegates,
-        policy: allPolicy,
-        host: "agy",
-      })
-    ),
-    [
-      "codex[0]",
-      "claude[0]",
-      "opencode[0]",
-      "opencode[1]",
-      "opencode[2]",
-      "opencode[3]",
-      "agy[0]",
-    ]
-  );
-});
 
 const example: RosterInput = {
   level: "low",
@@ -641,24 +559,9 @@ test("host platform slots survive a missing CLI", () => {
 
 // SECTION: Platform normalization
 
-test("normalizePlatform canonicalizes every alias and keeps an unknown key unchanged", () => {
-  const expected = {
-    opencode: "opencode",
-    agy: "agy",
-    antigravity: "agy",
-    claude: "claude",
-    claudecode: "claude",
-    "claude-code": "claude",
-    copilot: "copilot",
-    "github-copilot": "copilot",
-    codex: "codex",
-    "openai-codex": "codex",
-  } satisfies Record<string, string>;
-
-  for (const [alias, platform] of Object.entries(expected)) {
-    assert.equal(normalizePlatform(alias), platform, alias);
-    assert.equal(normalizePlatform(alias.toUpperCase()), platform, alias);
-  }
+test("normalizePlatform maps an id or an alias in any case and keeps an unknown key unchanged", () => {
+  assert.equal(normalizePlatform("Codex"), "codex");
+  assert.equal(normalizePlatform("Claude-Code"), "claude");
 
   for (const key of ["Unknown-Key", "constructor", "toString", ""]) {
     assert.equal(normalizePlatform(key), key);

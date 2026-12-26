@@ -4,23 +4,20 @@ import os from "node:os";
 import path from "node:path";
 
 import type { JsonObject } from "../../skills/dispatch/scripts/lib/json.ts";
-import type { PlatformId } from "../../skills/dispatch/scripts/lib/platform-registry.ts";
 import { createSessionDb } from "../../skills/dispatch/scripts/lib/session-db.ts";
 import type { SeedRow } from "../../skills/dispatch/scripts/lib/session-db.ts";
+import { SESSION_ROOT } from "../../skills/dispatch/scripts/lib/session-paths.ts";
 import { canonicalRepositoryRoot } from "../../skills/dispatch/scripts/lib/session.ts";
-import type {
-  ModeId,
-  RunOutcome,
-} from "../../skills/dispatch/scripts/platforms/types.ts";
-import type { SlotRequest } from "../../skills/dispatch/scripts/toolkit/handler.ts";
+import type { RunOutcome } from "../../skills/dispatch/scripts/platforms/types.ts";
 import type { Caller } from "./call-context.ts";
 import { stubDeps } from "./cli-deps.ts";
 import { memoryFs } from "./memory-fs.ts";
 import { onRelease } from "./release.ts";
+import { okReply, scriptDelegate } from "./reporting-delegate.ts";
+import type { Launch } from "./reporting-delegate.ts";
 import { readReply } from "./session-call.ts";
 import { useMemorySessionDb } from "./session-db.ts";
 
-/** The folder name of the session that `createSession` opens by default. */
 export const SESSION_FOLDER = "20261023T0000Z-test";
 
 /** A manifest that the session readers accept for the folder `folderName` of the repository `root`; `fields` replace or add its fields. */
@@ -37,14 +34,13 @@ export const sessionManifest = (
   ...fields,
 });
 
-/** Creates a session folder of the repository `root` and its database, which holds the manifest and `records`; returns the folder. */
 export const createSession = (
   root: string,
   folderName = SESSION_FOLDER,
   fields: Parameters<typeof sessionManifest>[2] = {},
   records: readonly SeedRow[] = []
 ) => {
-  const session = path.join(root, ".scratch", "dispatch-skills", folderName);
+  const session = path.join(root, SESSION_ROOT, folderName);
 
   fs.mkdirSync(session, { recursive: true });
   createSessionDb(session, {
@@ -78,24 +74,9 @@ export const sessionFixture = ({
   const sleeps: number[] = [];
   const replies = new Map<string, RunOutcome>();
 
-  const launches: {
-    platform: PlatformId;
-    request: SlotRequest;
-    mode: ModeId;
-  }[] = [];
+  const launches: Launch[] = [];
 
   const deps = stubDeps({
-    delegate: async (platform, request, mode) => {
-      await Promise.resolve();
-      launches.push({ platform, request, mode });
-      const outcome = replies.get(`${platform}:${request.model}`);
-
-      if (!outcome) {
-        throw new Error(`Unscripted delegate ${platform}:${request.model}`);
-      }
-
-      return { outcome, invocations: [] };
-    },
     stdout: (line) => {
       lines.push(line);
     },
@@ -103,6 +84,16 @@ export const sessionFixture = ({
       await Promise.resolve();
       sleeps.push(ms);
     },
+  });
+
+  scriptDelegate({ deps, launches }, (platform, request) => {
+    const outcome = replies.get(`${platform}:${request.model}`);
+
+    if (!outcome) {
+      throw new Error(`Unscripted delegate ${platform}:${request.model}`);
+    }
+
+    return outcome;
   });
 
   const caller: Caller = { host: null };
@@ -117,7 +108,7 @@ export const sessionFixture = ({
   const script = (platform: string, model: string, text: string | RunOutcome) =>
     replies.set(
       `${platform}:${model}`,
-      typeof text === "string" ? { status: "ok", text, sessionId: null } : text
+      typeof text === "string" ? okReply(text) : text
     );
 
   return {

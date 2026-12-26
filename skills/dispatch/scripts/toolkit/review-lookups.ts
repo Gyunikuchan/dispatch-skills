@@ -5,7 +5,8 @@ import { within } from "../lib/fs-ext.ts";
 import { nodeRunnerFs } from "../platforms/node-process.ts";
 import { findSensitiveMatch } from "../platforms/sensitive-paths.ts";
 import { capped, differingFixes } from "./accepted-fixes.ts";
-import { addedCitations, safePathspec } from "./domain/fix-review-lite.ts";
+import { addedCitations } from "./domain/fix-review-lite.ts";
+import { safePathspec } from "./domain/pathspec.ts";
 import { parsePlan } from "./domain/plan-parse.ts";
 import type { InterRound } from "./domain/prompt.ts";
 import { safeRelativePath } from "./domain/relative-path.ts";
@@ -103,7 +104,6 @@ export const resolveCitations = ({
   };
 
   for (const citation of addedCitations(diff)) {
-    // NOTE: normalize to the repository-relative POSIX path so `./a.ts:1` and `a.ts:1` share one entry and one check.
     const normalized: FileRef = {
       ...citation,
       path: path.posix.normalize(citation.path),

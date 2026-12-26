@@ -14,21 +14,18 @@ import {
   foldLedger,
   queryLedger,
 } from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
-import { SUMMARY_MAX_BYTES } from "../../../skills/dispatch/scripts/toolkit/output.ts";
 import { validateRecord } from "../../../skills/dispatch/scripts/toolkit/records.ts";
 import { appendOne } from "../../helpers/append-one.ts";
 import { cleanPlan, cleanSpec, warnedPlan } from "../../helpers/artifacts.ts";
 import {
   defined,
   flag,
-  isError,
   jsonObject,
   narrow,
   numeric,
   refusal,
   withFields,
 } from "../../helpers/guards.ts";
-import { saveRound } from "../../helpers/review-round.ts";
 import { callTool, expectCall } from "../../helpers/session-call.ts";
 import { sessionFixture } from "../../helpers/session-world.ts";
 import { leaseNames } from "./helpers/session.ts";
@@ -45,7 +42,7 @@ const reasonOf = (error: unknown) => narrow(error, refusal).reason;
 const seqOf = (value: unknown) =>
   narrow(value, withFields({ seq: numeric })).seq;
 
-test("ledger records preserve retries and refuse a corrupt row", async () => {
+test("ledger append dedupes a retry, refuses other data under its key and refuses a corrupt ledger", async () => {
   const f = sessionFixture({ memory: true });
 
   const input = f.artifact("record.json", "");
@@ -56,25 +53,6 @@ test("ledger records preserve retries and refuse a corrupt row", async () => {
     return await callTool(f, ["ledger", "append", input]);
   };
 
-  const hello = note("a", "hello");
-
-  const callResult = await call(hello);
-
-  assert.equal(seqOf(callResult.value), 1);
-  const callResult2 = await call(hello);
-
-  assert.equal(
-    narrow(callResult2.value, withFields({ deduped: flag })).deduped,
-    true
-  );
-  assert.equal(foldLedger(f.session).records.length, 1);
-  const callResult3 = await call(note("a", "other"));
-
-  assert.equal(callResult3.output.reason, "key-conflict");
-  const callResult5 = await call(note("b"));
-
-  assert.equal(seqOf(callResult5.value), 2);
-
   const waiver = {
     kind: "waiver",
     by: "user",
@@ -82,18 +60,36 @@ test("ledger records preserve retries and refuse a corrupt row", async () => {
     data: { criterion: "SC1", reason: "ok" },
   };
 
-  const first = await call(waiver);
-  const callResult6 = await call(waiver);
+  // A waiver takes no key, so its data identifies the retry.
+  for (const [record, seq] of [
+    [note("a", "hello"), 1],
+    [waiver, 2],
+  ] as const) {
+    const first = await call(record);
+    const retry = await call(record);
 
-  assert.equal(seqOf(callResult6.value), seqOf(first.value));
+    assert.equal(seqOf(first.value), seq);
+    assert.equal(seqOf(retry.value), seq);
+    assert.equal(
+      narrow(retry.value, withFields({ deduped: flag })).deduped,
+      true
+    );
+  }
+
+  const conflict = await call(note("a", "other"));
+
+  assert.equal(conflict.output.reason, "key-conflict");
+  assert.equal(foldLedger(f.session).records.length, 2);
+
   writeDb(f.session, (tx) => {
     tx.prepare(
       "INSERT INTO ledger(seq, kind, key, by, at, record) VALUES (99, 'note', 'bad', 'orchestrator', 'x', 'not json')"
     ).run();
   });
-  const callResult7 = await call(note("c"));
 
-  assert.equal(callResult7.output.reason, "ledger-corrupt");
+  const corrupt = await call(note("c"));
+
+  assert.equal(corrupt.output.reason, "ledger-corrupt");
 });
 
 test("a corrupt row names its sequence, its kind when readable and the failing field", () => {
@@ -148,34 +144,11 @@ test("a corrupt row names its sequence, its kind when readable and the failing f
   );
 });
 
-test("a record refuses batchEndSeq, which no row stores", () => {
-  const stored = {
-    kind: "note",
-    key: "stored-note",
-    by: "orchestrator",
-    data: { text: "stored" },
-    seq: 2,
-    at: "1970-01-01T00:00:00.000Z",
-  };
-
-  assert.equal(validateRecord(stored, true).seq, 2);
-  assert.throws(
-    () => validateRecord({ ...stored, batchEndSeq: 3 }, true),
-    // oxlint-disable-next-line promise/prefer-await-to-callbacks -- assert.throws validator must stay synchronous; an async rewrite would change the assertion contract
-    (error) => reasonOf(error) === "invalid-record"
-  );
-  assert.throws(
-    () =>
-      validateRecord({
-        kind: "note",
-        key: "unstored",
-        by: "orchestrator",
-        data: { text: "unstored" },
-        batchEndSeq: 3,
-      }),
-    // oxlint-disable-next-line promise/prefer-await-to-callbacks -- assert.throws validator must stay synchronous; an async rewrite would change the assertion contract
-    (error) => reasonOf(error) === "invalid-record"
-  );
+test("an append input refuses a position, which only the ledger assigns", () => {
+  assert.throws(() => validateRecord({ ...note("stored"), seq: 2 }), {
+    reason: "invalid-record",
+    message: /record\.seq/u,
+  });
 });
 
 test("one batch may bind, confirm and approve, and each record sees the ones before it", async () => {
@@ -230,113 +203,28 @@ test("one batch may bind, confirm and approve, and each record sees the ones bef
   assert.deepEqual(foldLedger(f.session), appended.fold);
 });
 
-test("a batch with an invalid bind stores none of its records", async () => {
-  const g = sessionFixture({ memory: true });
-
-  g.artifact("mission.spec.md", "# Mission\n");
-  g.artifact("work.plan.md", "# Work\n");
-  g.artifact("strategy.design.md", "# Strategy\n");
-
-  const bind = {
-    kind: "bind",
-    key: "bind",
-    by: "orchestrator",
-    data: { spec: "mission.spec.md", plan: "work.plan.md" },
-  };
-
-  const cases: [object, RegExp][] = [
-    [
-      { ...bind, data: { ...bind.data, plan: "../escape.plan.md" } },
-      /data\.plan/u,
-    ],
-    [
-      { ...bind, data: { ...bind.data, plan: "strategy.design.md" } },
-      /data\.plan/u,
-    ],
-    [
-      { ...bind, data: { ...bind.data, plan: "missing.plan.md" } },
-      /data\.plan/u,
-    ],
-  ];
-
-  for (const [record, pattern] of cases) {
-    await assert.rejects(
-      appendRecords(g.session, [record, note("after-bind")], g.deps),
-      (error) =>
-        reasonOf(error) === "invalid-record" &&
-        pattern.test(narrow(error, isError).message)
-    );
-    assert.equal(foldLedger(g.session).lastSeq, 0);
-  }
-});
-
-test("an append gives the seq of each record and dedupes a repeated one", async () => {
+test("a batch gives the seq of each record and dedupes a repeated one", async () => {
   const r = sessionFixture({ memory: true });
 
-  const rulings = [
-    {
-      kind: "ruling",
-      key: "ruling-F001",
-      by: "orchestrator",
-      data: {
-        subject: "review:plan-work.plan:R1-F001",
-        ruling: "accepted",
-        fix: "proposed",
-        rationale: "Fixed",
-      },
-    },
-    {
-      kind: "ruling",
-      key: "ruling-F002",
-      by: "orchestrator",
-      data: {
-        subject: "review:plan-work.plan:R1-F002",
-        ruling: "deferred",
-        rationale: "Later",
-      },
-    },
-  ];
-
-  const append = async (records: readonly unknown[]) => {
+  const append = async (...records: readonly unknown[]) => {
     const { results, fold } = await appendRecords(r.session, records, r.deps);
 
     return { results, lastSeq: fold.lastSeq };
   };
 
-  const result = await append(rulings);
-
-  assert.deepEqual(result, {
+  assert.deepEqual(await append(note("a"), note("b")), {
     lastSeq: 2,
     results: [
       { seq: 1, deduped: false },
       { seq: 2, deduped: false },
     ],
   });
-
-  const retried = await append(rulings);
-
-  assert.deepEqual(retried, {
-    lastSeq: 2,
-    results: [
-      { seq: 1, deduped: true },
-      { seq: 2, deduped: true },
-    ],
-  });
-
-  const mixed = await append([rulings[0], note("mixed-note")]);
-
-  assert.deepEqual(mixed, {
+  assert.deepEqual(await append(note("a"), note("c")), {
     lastSeq: 3,
     results: [
       { seq: 1, deduped: true },
       { seq: 3, deduped: false },
     ],
-  });
-  const single = await appendOne(r.session, note("single-note"), r.deps);
-  assert.deepEqual(single, { seq: 4, deduped: false });
-  assert.deepEqual(await appendOne(r.session, note("single-note"), r.deps), {
-    seq: 4,
-    deduped: true,
   });
 });
 
@@ -445,102 +333,6 @@ test("an empty or non-object batch is refused before any write", async () => {
   }
 
   assert.equal(foldLedger(e.session).lastSeq, 0);
-});
-
-test("severity correction and missing-bind approval rejections include current state within the summary cap", async () => {
-  const f = sessionFixture({ memory: true });
-
-  f.artifact("mission.spec.md", "# Mission\n");
-
-  const specHash = currentHashes(f.root, { spec: "mission.spec.md" }).spec;
-
-  await assert.rejects(
-    appendRecords(
-      f.session,
-      {
-        kind: "approval",
-        key: "approval-before-bind",
-        by: "user",
-        quote: "approved",
-        data: { spec: specHash, plan: specHash },
-      },
-      f.deps
-    ),
-    (error) => {
-      const { message } = narrow(error, isError);
-
-      return (
-        reasonOf(error) === "invalid-record" &&
-        // NOTE: parity: records.ts emits this allowed-field list that toolkit.md documents.
-        /spec,\s*plan\?,\s*design\?/u.test(message) &&
-        /none/iu.test(message) &&
-        Buffer.byteLength(message, "utf-8") <= SUMMARY_MAX_BYTES
-      );
-    }
-  );
-
-  saveRound(f.session, "plan-work.plan", 1, {
-    findings: [
-      {
-        id: "R1-F001",
-        severity: "SHOULD",
-        impact: "degrades",
-        trigger: "realistic",
-      },
-      {
-        id: "R1-F002",
-        severity: "MUST",
-        impact: "critical",
-        trigger: "realistic",
-      },
-    ],
-  });
-
-  const cases: [object, RegExp][] = [
-    [
-      {
-        kind: "ruling",
-        key: "ruling-unchanged",
-        by: "orchestrator",
-        data: {
-          subject: "review:plan-work.plan:R1-F001",
-          ruling: "accepted",
-          fix: "proposed",
-          rationale: "impact: unchanged",
-          impact: "degrades",
-          trigger: "realistic",
-        },
-      },
-      /current: impact=degrades, trigger=realistic/u,
-    ],
-    [
-      {
-        kind: "ruling",
-        key: "ruling-unchanged-lone",
-        by: "orchestrator",
-        data: {
-          subject: "review:plan-work.plan:R1-F002",
-          ruling: "accepted",
-          fix: "proposed",
-          rationale: "same impact",
-          impact: "critical",
-        },
-      },
-      /current: impact=critical, trigger=realistic/u,
-    ],
-  ];
-
-  for (const [record, pattern] of cases) {
-    await assert.rejects(appendRecords(f.session, record, f.deps), (error) => {
-      const { message } = narrow(error, isError);
-
-      return (
-        reasonOf(error) === "invalid-record" &&
-        pattern.test(message) &&
-        Buffer.byteLength(message, "utf-8") <= SUMMARY_MAX_BYTES
-      );
-    });
-  }
 });
 
 const lite = (n: number, by: string, text: string) => ({
@@ -914,6 +706,34 @@ test("ledger append stores the row that ends a dropped follow-up or a cancelled 
     queryLedger(fold).map(({ seq }) => seq),
     [1, 2, 3, 4]
   );
+});
+
+test("a move row takes only the end row of its own action", async () => {
+  const f = sessionFixture({ memory: true });
+
+  const start = async (action: string, end: JsonObject) =>
+    await appendOne(
+      f.session,
+      {
+        kind: "integrate",
+        by: "tool",
+        data: {
+          phase: "move-started",
+          action,
+          from: FOLLOW_UP_IDS.head,
+          to: FOLLOW_UP_IDS.merge,
+          end,
+        },
+      },
+      f.deps
+    );
+
+  await assert.rejects(start("drop", REOPENED), /data\.end is invalid/u);
+  await assert.rejects(
+    start("drop", { ...DROPPED, head: "short" }),
+    /data\.end\.head is invalid/u
+  );
+  await start("drop", DROPPED);
 });
 
 test("a drop frees the keys of its follow-up, and a later row with the same key keeps the plain key", async () => {

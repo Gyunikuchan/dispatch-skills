@@ -1,6 +1,6 @@
-import { isToolAction } from "../../skills/dispatch/scripts/toolkit/capture-store.ts";
 import { main } from "../../skills/dispatch/scripts/toolkit/cli.ts";
 import { ACTION_CONTRACTS } from "../../skills/dispatch/scripts/toolkit/contracts.ts";
+import { isToolAction } from "../../skills/dispatch/scripts/toolkit/domain/tool-actions.ts";
 import type {
   CliDeps,
   Handler,

@@ -25,7 +25,7 @@ import {
 } from "./domain/severity.ts";
 import type { refutedRating, Severity } from "./domain/severity.ts";
 import type { Finding, RoundCause, StepBack } from "./domain/types.ts";
-import { isSlotOutcome, SLOTS_DIR } from "./fanout/store.ts";
+import { readSlots } from "./fanout/store.ts";
 import type { FanoutState, SlotOutcome } from "./fanout/store.ts";
 import type { Hashes, LedgerRecord } from "./records.ts";
 import {
@@ -52,7 +52,7 @@ export const reviewGenerationDirectory = (
   generation: number
 ) => path.join(roundDir, `gen-${generation}`);
 
-/** The diff packet of a generation, saved so a re-entered round renders the same prompt. */
+/** Saved so a re-entered round renders the same prompt. */
 export const reviewPacketFile = (generationDir: string) =>
   path.join(generationDir, "diff-packet.md");
 
@@ -118,7 +118,7 @@ export interface RejectionRequest {
   rationale: string;
   target: ReviewTarget;
   spec: { path: string; hash: string };
-  sourceSlots: string[];
+  sourceSlots: readonly string[];
 }
 
 export type RejectionReply = RejectionRequest & {
@@ -159,13 +159,10 @@ export interface RepositoryReport extends RepositoryComparison {
 export interface FindingsValue extends RepositoryReport {
   review: string;
   round: number;
-  cap: number;
-  level: string;
   findings: RoundFinding[];
   // Contrived `degrades`/`minor` findings the review left out of adjudication.
   omitted?: RoundFinding[];
   units: FindingUnit[];
-  clusters: { file: string; findings: string[] }[];
   failed: Extract<SlotOutcome, { state: "failed" }>[];
   // Set only for round 2 and later, once the round's findings are final.
   cause?: RoundCause;
@@ -310,7 +307,6 @@ export const isRoundFile = (value: unknown): value is RoundFile =>
     (slot) => isRecord(slot) && typeof slot["slot"] === "string"
   );
 
-// `writeGeneration` is the only round.json writer and sets every Round field; the guard proves the fields readers key on.
 const isStartedRound = (value: unknown): value is Round =>
   isRoundFile(value) &&
   isRecord(value) &&
@@ -327,7 +323,6 @@ export const readRound = (roundDir: string) =>
 export const isWholeTargetRound = ({ mode }: Pick<Round, "mode">) =>
   mode === "full" || mode === "coverage";
 
-/** A code round that recovery can resume: a Git target, the round's level, pins and start, and labelled roster slots. */
 export const isRecoveryRound = (value: unknown): value is Round => {
   if (!isStartedRound(value) || !isRecord(value)) {
     return false;
@@ -365,7 +360,6 @@ export const isFindingsFile = (value: unknown): value is FindingsFile =>
 export const isFinalizedFindings = (value: unknown): value is FindingsValue =>
   isFindingsFile(value) && isRecord(value) && Array.isArray(value["failed"]);
 
-// `finalizeRound` builds every findings file; the guard proves the fields readers key on.
 const isSavedFindings = (value: unknown): value is FindingsValue =>
   isFindingsFile(value);
 
@@ -399,6 +393,21 @@ export const savedRounds = (reviewDir: string) =>
     ({ number }) => savedRound(reviewDir, number)
   );
 
+export interface FinishedRound {
+  dir: string;
+  metadata: Round;
+  findings: FindingsValue;
+}
+
+/** The rounds that kept their findings; a malformed file refuses as `review-corrupt`. */
+export const finishedRounds = (rounds: readonly SavedRound[]) =>
+  rounds.flatMap(({ dir, round, findings }): FinishedRound[] => {
+    const metadata = valueOrRefuse(round);
+    const reported = valueOrRefuse(findings);
+
+    return metadata && reported ? [{ dir, metadata, findings: reported }] : [];
+  });
+
 // SECTION: Completed rounds
 
 interface RoundedFinding {
@@ -422,36 +431,17 @@ export interface CompletedRound {
 export const isBoundRound = (round: Pick<Round, "spec" | "target">) =>
   isRecord(round.spec) && isNonBlank(round.spec.path) && Boolean(round.target);
 
-/** The slot files of one generation, by name; each caller decides what an unusable file means. */
-export const slotFilesOf = (roundDir: string, generation: number) => {
-  const slots = path.join(
-    reviewGenerationDirectory(roundDir, generation),
-    SLOTS_DIR
-  );
-
-  return entriesOrEmpty(slots)
-    .filter((entry) => entry.isFile() && entry.name.endsWith(".json"))
-    .map((entry) => path.join(slots, entry.name))
-    .toSorted((a, b) => a.localeCompare(b));
-};
-
 const hasDoneSlot = (dir: string, generation: number, strict: boolean) =>
-  slotFilesOf(dir, generation).some((file) => {
-    const slot = readStored(file);
-
+  readSlots(reviewGenerationDirectory(dir, generation)).some((slot) => {
     if (slot.state === "unreadable") {
       throw slot.error;
     }
 
     if (slot.state === "malformed" && strict) {
-      corruptReview(file);
+      corruptReview(slot.file);
     }
 
-    return (
-      slot.state === "ok" &&
-      isRecord(slot.value) &&
-      slot.value["state"] === "done"
-    );
+    return slot.state === "ok" && slot.value.state === "done";
   });
 
 const roundedFindings = (read: Stored<FindingsValue>, strict: boolean) => {
@@ -577,7 +567,7 @@ interface ScannedRound {
   dir: string;
   round: Stored<unknown>;
   /** Slot files of the current generation, read only when round.json has the round shape. */
-  slots: Stored<unknown>[];
+  slots: Stored<SlotOutcome>[];
   findings: Stored<unknown>;
   /** Generation directories, plus the current generation. */
   generations: number[];
@@ -601,7 +591,7 @@ export const scanReviews = (session: string) => {
 
   const slots = (dir: string, generation: number) => {
     try {
-      return slotFilesOf(dir, generation).map(readStored);
+      return readSlots(reviewGenerationDirectory(dir, generation));
     } catch (error) {
       unreadable.push(error);
 
@@ -689,7 +679,7 @@ export const readReviews = (session: string) => {
         const outcome = valueOrRefuse(slot);
 
         if (
-          isSlotOutcome(outcome) &&
+          outcome !== null &&
           round.roster.some((entry) => entry.slot === outcome.slot)
         ) {
           bySlot.set(outcome.slot, outcome);

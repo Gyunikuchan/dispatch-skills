@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
+import { readConfig } from "../../../skills/dispatch/scripts/lib/config.ts";
 import { readManifest } from "../../../skills/dispatch/scripts/lib/session.ts";
 import { deliveryReadiness } from "../../../skills/dispatch/scripts/toolkit/delivery-gates.ts";
 import { appendRecords } from "../../../skills/dispatch/scripts/toolkit/ledger-append.ts";
@@ -9,7 +10,6 @@ import { FILE_PLAN } from "../../helpers/artifacts.ts";
 import { saveIntegrationRound } from "../../helpers/review-round.ts";
 import { checkRepo } from "./helpers/check-fixture.ts";
 
-// Two outputs that nobody edits by hand.
 const generatedPlan = FILE_PLAN.replace(
   "- Purpose: implements behavior.\n",
   [
@@ -61,7 +61,7 @@ const gateAfterSync = async (resolved: string[]) => {
       session: r.session,
       manifest: readManifest(r.session),
       deps: r.deps,
-      phases: {},
+      config: readConfig("", () => null),
     },
     fold,
     r.integration

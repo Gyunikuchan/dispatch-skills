@@ -10,11 +10,7 @@ import {
   reviewKindOf,
   reviewSubjectPrefix,
 } from "./domain/ids.ts";
-import {
-  parseReport,
-  requestAliases,
-  slotRequests,
-} from "./domain/review-reply.ts";
+import { parseSlotReport } from "./domain/review-reply.ts";
 import {
   effectiveSeverity,
   findingRulings,
@@ -48,20 +44,10 @@ export interface RejectionState {
   noResponses: number;
 }
 
-export interface ConfirmationRound {
-  review: string;
+interface RejectionRound {
   metadata: Pick<
     Round,
-    | "round"
-    | "generation"
-    | "cap"
-    | "startSeq"
-    | "target"
-    | "spec"
-    | "artifactPath"
-    | "roster"
-    | "requests"
-    | "mode"
+    "round" | "cap" | "startSeq" | "target" | "spec" | "roster" | "requests"
   >;
   findings: Pick<FindingsValue, "findings" | "confirmations">;
 }
@@ -86,9 +72,11 @@ export const rejectionRequest = (
   request: Omit<RejectionRequest, "requestId">
 ) => ({ ...request, requestId: identity(request) });
 
+/** `rounds` are the rounds of `review`, oldest first. */
 // oxlint-disable-next-line eslint/complexity -- rejection fold branches per round severity, ruling state, and reply confirmation.
 export const rejectionState = (
-  rounds: readonly ConfirmationRound[],
+  review: string,
+  rounds: readonly RejectionRound[],
   rulings: readonly LedgerRecord<"ruling">[],
   escalations: readonly LedgerRecord<"escalation">[]
 ) => {
@@ -96,41 +84,25 @@ export const rejectionState = (
 
   for (const round of rounds) {
     for (const finding of round.findings.findings) {
-      const history = findingRulings(rulings, round.review, finding.id);
+      const history = findingRulings(rulings, review, finding.id);
 
       if (effectiveSeverity(finding, history) !== "MUST") {
         continue;
       }
 
-      const ruling = history.findLast((row) => isDecisiveRuling(row.data));
+      const ruling = history.findLast((row) =>
+        isDecisiveRuling(row.data.ruling)
+      );
 
       if (ruling?.data.ruling !== "rejected") {
         continue;
       }
 
-      const current = present(
-        rounds.findLast((value) => value.review === round.review),
-        "review round"
-      ).metadata;
-
-      const sources = finding.sources.filter((slot) => slot !== "tool");
-
-      const sourceSlots = sources.length
-        ? sources
-        : round.metadata.roster
-            .filter((slot) => !slot.reserve)
-            .slice(0, 1)
-            .map((slot) => slot.slot);
-
-      if (!sourceSlots.length) {
-        throw new ToolError(
-          "review-confirmation-required",
-          `No saved reviewer can confirm tool finding ${finding.id}`
-        );
-      }
+      const { metadata: current } = present(rounds.at(-1), "review round");
+      const { sources: sourceSlots } = finding;
 
       let request = rejectionRequest({
-        review: round.review,
+        review,
         finding: finding.id,
         rulingSeq: ruling.seq,
         claim: finding,
@@ -147,7 +119,7 @@ export const rejectionState = (
       const resolved =
         escalations.findLast(
           (row) =>
-            row.data.id === rejectionId(round.review, finding.id) &&
+            row.data.id === rejectionId(review, finding.id) &&
             row.data.state === "resolved"
         )?.seq ?? 0;
 
@@ -156,9 +128,7 @@ export const rejectionState = (
       const agreements = new Map<string, Set<string>>();
       let confirmed = false;
 
-      for (const replyRound of rounds.filter(
-        (value) => value.review === round.review
-      )) {
+      for (const replyRound of rounds) {
         let agreement = false;
         let disagreed = false;
 
@@ -177,7 +147,7 @@ export const rejectionState = (
           }
 
           if (
-            reply.review !== round.review ||
+            reply.review !== review ||
             reply.finding !== finding.id ||
             reply.rulingSeq <= accepted ||
             !history.some(
@@ -283,7 +253,7 @@ export const rejectionState = (
       }
 
       const escalation = escalations.findLast(
-        (row) => row.data.id === rejectionId(round.review, finding.id)
+        (row) => row.data.id === rejectionId(review, finding.id)
       );
 
       let state: "confirmed" | "escalated" | "pending" = "pending";
@@ -306,15 +276,6 @@ export const rejectionState = (
   return states;
 };
 
-type Selection = ReadonlyMap<
-  string,
-  (metadata: ConfirmationRound["metadata"]) => boolean
->;
-
-const isIdList = (
-  selected: readonly string[] | Selection
-): selected is readonly string[] => Array.isArray(selected);
-
 // SECTION: Saved round validation
 // Stored rounds are trusted past these checks: they prove what rejection confirmation reads.
 const isConfirmableFinding = (finding: Finding) =>
@@ -326,7 +287,7 @@ const isConfirmableFinding = (finding: Finding) =>
 const isReplyBacked = (
   dir: string,
   review: string,
-  metadata: ConfirmationRound["metadata"],
+  metadata: Round,
   reply: RejectionReply
 ) => {
   try {
@@ -343,16 +304,12 @@ const isReplyBacked = (
       return false;
     }
 
-    const expectedRequests = requestAliases(
-      slotRequests(metadata.requests, reply.sourceSlot)
+    const parsed = parseSlotReport(
+      present(reviewKindOf(review), "review kind"),
+      metadata.requests,
+      reply.sourceSlot,
+      saved.text
     );
-
-    const parsed = parseReport({
-      kind: reviewKindOf(review) ?? "plan",
-      source: reply.sourceSlot,
-      text: saved.text,
-      expectedRequests,
-    });
 
     return Boolean(
       parsed.ok &&
@@ -368,94 +325,85 @@ const isReplyBacked = (
   }
 };
 
+/** Covers MUST findings only. */
 export const loadRejections = (
   session: string,
   fold: Fold,
-  selected: readonly string[] | Selection
+  review: string,
+  applies: (round: Round) => boolean = () => true
 ) => {
-  const rounds: ConfirmationRound[] = [];
+  const rounds: RejectionRound[] = [];
   const rulings = rowsOf(fold, "ruling");
 
-  const entries = isIdList(selected)
-    ? selected.map((id) => [id, () => true] as const)
-    : [...selected];
+  if (
+    !rulings.some(
+      (row) =>
+        row.data.subject.startsWith(reviewSubjectPrefix(review)) &&
+        row.data.ruling === "rejected"
+    )
+  ) {
+    return [];
+  }
 
-  for (const [review, applies] of entries) {
+  for (const saved of savedRounds(reviewDirectory(session, review))) {
     if (
-      !rulings.some(
-        (row) =>
-          row.data.subject.startsWith(reviewSubjectPrefix(review)) &&
-          row.data.ruling === "rejected"
-      )
+      saved.round.state === "missing" &&
+      fs.readdirSync(saved.dir).length === 0
     ) {
       continue;
     }
 
-    for (const saved of savedRounds(reviewDirectory(session, review))) {
-      if (
-        saved.round.state === "missing" &&
-        fs.readdirSync(saved.dir).length === 0
-      ) {
-        continue;
-      }
+    const unproven = (): never => {
+      throw new ToolError(
+        "review-confirmation-required",
+        `Cannot establish rejection confirmation for ${review}/${path.basename(saved.dir)}`
+      );
+    };
 
-      const unproven = (): never => {
-        throw new ToolError(
-          "review-confirmation-required",
-          `Cannot establish rejection confirmation for ${review}/${path.basename(saved.dir)}`
-        );
-      };
+    const metadata =
+      saved.round.state === "ok" && isBoundRound(saved.round.value)
+        ? saved.round.value
+        : unproven();
 
-      const metadata =
-        saved.round.state === "ok" && isBoundRound(saved.round.value)
-          ? saved.round.value
-          : unproven();
-
-      if (!applies(metadata)) {
-        continue;
-      }
-
-      if (!metadata.spec.hash) {
-        unproven();
-      }
-
-      if (!saved.complete) {
-        continue;
-      }
-
-      const findings =
-        saved.findings.state === "ok" &&
-        saved.findings.value.findings.every(isConfirmableFinding)
-          ? saved.findings.value
-          : unproven();
-
-      rounds.push({
-        review,
-        metadata,
-        findings: {
-          ...findings,
-          confirmations: (Array.isArray(findings.confirmations)
-            ? findings.confirmations
-            : []
-          ).filter((reply) =>
-            isReplyBacked(saved.dir, review, metadata, reply)
-          ),
-        },
-      });
+    if (!applies(metadata)) {
+      continue;
     }
+
+    if (!metadata.spec.hash) {
+      unproven();
+    }
+
+    if (!saved.complete) {
+      continue;
+    }
+
+    const findings =
+      saved.findings.state === "ok" &&
+      saved.findings.value.findings.every(isConfirmableFinding)
+        ? saved.findings.value
+        : unproven();
+
+    rounds.push({
+      metadata,
+      findings: {
+        ...findings,
+        confirmations: (Array.isArray(findings.confirmations)
+          ? findings.confirmations
+          : []
+        ).filter((reply) => isReplyBacked(saved.dir, review, metadata, reply)),
+      },
+    });
   }
 
-  return rejectionState(rounds, rulings, rowsOf(fold, "escalation"));
+  return rejectionState(review, rounds, rulings, rowsOf(fold, "escalation"));
 };
 
 export const boundRejections = (
   scope: { session: string; manifest: Pick<Manifest, "repositoryRoot"> },
   fold: Fold
 ) =>
-  loadRejections(
-    scope.session,
-    fold,
-    applicableReviewIds(scope.manifest, fold)
+  [...applicableReviewIds(scope.manifest, fold)].flatMap(([review, applies]) =>
+    loadRejections(scope.session, fold, review, applies)
   );
 
 /** An unreadable state warns with its reason, because a warning never refuses. */

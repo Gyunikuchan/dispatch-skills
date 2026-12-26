@@ -9,18 +9,18 @@ import { artifactHash, artifactKind } from "./artifacts.ts";
 import type { ArtifactKind } from "./artifacts.ts";
 import { briefSummary } from "./brief-shared.ts";
 import { documentKind, lintDocument } from "./claims-lint.ts";
+import { lintLine } from "./domain/document-lint.ts";
 import { reviewId } from "./domain/ids.ts";
 import { withSpecApproval } from "./domain/spec.ts";
 import { renderFixReviewLiteBrief } from "./fix-review-lite.ts";
 import type { HandlerContext } from "./handler.ts";
-import { readJsonPayload } from "./input.ts";
-import type { DirectFieldSpec } from "./input.ts";
+import { EDIT_FIELDS, readJsonPayload } from "./input.ts";
 import { withLedger } from "./ledger-append.ts";
 import type { AppendResult, LedgerDeps } from "./ledger-append.ts";
 import { foldLedger } from "./ledger.ts";
-import { fixPlan, lintArtifact, lintContextMapFile, lintLine } from "./lint.ts";
+import { fixPlan, lintArtifact, lintContextMapFile } from "./lint.ts";
 import { present } from "./narrow.ts";
-import { inStep, stepPrefix, summaryWithItems } from "./output.ts";
+import { inStep, steppedSummary, summaryWithItems } from "./output.ts";
 import {
   binding,
   EDIT_INPUT_FIELDS,
@@ -35,7 +35,6 @@ const reviewedTarget = (session: string, review: string) => {
   const rounds = savedRounds(reviewDirectory(session, review));
 
   for (const { number, round, complete } of rounds.toReversed()) {
-    // A corrupt round snapshots nothing; the next older round decides.
     if (!complete || round.state === "malformed") {
       continue;
     }
@@ -245,14 +244,7 @@ interface LintOutcome {
   stamped?: boolean;
 }
 
-const DIRECT_EDIT: readonly DirectFieldSpec[] = [
-  { flag: "class", key: "class" },
-  { flag: "rationale", key: "rationale" },
-  { flag: "affects", key: "affects", list: true },
-  { flag: "diff-ref", key: "diffRef" },
-];
-
-const EDIT_FLAGS = ["edit", "json", ...DIRECT_EDIT.map(({ flag }) => flag)];
+const EDIT_FLAGS = ["edit", "json", ...EDIT_FIELDS.map(({ flag }) => flag)];
 
 const LINT_BARRED_FLAGS = {
   claims: [...EDIT_FLAGS, "confirm", "fix", "fix-review-lite"],
@@ -393,7 +385,7 @@ const readLintEditFields = (ctx: HandlerContext) => {
   const input = readJsonPayload(ctx, {
     fileFlag: "edit",
     inlineFlag: "json",
-    direct: DIRECT_EDIT,
+    direct: EDIT_FIELDS,
     optional: true,
     label: "--edit fields",
   });
@@ -446,14 +438,13 @@ export const lintRun = async (ctx: HandlerContext) => {
     );
 
     return {
-      ok: true,
+      ok: true as const,
       value: { kind, errors: [], ...document },
       summary: `${kind}: ${document.rows} rows, cycle ${document.cycle}, 0 errors${
         document.warnings.length > 0
           ? `, ${document.warnings.length} warnings`
           : ""
       }; ${document.hash}`,
-      exit: 0,
     };
   }
 
@@ -548,7 +539,7 @@ export const lintRun = async (ctx: HandlerContext) => {
     const { value: brief, postFold } = rendered;
 
     return {
-      ok: true,
+      ok: true as const,
       value: { ...value, edit, brief },
       summary: briefSummary(
         `${head}; brief ${brief.review} round ${brief.round}: ${brief.citations} citations, ${brief.unresolved} unresolved, ${brief.withheld} withheld`,
@@ -558,26 +549,25 @@ export const lintRun = async (ctx: HandlerContext) => {
         brief.bytes,
         `; skeleton ${JSON.stringify(brief.noteSkeleton)}`
       ),
-      exit: 0,
       postFold,
     };
   }
 
   return {
-    ok,
+    ...(ok
+      ? { ok: true as const }
+      : { ok: false as const, reason: "lint-errors" as const }),
     value: {
       ...value,
       ...(edit && { edit }),
       ...(confirm && { confirm, stamped }),
       ...(fix && { fixed }),
     },
-    summary: summaryWithItems(
-      withBrief && !ok ? `lint-errors; ${head}` : head,
-      items,
-      withBrief && !ok ? Buffer.byteLength(stepPrefix("edit")) : 0
-    ),
-    exit: ok ? 0 : 4,
-    ...(!ok && { reason: "lint-errors" }),
-    ...(!ok && withBrief && { step: "edit" }),
+    ...(withBrief && !ok
+      ? {
+          step: "edit" as const,
+          summary: steppedSummary("edit", `lint-errors; ${head}`, items),
+        }
+      : { summary: summaryWithItems(head, items) }),
   };
 };

@@ -1,10 +1,7 @@
 import path from "node:path";
 
-import { toPosixPath } from "../lib/fs-ext.ts";
-import { launchDigest } from "../lib/usage/dispatch-role.ts";
 import type { StoredCapture } from "./capture-store.ts";
 import { callKeyOf } from "./capture-store.ts";
-import { diagnosticSubject } from "./diagnostics-capture.ts";
 import type { SubagentSpan } from "./diagnostics-hosts.ts";
 import type { ReviewedRound, placesOf } from "./diagnostics-rounds.ts";
 import {
@@ -13,11 +10,17 @@ import {
   slotRunKey,
 } from "./diagnostics-rounds.ts";
 import { opt } from "./domain/defined.ts";
-import { UNRECORDED_NAME } from "./domain/diagnostic-events.ts";
+import {
+  diagnosticSubject,
+  nativeOutcomeOf,
+  UNRECORDED_NAME,
+} from "./domain/diagnostic-events.ts";
 import type {
   InvocationFacts,
   CapturedInvocation,
 } from "./domain/diagnostics-facts.ts";
+import { promptFileDigest } from "./domain/dispatch-role.ts";
+import { DROPPED_PHASE } from "./domain/stages.ts";
 import { nativePromptName, PROMPTS_DIR } from "./fanout/store.ts";
 import type { SlotOutcome } from "./fanout/store.ts";
 import type { DroppedSpan } from "./ledger.ts";
@@ -54,7 +57,6 @@ const outlives = (
     ? saved === "pending" || saved === "invalid"
     : saved === "pending" && captured !== undefined && captured !== "pending";
 
-/** Whether the slot had a native reviewer: its round files or, when no CLI responder answered, a capture says so. */
 const wasNative = (
   record: ReturnType<typeof slotRecord>,
   captured: InvocationFacts | undefined
@@ -101,7 +103,7 @@ const recordedNative = (
   const state = nativeStateOf(outcome);
 
   const recorded = {
-    outcome: state === "completed" ? "ok" : `native-${state}`,
+    outcome: nativeOutcomeOf(state),
     nativeState: state,
   };
 
@@ -129,12 +131,6 @@ const nativeKey = (subject: string, slot: string | undefined) =>
   JSON.stringify([subject, slot]);
 
 // SECTION: Dropped follow-ups
-
-/** One line for the cost of every dropped follow-up; its name is no stage, so the cost stays unattributed. */
-export const DROPPED_PHASE = {
-  key: "dropped-follow-ups",
-  name: "dropped follow-ups",
-} as const;
 
 export const droppedAt = (spans: readonly DroppedSpan[], atMs: number) =>
   spans.find(({ startMs, endMs }) => atMs >= startMs && atMs <= endMs);
@@ -205,7 +201,7 @@ export const launchesOf = (
     const key = nativeKey(row.subject ?? row.phase, row.slot);
     const previous = native.get(key);
 
-    // Later captures and saved descriptors replace settings; tied captures preserve terminal evidence.
+    // Tied captures preserve terminal evidence.
     if (
       !previous ||
       atMs > previous.atMs ||
@@ -255,13 +251,9 @@ export const withNativeSpans = (
 
   for (const { roster, current } of spans.length > 0 ? rounds : []) {
     for (const { slot } of roster) {
-      const prompt = launchDigest(
-        toPosixPath(
-          path.relative(
-            session,
-            path.join(current.dir, PROMPTS_DIR, nativePromptName(slot))
-          )
-        )
+      const prompt = promptFileDigest(
+        session,
+        path.join(current.dir, PROMPTS_DIR, nativePromptName(slot))
       );
 
       const [only, ...others] = spans.filter((span) =>

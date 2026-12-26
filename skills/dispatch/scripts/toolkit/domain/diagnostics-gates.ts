@@ -1,6 +1,7 @@
 import { isCount, isNonBlank, isIsoDate } from "../../lib/json.ts";
 import { validSessionId } from "../../lib/session-id.ts";
-import { HOST_ROLES, MAX_RESPONSE_AGENTS } from "../../lib/usage/rows.ts";
+import { MAX_RESPONSE_AGENTS } from "../../lib/usage/folds.ts";
+import { HOST_ROLES } from "../../lib/usage/store.ts";
 import {
   DELEGATE_AGENT,
   isActorAgent,
@@ -10,8 +11,6 @@ import {
 } from "./diagnostic-events.ts";
 import { DIAGNOSTIC_LIMITS } from "./diagnostics-types.ts";
 import type { Gate } from "./gate.ts";
-
-// SECTION: Field gates
 
 // Host text may name dispatch files and slash commands, never machine, network, or identity locators.
 const PROHIBITED: readonly RegExp[] = [
@@ -87,7 +86,7 @@ export const hostId: Gate<string> = (v) =>
 
 const RESPONSE_AGENT = /^(?<role>[a-z]+)-(?<serial>[1-9]\d*)$/u;
 
-// Producer: `lib/usage/index.ts` numbers agents `<role>-<serial>` up to `MAX_RESPONSE_AGENTS`.
+// Producer: `host-usage.ts` numbers agents `<role>-<serial>` up to `MAX_RESPONSE_AGENTS`.
 export const responseAgent: Gate<string> = (v) => {
   const text = typeof v === "string" ? v : "";
   const { role, serial } = RESPONSE_AGENT.exec(text)?.groups ?? {};
@@ -138,7 +137,7 @@ export const modelName: Gate<string> = (v) =>
     ? modelNameOf(v)
     : undefined;
 
-/** A build hash, exempt from the long-hex locator rule; only its 12-character prefix is kept. */
+/** A build hash, exempt from the long-hex locator rule. */
 export const build: Gate<string> = (v) =>
   typeof v === "string" && /^[a-f0-9]{12,64}$/u.test(v)
     ? v.slice(0, 12)
@@ -189,7 +188,6 @@ export const isoInstant: Gate<string> = (v) => {
     : undefined;
 };
 
-/** One-line host or validator text, or undefined when empty, oversized, or carrying a prohibited locator. */
 export const gatedLine = (v: unknown) =>
   isNonBlank(v) &&
   Buffer.byteLength(v) <= DIAGNOSTIC_LIMITS.fieldBytes &&

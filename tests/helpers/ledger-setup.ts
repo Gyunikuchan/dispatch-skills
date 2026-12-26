@@ -14,7 +14,6 @@ import { binding } from "../../skills/dispatch/scripts/toolkit/records.ts";
 import { appendOne } from "./append-one.ts";
 import type { JsonObject } from "./guards.ts";
 
-/** What a ledger append needs of a session fixture. */
 interface Session {
   session: string;
   deps: CliDeps;
@@ -25,7 +24,7 @@ interface Session {
 /** Appends a decision under a key that no earlier decision holds, so an equal later one is a new record. */
 const decide = async (
   { session, deps }: Session,
-  kind: "bind" | "level" | "confirm" | "approval",
+  kind: "bind" | "level" | "confirm" | "approval" | "edit",
   data: JsonObject,
   quote?: string
 ) =>
@@ -56,25 +55,25 @@ export const recordBound = async (
 export const recordLevel = async (f: Session, level: string) =>
   await decide(f, "level", { level });
 
-/** Records that the user confirmed the bound spec as it stands. */
 export const recordConfirmed = async (f: Session) =>
   await decide(f, "confirm", { spec: boundHashes(f).spec }, "confirmed");
 
-/** Records that the user approved every bound artifact as it stands. */
 export const recordApproved = async (f: Session) =>
   await decide(f, "approval", { ...boundHashes(f) }, "approved");
+
+/** An edit without a change of the hash only marks the affected tasks stale. */
+export const recordEdit = async (f: Session, data: JsonObject) =>
+  await decide(f, "edit", data);
 
 // SECTION: Integration
 
 export const INTEGRATION_PATH = ".state/worktrees/integration";
 
-/** The integration checkout of `session`. */
 export const integrationDir = (session: string) =>
   path.join(session, INTEGRATION_PATH);
 
 export const INTEGRATION_BRANCH = "dispatch/test/integration";
 
-/** The data of the record that opens the integration of the repository `root` at `base`. */
 export const openedIntegration = (root: string, base: string) => ({
   phase: "opened" as const,
   path: INTEGRATION_PATH,
@@ -83,7 +82,6 @@ export const openedIntegration = (root: string, base: string) => ({
   dest: { path: root, branch: "main" },
 });
 
-/** Records that integration as opened. */
 export const recordOpened = async (
   f: Session & { root: string },
   base: string
@@ -91,6 +89,13 @@ export const recordOpened = async (
   await appendOne(
     f.session,
     { kind: "integrate", by: "tool", data: openedIntegration(f.root, base) },
+    f.deps
+  );
+
+export const recordLanded = async (f: Session, task: string, commit: string) =>
+  await appendOne(
+    f.session,
+    { kind: "integrate", by: "tool", data: { phase: "done", task, commit } },
     f.deps
   );
 
@@ -104,7 +109,6 @@ export const noOpVerification = (head: string) => ({
   open: [],
 });
 
-/** Records that verification as the orchestrator. */
 export const recordVerified = async (f: Session, head: string) =>
   await appendOne(
     f.session,
@@ -126,7 +130,7 @@ interface Launch {
   seq?: number;
 }
 
-/** The data of the record that `worktree create` leaves for one launch of `task`; without a commit or section the base names ones that nothing holds. */
+/** Without a commit or section, the base names ones that nothing holds. */
 export const launchedWriter = (
   task: string,
   {
@@ -143,14 +147,12 @@ export const launchedWriter = (
   base: { commit, taskSection: section, seq },
 });
 
-/** The data of the record that ends that launch with its `candidate` commit. */
 export const finishedWriter = (
   task: string,
   candidate: string,
   launch = 1
 ) => ({ phase: "finished" as const, task, launch, candidate });
 
-/** Records a launch of `task` from the bound plan at `commit`. */
 export const recordLaunched = async (
   f: Session,
   task: string,
@@ -185,7 +187,6 @@ export const recordFinished = async (
 
 // SECTION: Check evidence
 
-/** The data of one clean pass of `command` on `tree`; `over` replaces fields. */
 export const checkEvidence = (
   command: string,
   tree: string,
@@ -201,7 +202,7 @@ export const checkEvidence = (
   ...over,
 });
 
-/** Records one run of each plan command on `tree` in plan order, and returns the evidence path of each; `exits` gives a command its failing exit, and `run` names the evidence files so an equal later run is a new record. */
+/** Returns the evidence path of each command in plan order; `exits` gives a command its failing exit, and `run` names the evidence files so an equal later run is a new record. */
 export const recordPlanChecks = async (
   f: Session,
   tree: string,

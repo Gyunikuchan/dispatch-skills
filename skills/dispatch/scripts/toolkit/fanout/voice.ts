@@ -7,7 +7,6 @@ import {
 } from "../../lib/failure-class.ts";
 import type { FailureClass } from "../../lib/failure-class.ts";
 import { errorMessage } from "../../lib/fs-ext.ts";
-import { isPlatformId } from "../../lib/platform-registry.ts";
 import { validSessionId } from "../../lib/session-id.ts";
 import { SPECS } from "../../platforms/index.ts";
 import { CONTINUE_PROMPT } from "../../platforms/launch-prompt.ts";
@@ -92,10 +91,6 @@ export const cliVoice = (
       reason,
       ...(attempts.length && { blocked: attempts }),
     });
-
-    if (!isPlatformId(physical.platform)) {
-      return failed("config", `Unknown platform ${physical.platform}`);
-    }
 
     const { platform } = physical;
     const modes = deps.modes(platform);
@@ -502,7 +497,7 @@ export const cliVoice = (
         });
 
         if (checked.ok) {
-          return { answer: checked.text ?? outcome.text };
+          return { answer: checked.text };
         }
 
         if (checked.blocked) {
@@ -599,7 +594,6 @@ export const cliVoice = (
       position = next;
 
       if (sameMode && session.sessionId !== null) {
-        // The next alias continues the session of the failed one.
         session = {
           ...session,
           origin: "handoff",

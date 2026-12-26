@@ -22,3 +22,16 @@ export const failureReasonEvidence = (raw: string) => ({
   reason: failureReasonDisplay(raw),
   reasonHash: sha256(raw),
 });
+
+export const blockedText = (reason: string) => `blocked: ${reason}`;
+
+export const blockedRejection = (raw: string) => {
+  const blocked = failureReasonEvidence(raw);
+
+  return {
+    ok: false as const,
+    cls: "blocked" as const,
+    reason: blockedText(blocked.reason),
+    blocked,
+  };
+};

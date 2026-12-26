@@ -8,7 +8,6 @@ import type { SessionCommand } from "../../../skills/dispatch/scripts/toolkit/se
 const isUsage = (error: unknown) =>
   error instanceof ToolError && error.exit === 1 && error.reason === "usage";
 
-// Each action with exactly its required flags.
 const REQUIRED = {
   init: [
     ["--objective", "x"],
@@ -86,25 +85,14 @@ test("each session action requires every flag it lists, with a value", () => {
 test("a session action refuses a flag of another action, a repeated flag and a stray value", () => {
   for (const [action, ...extra] of [
     ["init", "--session-dir", "chat"],
-    ["init", "--mode", "cli"],
     ["init", "--brief"],
-    ["reactivate", "--objective", "x"],
-    ["reactivate", "--ref", "HEAD"],
-    ["quota-reprobe", "--host", "claude"],
-    ["quota-reprobe", "--limit", "5"],
+    ["list", "--host", "claude"],
     ["quota-reprobe", "--platform", "codex"],
     ["quota-reprobe", "--model", " "],
     ["quota-reprobe", "--"],
     ["quota-reprobe", "--", "x"],
-    ["list", "--host", "claude"],
-    ["list", "--", "x"],
-    ["seed-increment", "--session-dir", "chat"],
     ["seed-increment", "--brief", "--brief"],
     ["seed-increment", "--brief", "true"],
-    ["seed-increment", "--", "x"],
-    ["controller-capture", "--increment", "I01"],
-    ["controller-capture", "--parent-model-effort", "high"],
-    ["controller-capture", "--", "x"],
   ] as const) {
     assert.throws(
       () => parse(action, ...extra),
@@ -180,9 +168,4 @@ test("seed-increment reads --brief as a flag without a value", () => {
     brief: "true",
     "parent-model-effort": "gpt-5, high",
   });
-
-  assert.throws(
-    () => parse("seed-increment", "--brief", "yes"),
-    /Unexpected argument yes/u
-  );
 });

@@ -7,10 +7,10 @@ import type { Level } from "../lib/level.ts";
 import type { PlatformId } from "../lib/platform-registry.ts";
 import { hostOsOf } from "../lib/platform.ts";
 import { statePath, stateRel } from "../lib/session-paths.ts";
-import type { LaunchRole } from "../lib/usage/dispatch-role.ts";
 import { resolveLevel } from "../policy/roster.ts";
 import { renderDispatchRules } from "./dispatch-rules.ts";
 import type { DispatchRulesRole } from "./dispatch-rules.ts";
+import type { LaunchRole } from "./domain/dispatch-role.ts";
 import { qualityCriteria, slotText } from "./domain/prompt.ts";
 import type { QualityConsumer } from "./domain/quality-families.ts";
 import type { HandlerContext } from "./handler.ts";
@@ -24,8 +24,7 @@ import {
   capSummary,
   clipBytes,
   SUMMARY_MAX_BYTES,
-  summaryWithItems,
-  warningCount,
+  warnedSummary,
 } from "./output.ts";
 import { renderTemplate } from "./template-blocks.ts";
 
@@ -156,15 +155,20 @@ export const renderBriefTemplate = (
   skillRoot: string,
   name: string,
   values: Parameters<typeof renderTemplate>[2]
-) =>
-  renderTemplate(
-    name,
-    fs.readFileSync(
-      path.join(templatesDir(skillRoot), `${name}-brief.md`),
-      "utf-8"
-    ),
-    values
+) => {
+  const text = fs.readFileSync(
+    path.join(templatesDir(skillRoot), `${name}-brief.md`),
+    "utf-8"
   );
+
+  for (const slot of Object.keys(values.slots)) {
+    if (!text.includes(`{{${slot}}}`)) {
+      throw new Error(`The ${name} brief template has no slot ${slot}`);
+    }
+  }
+
+  return renderTemplate(name, text, values);
+};
 
 export const nextBriefPath = (session: string, base: string) => {
   const directory = statePath(session, "briefs");
@@ -196,48 +200,53 @@ export const RESEARCH_REPLY_LIMIT = 8192;
 export const readingBudget = (contextLimit: number) =>
   `${Math.max(1, Math.floor(contextLimit / 1000)).toLocaleString("en-US")} KB`;
 
-/** Without `launch` the reply names no model, because the child takes it from its parent. */
+/** `reserve` leaves summary room for text the caller appends. Without `launch` the reply names no model, because the child takes it from its parent. */
 export const publishBrief = (
   ctx: HandlerContext,
   {
-    kind,
+    file,
+    title,
     role,
     text,
     resolved,
     launch,
     details,
     warnings: more = [],
+    lintWarnings = [],
+    reserve,
   }: {
-    kind: string;
+    file: string;
+    title: string;
     role: LaunchRole;
     text: string;
     resolved: Resolved;
     launch?: LaunchValues;
     details?: Record<string, string | number | null>;
     warnings?: readonly string[];
+    lintWarnings?: readonly string[];
+    reserve?: number;
   }
 ) => {
   const warnings = [...resolved.warnings, ...more];
-  const file = nextBriefPath(ctx.session, kind);
   writeBrief(ctx, file, role, text);
   const bytes = Buffer.byteLength(text);
 
   const published = launch
-    ? briefSummary(`${kind} brief`, resolved.host, launch, file, bytes)
-    : `${kind} brief written to ${file} (${bytes} bytes)`;
+    ? briefSummary(title, resolved.host, launch, file, bytes)
+    : `${title} written to ${file} (${bytes} bytes)`;
 
   return {
-    ok: true,
-    exit: 0,
+    ok: true as const,
     value: {
       briefPath: file,
       bytes,
       ...details,
       ...launch,
       ...(warnings.length > 0 && { warnings }),
+      ...(lintWarnings.length > 0 && { lintWarnings }),
     },
     summary: capSummary(
-      summaryWithItems(`${published}${warningCount(warnings)}`, warnings)
+      warnedSummary(published, [...warnings, ...lintWarnings], reserve)
     ),
   };
 };

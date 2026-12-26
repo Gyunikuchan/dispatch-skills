@@ -21,6 +21,7 @@ import {
   recordLevel,
   recordConfirmed,
   recordFinished,
+  recordLanded,
   recordVerified,
   launchedWriter,
   noOpVerification,
@@ -135,7 +136,6 @@ export const world = async (options: { bound?: boolean } = {}) => {
 
   let launches = 0;
 
-  /** Launches T1 into its own detached worktree at the base commit. */
   const launch = async () => {
     launches += 1;
 
@@ -154,7 +154,7 @@ export const world = async (options: { bound?: boolean } = {}) => {
 
   type Writer = Awaited<ReturnType<typeof launch>>;
 
-  /** The commit `worktree abandon` keeps for a writer: its working tree on a temporary index, parented on the base. */
+  /** The commit that `worktree abandon` keeps for a writer. */
   const snapshot = async (dir: string) => {
     const env = {
       GIT_INDEX_FILE: path.join(session, ".state/tmp", "snapshot.index"),
@@ -180,7 +180,6 @@ export const world = async (options: { bound?: boolean } = {}) => {
     await git(root, "update-ref", name, commit);
   };
 
-  /** The writer edits `src/file.ts` and finishes with a candidate; `integrated` adds the cherry-pick records and the integration commit. */
   const finish = async (
     writer: Writer,
     content = `work ${writer.number}\n`
@@ -208,12 +207,11 @@ export const world = async (options: { bound?: boolean } = {}) => {
 
     const commit = model.commit(integration, `integrated ${writer.number}`);
 
-    await add("integrate", { phase: "done", task: "T1", commit });
+    await recordLanded(f, "T1", commit);
 
     return commit;
   };
 
-  /** Records a landed delivery of the integration head and the caller commit that followed it. */
   const deliver = async () => {
     const source = await git(integration, "rev-parse", "HEAD");
 
@@ -260,21 +258,18 @@ export const world = async (options: { bound?: boolean } = {}) => {
 
   const has = async (name: string) => (await ref(name)) !== undefined;
 
-  /** A finished clean review round of the integration at its current head, as `review run` leaves it. */
   const review = async (round = 1, findings: JsonObject[] = []) => {
     const head = await git(integration, "rev-parse", "HEAD");
 
     saveIntegrationRound(f, head, { round, findings });
   };
 
-  /** Current check evidence for every automated criterion on the integration head tree. */
   const evidence = async () => {
     const tree = await git(integration, "rev-parse", "HEAD^{tree}");
 
     await recordPlanChecks(f, tree);
   };
 
-  /** The check evidence and the verification outcome a delivery needs, recorded by the orchestrator. */
   const prove = async () => {
     await evidence();
     await recordVerified(f, await git(integration, "rev-parse", "HEAD"));

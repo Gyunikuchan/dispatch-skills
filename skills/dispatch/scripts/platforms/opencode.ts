@@ -1,24 +1,19 @@
-// OpenCode: v2-only argv `run --auto --format json [-m model[#effort]] -- <prompt>` on the default agent;
-// `Variant unavailable` asks the runner to rerun once without effort. A loopback
-// endpoint gets a `/models` preflight, the GPU lock, and a WAN proxy trap; a remote endpoint skips all three.
-// Bubblewrap sandbox on Linux only; elsewhere `sandbox: true` is `sandbox-unsupported`.
+// OpenCode: a loopback endpoint gets a `/models` preflight, the GPU lock, and a WAN proxy trap; a remote endpoint skips all three.
 
 import type { JsonObject } from "../lib/json.ts";
-import { hasText } from "../lib/json.ts";
+import { hasText, row } from "../lib/json.ts";
 import { xdgDir } from "../lib/platform.ts";
 import type { OsEnv } from "../lib/platform.ts";
-import { validSessionId } from "../lib/session-id.ts";
+import { addCounters } from "../lib/usage/counters.ts";
+import type { Counters } from "../lib/usage/counters.ts";
 import {
   COUNTER_FIELDS,
   mapCounters,
-  row,
   transcriptRows,
 } from "../lib/usage/read.ts";
-import { addCounters } from "../lib/usage/rows.ts";
-import type { Counters } from "../lib/usage/rows.ts";
 import { flag } from "./flags.ts";
 import {
-  effectiveOpencodeLaunch,
+  effectiveOpencodeSettings,
   launchErrorClass,
   readNativeOpencodeConfig,
   nodePreparePorts,
@@ -99,7 +94,6 @@ const parseEvents = (raw: string) => {
   let auth = false;
   let retryAfterMs: number | undefined;
   let counters: Counters | undefined;
-  // A malformed line or step leaves the total unknown.
   let measurable = true;
 
   for (const event of transcriptRows(raw)) {
@@ -243,38 +237,38 @@ export const bwrapArgv = (
   ];
 };
 
-export const prepareOpencode: (
-  req: LaunchRequest,
+export const prepareOpencode = async (
+  { model, endpoint }: ReturnType<typeof effectiveOpencodeSettings>,
   ports: PreparePorts
-) => Promise<Prelaunch> = async (req, ports) => {
-  const host = hasText(req.endpoint) ? endpointHost(req.endpoint) : null;
+): Promise<Prelaunch> => {
+  const host = endpoint === null ? null : endpointHost(endpoint);
 
-  if (!hasText(req.endpoint) || host === null || !isLocalHost(host)) {
+  if (endpoint === null || host === null || !isLocalHost(host)) {
     return { kind: "launch", env: {}, release: NOOP_RELEASE };
   }
 
-  const models = await ports.fetchModels(req.endpoint);
+  const models = await ports.fetchModels(endpoint);
 
   if (models === null) {
     return {
       kind: "fail",
       outcome: failOutcome(
         "model-not-loaded",
-        `SERVER_OFFLINE: ${req.endpoint}/models did not answer`
+        `SERVER_OFFLINE: ${endpoint}/models did not answer`
       ),
     };
   }
 
   if (
     models.length === 0 ||
-    (hasText(req.model) &&
-      !models.includes(req.model.split("/").slice(1).join("/") || req.model))
+    (hasText(model) &&
+      !models.includes(model.split("/").slice(1).join("/") || model))
   ) {
     return {
       kind: "fail",
       outcome: failOutcome(
         "model-not-loaded",
-        `${req.endpoint} reports no models loaded`
+        `${endpoint} reports no models loaded`
       ),
     };
   }
@@ -405,9 +399,13 @@ export const opencode: SpecOf<"opencode"> = {
         steps
       );
 
+      const settings = effectiveOpencodeSettings(req.model, sources);
+
       return {
         kind: "launch",
-        request: effectiveOpencodeLaunch(req, sources),
+        request: { ...req, model: settings.model },
+        prepare: async (deadline) =>
+          await prepareOpencode(settings, nodePreparePorts(deadline)),
       };
     } catch (error) {
       return {
@@ -444,7 +442,7 @@ export const opencode: SpecOf<"opencode"> = {
   sandbox: {
     inactive:
       /bwrap: [^\n]*(?:No permissions|Operation not permitted|setting up uid map)/iu,
-    supported: (env) => env.os === "linux" && env.bubblewrap,
+    supported: (env) => env.bubblewrap,
     check: {
       toolMissing: (env) => env.os === "linux" && !env.bubblewrap,
       argv(cwd, osEnv, exists) {
@@ -479,11 +477,7 @@ export const opencode: SpecOf<"opencode"> = {
       req.prompt,
     ];
 
-    return {
-      argv: req.sandbox ? bwrapArgv(req, inner) : inner,
-      env: {},
-      cwd: req.cwd,
-    };
+    return req.sandbox ? bwrapArgv(req, inner) : inner;
   },
   report(stdout) {
     const events = parseEvents(stdout);
@@ -494,10 +488,8 @@ export const opencode: SpecOf<"opencode"> = {
         covers: "launch",
         observed: true,
       },
-      session: () => validSessionId(events.sessionId),
+      session: () => events.sessionId,
       outcome: (out, req) => opencodeOutcome(out, req, events),
     };
   },
-  prepare: async (req, deadline) =>
-    await prepareOpencode(req, nodePreparePorts(deadline)),
 };

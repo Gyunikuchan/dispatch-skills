@@ -104,7 +104,6 @@ export const wrapUpCoordinator = (
     rearm();
 
     return {
-      /** The signal of one fresh attempt, and whether its early stop fired. */
       attempt: () => {
         const start = now();
         let trigger: WrapUpRecord["trigger"] = "soft-cap";

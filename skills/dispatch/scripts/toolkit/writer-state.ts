@@ -1,5 +1,4 @@
 import { statePath, writerReportName } from "../lib/session-paths.ts";
-import { textValue } from "./narrow.ts";
 import { refuse } from "./output.ts";
 import { isKind, isPhase, rowsOf } from "./records.ts";
 import type { Fold, LedgerRecord, PhaseOf } from "./records.ts";
@@ -99,15 +98,8 @@ export const launches = (fold: Fold, task: string) => {
 export const effectiveTier = (
   fold: Fold,
   task: string,
-  planTier: string | undefined,
-  flag?: unknown
-) =>
-  textValue(
-    flag ??
-      launches(fold, task).at(-1)?.record.data.tier ??
-      planTier ??
-      "coding"
-  );
+  planTier: string | undefined
+) => launches(fold, task).at(-1)?.record.data.tier ?? planTier ?? "coding";
 
 export const candidate = (fold: Fold, id: string) => {
   const launch = launches(fold, id).at(-1);

@@ -1,5 +1,5 @@
-// Platform contracts. Specs are declarative data, pure `argv`/`report` and the `prepare`/`resolveLaunch`
-// launch hooks; the runner owns process I/O through `ProcessPort`.
+// Platform contracts. Specs are declarative data, pure `argv`/`report` and the `resolveLaunch` hook;
+// the runner owns process I/O through `ProcessPort`.
 
 import type { FailureClass } from "../lib/failure-class.ts";
 import type { JsonValue } from "../lib/json.ts";
@@ -13,7 +13,7 @@ import type {
   DelegateResponse,
   DiagnosticUsage,
   MeasuredUsage,
-} from "../lib/usage/rows.ts";
+} from "../lib/usage/launch-usage.ts";
 
 export type ModeId = "cli" | "desktop" | "vscode";
 
@@ -96,8 +96,6 @@ export interface DelegateRequest {
   briefPath: string;
   /** Per-slot spill file a fresh initial launch writes instead of `briefPath`, so Turn 1 stays identical across rounds. */
   stableBriefPath?: string;
-  /** Base URL that the CLI's configuration sets for the model provider (e.g. `http://127.0.0.1:1234/v1`); null when it sets none. */
-  endpoint?: string | null;
 }
 
 export type LaunchRequest = DelegateRequest & {
@@ -181,7 +179,7 @@ export interface LifecycleStep {
 /** Where the output of a launch that another launch replaces is kept, beside the log. */
 export const stalledLogOf = (logPath: string) => `${logPath}.stalled`;
 
-/** `outcome` is `ok` or a failure class (`launch-failed` when the launch threw). */
+/** `outcome` is `ok` or a failure class. */
 export interface Invocation extends LaunchMarks {
   platform: PlatformId;
   model: string | null;
@@ -255,15 +253,20 @@ export interface StdoutUsage {
 /** The vendor's own fields stay behind the two functions. */
 export interface StdoutReport {
   usage?: StdoutUsage | undefined;
-  /** The launch's session id when stdout or `ids` show that the session exists; null otherwise. */
+  /** The launch's session id as the CLI wrote it when stdout or `ids` show that the session exists, else null; read it through `reportedSession`. */
   session: (ids: AttemptIds) => string | null;
   outcome: (out: ProcessResult, req: LaunchRequest) => RunOutcome;
 }
 
+/** Checks and reserves what one launch needs before `deadline` (epoch ms). */
+export type Prepare = (deadline: number) => Promise<Prelaunch>;
+
 export interface PlatformSpec {
   id: PlatformId;
   modes: readonly ModeSpec[];
-  argv: (req: LaunchRequest, mode: ModeId) => Launch;
+  argv: (req: LaunchRequest) => readonly string[];
+  /** Variables the CLI needs in `mode` beside the sanitized host environment. */
+  env?: (mode: ModeId) => Launch["env"];
   /** `stdout` is whole or cut; the runner calls this once per launch. */
   report: (stdout: string) => StdoutReport;
   /** Each launch must prove that its whole process tree is gone; ADR 0021 states which platforms need the proof. */
@@ -301,16 +304,14 @@ export interface PlatformSpec {
   silentUntilExit?: true;
   /** A launch stopped before its exit proves no session, not even the one it resumed, so no wrap-up can continue it. */
   stopHidesSession?: true;
-  /** Checks and reserves what the launch needs before `deadline` (epoch ms). */
-  prepare?: (req: LaunchRequest, deadline: number) => Promise<Prelaunch>;
-  /** Resolves the effective request from the CLI's native config before launch, and adds what it ran to `steps`. */
+  /** Resolves the effective request from the CLI's native config before the first launch, and adds what it ran to `steps`; `prepare` then runs before every launch. */
   resolveLaunch?: (
     binary: string,
     req: DelegateRequest,
     ports: PreflightPorts,
     steps?: LifecycleStep[]
   ) => Promise<
-    | { kind: "launch"; request: DelegateRequest }
+    | { kind: "launch"; request: DelegateRequest; prepare?: Prepare }
     | Extract<Prelaunch, { kind: "fail" }>
   >;
 }
@@ -325,7 +326,6 @@ export type SpecOf<K extends PlatformId> = PlatformSpec & {
 export interface Clock {
   now: () => number;
   every: (ms: number, fn: () => void) => () => void;
-  /** The returned stop cancels the timer before it fires. */
   after: (ms: number, fn: () => void) => () => void;
   /** Monotonic milliseconds, for a wait that must end although `now` stands still. */
   elapsed: () => number;

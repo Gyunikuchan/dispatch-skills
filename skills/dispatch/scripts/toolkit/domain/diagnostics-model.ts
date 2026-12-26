@@ -2,7 +2,7 @@ import { sumCost, sumCostIfAll } from "../../lib/cost.ts";
 import type { Cost } from "../../lib/cost.ts";
 import { hasText } from "../../lib/json.ts";
 import type { Pricer } from "../../lib/pricing.ts";
-import { MAX_RESPONSE_AGENTS, STAGE_ORDER } from "../../lib/usage/rows.ts";
+import { MAX_RESPONSE_AGENTS } from "../../lib/usage/folds.ts";
 import {
   costCoverage,
   coverageCountsOf,
@@ -25,6 +25,7 @@ import type { CostContext } from "./diagnostics-heuristics.ts";
 import { LIST_CAPS } from "./diagnostics-types.ts";
 import type {
   CollectionHealthValues,
+  CostValue,
   CountValue,
   Finding,
   FollowUpRowValues,
@@ -33,10 +34,11 @@ import type {
   ReconcileId,
   ReconcileValues,
   ReportModel,
+  RoleCoverageValues,
   SummaryValues,
   TurnRowValues,
 } from "./diagnostics-types.ts";
-import { DASH } from "./format.ts";
+import { DASH, num } from "./format.ts";
 import { invocationRowsOf } from "./invocation-rows.ts";
 import { recoveryOf } from "./recovery.ts";
 import {
@@ -57,7 +59,6 @@ import {
   NOT_APPLICABLE_COUNT,
   UNAVAILABLE_COUNT,
   capList,
-  cappedText,
   costShareOf,
   costValueOf,
   countCell,
@@ -70,10 +71,8 @@ import {
   tokenCountOf,
 } from "./report-values.ts";
 import {
-  isUnattributed,
   ROLE_KEYS,
   ROLE_LABELS,
-  STAGE_NAMES,
   TIERS,
   TIER_GAP_ROLES,
   TIER_LABELS,
@@ -81,13 +80,19 @@ import {
 } from "./report-vocabulary.ts";
 import { warningLines } from "./report-warnings.ts";
 import {
-  agentResponseValuesOf,
   agentRowsOf,
   agentValuesOf,
   responseEvidence,
 } from "./response-rows.ts";
 import type { ResponseEvidence } from "./response-rows.ts";
 import { groundingPhaseOf, retroObservations } from "./retro-notes.ts";
+import { plural } from "./sanitize.ts";
+import {
+  STAGE_ORDER,
+  isUnattributed,
+  STAGE_NAMES,
+  namedStage,
+} from "./stages.ts";
 import { sum } from "./usage-math.ts";
 import {
   cacheHitOf,
@@ -104,7 +109,33 @@ import {
 } from "./usage-units.ts";
 import type { Unit, PricedRun } from "./usage-units.ts";
 
-/** `gaps` and `reasons` only feed the printed Coverage cell. */
+const coverageNotesOf = (
+  { usageGroups, sources, unpricedUnits }: RoleCoverageValues,
+  {
+    reasons = [],
+    gaps = [],
+    unavailable = [],
+  }: Partial<Record<"reasons" | "gaps" | "unavailable", Iterable<string>>>
+) => [
+  ...(usageGroups.state === "exact" && usageGroups.value > 0
+    ? [`${num(usageGroups.value)} usage groups`]
+    : []),
+  ...("state" in sources
+    ? []
+    : [
+        ...Object.entries(sources).flatMap(([source, n]) =>
+          n > 0 ? [`${num(n)} ${source}`] : []
+        ),
+        ...reasons,
+      ]),
+  ...gaps,
+  ...(unpricedUnits > 0
+    ? [`${plural(unpricedUnits, "observed unit")} unpriced`]
+    : []),
+  ...unavailable,
+];
+
+/** `notes` only feeds the printed Coverage cell. */
 const spendRowsOf = <V extends object>(
   groups: readonly {
     cost: Cost;
@@ -112,17 +143,12 @@ const spendRowsOf = <V extends object>(
     hasUsage: boolean;
     counts: Omit<TurnRowValues, "share" | "cost" | "tokens">;
     own: V;
-    gaps: ReadonlySet<string>;
-    reasons: readonly string[];
-  }[]
+    notes: readonly string[];
+  }[],
+  isLast: (own: V) => boolean = () => false
 ) => {
-  const isLast = ({ own }: { own: V }) =>
-    "stage" in own &&
-    typeof own.stage === "string" &&
-    isUnattributed(own.stage);
-
   const ranked = groups.toSorted(
-    (a, b) => Number(isLast(a)) - Number(isLast(b)) || byCost(a, b)
+    (a, b) => Number(isLast(a.own)) - Number(isLast(b.own)) || byCost(a, b)
   );
 
   const shares = computeShares(ranked);
@@ -135,8 +161,7 @@ const spendRowsOf = <V extends object>(
       ...g.counts,
       ...g.own,
     },
-    gaps: g.gaps,
-    reasons: g.reasons,
+    notes: g.notes,
   }));
 };
 
@@ -170,7 +195,7 @@ const effectiveDayText = (days: readonly (string | null)[]) => {
   return labels.join(", ") || undefined;
 };
 
-/** What the five reconciliation checks compare; each `expected` pair holds two numbers that independent sources must agree on. */
+/** Each pair holds two numbers that independent sources must agree on. */
 interface ReconcileInput {
   usageCountedOnce: number;
   /** Cents. */
@@ -197,7 +222,7 @@ export const reconcileChecks = (input: ReconcileInput): ReconcileValues[] => [
   checkOf("round-critical", [input.roundsWithoutCritical, 0]),
 ];
 
-const centsOf = (costs: readonly Cost[]) =>
+const centsOf = (costs: readonly (Cost | CostValue)[]) =>
   Math.round(100 * costs.reduce((n, c) => n + (midOrNone(c) ?? 0), 0));
 
 /** A row's cost and tokens come from the same turn rows as its stages, so they are their sums. */
@@ -252,7 +277,7 @@ const followUpRowsOf = (
           ? NOT_APPLICABLE_COUNT
           : countCell(landedMs - startMs),
       stages: stages.map((s) => ({
-        stage: isUnattributed(s.stage) ? "unattributed" : s.stage,
+        stage: namedStage(s.stage),
         cost: costValueOf(s.cost),
         tokens: tokenCountOf(s),
       })),
@@ -390,11 +415,14 @@ export const reportData = (input: readonly RunFacts[], pricer?: Pricer) => {
     ).length;
 
   const { total, coverage: scope } = cover;
-  const hosts = [...new Set(runs.flatMap((run) => run.hosts ?? []))];
   const hostTurnsComplete = gapUnits.length === 0;
   const roleGap = (role: string) => roleGapUnits(role) > 0;
 
   const hostRecords = runs.flatMap(hostRecordsOf);
+
+  const hostUnavailable = [
+    ...new Set(hostRecords.flatMap((h) => h?.unavailable ?? [])),
+  ].toSorted();
 
   const userTurnsTotal = countOf(
     hostRecords.map((h) => hostCoverageOf(h).userTurns)
@@ -412,6 +440,7 @@ export const reportData = (input: readonly RunFacts[], pricer?: Pricer) => {
     const meta = defined(cover.roles.find((r) => r.role === role));
 
     const rPartial = roleGap(role);
+    const limited = tRows.some((r) => r.limited === true);
 
     return {
       ...meta.basis,
@@ -424,34 +453,51 @@ export const reportData = (input: readonly RunFacts[], pricer?: Pricer) => {
         role,
         label: ROLE_LABELS[role],
         coverage: meta.counts,
-        limited: tRows.some((r) => r.limited === true),
+        limited,
       },
-      gaps: meta.gaps,
-      reasons: cover.delegateReasons,
+      notes: [
+        ...coverageNotesOf(
+          meta.counts,
+          // The gaps of the delegate role repeat its reasons.
+          role === "delegate"
+            ? { reasons: cover.delegateReasons }
+            : {
+                gaps: meta.gaps,
+                ...(role === "host" && { unavailable: hostUnavailable }),
+              }
+        ),
+        ...(limited ? ["limited"] : []),
+      ],
     };
   });
 
   const groupCoverageOf = (
     units: readonly Unit[],
-    gapRoles: readonly string[]
+    gapRoles: readonly string[],
+    unavailable: readonly string[] = []
   ) => {
     const delegates = units.filter((u) => u.role === "delegate");
     const launches = new Set(delegates.flatMap((u) => u.launch ?? []));
 
+    const coverage = coverageCountsOf(
+      units,
+      units.length > 0 && delegates.length === units.length,
+      launches.size > 0 ? [...launches] : undefined
+    );
+
     return {
-      coverage: coverageCountsOf(
-        units,
-        units.length > 0 && delegates.length === units.length,
-        launches.size > 0 ? [...launches] : undefined
-      ),
-      gaps: new Set(
-        cover.roles.flatMap((r) =>
-          gapRoles.includes(r.role) ? [...r.gaps] : []
-        )
-      ),
-      reasons: [
-        ...new Set(delegates.flatMap((u) => u.coverage ?? [])),
-      ].toSorted(),
+      coverage,
+      notes: coverageNotesOf(coverage, {
+        reasons: [
+          ...new Set(delegates.flatMap((u) => u.coverage ?? [])),
+        ].toSorted(),
+        gaps: new Set(
+          cover.roles.flatMap((r) =>
+            gapRoles.includes(r.role) ? [...r.gaps] : []
+          )
+        ),
+        unavailable,
+      }),
     };
   };
 
@@ -491,7 +537,7 @@ export const reportData = (input: readonly RunFacts[], pricer?: Pricer) => {
 
     const stPartial = sUnits.some((u) => roleGap(u.role));
 
-    const { coverage, gaps, reasons } = groupCoverageOf(
+    const { coverage, notes } = groupCoverageOf(
       sUnits,
       ["host", "subagent"].filter((role) => sUnits.some((u) => u.role === role))
     );
@@ -508,12 +554,10 @@ export const reportData = (input: readonly RunFacts[], pricer?: Pricer) => {
         coverage,
         limited: tRows.some((r) => r.limited === true),
       },
-      gaps,
-      reasons,
+      notes,
     };
   });
 
-  // A host gap belongs to the host tier and a subagent gap to the unknown tier.
   const tierGroups = TIERS.flatMap((tier) => {
     const tRows = allTurnRows.filter((r) => tierOf(r) === tier);
     const tUnits = allUnits.filter((u) => tierOf(u) === tier);
@@ -524,10 +568,13 @@ export const reportData = (input: readonly RunFacts[], pricer?: Pricer) => {
       return [];
     }
 
-    const { coverage, gaps, reasons } = groupCoverageOf(
+    const { coverage, notes } = groupCoverageOf(
       tUnits,
-      gapRole === undefined ? [] : [gapRole]
+      gapRole === undefined ? [] : [gapRole],
+      tier === "host" ? hostUnavailable : []
     );
+
+    const limited = tRows.some((r) => r.limited === true);
 
     return [
       {
@@ -544,10 +591,9 @@ export const reportData = (input: readonly RunFacts[], pricer?: Pricer) => {
             ...new Set([...tRows, ...tUnits].map(roleLabelOf)),
           ].toSorted(),
           coverage,
-          limited: tRows.some((r) => r.limited === true),
+          limited,
         },
-        gaps,
-        reasons,
+        notes: [...notes, ...(limited ? ["limited"] : [])],
       },
     ];
   });
@@ -626,14 +672,17 @@ export const reportData = (input: readonly RunFacts[], pricer?: Pricer) => {
 
   const drivers = costDriversOf(allUnits);
   const accountingRows = accountingRowsOf(runs);
-  const hostCut = capList(hosts, LIST_CAPS.hosts);
+
+  const hostCut = capList(
+    [...new Set(runs.flatMap((run) => run.hosts ?? []))],
+    LIST_CAPS.hosts
+  );
 
   const osCut = capList(
     [...new Set(runs.map((run) => run.os))],
     LIST_CAPS.osValues
   );
 
-  const hostsText = cappedText(hostCut);
   const { rateBasis } = cover;
 
   let collectionState: CollectionHealthValues["state"] = "unknown";
@@ -647,12 +696,10 @@ export const reportData = (input: readonly RunFacts[], pricer?: Pricer) => {
   const collected = (key: keyof RunFacts["collection"]) =>
     sum(runs.map((r) => r.collection[key]));
 
-  const retroStates = unique(runs.map((run) => run.retroState));
-
   const reconcile = reconcileChecks({
     usageCountedOnce: sum(runs.map((run) => run.usageCountedOnce)) ?? 0,
     driverCents: [
-      centsOf((drivers?.display ?? []).map((g) => g.cost)),
+      centsOf((drivers?.printed ?? []).map(({ value }) => value.cost)),
       centsOf([total]),
     ],
     yieldIssues: [
@@ -677,8 +724,6 @@ export const reportData = (input: readonly RunFacts[], pricer?: Pricer) => {
     .filter((instant) => Number.isFinite(Date.parse(instant)))
     .toSorted((a, b) => Date.parse(a) - Date.parse(b));
 
-  const dayText = effectiveDayText(rateBasis.effectiveDays);
-
   const provenance: ProvenanceValues = {
     version: textOf(
       [
@@ -697,7 +742,7 @@ export const reportData = (input: readonly RunFacts[], pricer?: Pricer) => {
     startedAt: textOf(startedAt),
     rateBasis: {
       tableAsOf: textOf(rateBasis.tableAsOf ?? undefined),
-      effectiveDay: textOf(dayText),
+      effectiveDay: textOf(effectiveDayText(rateBasis.effectiveDays)),
       originCounts: rateBasis.originCounts,
       matchCounts: rateBasis.matchCounts,
     },
@@ -708,7 +753,7 @@ export const reportData = (input: readonly RunFacts[], pricer?: Pricer) => {
       incomplete: collected("incomplete") ?? 0,
       storageFailed: collected("storageFailed") ?? 0,
     },
-    retroState: textOf(retroStates),
+    retroState: textOf(unique(runs.map((run) => run.retroState))),
   };
 
   return {
@@ -717,13 +762,8 @@ export const reportData = (input: readonly RunFacts[], pricer?: Pricer) => {
     findings,
     allUnits,
     cover,
-    hosts,
     hostCut,
     osCut,
-    hostsText,
-    osText: cappedText(osCut),
-    dayText,
-    retroStates,
     reconcile,
     provenance,
     responses,
@@ -732,7 +772,7 @@ export const reportData = (input: readonly RunFacts[], pricer?: Pricer) => {
     recovery,
     hostTurnsComplete,
     roleRows: spendRowsOf(roleGroups),
-    stageRows: spendRowsOf(stageGroups),
+    stageRows: spendRowsOf(stageGroups, ({ stage }) => isUnattributed(stage)),
     followUpCut,
     summaryValues,
     drivers,
@@ -842,7 +882,7 @@ export const reportModel = ({
     tiers: rows.tiers.map((r) => r.value),
     stages: data.stageRows.map((r) => r.value),
     followUps: data.followUpCut.kept,
-    costDrivers: drivers?.drivers ?? [],
+    costDrivers: drivers?.rows.map((r) => r.value) ?? [],
     grounding: sections.groundingValues,
     tokensByPlatform: rows.platform,
     tokensByStage: rows.stage,
@@ -853,7 +893,7 @@ export const reportModel = ({
     agents: {
       rows: agentRows.map(agentValuesOf),
       noLabel: data.noLabel,
-      responseRows: rows.responses.map(agentResponseValuesOf),
+      responseRows: rows.responses.map((r) => r.value),
     },
     findings: findings.flatMap((f) => f.causes.map(findingValuesOf)),
     invocations: appendixPrinted
@@ -865,12 +905,9 @@ export const reportModel = ({
       hosts: data.hostCut.omitted,
       osValues: data.osCut.omitted,
       findings: omittedFindings,
-      costDrivers: drivers?.more?.count ?? 0,
-      costDriversUnpriced: drivers?.more?.unpriced ?? 0,
-      remainderByTier: (drivers?.more?.byTier ?? []).map(({ tier, cost }) => ({
-        tier,
-        cost: costValueOf(cost),
-      })),
+      costDrivers: drivers?.more.count ?? 0,
+      costDriversUnpriced: drivers?.more.unpriced ?? 0,
+      remainderByTier: drivers?.more.byTier ?? [],
       tableRows: omittedRows,
     },
   };

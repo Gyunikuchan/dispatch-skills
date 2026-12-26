@@ -1,11 +1,12 @@
 import assert from "node:assert/strict";
-import crypto from "node:crypto";
 import path from "node:path";
 
 import type { JsonObject } from "../../../../skills/dispatch/scripts/lib/json.ts";
 import { isRecord } from "../../../../skills/dispatch/scripts/lib/json.ts";
 import { readCaptures } from "../../../../skills/dispatch/scripts/toolkit/capture-store.ts";
+import { diagnosticSubject } from "../../../../skills/dispatch/scripts/toolkit/domain/diagnostic-events.ts";
 import type { Fold } from "../../../../skills/dispatch/scripts/toolkit/records.ts";
+import { reviewGenerationDirectory } from "../../../../skills/dispatch/scripts/toolkit/review-state.ts";
 import { writeJson } from "../../../helpers/files.ts";
 import {
   defined,
@@ -15,9 +16,10 @@ import {
   text,
   withFields,
 } from "../../../helpers/guards.ts";
+import { roundDirectory } from "../../../helpers/review-round.ts";
 import { sessionFixture } from "../../../helpers/session-world.ts";
 import { minimalConfig } from "../../../helpers/skill-copy.ts";
-import { missingDb } from "../../../helpers/usage-fs.ts";
+import { usageFs } from "../../../helpers/usage-fs.ts";
 import { ledgerRow } from "./ledger-row.ts";
 import {
   clearCaptures,
@@ -26,7 +28,6 @@ import {
   captureBody,
 } from "./session.ts";
 
-/** A session in memory whose skill config turns diagnostics on, or off. */
 export const diagnosedSession = ({ enabled = true } = {}) => {
   const f = sessionFixture({ memory: true });
   const skill = path.join(f.root, "skill");
@@ -39,7 +40,6 @@ export const diagnosedSession = ({ enabled = true } = {}) => {
   return f;
 };
 
-/** The capture bodies of `session` in name order. */
 export const captureBodies = (session: string) =>
   listCaptures(session).map(({ body }) => {
     assert.ok(isRecord(body));
@@ -47,7 +47,6 @@ export const captureBodies = (session: string) =>
     return body;
   });
 
-/** What the store reads back when `fields` join a capture body. */
 export const readBack = (session: string, fields: unknown) => {
   clearCaptures(session);
   writeCapture(session, "probe.json", {
@@ -58,7 +57,6 @@ export const readBack = (session: string, fields: unknown) => {
   return defined(readCaptures(session).captures[0]);
 };
 
-/** The one capture of `session`. */
 export const onlyCapture = (session: string) => {
   const [capture, ...rest] = captureBodies(session);
   assert.deepEqual(rest, []);
@@ -68,7 +66,6 @@ export const onlyCapture = (session: string) => {
 
 const launchEntry = withFields({ role: text, file: text });
 
-/** The launch records a capture holds; undefined when it holds none. */
 export const launchesOf = (capture: unknown) =>
   narrow(capture, withFields({ launches: optional(listOf(launchEntry)) }))
     .launches;
@@ -102,20 +99,12 @@ export const roundSubject = (
   round: number,
   generation = 1
 ) =>
-  crypto
-    .createHash("sha256")
-    .update(
-      path.join(
-        session,
-        ".state",
-        "reviews",
-        review,
-        `round-${round}`,
-        `gen-${generation}`
-      )
+  diagnosticSubject(
+    reviewGenerationDirectory(
+      roundDirectory(session, review, round),
+      generation
     )
-    .digest("hex")
-    .slice(0, 16);
+  );
 
 export const workloadCapture = (
   session: string,
@@ -159,40 +148,27 @@ export const usageLine = (
     },
   });
 
-// Claude host thread plus one subagent transcript, read through the injected filesystem port.
 export const claudeHostDeps = (
   f: ReturnType<typeof sessionFixture>,
   input: { clock: number; main: string[]; subagent?: string[] }
 ) => {
-  const main = Buffer.from(input.main.join("\n"));
-  const subagent = Buffer.from((input.subagent ?? []).join("\n"));
+  const project = "/claude/projects/p";
+
+  const files = {
+    [`${project}/host-1.jsonl`]: input.main.join("\n"),
+    ...(input.subagent && {
+      [`${project}/host-1/subagents/agent-1.jsonl`]: input.subagent.join("\n"),
+    }),
+  };
 
   return {
     ...f.deps,
     clock: () => input.clock,
-    env: { CLAUDE_CODE_SESSION_ID: "host-1" },
-    hostUsageFs: {
-      list: (dir: string) => {
-        if (dir.endsWith("projects")) {
-          return ["p"];
-        }
-
-        return dir.endsWith("subagents") ? ["agent-1.jsonl"] : [];
-      },
-      stat: (file: string) => {
-        if (file.endsWith("host-1.jsonl")) {
-          return { size: main.length, mtimeMs: input.clock };
-        }
-
-        return file.endsWith("agent-1.jsonl")
-          ? { size: subagent.length, mtimeMs: input.clock }
-          : null;
-      },
-      read: (file: string) =>
-        file.endsWith("agent-1.jsonl") ? subagent : main,
-      decompress: null,
-      readDb: missingDb,
-    },
+    env: { CLAUDE_CODE_SESSION_ID: "host-1", CLAUDE_CONFIG_DIR: "/claude" },
+    hostUsageFs: usageFs(
+      files,
+      Object.fromEntries(Object.keys(files).map((file) => [file, input.clock]))
+    ),
   };
 };
 
@@ -246,9 +222,6 @@ export const cycleRecord = (
     claims: [`verification/${cycle}/claims.json`],
     ...extra,
   });
-
-export const launchDigest = (relativePath: string) =>
-  crypto.createHash("sha256").update(relativePath).digest("hex").slice(0, 16);
 
 // NOTE: a worker render on a detected host refuses an invalid config, so a hosted fixture config carries the required reasoning table.
 export const HOSTED_CONFIG = {

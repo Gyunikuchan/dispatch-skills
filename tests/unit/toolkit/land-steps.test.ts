@@ -30,7 +30,6 @@ const PLAN_COMMANDS = [
   "node -e \"process.stdout.write('contract')\"",
 ];
 
-// The records of one landing in order: the submit, integrate and check run steps.
 const LANDED_ONCE = [
   "bind:",
   "confirm:",

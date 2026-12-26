@@ -27,6 +27,7 @@ const Section = withFields({
     undelivered: flag,
     pendingConflict: nullable(withFields({ task: text, paths: listOf(text) })),
     head: nullable(text),
+    source: nullable(text),
     branch: nullable(text),
     state: text,
     closed: flag,
@@ -37,7 +38,6 @@ const ALL = ["SC1", "SC2", "contract"];
 
 const status = async (s: Session) => {
   const { value } = await expectCall(s.f, 0, ["status", "show"]);
-  // Reading status holds no `session` lease, and none remains afterwards.
   assert.deepEqual(
     leaseNames(s.f.session).filter((n) => n === "session"),
     []
@@ -52,10 +52,10 @@ const criteria = async (s: Session) => {
   return view.criteria;
 };
 
-const undelivered = async (s: Session) => {
-  const view = await status(s);
+const delivery = async (s: Session) => {
+  const { integration } = await status(s);
 
-  return view.integration.undelivered;
+  return [integration.undelivered, integration.source];
 };
 
 const closed = async (s: Session) => {
@@ -114,12 +114,15 @@ test("status tracks a writer from launch to integration, and the integration hea
     from: s.base,
     source: head,
   });
+  // A written delivery has no source until its commit is recorded.
+  assert.deepEqual(await delivery(s), [true, null]);
+
   await s.add("integrate", {
     phase: "committed",
     commit: "c".repeat(40),
     source: head,
   });
-  assert.equal(await undelivered(s), false);
+  assert.deepEqual(await delivery(s), [false, head]);
 });
 
 test("status lists the criteria without evidence at the tested tree, and none once it holds", async () => {
@@ -133,7 +136,6 @@ test("status lists the criteria without evidence at the tested tree, and none on
   await s.evidence(tree);
   assert.deepEqual(await criteria(s), []);
 
-  // An edit and an untracked file change the tested tree; restoring them restores the evidence.
   const tracked = path.join(s.integration, "src/file.ts");
   const original = fs.readFileSync(tracked);
   const extra = path.join(s.integration, "extra");
@@ -146,7 +148,6 @@ test("status lists the criteria without evidence at the tested tree, and none on
   fs.rmSync(extra);
   assert.deepEqual(await criteria(s), []);
 
-  // A commit moves HEAD to a new tree, which the evidence does not cover.
   fs.writeFileSync(tracked, "fix\n");
   s.git.commit(s.integration, "repair");
   assert.deepEqual(await criteria(s), ALL);

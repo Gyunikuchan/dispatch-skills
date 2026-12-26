@@ -1,5 +1,4 @@
-// Real `ProcessPort` over node:child_process: detached (own group on POSIX), stdout streamed to the slot log up to
-// the cap, stderr tail kept in memory. `owned-process.ts` owns the deadline and the tree kill.
+// `owned-process.ts` owns the deadline and the tree kill.
 
 import fs from "node:fs";
 import { setTimeout as delay } from "node:timers/promises";

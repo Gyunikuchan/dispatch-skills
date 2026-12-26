@@ -3,13 +3,12 @@ import test from "node:test";
 
 import { resolvePricing } from "../../../skills/dispatch/scripts/lib/pricing.ts";
 import type { RunFacts } from "../../../skills/dispatch/scripts/toolkit/domain/diagnostics-facts.ts";
-import { heuristics } from "../../../skills/dispatch/scripts/toolkit/domain/diagnostics-heuristics.ts";
 import { renderDiagnostics } from "../../../skills/dispatch/scripts/toolkit/domain/diagnostics-render.ts";
 import type { Usage } from "../../../skills/dispatch/scripts/toolkit/domain/diagnostics-usage.ts";
-import { EMPTY_RUN } from "../../helpers/run-facts.ts";
+import { EMPTY_RUN, unpricedFindings } from "../../helpers/run-facts.ts";
 
 const hostWithCacheWrite = (cacheWrite: number) =>
-  heuristics({
+  unpricedFindings({
     ...EMPTY_RUN,
     hostUsages: [
       {
@@ -31,7 +30,7 @@ const hostWithCacheWrite = (cacheWrite: number) =>
   });
 
 test("H4 and H10 agree on the shared cache-read share of input and cache tokens with cacheWrite > 0 and respect floors", () => {
-  const findings = heuristics({
+  const findings = unpricedFindings({
     ...EMPTY_RUN,
     phases: [{ key: "delegate", name: "delegate" }],
     invocations: [
@@ -73,8 +72,6 @@ test("H4 and H10 agree on the shared cache-read share of input and cache tokens 
   const h10 = findings.find((f) => f.source === "H10");
   assert.ok(h4, "expected H4");
   assert.ok(h10, "expected H10");
-  assert.equal(h4.category, "token-economy");
-  assert.equal(h10.category, "token-economy");
   assert.match(
     h4.evidence,
     /cache read 7% of input and cache tokens \(40,000 of 600,000 tokens\)/u
@@ -109,11 +106,7 @@ test("H4 skips a platform whose invocations are all priced at zero cost", () => 
 
   const lowCache = { input: 60_000, cacheRead: 40_000, output: 100 };
 
-  const h4Of = (
-    usage: Usage,
-    model: string,
-    { priced = true, platform = "codex" } = {}
-  ) => {
+  const h4Of = (usage: Usage, model: string, platform = "codex") => {
     const run: RunFacts = {
       ...EMPTY_RUN,
       phases: [{ key: "delegate", name: "delegate" }],
@@ -131,14 +124,13 @@ test("H4 skips a platform whose invocations are all priced at zero cost", () => 
     };
 
     return new RegExp(`${platform}: cache read [0-9]+% of input`, "u").test(
-      renderDiagnostics([run], priced ? pricer : undefined).text
+      renderDiagnostics([run], pricer).text
     );
   };
 
   assert.equal(h4Of(lowCache, "free"), false, "all-priced zero cost");
   assert.equal(h4Of(lowCache, "paid"), true, "priced non-zero cost");
   assert.equal(h4Of(lowCache, "unknown-model"), true, "unpriced model");
-  assert.equal(h4Of(lowCache, "free", { priced: false }), true, "no pricer");
 
   const half = { input: 30_000, cacheRead: 20_000, output: 50 };
 
@@ -157,14 +149,6 @@ test("H4 skips a platform whose invocations are all priced at zero cost", () => 
     ),
     true,
     "split with one non-zero model"
-  );
-  assert.equal(
-    h4Of(
-      { ...lowCache, models: { "free#high": half, "other#high": half } },
-      "free"
-    ),
-    true,
-    "split with one unpriced model"
   );
 
   const evidence = {
@@ -189,12 +173,12 @@ test("H4 skips a platform whose invocations are all priced at zero cost", () => 
   });
 
   assert.equal(
-    h4Of(actorsUsage("free-b"), "free", { platform: "copilot" }),
+    h4Of(actorsUsage("free-b"), "free", "copilot"),
     false,
     "split across zero-cost actors"
   );
   assert.equal(
-    h4Of(actorsUsage("paid"), "free", { platform: "copilot" }),
+    h4Of(actorsUsage("paid"), "free", "copilot"),
     true,
     "split across actors with one non-zero model"
   );

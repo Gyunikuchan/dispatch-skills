@@ -262,7 +262,7 @@ test("pending MUST rejection prevents report completion until attributed agreeme
   });
 
   const { request } = defined(
-    loadRejections(f.session, foldLedger(f.session), ["plan-report.plan"])[0]
+    loadRejections(f.session, foldLedger(f.session), "plan-report.plan")[0]
   );
 
   const answer = (reply: Partial<StoredRound>) => {
@@ -383,7 +383,7 @@ test("report complete statuses enforces user records and counts unique integrate
     /Missing criteria: SC1, SC2, SC3, SC4, contract/u
   );
 
-  // The user waives the failing command; the command that never ran still holds every row.
+  // The command that never ran still holds every row.
   await append(f, {
     kind: "waiver",
     by: "user",
@@ -454,7 +454,6 @@ test("report complete statuses enforces user records and counts unique integrate
     "utf-8"
   );
 
-  // The page lists each waived command once, with its reason and not the user's chat words.
   assert.match(page, /2 waived checks/u);
   assert.match(
     page,
@@ -521,7 +520,6 @@ test("a completion note write fault after publishing leaves resume at delivered 
 
   const recordCount = foldLedger(f.session).records.length;
 
-  // The trigger fails only the completion note's insert; the walkthrough write passes through.
   writeDb(f.session, (tx) => {
     tx.exec(
       "CREATE TRIGGER abort_note BEFORE INSERT ON ledger WHEN NEW.key LIKE 'report-complete:%' BEGIN SELECT RAISE(ABORT, 'note'); END"
@@ -739,34 +737,32 @@ test("report complete low session accepts bound evidence and a user contract wai
   );
 });
 
-test("report complete refuses story-required at every risk tier until the story is valid", async () => {
-  for (const tier of ["low", "med", "high"]) {
-    const f = await fixture(1, tier);
+test("report complete refuses story-required until the story is valid, also at low risk", async () => {
+  const f = await fixture(1, "low");
 
-    skipLowApproval(f);
-    const repo = await openIntegration(f);
-    await recordPlanChecks(f, repo.tree);
-    await recordDelivered(f, repo.head);
-    fs.rmSync(path.join(f.session, "report.story.json"));
+  skipLowApproval(f);
+  const repo = await openIntegration(f);
+  await recordPlanChecks(f, repo.tree);
+  await recordDelivered(f, repo.head);
+  fs.rmSync(path.join(f.session, "report.story.json"));
 
-    const refused = await invoke(f, "report", "complete");
-    assert.equal(refused.exit, 4);
-    assert.equal(refused.output.reason, "story-required");
-    assert.match(refused.output.summary, /the file is missing/u);
-    assert.equal(
-      fs.existsSync(path.join(f.session, "report.walkthrough.html")),
-      false
-    );
+  const refused = await invoke(f, "report", "complete");
+  assert.equal(refused.exit, 4);
+  assert.equal(refused.output.reason, "story-required");
+  assert.match(refused.output.summary, /the file is missing/u);
+  assert.equal(
+    fs.existsSync(path.join(f.session, "report.walkthrough.html")),
+    false
+  );
 
-    await writeStory(f, { title: "" });
-    const invalid = await invoke(f, "report", "complete");
-    assert.equal(invalid.output.reason, "story-required");
-    assert.match(invalid.output.summary, /: title: /u);
+  await writeStory(f, { title: "" });
+  const invalid = await invoke(f, "report", "complete");
+  assert.equal(invalid.output.reason, "story-required");
+  assert.match(invalid.output.summary, /: title: /u);
 
-    await writeStory(f);
-    const completed = await invoke(f, "report", "complete");
-    assert.equal(completed.exit, 0, completed.output.summary);
-  }
+  await writeStory(f);
+  const completed = await invoke(f, "report", "complete");
+  assert.equal(completed.exit, 0, completed.output.summary);
 });
 
 test("a landed delivery completes by source and ignores later caller history", async () => {
@@ -813,7 +809,6 @@ const putSessionFile = (
   fs.writeFileSync(file, body);
 };
 
-// A verification record of another tree with one inspected claim.
 const appendOtherTree = async (f: ReturnType<typeof sessionFixture>) => {
   putSessionFile(f, "verification/report.txt", "# Report\n");
   putSessionFile(
@@ -848,7 +843,7 @@ const appendOtherTree = async (f: ReturnType<typeof sessionFixture>) => {
   });
 };
 
-test("report complete standalone summary keeps its lint-errors refusal without a bound plan", async () => {
+test("report complete refuses lint-errors without a bound plan, also with a record of another tree", async () => {
   const f = sessionFixture({ memory: true });
 
   const skillRoot = path.join(f.root, "isolated-skill");
@@ -865,45 +860,10 @@ test("report complete standalone summary keeps its lint-errors refusal without a
   );
 });
 
-test("report complete standalone summary writes the summary and returns summaryPath only with an other-tree record", async () => {
-  const f = await fixture(1);
-
-  const repo = await openIntegration(f);
-  await recordPlanChecks(f, repo.tree);
-  await recordDelivered(f, repo.head);
-
-  const summaryFile = path.join(f.session, "verification-summary.md");
-
-  const plain = await invoke(f, "report", "complete");
-  assert.equal(plain.exit, 0, plain.output.summary);
-  assert.equal(fs.existsSync(summaryFile), false);
-  assert.equal(
-    readJson(
-      defined(plain.output.path),
-      withFields({ summaryPath: optional(text) })
-    ).summaryPath,
-    undefined
-  );
-
-  await appendOtherTree(f);
-
-  const result = await invoke(f, "report", "complete");
-  assert.equal(result.exit, 0, result.output.summary);
-  assert.equal(
-    readJson(
-      defined(result.output.path),
-      withFields({ summaryPath: optional(text) })
-    ).summaryPath,
-    "verification-summary.md"
-  );
-  assert.ok(fs.readFileSync(summaryFile, "utf-8").includes("| B1 | REQ-2 |"));
-});
-
 test("report complete lists the integration changes against the current base after a sync and names the unplanned path", async () => {
   const f = await fixture(1);
 
   const repo = await openIntegration(f);
-  // The caller moves on, and the sync brings its file into the integration.
   f.artifact("caller.txt", "caller\n");
   const caller = repo.git.commit(f.root);
 

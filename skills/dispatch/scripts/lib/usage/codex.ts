@@ -1,22 +1,23 @@
 import path from "node:path";
 
-import { hasText } from "../json.ts";
+import { hasText, isCount, row } from "../json.ts";
+import type { JsonObject } from "../json.ts";
 import { storeEnv } from "../platform-registry.ts";
+import { turnWith } from "./counters.ts";
+import type { Counters } from "./counters.ts";
 import {
   MAX_DESCENDANTS,
-  counter,
   mapCounters,
   note,
   readErrorReason,
   readFailed,
   readRoleTranscript,
   recordTime,
-  row,
   transcriptRows,
 } from "./read.ts";
-import type { FieldMap, Row } from "./read.ts";
+import type { FieldMap } from "./read.ts";
+import { readGap } from "./store.ts";
 import type {
-  Counters,
   HostNotes,
   HostRole,
   HostUsageAdapter,
@@ -24,10 +25,9 @@ import type {
   ModelCall,
   StoreQuery,
   StoreRead,
-} from "./rows.ts";
-import { readGap } from "./rows.ts";
+} from "./store.ts";
 
-const codexStoreRoot: HostUsageAdapter["storeRoot"] = (home, env) => {
+const codexStoreRoot = (home: string, env: StoreQuery["env"]) => {
   const codexHome = env(storeEnv("codex"));
 
   return hasText(codexHome) ? codexHome : path.join(home, ".codex");
@@ -42,7 +42,10 @@ const MODEL_ITEMS: ReadonlySet<unknown> = new Set([
 ]);
 
 /** The time of a `response_item` that the model produced; a whole second could put it before the start of the launch that owns it. */
-const producedAt = (entry: Row, payload: Row | null | undefined) => {
+const producedAt = (
+  entry: JsonObject,
+  payload: JsonObject | null | undefined
+) => {
   const produced =
     payload?.["type"] === "message"
       ? payload["role"] === "assistant"
@@ -157,7 +160,7 @@ const readCodexStore = (query: StoreQuery, fs: HostUsageFs) => {
 
   // oxlint-disable-next-line eslint/complexity -- line-event classifier has one branch per recorded Codex event type; refactor deferred.
   const parseLines = (
-    rows: Iterable<Row | null | undefined>,
+    rows: Iterable<JsonObject | null | undefined>,
     role: HostRole,
     depth: number,
     totals: Set<number>,
@@ -226,14 +229,10 @@ const readCodexStore = (query: StoreQuery, fs: HostUsageFs) => {
       const info = row(payload["info"]);
       const total = row(info?.["total_token_usage"])?.["total_tokens"];
 
-      const counts = mapCounters(
-        info?.["last_token_usage"],
-        CODEX_FIELDS,
-        counter
-      );
+      const counts = mapCounters(info?.["last_token_usage"], CODEX_FIELDS);
 
       if (
-        !counter(total) ||
+        !isCount(total) ||
         !counts ||
         (counts.cacheRead ?? 0) > counts.input ||
         !time ||
@@ -259,9 +258,7 @@ const readCodexStore = (query: StoreQuery, fs: HostUsageFs) => {
         depth,
         ...time,
         ...(firstAtMs !== undefined && { firstAtMs }),
-        turns: 1,
-        toolCalls,
-        toolTurns: toolCalls > 0 ? 1 : 0,
+        ...turnWith(toolCalls),
         responseActor: actor,
       });
 
@@ -507,7 +504,6 @@ interface File {
 }
 
 export const codex: HostUsageAdapter = {
-  storeRoot: codexStoreRoot,
   read: readCodexStore,
 };
 

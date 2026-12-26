@@ -2,7 +2,6 @@ import { REVIEW_KEY } from "./diagnostic-events.ts";
 import type { RunFacts } from "./diagnostics-facts.ts";
 import { DASH } from "./format.ts";
 
-/** The full review subject key (`review-<16 hex>`) of a phase key, or `undefined` when the key is not one. */
 export const reviewSubjectKey = (key: string | undefined) =>
   key !== undefined && REVIEW_KEY.test(key) ? key : undefined;
 

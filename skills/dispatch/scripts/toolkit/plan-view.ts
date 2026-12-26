@@ -89,13 +89,17 @@ export const requirePlan = (source: string) => {
   return parsed.plan;
 };
 
-export const loadPlan = (fold: Fold, manifest: Manifest) =>
-  requirePlan(
-    fs.readFileSync(
-      path.resolve(manifest.repositoryRoot, requireBoundPlan(fold)),
-      "utf-8"
-    )
-  );
+export const loadPlan = (fold: Fold, manifest: Manifest) => {
+  const read = boundPlan(fold, manifest.repositoryRoot);
+
+  if (read.state === "ok") {
+    return read.plan;
+  }
+
+  throw read.state === "unreadable"
+    ? read.error
+    : new ToolError("lint-errors", read.reason);
+};
 
 export const plannedBrief = (plan: ParsedPlan, id: string) => {
   const brief = selectTaskBrief(plan, id);

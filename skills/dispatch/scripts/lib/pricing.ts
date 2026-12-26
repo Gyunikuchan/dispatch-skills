@@ -9,12 +9,22 @@ import { isIsoDate, isRecord } from "./json.ts";
 import { readTextIfPresent } from "./node-fs-ext.ts";
 import { reasoningApart } from "./platform-registry.ts";
 import { OTHER_KEY, promptOf } from "./usage/bands.ts";
-import { addCounters, BAND_TOPS, BANDS, splitUsageKey } from "./usage/rows.ts";
-import type { Bands, CacheRebuilds, Counters } from "./usage/rows.ts";
+import {
+  addCounters,
+  BAND_TOPS,
+  BANDS,
+  splitUsageKey,
+} from "./usage/counters.ts";
+import type {
+  BandedCounters,
+  Bands,
+  CacheRebuilds,
+  Counters,
+} from "./usage/counters.ts";
 
 // SECTION: Price of one usage
 
-/** The parts come from the chosen options, so they add up to the totals. Null when an option has no rate. */
+/** The parts come from the chosen options, so they add up to the totals. */
 const extremes = <T extends { low: number; high: number }>(
   options: readonly (T | undefined)[]
 ) => {
@@ -35,7 +45,7 @@ const extremes = <T extends { low: number; high: number }>(
 
 const priceUsage = (
   matched: MatchedRate | undefined,
-  usage: Counters & { bands?: Bands },
+  usage: BandedCounters,
   platform: string | null | undefined,
   onDate: string | undefined
 ) => {
@@ -126,14 +136,17 @@ const priceUsage = (
 
 // SECTION: Types
 
+const REQUIRED_RATE_KEYS = ["input", "output"] as const;
+
+const OPTIONAL_RATE_KEYS = [
+  "cacheRead",
+  "cacheWrite5m",
+  "cacheWrite1h",
+] as const;
+
 /** USD per 1M tokens. */
-interface Rates {
-  input: number;
-  output: number;
-  cacheRead?: number;
-  cacheWrite5m?: number;
-  cacheWrite1h?: number;
-}
+type Rates = Record<(typeof REQUIRED_RATE_KEYS)[number], number> &
+  Partial<Record<(typeof OPTIONAL_RATE_KEYS)[number], number>>;
 
 interface Tier {
   abovePromptTokens: number;
@@ -162,7 +175,7 @@ export interface Pricer {
   meta: { asOf: string; source: readonly string[] };
   price: (
     model: string,
-    usage: Counters & { bands?: Bands },
+    usage: BandedCounters,
     platform?: string | null,
     onDate?: string
   ) => Cost;
@@ -170,12 +183,9 @@ export interface Pricer {
 
 // SECTION: Validation
 
-const RATE_KEYS = new Set([
-  "input",
-  "output",
-  "cacheRead",
-  "cacheWrite5m",
-  "cacheWrite1h",
+const RATE_KEYS: ReadonlySet<string> = new Set([
+  ...REQUIRED_RATE_KEYS,
+  ...OPTIONAL_RATE_KEYS,
 ]);
 
 const isRate = (v: unknown): v is number =>
@@ -196,11 +206,9 @@ const ratesProblem = (v: unknown, where: string) => {
     }
   }
 
-  return ["input", "output"]
-    .map((key) =>
-      v[key] === undefined ? `${where}.${key} missing` : undefined
-    )
-    .find(Boolean);
+  return REQUIRED_RATE_KEYS.map((key) =>
+    v[key] === undefined ? `${where}.${key} missing` : undefined
+  ).find(Boolean);
 };
 
 const rateKeys = (r: unknown) =>
@@ -462,7 +470,7 @@ export const resolvePricing = (
     meta: { asOf: table["asOf"], source: table["source"] },
     price: (
       model: string,
-      usage: Counters & { bands?: Bands },
+      usage: BandedCounters,
       platform?: string | null,
       onDate?: string
     ) => {

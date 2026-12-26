@@ -6,8 +6,8 @@ import {
   decodeAgyGenMetadata,
   normalizeAgyModelEffort,
 } from "../../../../skills/dispatch/scripts/lib/usage/agy.ts";
-import { launchDigest } from "../../../../skills/dispatch/scripts/lib/usage/dispatch-role.ts";
 import { MAX_FILE_BYTES } from "../../../../skills/dispatch/scripts/lib/usage/read.ts";
+import { launchDigest } from "../../../../skills/dispatch/scripts/toolkit/domain/dispatch-role.ts";
 import { billedTokens } from "../../../../skills/dispatch/scripts/toolkit/domain/usage-math.ts";
 import { buildGenMetadataBlob } from "../../../helpers/agy-blob.ts";
 import { readHostUsage, readStore } from "../../../helpers/host-usage.ts";
@@ -34,81 +34,48 @@ const createAgyFs = (
   };
 };
 
-test("agy model and effort normalization and gen_metadata attribution", () => {
-  // display-name effort precedence over rawEffort and rawModel suffix
-  assert.deepEqual(
-    normalizeAgyModelEffort(
-      "gemini-3.8-flash-low",
+test("agy model names normalize to one id with the effort of the display name, the record or the suffix, in that order", () => {
+  const cases: [
+    args: Parameters<typeof normalizeAgyModelEffort>,
+    model: string,
+    effort: string | null,
+  ][] = [
+    [
+      ["gemini-3.8-flash-low", "high", "Gemini 3.8 Flash (Medium)"],
+      "gemini-3.8-flash",
+      "medium",
+    ],
+    [
+      ["gemini-3.8-flash-low", "high", "Gemini 3.8 Flash"],
+      "gemini-3.8-flash",
       "high",
-      "Gemini 3.8 Flash (Medium)"
-    ),
-    {
-      model: "gemini-3.8-flash",
-      effort: "medium",
-    }
-  );
-  assert.deepEqual(
-    normalizeAgyModelEffort("gemini-3.8-flash-low", "high", "Gemini 3.8 Flash"),
-    {
-      model: "gemini-3.8-flash",
-      effort: "high",
-    }
-  );
-  assert.deepEqual(
-    normalizeAgyModelEffort("gemini-3.8-flash-low", null, "Gemini 3.8 Flash"),
-    {
-      model: "gemini-3.8-flash",
-      effort: "low",
-    }
-  );
-  assert.deepEqual(normalizeAgyModelEffort("gemini-3.8-flash", null, null), {
-    model: "gemini-3.8-flash",
-    effort: null,
-  });
+    ],
+    [
+      ["gemini-3.8-flash-low", null, "Gemini 3.8 Flash"],
+      "gemini-3.8-flash",
+      "low",
+    ],
+    [["gemini-3.8-flash", null, null], "gemini-3.8-flash", null],
+    // Backend suffixes that the vendor adds to a slug.
+    [["gemini-4-argon-trial"], "gemini-4-argon", null],
+    [["gemini-3.8-flash-tiered"], "gemini-3.8-flash", null],
+    [["gemini-3.8-flash-control"], "gemini-3.8-flash", null],
+    [["gemini-3.8-flash-n"], "gemini-3.8-flash", null],
+    [["c0", "low", "Claude Opus 5.5 (Low)"], "claude-opus-5-5", "low"],
+    [[null, null, "GPT-OSS 120B (High)"], "gpt-oss-120b", "high"],
+    [["Gemini 4 Argon (Medium)"], "gemini-4-argon", "medium"],
+  ];
 
-  // backend suffixes -trial, -tiered, -control, -n
-  assert.deepEqual(normalizeAgyModelEffort("gemini-4-argon-trial"), {
-    model: "gemini-4-argon",
-    effort: null,
-  });
-  assert.deepEqual(normalizeAgyModelEffort("gemini-3.8-flash-tiered"), {
-    model: "gemini-3.8-flash",
-    effort: null,
-  });
-  assert.deepEqual(normalizeAgyModelEffort("gemini-3.8-flash-control"), {
-    model: "gemini-3.8-flash",
-    effort: null,
-  });
-  assert.deepEqual(normalizeAgyModelEffort("gemini-3.8-flash-n"), {
-    model: "gemini-3.8-flash",
-    effort: null,
-  });
+  for (const [args, model, effort] of cases) {
+    assert.deepEqual(
+      normalizeAgyModelEffort(...args),
+      { model, effort },
+      JSON.stringify(args)
+    );
+  }
+});
 
-  // Claude / Gemini / GPT-OSS naming
-  assert.deepEqual(
-    normalizeAgyModelEffort("c0", "low", "Claude Opus 5.5 (Low)"),
-    {
-      model: "claude-opus-5-5",
-      effort: "low",
-    }
-  );
-  assert.deepEqual(
-    normalizeAgyModelEffort(null, null, "Gemini 4 Argon (Medium)"),
-    {
-      model: "gemini-4-argon",
-      effort: "medium",
-    }
-  );
-  assert.deepEqual(normalizeAgyModelEffort(null, null, "GPT-OSS 120B (High)"), {
-    model: "gpt-oss-120b",
-    effort: "high",
-  });
-  // rawModel containing display name with parenthesized effort
-  assert.deepEqual(normalizeAgyModelEffort("Gemini 4 Argon (Medium)"), {
-    model: "gemini-4-argon",
-    effort: "medium",
-  });
-
+test("agy generation metadata decodes the vendor record and survives a truncated or malformed one", () => {
   const blob = buildGenMetadataBlob({
     input: 1200,
     output: 80,
@@ -132,7 +99,6 @@ test("agy model and effort normalization and gen_metadata attribution", () => {
     reasoning: 50,
   });
 
-  // non-throwing on truncated or malformed buffers
   assert.doesNotThrow(() => decodeAgyGenMetadata(blob.subarray(0, 15)));
   assert.doesNotThrow(() =>
     decodeAgyGenMetadata(new Uint8Array([0xff, 0xff, 0xff]))
@@ -770,8 +736,7 @@ test("agy reads at most 256 live subagents and leaves out stale ones", () => {
     fsCap
   );
 
-  // Total children = 262. Stale = 4. Live = 258.
-  // 256 live selected, 2 excess live.
+  // Of 262 children, 4 are stale and 256 of the 258 live ones are read, so 2 are left out.
   assert.equal(resCap.notes?.subagent?.["too many candidates"], 2);
 });
 
@@ -870,26 +835,29 @@ test("agy subagent discovery stops at the read budget", () => {
   assert.equal(resDescBudget.notes?.subagent?.["read budget reached"], 1);
 });
 
-test("a large agy subagent descriptor does not spend the read budget", () => {
-  const largeDescContent = JSON.stringify({
-    conversationId: child1Id,
-    pad: "x".repeat(70_000),
-  });
+test("a large agy subagent descriptor spends at most 64 KiB and its file name still finds the child", () => {
+  const transcript = lines(singleStep);
 
-  const fsLargeDesc = createAgyFs({
-    [hostTranscript]: lines(singleStep),
-    [child1Descriptor]: largeDescContent,
-  });
-
-  const resLargeDesc = readStore(
+  const result = readStore(
     "agy",
-    { ...query, sessionId: hostId, budget: { remaining: 1024 * 1024 } },
-    fsLargeDesc
+    {
+      ...query,
+      sessionId: hostId,
+      budget: { remaining: 64 * 1024 + 2 * Buffer.byteLength(transcript) },
+    },
+    createAgyFs({
+      [hostTranscript]: transcript,
+      [child1Descriptor]: JSON.stringify({
+        conversationId: child1Id,
+        pad: "x".repeat(70_000),
+      }),
+      [child1Transcript]: transcript,
+    })
   );
 
-  assert.equal(
-    resLargeDesc.notes?.subagent?.["read budget reached"],
-    undefined
+  assert.deepEqual(
+    result.rows.map((row) => row.role),
+    ["host", "subagent"]
   );
 });
 
@@ -926,9 +894,18 @@ test("ANTIGRAVITY_APP_DATA_DIR moves the agy store root", () => {
 test("an agy subagent descriptor cannot name a path outside the store", () => {
   const invalidDesc = path.join(subagentsDir, "invalid.json");
 
+  const escaped = path.join(
+    root,
+    "escaped",
+    ".system_generated",
+    "logs",
+    "transcript.jsonl"
+  );
+
   const fsInvalid = createAgyFs({
     [hostTranscript]: lines(hostStep),
     [invalidDesc]: JSON.stringify({ conversationId: "../escaped" }),
+    [escaped]: lines(singleStep),
   });
 
   const resInvalid = readStore(
@@ -937,7 +914,10 @@ test("an agy subagent descriptor cannot name a path outside the store", () => {
     fsInvalid
   );
 
-  assert.equal(resInvalid.rows.length, 1);
+  assert.deepEqual(
+    resInvalid.rows.map((row) => row.role),
+    ["host"]
+  );
 });
 
 const resyncStep = (index: number, input: number, output: number) => ({
@@ -1010,31 +990,6 @@ test("agy gen_metadata resync keeps later steps attributed past one mismatched s
   assert.ok(result.notes?.host?.["unparsed lines"] !== undefined);
 });
 
-test("agy leaves the conversation store of a host without a transcript closed", () => {
-  let opened = 0;
-
-  const fs = createAgyFs({
-    "/home/.gemini/antigravity/conversations/host-session.db": "sqlite",
-  });
-
-  const result = readStore(
-    "agy",
-    { ...query, sessionId: "host-session" },
-    {
-      ...fs,
-      readDb: (...args) => {
-        opened += 1;
-
-        return fs.readDb(...args);
-      },
-    }
-  );
-
-  assert.equal(result.unavailable, "host id file missing");
-  assert.equal(result.notes?.host, undefined);
-  assert.equal(opened, 0);
-});
-
 test("agy bounds planner response counts when repeated step indexes or malformed metadata occur", () => {
   const host =
     "/home/.gemini/antigravity/brain/host/.system_generated/logs/transcript.jsonl";
@@ -1045,7 +1000,24 @@ test("agy bounds planner response counts when repeated step indexes or malformed
     created_at: new Date(1500).toISOString(),
     input_tokens: 8,
     output_tokens: 1,
+    tool_calls: [{ name: "read_file" }, { name: "edit_file" }],
   };
+
+  const fs = usageFs({
+    [host]: lines(step, step, {
+      ...step,
+      step_index: 3,
+      created_at: undefined,
+    }),
+  });
+
+  assert.deepEqual(
+    readStore("agy", query, fs).rows.map((row) => [row.turns, row.toolCalls]),
+    [
+      [1, 2],
+      [undefined, undefined],
+    ]
+  );
 
   const facts = readHostUsage(
     "agy",
@@ -1054,13 +1026,7 @@ test("agy bounds planner response counts when repeated step indexes or malformed
       env: (name) =>
         name === "ANTIGRAVITY_CONVERSATION_ID" ? "host" : undefined,
     },
-    usageFs({
-      [host]: lines(
-        step,
-        { ...step },
-        { ...step, step_index: 3, created_at: undefined }
-      ),
-    })
+    fs
   );
 
   assert.deepEqual(facts.responses, [
@@ -1171,36 +1137,6 @@ test("agy extracts unified turns, USER_EXPLICIT user turns by stage, and PLANNER
     ]
   );
   assert.ok(!JSON.stringify(res).includes("secret prompt"));
-});
-
-test("agy omits turns and tool calls on repeated step_index rows", () => {
-  const host =
-    "/home/.gemini/antigravity/brain/host/.system_generated/logs/transcript.jsonl";
-
-  const step = {
-    step_index: 2,
-    type: "PLANNER_RESPONSE",
-    created_at: new Date(1500).toISOString(),
-    input_tokens: 8,
-    output_tokens: 1,
-    tool_calls: [{ name: "read_file" }, { name: "edit_file" }],
-  };
-
-  const res = readStore(
-    "agy",
-    { ...query },
-    usageFs({ [host]: lines(step, { ...step }) })
-  );
-
-  assert.equal(res.rows.length, 2);
-  assert.equal(res.rows[0]?.skip, undefined);
-  assert.equal(res.rows[0]?.turns, 1);
-  assert.equal(res.rows[0]?.toolCalls, 2);
-  assert.equal(res.rows[0]?.toolTurns, 1);
-  assert.equal(res.rows[1]?.skip, "repeat");
-  assert.equal(res.rows[1]?.turns, undefined);
-  assert.equal(res.rows[1]?.toolCalls, undefined);
-  assert.equal(res.rows[1]?.toolTurns, undefined);
 });
 
 const launchRoot = path.join("/home", ".gemini", "antigravity");

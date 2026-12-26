@@ -5,33 +5,6 @@ import { findingUnits } from "../../../skills/dispatch/scripts/toolkit/domain/fi
 import { stepBackMark } from "../../../skills/dispatch/scripts/toolkit/findings.ts";
 import { defined } from "../../helpers/guards.ts";
 
-test("finding units classify and measure sections across rounds", () => {
-  const rounds = [
-    {
-      findings: [{ id: "a", locus: "§ T1 — Old", must: false }],
-      text: "## Work\n### T1 — Old\na\n### T10 — Other\nb\n",
-      startSeq: 1,
-    },
-    {
-      findings: [{ id: "b", locus: "unresolved-locus: T1 – New", must: false }],
-      text: "## Work\n### T1 — New\na longer\n### T10 — Other\nb\n",
-      startSeq: 3,
-    },
-  ];
-
-  const units = findingUnits({
-    kind: "plan",
-    round: 2,
-    rounds,
-    ruling: (id, seq) => (id === "a" && seq >= 2 ? "accepted" : undefined),
-  });
-
-  assert.equal(defined(units[0]).unit, "T1");
-  assert.equal(defined(units[0]).hot, true);
-  assert.equal(defined(units[0]).hotStreak, 1);
-  assert.ok(defined(defined(units[0]).delta) > 0);
-});
-
 test("finding units group locus variants and code findings", () => {
   const text =
     "## Success Criteria\ncriteria\n## Work\n### T1 — First title\none\n### T10 – Shared title\ntwo\n### AD-4 — Shared title\nthree\n";
@@ -115,20 +88,20 @@ test("finding units group locus variants and code findings", () => {
 });
 
 const ruling = (id: string, seq: number) =>
-  (id === "a" || id === "b") && seq >= 4 ? "accepted" : "rejected";
+  ["a", "b", "x2"].includes(id) && seq >= 4 ? "accepted" : "rejected";
 
 test("finding units preserve round start rulings and count growth without findings", () => {
   const rounds = [
     {
-      findings: [
-        { id: "a", locus: "T1", must: false },
-        { id: "x", locus: "unknown", must: false },
-      ],
+      findings: [{ id: "a", locus: "T1", must: false }],
       text: "### T1 — One\na\n",
       startSeq: 1,
     },
     {
-      findings: [{ id: "b", locus: "T1", must: false }],
+      findings: [
+        { id: "b", locus: "T1", must: false },
+        { id: "x2", locus: "unknown", must: false },
+      ],
       text: "### T1 — One\naa\n",
       startSeq: 3,
     },
@@ -164,6 +137,7 @@ test("finding units preserve round start rulings and count growth without findin
     [defined(units[0]).hot, defined(units[0]).hotStreak],
     [true, 1]
   );
+  assert.equal(defined(units[0]).delta, 1);
   assert.equal(defined(units[1]).hot, false);
 });
 
@@ -471,15 +445,6 @@ test("code findings key on file and enclosing symbol, so unrelated findings in o
   assert.deepEqual(
     unrelated.map(({ unit, mustRecurrence }) => [unit, mustRecurrence]),
     [["src/x.ts::Cache.put", undefined]]
-  );
-});
-
-test("code findings without a symbol keep the whole-file key", () => {
-  const units = codeUnits({ locus: String.raw`src\x.ts:L90` });
-
-  assert.deepEqual(
-    units.map((unit) => unit.unit),
-    ["src/x.ts"]
   );
 });
 

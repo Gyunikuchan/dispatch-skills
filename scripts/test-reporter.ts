@@ -1,7 +1,4 @@
-// Quiet reporter for `node --test`.
-// Silences passing output, expands every failure, and lists the slowest files.
-// A per-file budget overrun outside tests/e2e/ warns but never fails a passing run (spec §15.2): it fails only alongside a test failure.
-// The e2e tier has its own file and wall budgets, which only warn: agents wait on that suite, and a wait past the prompt-cache lifetime costs a cache miss.
+// A per-file budget overrun outside tests/e2e/ warns but never fails a passing run: it fails only alongside a test failure.
 
 import path from "node:path";
 
@@ -43,17 +40,15 @@ const asText = (value: unknown) =>
   isString(value) || isNumber(value) ? String(value) : undefined;
 
 // NOTE: file-level and cancelled failures carry no message or stack; type, cause and code are all that attribute them.
-const describeBareFailure = (error: EventData, data: EventData) => {
-  const kind = error.failureType ?? data.failureType;
-  const code = error.code ?? data.code;
-  let text = isString(kind) ? kind : "unknown failure";
+const describeBareFailure = ({ failureType, code, cause }: EventData) => {
+  let text = isString(failureType) ? failureType : "unknown failure";
 
   if (isString(code) || isNumber(code)) {
     text += ` (${code})`;
   }
 
-  if (isString(error.cause)) {
-    text += `: ${error.cause}`;
+  if (isString(cause)) {
+    text += `: ${cause}`;
   }
 
   return `Failure: ${text}`;
@@ -75,7 +70,7 @@ const formatFailure = (result: TestResult, projectRoot: string) => {
     lines.push(`  Location: ${location}`);
   }
 
-  const error = record(record(data.details).error ?? data.error);
+  const error = record(record(data.details).error);
   const cause = record(error.cause);
 
   if (isString(cause.message)) {
@@ -85,7 +80,7 @@ const formatFailure = (result: TestResult, projectRoot: string) => {
   } else if (isString(error.message)) {
     lines.push(`  Error: ${error.message}`);
   } else {
-    lines.push(`  ${describeBareFailure(error, data)}`);
+    lines.push(`  ${describeBareFailure(error)}`);
   }
 
   return `${lines.join("\n")}\n`;
@@ -148,16 +143,17 @@ const observeSummary = (
   }
 
   if (counts.topLevel !== undefined || file === undefined) {
-    const pick = (...keys: (keyof EventData)[]) =>
-      keys
-        .map((key) => counts[key])
-        .find((value): value is number => isNumber(value));
+    const pick = (key: keyof EventData, fallback: number) => {
+      const value = counts[key];
 
-    state.passed = pick("passed", "pass") ?? state.passed;
-    state.failed = pick("failed", "fail") ?? state.failed;
-    state.total = pick("tests") ?? state.total;
-    state.skipped = pick("skipped") ?? state.skipped;
-    state.todo = pick("todo") ?? state.todo;
+      return isNumber(value) ? value : fallback;
+    };
+
+    state.passed = pick("passed", state.passed);
+    state.failed = pick("failed", state.failed);
+    state.total = pick("tests", state.total);
+    state.skipped = pick("skipped", state.skipped);
+    state.todo = pick("todo", state.todo);
   }
 
   if (isNumber(data.duration_ms)) {

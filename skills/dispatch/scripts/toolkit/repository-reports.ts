@@ -138,7 +138,6 @@ export const rerunGranted = (
 };
 
 const ranRerun = (saved: SavedRound, next: SavedRound, seq: number) => {
-  // A corrupt round file proves no rerun.
   if (
     !next.complete ||
     next.round.state === "malformed" ||
@@ -230,8 +229,6 @@ export const openRepositoryReports = (
     ];
   });
 };
-
-// SECTION: Notice
 
 export const repositoryNotice = (
   { repositoryChanges = [], repositoryCheck }: RepositoryComparison,

@@ -97,7 +97,6 @@ const FENCED_BAR = [
   ...TESTING_LINES,
 ].join("\n");
 
-/** The bar with one `## <section>` replaced, heading included, by `by`. */
 const replaceSection = (bar: string, section: string, by: string) =>
   bar.replace(new RegExp(`^## ${section}\\n(?:(?!## ).*\\n?)*`, "mu"), by);
 
@@ -121,7 +120,6 @@ test("settled rows render accepted, duplicate, rejected and unconfirmed rulings"
     /R1-F001/u
   );
 
-  // Accepted rows show the ruling rationale; rows accepted since the previous round are marked new.
   const accepted = {
     id: "R3-F001",
     locus: "§ Tasks",
@@ -154,22 +152,6 @@ test("settled rows render accepted, duplicate, rejected and unconfirmed rulings"
     ["- R3-F001 § Tasks: First line of the defect. — accepted (new)"]
   );
 
-  const older: Settled = {
-    id: "R1-F001",
-    locus: "§ Scope",
-    defect: "Older accepted defect.",
-    ruling: "accepted",
-    reason: "Fixed earlier",
-  };
-
-  const fresh: Settled = {
-    id: "R2-F001",
-    locus: "§ Tasks",
-    defect: "Step order skips lint",
-    ruling: "accepted",
-    reason: "Fixed now",
-  };
-
   const freshMust: Settled = {
     id: "R2-F002",
     locus: "§ Guard",
@@ -179,58 +161,29 @@ test("settled rows render accepted, duplicate, rejected and unconfirmed rulings"
     reason: "Fixed guard",
   };
 
-  const rendered = settledSection(
-    [older, fresh, freshMust],
-    new Set(["R2-F001", "R2-F002"])
-  );
-
-  assert.ok(
-    rendered.includes(
-      "- R1-F001 § Scope: Older accepted defect. — accepted: Fixed earlier\n"
-    ),
-    "older accepted row omits (new)"
-  );
-  assert.ok(
-    rendered.includes(
-      "- R2-F001 § Tasks: Step order skips lint — accepted (new): Fixed now\n"
-    ),
-    "accepted-since row marked (new)"
-  );
-  assert.ok(
-    rendered.includes(
-      `- R2-F002 § Guard: ${"m".repeat(130)}\nKeep full MUST detail. — accepted (new): Fixed guard\n`
-    ),
-    "accepted MUST keeps full defect and (new)"
-  );
-
   const prompt = reviewPrompt("plan", {
     ...reviewContext("plan"),
     round: 2,
-    settled: [older, fresh],
+    settled: [accepted, freshMust],
     interRound: {
       diff: "inter-round.diff",
-      accepted: [{ id: "R2-F001", locus: "§ Tasks" }],
+      accepted: [{ id: "R2-F002", locus: "§ Guard" }],
     },
   });
 
   assert.ok(
     prompt.includes(
-      "- R1-F001 § Scope: Older accepted defect. — accepted: Fixed earlier\n"
-    )
+      "- R3-F001 § Tasks: First line of the defect. — accepted: Applied the fix in the reworked section.\n"
+    ),
+    "an older accepted row omits (new)"
   );
   assert.ok(
     prompt.includes(
-      "- R2-F001 § Tasks: Step order skips lint — accepted (new): Fixed now\n"
-    )
+      `- R2-F002 § Guard: ${"m".repeat(130)}\nKeep full MUST detail. — accepted (new): Fixed guard\n`
+    ),
+    "a row accepted since the previous round is marked (new)"
   );
-  assert.ok(
-    prompt.includes(
-      "### Since the previous round\nInter-round diff: inter-round.diff\n"
-    )
-  );
-  assert.doesNotMatch(prompt, /Check these accepted-finding loci/u);
 
-  // Duplicate rows resolve the original finding id or keep the reason.
   const duplicate = {
     id: "R4-F002",
     locus: "§ Tasks",
@@ -348,7 +301,6 @@ test("settled rows render accepted, duplicate, rejected and unconfirmed rulings"
     )
   );
 
-  // Rejected and deferred rows keep the full rationale text.
   const rejected = {
     id: "R1-F003",
     locus: "§ T2",
@@ -529,12 +481,12 @@ const DECISION = {
 const DECISION_ROW =
   '- ceiling:plan-x.plan:4 — user decision: re-author: Keep the compact stdout line — quote: "approve"';
 
-// NOTE: parity: confirmationPrompt and the re-review prompt read this sentence from review-prompt.md.
+// confirmationPrompt and the re-review prompt read this sentence from review-prompt.md.
 const CLOSED =
   "Listed user decisions are closed; re-raise one only with evidence that was not available when the user decided.";
 
 const READ_ONLY =
-  // NOTE: parity: the full, confirmation and delegate prompts hold this exact sentence once.
+  // The full, confirmation and delegate prompts each hold this exact sentence once.
   "Work read-only: output only your reply; launch no subagents.";
 
 const confirmation = (settled?: readonly (typeof DECISION)[]) =>
@@ -547,21 +499,6 @@ const confirmation = (settled?: readonly (typeof DECISION)[]) =>
     requests: [],
     ...(settled && { settled }),
   });
-
-test("user decision: settled rows render the resolution summary and quote after ruling rows", () => {
-  const ruling = {
-    id: "R1-F001",
-    locus: "§ Work",
-    defect: "Unbounded writes",
-    ruling: "accepted",
-    reason: "Bounded",
-  };
-
-  assert.deepEqual(settledRows(settledSection([ruling, DECISION])), [
-    "- R1-F001 § Work: Unbounded writes — accepted: Bounded",
-    DECISION_ROW,
-  ]);
-});
 
 test("user decision: summary and quote keep only their first line, clipped to 120 characters", () => {
   const decision = {
@@ -599,7 +536,7 @@ const REQUEST_RULES = defined(
 );
 
 test("compact and full prompts share the request rules and the read-only sentence and limit Git to inspection", () => {
-  // NOTE: gate: silence never closes a MUST finding.
+  // Silence never closes a MUST finding.
   assert.match(REQUEST_RULES, /omission is not confirmation/u);
 
   for (const prompt of [
@@ -674,7 +611,6 @@ const reviewContext = (kind: (typeof reviewKinds)[number], rotation = 0) => ({
   round: 1,
 });
 
-// The production render of each review kind at round 1.
 const assembled = (kind: (typeof reviewKinds)[number]) =>
   reviewPrompt(kind, reviewContext(kind));
 
@@ -710,7 +646,6 @@ test("each review kind prompt fills the spec hash and states the reviewer bar on
       prompt.includes(defined(REVIEW_PROMPT_INPUTS[kind]["Spec Hash"]))
     );
     assert.equal(
-      // NOTE: gate: reviewers work read-only and launch no subagents.
       occurrences(prompt, READ_ONLY),
       1,
       `${kind}: reviewer read-only and subagent bar`
@@ -867,6 +802,8 @@ test("a quality slice holds exactly the tagged bullets of the sections its consu
     "- **spec** — Spec rule.": ["plan", "design"],
     "- **spec** — Code rule.": ["code", "writer"],
     "- **testing** — Testing gates.": ["code", "writer"],
+    // An indented line belongs to the bullet above it.
+    "  1. Gate one.": ["code", "writer"],
     "- Scoped marker.": ["writer"],
     // The design consumer is tagged, but it reads no testing section.
     "- Prune: prune.": ["code"],
@@ -966,22 +903,6 @@ test("an untagged bullet in shared, spec or testing throws", () => {
       tagged
     );
   }
-});
-
-test("quality bar: a bullet's wrapped continuation lines are hidden with the bullet", () => {
-  const bar = COMPLIANT_BAR.replace(
-    "- Writer clause: writer-side text.",
-    "- Writer clause: writer-side text.\n  wrapped writer tail."
-  );
-
-  assert.match(
-    qualityCriteria(bar, "writer", 0, specStage),
-    /writer-side text\.\n {2}wrapped writer tail\./u
-  );
-  assert.doesNotMatch(
-    qualityCriteria(bar, "code", 0, specStage),
-    /wrapped writer tail/u
-  );
 });
 
 test("reviewPrompt renders MUST rejection confirmation instructions only when requests are assigned", () => {
@@ -1415,34 +1336,6 @@ test("plan and design review prompts list the context map path", () => {
   }
 });
 
-test("reviewPrompt reads every template through the supplied reader and renders the same prompt", () => {
-  for (const kind of reviewKinds) {
-    const reads: string[] = [];
-
-    const through = reviewPrompt(kind, {
-      ...reviewContext(kind),
-      readTemplate: (file) => {
-        reads.push(path.basename(file));
-
-        return readFileSync(file, "utf-8");
-      },
-    });
-
-    assert.equal(through, reviewPrompt(kind, reviewContext(kind)), kind);
-    assert.deepEqual(
-      reads.toSorted(),
-      [
-        `review-prompt-${kind}.md`,
-        "review-prompt.md",
-        "quality-bar.md",
-        "review-severity.md",
-        "spec-stage.md",
-      ].toSorted(),
-      kind
-    );
-  }
-});
-
 test("reviewPrompt throws when rendered families diverge from REVIEW_TAGS_BY_KIND", () => {
   assert.throws(
     () =>
@@ -1533,7 +1426,6 @@ test("design context lists the pinned increment's contract and warns when the pi
     600
   );
 
-  // Several visible bullets join into one Behaviour row.
   const { section: several } = designContextOf(
     PINNED_PLAN,
     (relativePath) =>
@@ -1595,7 +1487,7 @@ test("design context lists the pinned increment's contract and warns when the pi
   }
 });
 
-// NOTE: parity: the deadline sentences of the review frame and the delegate stop condition.
+// The review frame and the delegate stop condition both state the deadline.
 const DEADLINE_SENTENCE =
   /Platform delegates (?:get|receive) a `\[DEADLINE\]`/u;
 

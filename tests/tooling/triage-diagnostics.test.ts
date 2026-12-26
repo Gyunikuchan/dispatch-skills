@@ -1,5 +1,4 @@
 import assert from "node:assert/strict";
-import fs from "node:fs";
 import { test } from "node:test";
 
 import type {
@@ -17,11 +16,6 @@ import type { JsonObject } from "../../skills/dispatch/scripts/lib/json.ts";
 import { serializeDiagnostics } from "../../skills/dispatch/scripts/toolkit/domain/diagnostics-json.ts";
 import { renderDiagnostics } from "../../skills/dispatch/scripts/toolkit/domain/diagnostics-render.ts";
 import { EMPTY_RUN } from "../helpers/run-facts.ts";
-
-const SKILL_DIR = new URL(
-  "../../.agents/skills/triage-diagnostics/",
-  import.meta.url
-);
 
 const unchanged: ChangedSince = () => ({ state: "no" });
 
@@ -153,7 +147,6 @@ test("triage counts a design report's copy of an increment finding once", () => 
   const original = finding("H8", component, "refused once", 1);
   const copy = finding("H8", component, "refused once", 2);
 
-  // A copy beside its original adds no run and no finding.
   assert.deepEqual(
     firstRow([
       ok("20261201T0000Z-increment", [original]),
@@ -162,7 +155,6 @@ test("triage counts a design report's copy of an increment finding once", () => 
     { runs: 1, findings: 1, sessions: ["20261201T0000Z-increment"] }
   );
 
-  // Equal findings of two independent sessions with run 1 stay two runs.
   assert.deepEqual(
     firstRow([
       ok("20261201T0000Z-first", [original]),
@@ -175,7 +167,6 @@ test("triage counts a design report's copy of an increment finding once", () => 
     }
   );
 
-  // A copy whose increment report is skipped still counts.
   assert.deepEqual(
     firstRow([
       { folder: "20261201T0000Z-increment", skipped: "truncated" },
@@ -257,18 +248,10 @@ test("triage reads the run start from provenance and falls back to the folder ti
         state: "value",
         value: "not a date",
       }),
-      "root/20261201T0300Z-version-one/diagnostics.json": JSON.stringify({
-        schemaVersion: 1,
-        truncated: false,
-        findings: [],
-      }),
     },
   });
 
-  const [stored, unavailable, invalid, versionOne] = loadSessions(
-    ports,
-    "root"
-  );
+  const [stored, unavailable, invalid] = loadSessions(ports, "root");
 
   // Same-day precision: the stored start, not the folder minute, plus the span.
   assert.deepEqual(stored, {
@@ -284,10 +267,6 @@ test("triage reads the run start from provenance and falls back to the folder ti
   assert.match(
     invalid && "skipped" in invalid ? invalid.skipped : "",
     /^malformed: /u
-  );
-  assert.match(
-    versionOne && "skipped" in versionOne ? versionOne.skipped : "",
-    /^schema version 1, not 6; render it again to read it$/u
   );
 });
 
@@ -934,27 +913,4 @@ test("triage --view retro prints a note's rule only when a shipped heading answe
     [`  - rule: ${known}`, "  - rule: none"]
   );
   assert.doesNotMatch(out.join(""), /private-stale/u);
-});
-
-test("the triage skill is user-invoked only and stays out of the package", () => {
-  const skill = fs.readFileSync(new URL("SKILL.md", SKILL_DIR), "utf-8");
-  const [, frontmatter = ""] = skill.split(/^---\r?\n/mu);
-
-  assert.match(frontmatter, /^name: triage-diagnostics$/mu);
-  assert.match(frontmatter, /^disable-model-invocation: true$/mu);
-  assert.match(frontmatter, /^metadata:\r?\n {2}internal: true$/mu);
-
-  // eslint-disable-next-line typescript/no-unsafe-assignment -- fixture boundary: the asserts below pin the shape.
-  const shipped: { files: string[] } = JSON.parse(
-    fs.readFileSync(new URL("../../package.json", import.meta.url), "utf-8")
-  );
-
-  const dispatchSkill = fs.readFileSync(
-    new URL("../../skills/dispatch/SKILL.md", import.meta.url),
-    "utf-8"
-  );
-
-  assert.ok(shipped.files.includes("skills"));
-  assert.ok(shipped.files.every((entry) => !entry.startsWith(".agents")));
-  assert.doesNotMatch(dispatchSkill, /triage-diagnostics/u);
 });

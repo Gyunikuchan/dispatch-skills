@@ -15,6 +15,7 @@ import { appendRecords } from "../../../skills/dispatch/scripts/toolkit/ledger-a
 import { foldLedger } from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
 import { nodeDeps } from "../../../skills/dispatch/scripts/toolkit/node-deps.ts";
 import { rowsOf } from "../../../skills/dispatch/scripts/toolkit/records.ts";
+import { reviewDirectory } from "../../../skills/dispatch/scripts/toolkit/review-state.ts";
 import { contextMap, FILE_PLAN, minimalSpec } from "../../helpers/artifacts.ts";
 import type { Caller } from "../../helpers/call-context.ts";
 import { writeFiles } from "../../helpers/files.ts";
@@ -39,7 +40,6 @@ import {
 import { writeStory } from "../../helpers/story.ts";
 import { processReply, REPO_CLI, REPO_CLI_ENV } from "./repo-cli.ts";
 
-// One caller commit lands the delivery; the message is the only required input.
 export const DELIVER = [
   "worktree",
   "deliver",
@@ -88,7 +88,6 @@ export const initRepo = (
   }
 };
 
-/** Spawns node with `args`, waits for the process to close and returns its output and exit code. */
 const spawnNode = async (args: string[], env?: NodeJS.ProcessEnv) => {
   const child = spawn(process.execPath, args, {
     windowsHide: true,
@@ -120,35 +119,35 @@ const spawnNode = async (args: string[], env?: NodeJS.ProcessEnv) => {
   return { stdout, stderr, exit: child.exitCode ?? 1 };
 };
 
-let baseTemplate: string | null = null;
+/** A folder that `fill` prepares on the first call, for tests to copy; it lies in the temp folder of the test process, which is removed at exit. */
+export const templateDir = (prefix: string, fill: (dir: string) => void) => {
+  let template: string | undefined;
 
-const getBaseTemplate = () => {
-  if (baseTemplate === null) {
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "toolkit-template-"));
-    baseTemplate = dir;
-    process.on("exit", () => {
-      try {
-        fs.rmSync(dir, { recursive: true, force: true });
-      } catch {
-        // A held Windows handle leaves it for the OS.
-      }
-    });
+  return () => {
+    if (template === undefined) {
+      const dir = fs.mkdtempSync(path.join(os.tmpdir(), prefix));
 
-    initRepo(
-      dir,
-      {
-        "src/file.ts": "initial\n",
-        ".gitignore": `${SESSION_FOLDER}/\nignored\n`,
-        "work.plan.md": FILE_PLAN,
-        "work.plan.context.md": contextMap(),
-        "work.spec.md": minimalSpec(),
-      },
-      "base"
-    );
-  }
+      fill(dir);
+      template = dir;
+    }
 
-  return baseTemplate;
+    return template;
+  };
 };
+
+const baseTemplate = templateDir("toolkit-template-", (dir) => {
+  initRepo(
+    dir,
+    {
+      "src/file.ts": "initial\n",
+      ".gitignore": `${SESSION_FOLDER}/\nignored\n`,
+      "work.plan.md": FILE_PLAN,
+      "work.plan.context.md": contextMap(),
+      "work.spec.md": minimalSpec(),
+    },
+    "base"
+  );
+});
 
 const gitIn =
   (root: string) =>
@@ -173,7 +172,6 @@ const repoAt = async (root: string, bind: boolean) => {
   deps.sandboxSupported = {};
   const caller: Caller = { host: null };
 
-  // Each session folder binds the same spec and plan and gets its own run helpers.
   const attach = async (target: string, seed = true) => {
     const world = { session: target, deps, caller };
     const integration = integrationDir(target);
@@ -194,22 +192,9 @@ const repoAt = async (root: string, bind: boolean) => {
       await approve();
     };
 
-    const edit = async (data: JsonObject) =>
-      await appendRecords(
-        target,
-        {
-          kind: "edit",
-          by: "orchestrator",
-          key: `edit:${foldLedger(target).lastSeq}`,
-          data,
-        },
-        deps
-      );
-
-    // A test that saved no integration round gets a clean one at HEAD.
     const seedReviewed = () => {
       const fold = foldLedger(target);
-      const reviews = path.join(target, ".state/reviews/code-integration");
+      const reviews = reviewDirectory(target, "code-integration");
 
       if (
         fold.records.some(
@@ -292,17 +277,6 @@ const repoAt = async (root: string, bind: boolean) => {
         ...overrides,
       });
 
-    const spawned = (
-      args: string[],
-      entry = REPO_CLI,
-      env: NodeJS.ProcessEnv = REPO_CLI_ENV
-    ) =>
-      spawnSync(
-        process.execPath,
-        [entry, ...withHost(world, args), "--session", target],
-        { encoding: "utf-8", windowsHide: true, env }
-      );
-
     const concurrent = async (
       args: string[],
       entry = REPO_CLI,
@@ -324,12 +298,10 @@ const repoAt = async (root: string, bind: boolean) => {
       session: target,
       run,
       seedDeliverable,
-      spawned,
       concurrent,
       publish,
       approve,
       approveLow,
-      edit,
       integration,
     };
   };
@@ -382,7 +354,7 @@ export const toolkitRepo = async (
   const session = path.join(root, SESSION_FOLDER);
   const git = gitIn(root);
 
-  fs.cpSync(getBaseTemplate(), root, { recursive: true });
+  fs.cpSync(baseTemplate(), root, { recursive: true });
 
   if (source !== FILE_PLAN || Object.keys(files).length > 0) {
     if (source !== FILE_PLAN) {
@@ -406,7 +378,6 @@ export const toolkitRepo = async (
 
 export type ToolkitRepo = Awaited<ReturnType<typeof repoAt>>;
 
-/** The helpers of an existing toolkit repository, such as a restored snapshot, without binding its session again. */
 export const openRepo = async (root: string) => await repoAt(root, false);
 
 /** Records one passing evidence row per automated criterion for the integration head tree, as a clean `check run` there leaves it. */

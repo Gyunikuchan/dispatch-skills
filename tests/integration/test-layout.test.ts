@@ -1,33 +1,22 @@
 import assert from "node:assert/strict";
+import path from "node:path";
 import { test } from "node:test";
 
+import { testFiles } from "../../scripts/run-tests.ts";
 import { TIERS } from "../../scripts/test-tiers.ts";
-import { scanOverlay } from "./scan.ts";
-import type { FileTable } from "./scan.ts";
+import { OVERLAY_ROOT, scanOverlay } from "./scan.ts";
 
-const checkTestLayout = (files: FileTable) =>
-  files
-    .filter(
-      ({ path }) =>
-        path.endsWith(".test.ts") &&
-        !TIERS.some((tier) => path.startsWith(tier))
-    )
-    .map(
-      ({ path }) =>
-        `test layout rule: ${path} is outside every tier; move it under one of ${TIERS.join(", ")}`
-    );
+test("a suite runs every test file of the repository", () => {
+  const run = new Set(testFiles());
 
-test("every test file sits under a known tier and a misplaced test fails with the rule and the fix", () => {
-  assert.deepEqual(checkTestLayout(scanOverlay(undefined, false)), []);
-
-  const errors = checkTestLayout([
-    { path: "tests/misc/a.test.ts", text: "" },
-    { path: "tests/unit/policy/b.test.ts", text: "" },
-  ]);
-
-  assert.equal(errors.length, 1);
-  assert.match(
-    errors[0] ?? "",
-    /^test layout rule: tests\/misc\/a\.test\.ts is outside every tier; move it under one of tests\/unit\/policy\//u
+  assert.ok(run.size > 0, "test files found");
+  assert.deepEqual(
+    scanOverlay(undefined, false).flatMap(({ path: file }) =>
+      file.endsWith(".test.ts") && !run.has(path.join(OVERLAY_ROOT, file))
+        ? [file]
+        : []
+    ),
+    [],
+    `no suite runs these files; move each under one of ${TIERS.join(", ")}`
   );
 });

@@ -6,11 +6,10 @@ import { ToolError } from "../lib/tool-error.ts";
 import { artifactKind, contextMapOf } from "./artifacts.ts";
 import {
   briefQuality,
-  briefSummary,
   frictionRequest,
+  publishBrief,
   renderBriefTemplate,
   resolveHost,
-  writeBrief,
 } from "./brief-shared.ts";
 import { readRepositoryFile, canonical } from "./contained-path.ts";
 import { mapEntries, parseContextMap } from "./domain/context.ts";
@@ -24,19 +23,16 @@ import { planPathKey } from "./domain/plan-paths.ts";
 import { taskParts, writerPlanContext } from "./domain/plan-views.ts";
 import { safeRelativePath } from "./domain/relative-path.ts";
 import { safeText } from "./domain/sanitize.ts";
+import { SPEC_HEADINGS } from "./domain/spec.ts";
 import type { PlanTask } from "./domain/types.ts";
-import { recordedLevel, requireGate } from "./gates.ts";
+import { gate, recordedLevel, requireGate } from "./gates.ts";
 import type { HandlerContext } from "./handler.ts";
+import { phasesOf } from "./host-config.ts";
 import { withLedger } from "./ledger-append.ts";
 import { currentSnapshot } from "./ledger.ts";
 import { lintClean, lintSource } from "./lint.ts";
 import { present, textValue } from "./narrow.ts";
-import {
-  capSummary,
-  refuse,
-  summaryWithItems,
-  warningCount,
-} from "./output.ts";
+import { capSummary, refuse } from "./output.ts";
 import { plannedBrief, requirePlan } from "./plan-view.ts";
 import { binding, rowsOf } from "./records.ts";
 import type { Fold } from "./records.ts";
@@ -59,12 +55,12 @@ const citedSpecIds = (...taskText: string[]) =>
     a.localeCompare(b, "en", { numeric: true })
   );
 
-export const specScope = (specBytes: number, ...taskText: string[]) => {
+const specScope = (specBytes: number, ...taskText: string[]) => {
   const ids = citedSpecIds(...taskText);
 
   return specBytes <= WHOLE_SPEC_MAX_BYTES || ids.length === 0
     ? "read it whole"
-    : `read its \`## Constraints\`, \`## Non-goals\` and the sections of ${ids.join(", ")}; read it whole when the change reaches behaviour another REQ or DEC governs`;
+    : `read its \`${SPEC_HEADINGS.constraints}\`, \`${SPEC_HEADINGS.nonGoals}\` and the sections of ${ids.join(", ")}; read it whole when the change reaches behaviour another REQ or DEC governs`;
 };
 
 const specExcerpts = (spec: string, ids: readonly string[]) => {
@@ -88,7 +84,6 @@ const specExcerpts = (spec: string, ids: readonly string[]) => {
       ].join("\n\n")}\n\n`;
 };
 
-/** An entry with a sensitive, unsafe or session-folder citation is only counted. */
 const scopeMapEntries = (
   map: string,
   task: PlanTask,
@@ -183,7 +178,7 @@ const writerBriefGates = (fold: Fold, ctx: HandlerContext, task: string) => {
   const bound = binding(fold);
   const planFile = bound?.plan;
   const snapshot = currentSnapshot(ctx.manifest.repositoryRoot, bound);
-  requireGate(fold, snapshot.hashes, ctx.phases["plan-review"]);
+  requireGate(gate(fold, snapshot.hashes, phasesOf(ctx.config)["plan-review"]));
 
   const source = snapshot.bytes.plan;
 
@@ -231,7 +226,6 @@ const resolveWriterHost = (ctx: HandlerContext, task: string, tier: string) => {
   return resolved;
 };
 
-/** `reserve` leaves summary room for text the caller appends. */
 const renderWriterBrief = async (ctx: HandlerContext, reserve: number) => {
   const task = present(ctx.args[0], "the task ID argument");
 
@@ -306,44 +300,22 @@ const renderWriterBrief = async (ctx: HandlerContext, reserve: number) => {
 
   const text = renderBriefTemplate(ctx.deps.skillRoot, "writer", { slots });
 
-  const file = writerBriefFile(ctx.session, task, launch.launch);
-  writeBrief(ctx, file, "writer", text);
+  const published = publishBrief(ctx, {
+    file: writerBriefFile(ctx.session, task, launch.launch),
+    title: `${task} launch ${launch.launch}`,
+    role: "writer",
+    text,
+    resolved,
+    launch: tier === "utility" ? resolved.launch : resolved.codingLaunch(level),
+    lintWarnings,
+    reserve,
+  });
 
-  const writerValues =
-    tier === "utility" ? resolved.launch : resolved.codingLaunch(level);
-
-  const { warnings } = resolved;
-
-  const value = {
-    briefPath: file,
-    task,
-    launch: launch.launch,
-    tier,
-    bytes: Buffer.byteLength(text),
-    ...writerValues,
-    ...(warnings.length > 0 && { warnings }),
-    ...(lintWarnings.length > 0 && { lintWarnings }),
-  };
-
-  const notices = [...warnings, ...lintWarnings];
+  const { briefPath, ...value } = published.value;
 
   return {
-    ok: true,
-    exit: 0,
-    value,
-    summary: capSummary(
-      summaryWithItems(
-        `${briefSummary(
-          `${task} launch ${launch.launch}`,
-          resolved.host,
-          writerValues,
-          file,
-          value.bytes
-        )}${warningCount(notices)}`,
-        notices,
-        reserve
-      )
-    ),
+    ...published,
+    value: { briefPath, task, launch: launch.launch, tier, ...value },
     postFold,
   };
 };
@@ -376,7 +348,9 @@ export const createWorktree = async (ctx: HandlerContext) => {
     resolveWriterHost(
       ctx,
       task,
-      effectiveTier(fold, task, selected.task.tier, ctx.values["tier"])
+      textValue(
+        ctx.values["tier"] ?? effectiveTier(fold, task, selected.task.tier)
+      )
     );
   });
 

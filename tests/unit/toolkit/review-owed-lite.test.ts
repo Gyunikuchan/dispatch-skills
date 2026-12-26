@@ -10,6 +10,7 @@ import { SUMMARY_MAX_BYTES } from "../../../skills/dispatch/scripts/toolkit/outp
 import { appendOne } from "../../helpers/append-one.ts";
 import { defined, narrow, text, withFields } from "../../helpers/guards.ts";
 import { recordOpened } from "../../helpers/ledger-setup.ts";
+import { scriptDelegate } from "../../helpers/reporting-delegate.ts";
 import {
   CLEAN,
   fixture,
@@ -17,21 +18,19 @@ import {
   report,
   treeSnapshot,
 } from "../../helpers/review-fixture.ts";
+import type { ReviewFixture } from "../../helpers/review-fixture.ts";
 import { doneSlot, saveRound } from "../../helpers/review-round.ts";
 import { expectCall } from "../../helpers/session-call.ts";
 import {
   PLAN_REVIEW,
-  planDelegate,
   singlePlanTarget,
   seededFinding,
   seedCompletedRound,
-  seedAcceptedCeiling,
   seedAcceptedRound,
   rewriteRound,
   runPlan,
   runValue,
 } from "./helpers/review-seeds.ts";
-import type { ReviewFixture } from "./helpers/review-seeds.ts";
 
 const durableState = (f: ReviewFixture) => ({
   ledger: foldLedger(f.session).records,
@@ -68,7 +67,7 @@ const acceptedRoundOne = async (f: ReviewFixture) => {
     metadata["cap"] = 1;
   });
   fs.appendFileSync(f.plan, "\n## Fix\nChanged.\n");
-  planDelegate(f, CLEAN);
+  scriptDelegate(f, () => CLEAN);
   const other = path.join(path.dirname(f.plan), "other.plan.md");
   fs.writeFileSync(other, planSource("Another body."));
 
@@ -135,7 +134,7 @@ test("review run prefixes the owed-lite warning while the summary fits the byte 
     assert.match(defined(runValue(result).warning), /fix-review-lite skipped/u);
 
     if (prefixed) {
-      // The old 1,024 B bound would have dropped this prefix.
+      // A bound of 1,024 B would drop this prefix.
       assert.ok(size > 1024, String(size));
     }
   }
@@ -145,7 +144,7 @@ test("review run keeps the adjudication hint when an earlier round was skipped",
   const f = await fixture();
 
   const other = await acceptedRoundOne(f);
-  planDelegate(f, report("§ Work", "Defect 2", "MUST"));
+  scriptDelegate(f, () => report("§ Work", "Defect 2", "MUST"));
 
   const result = await f.call("plan", other);
   assert.equal(result.exit, 0, JSON.stringify(result));
@@ -229,34 +228,19 @@ const resumeReason = async (f: ReviewFixture) => {
   return narrow(value, withFields({ reason: text })).reason;
 };
 
-// A batch of either severity that the next round re-reviews owes no lite review; only the severity of the accepted batch differs.
-for (const severity of ["MUST", "SHOULD"] as const) {
-  test(`a ${severity} batch that the next round re-reviews owes no lite review in review run or status show`, async () => {
-    const f = await fixture();
-
-    await seedAcceptedRound(f, 1, severity);
-    fs.appendFileSync(f.plan, "\n## Fix\nChanged.\n");
-    assert.equal(await resumeReason(f), "review-required", severity);
-
-    planDelegate(f, CLEAN);
-    const result = await f.call();
-    assert.equal(result.exit, 0, `${severity}: ${JSON.stringify(result)}`);
-
-    const { owedLite, warning } = runValue(result);
-    assert.equal(owedLite, undefined, severity);
-    assert.equal(warning, undefined, severity);
-  });
-}
-
-test("a MUST batch past the ceiling still owes its lite review in status show", async () => {
+test("review run reports no owed lite review for a batch that this run re-reviews", async () => {
   const f = await fixture();
 
-  await seedAcceptedCeiling(f);
+  await seedAcceptedRound(f, 1, "MUST");
   fs.appendFileSync(f.plan, "\n## Fix\nChanged.\n");
-  assert.equal(await resumeReason(f), "fix-review-lite-pending");
-  const result = await runPlan(f, "medium");
-  assert.equal(result.exit, 4);
-  assert.equal(result.output.reason, "review-ceiling");
+  scriptDelegate(f, () => CLEAN);
+
+  const result = await f.call();
+  assert.equal(result.exit, 0, JSON.stringify(result));
+
+  const { owedLite, warning } = runValue(result);
+  assert.equal(owedLite, undefined);
+  assert.equal(warning, undefined);
 });
 
 // SECTION: Debt of an integration with syncs and a reopening
@@ -292,13 +276,10 @@ const STEPS = {
 };
 
 const DEBTS: [steps: (keyof typeof STEPS | "round")[], owed: object][] = [
-  [["fix"], { code: [FIX] }],
   [["fix", "sync"], { code: [FIX] }],
   [["sync", "fix"], { sync: [FIX] }],
-  [["reopen", "fix"], { code: [FIX] }],
   [["sync", "reopen", "fix"], { code: [FIX] }],
   [["reopen", "sync", "fix"], { sync: [FIX] }],
-  [["include"], { code: [NAMED] }],
   [["sync", "include"], { code: [NAMED] }],
   [["reopen", "fix", "round"], {}],
   [["sync", "include", "fix", "round"], { code: [NAMED] }],

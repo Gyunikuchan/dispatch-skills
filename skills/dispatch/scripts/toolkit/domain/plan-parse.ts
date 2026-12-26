@@ -40,7 +40,12 @@ export const parsePlan = (source: string): PlanResult => {
   const { sections, changes } = parseChanges(lines, out);
   const taskMap = parseTaskMap(lines, out);
   const tasks = joinTaskMap(sections, taskMap.rows, out);
-  const { checks, noneLine, seams, testPaths } = parseVerification(lines, out);
+
+  const { checks, noneLine, seamsStated, testPaths } = parseVerification(
+    lines,
+    out
+  );
+
   const criteria = parseCriteria(lines, out);
   const checked = criteria.some(({ evidence }) => evidence === "check");
 
@@ -54,7 +59,7 @@ export const parsePlan = (source: string): PlanResult => {
     );
   }
 
-  if (checked && seams?.length === 0) {
+  if (checked && !seamsStated) {
     const [section] = [
       ...agentSubsections(lines, CHECKS_HEADING),
       ...sectionsNamed(lines, PLAN_HEADINGS.agentDetails),
@@ -111,7 +116,6 @@ export const parsePlan = (source: string): PlanResult => {
     tasks,
     changes,
     checks,
-    seams: seams ?? [],
     ...(testPaths.length > 0 && { testPaths }),
     traceability: trace
       ? labelledValues(trace.body, Object.values(TRACE_FIELDS))

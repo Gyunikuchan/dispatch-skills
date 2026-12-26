@@ -2,29 +2,24 @@ import { hasText } from "../json.ts";
 import { validSessionId } from "../session-id.ts";
 import { readSessionTree } from "./adapters.ts";
 import { boundedKeyOf, boundModels, foldRows, OTHER_KEY } from "./bands.ts";
-import { baseCounters } from "./read.ts";
-import type {
-  HostRole,
-  DelegateResponse,
-  DiagnosticModelUsage,
-  DelegateQuery,
-  Generation,
-  MeasuredUsage,
-  ModelCall,
-  SessionTree,
-  ActivityKey,
-} from "./rows.ts";
+import { ACTIVITY_KEYS, usageKey } from "./counters.ts";
+import type { Activity, DiagnosticModelUsage } from "./counters.ts";
 import {
-  ACTIVITY_KEYS,
   foldResponses,
   labelActors,
   mergeEvidence,
-  MAX_ACTUAL_MODELS,
   MAX_RESPONSE_AGENTS,
-  readGap,
-  usageKey,
   activitySum,
-} from "./rows.ts";
+} from "./folds.ts";
+import { MAX_ACTUAL_MODELS } from "./launch-usage.ts";
+import type {
+  DelegateResponse,
+  DelegateQuery,
+  MeasuredUsage,
+} from "./launch-usage.ts";
+import { baseCounters } from "./read.ts";
+import { readGap } from "./store.ts";
+import type { HostRole, Generation, ModelCall, SessionTree } from "./store.ts";
 
 // The root session of a delegate read is the delegate itself.
 const delegateRole = (role: HostRole): DelegateResponse["role"] =>
@@ -163,11 +158,8 @@ const responseCounts = (
 };
 
 /** A model without a row has a zero share of each key that `whole` knows. */
-const activityTotals = (
-  rows: readonly ModelCall[],
-  whole: Partial<Pick<ModelCall, ActivityKey>> = {}
-) => {
-  const totals: Partial<Pick<ModelCall, ActivityKey>> = {};
+const activityTotals = (rows: readonly ModelCall[], whole: Activity = {}) => {
+  const totals: Activity = {};
 
   for (const key of ACTIVITY_KEYS) {
     const known = rows.length > 0 || whole[key] !== undefined;

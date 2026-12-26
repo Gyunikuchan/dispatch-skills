@@ -31,12 +31,12 @@ import { runCall } from "./call.ts";
 import { reprobeCli } from "./cli-health.ts";
 import { captureController } from "./controller-capture.ts";
 import { renderDispatchRules } from "./dispatch-rules.ts";
-import { doctorFault, doctorReport } from "./doctor.ts";
+import { doctorReport } from "./doctor.ts";
 import { confirmGate, editsFrom, levelGate } from "./gates.ts";
 import type { CliDeps } from "./handler.ts";
 import { sessionInitHint } from "./hints.ts";
 import { assertConfigUsable, diagnosticsOn, phasesOf } from "./host-config.ts";
-import { designGates, incrementBoard } from "./increments.ts";
+import { admitIncrement, designGates } from "./increments.ts";
 import { appendRecords, seedRows } from "./ledger-append.ts";
 import { foldLedger } from "./ledger.ts";
 import { present } from "./narrow.ts";
@@ -94,11 +94,12 @@ const provenance = ({ key, by, quote }: LedgerRecord) => ({
   ...(quote !== undefined && { quote }),
 });
 
-const readSeedSource = (
-  designSession: string,
-  repositoryRoot: string,
-  phases: Phases
-) => {
+const readSeedSource = ({
+  repositoryRoot,
+  designSession,
+  increment,
+  phases,
+}: SeedOptions) => {
   const design = reactivateSession(path.resolve(designSession), repositoryRoot);
   const designManifest = readManifest(design);
   const fold = foldLedger(design);
@@ -119,58 +120,39 @@ const readSeedSource = (
     );
   }
 
-  const { hashes, parsed, confirmed, approved } = designGates(
+  const gates = designGates(
     fold,
     designManifest.repositoryRoot,
     phases["plan-review"]
   );
 
-  if (confirm?.by !== "user" || !confirmed) {
+  if (confirm?.by !== "user" || !gates.confirmed) {
     throw new ToolError(
       "usage",
       "session seed-increment needs a user confirmation of the current spec"
     );
   }
 
-  if (!approved) {
-    throw new ToolError(
-      "design-approval-pending",
-      "the design session holds no current design approval"
-    );
-  }
-
-  const admit = (increment: string) => {
-    const row =
-      parsed !== null && parsed.ok
-        ? parsed.design.increments.find((item) => item.id === increment)
-        : undefined;
-
-    if (parsed === null || !parsed.ok || row === undefined) {
-      throw new ToolError(
-        "usage",
-        `${increment} is not an increment of ${designPath}`
+  admitIncrement(
+    { fold, repositoryRoot: designManifest.repositoryRoot, gates },
+    increment,
+    {
+      unapproved: "the design session holds no current design approval",
+      unknown: { reason: "usage", design: designPath },
+    },
+    (row, board) => {
+      const notCompleted = row.prerequisites.filter(
+        (id) => board.stateOf(id) !== "completed"
       );
+
+      if (notCompleted.length > 0) {
+        throw new ToolError(
+          "increment-not-ready",
+          `${increment} waits for ${notCompleted.join(", ")}`
+        );
+      }
     }
-
-    const board = incrementBoard(
-      parsed.design,
-      fold,
-      designManifest.repositoryRoot
-    );
-
-    const notCompleted = row.prerequisites.filter(
-      (id) => board.stateOf(id) !== "completed"
-    );
-
-    if (notCompleted.length > 0) {
-      throw new ToolError(
-        "increment-not-ready",
-        `${increment} waits for ${notCompleted.join(", ")}`
-      );
-    }
-
-    board.refuseClash(increment);
-  };
+  );
 
   const seeds: RecordInput[] = [
     {
@@ -202,24 +184,14 @@ const readSeedSource = (
     designPath,
     seeds,
     edits,
-    hashes,
-    admit,
+    hashes: gates.hashes,
   };
 };
 
-export const seedIncrement = async ({
-  repositoryRoot,
-  designSession,
-  increment,
-  host,
-  now,
-  deps,
-  phases,
-}: SeedOptions) => {
-  const source = readSeedSource(designSession, repositoryRoot, phases);
+export const seedIncrement = async (options: SeedOptions) => {
+  const { repositoryRoot, increment, host, now, deps } = options;
+  const source = readSeedSource(options);
   const { design, designPath, seeds, edits, hashes } = source;
-
-  source.admit(increment);
 
   const slug = path.posix.basename(designPath).replace(/\.design\.md$/u, "");
   const objective = `Design increment ${increment} of ${designPath}`;
@@ -368,7 +340,6 @@ export const listSessions = async ({
           manifest,
           deps,
           config,
-          phases: phasesOf(config),
         });
 
         return {
@@ -405,29 +376,24 @@ const DEFAULT_LIST_LIMIT = 20;
 const GENERATED_ID_WARNING =
   "Session id is random, so a later init without --session-id starts a new session; pass --session-id or set the host chat id to reuse this one.";
 
-/** A throw becomes a fallback report so the session path still returns. */
 const sessionDoctor = (
   session: string,
   host: PlatformId,
   config: ConfigFile,
   deps: CliDeps
 ) => {
-  try {
-    const { codingByLevel: _levels, ...report } = doctorReport({
-      session,
-      skillRoot: deps.skillRoot,
-      config,
-      host,
-      sandboxSupported: deps.sandboxSupported,
-    });
+  const { codingByLevel: _levels, ...report } = doctorReport({
+    session,
+    skillRoot: deps.skillRoot,
+    config,
+    host,
+    sandboxSupported: deps.sandboxSupported,
+  });
 
-    return report;
-  } catch (error) {
-    return doctorFault(error);
-  }
+  return report;
 };
 
-/** An undetected utility entry never matters, since the host role ignores it. */
+/** The host text has no utility line, so no entry is needed. */
 const renderHostRules = (
   host: PlatformId,
   config: ConfigFile,

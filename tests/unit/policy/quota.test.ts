@@ -6,11 +6,9 @@ import type {
   EmptyOutputRecord,
 } from "../../../skills/dispatch/scripts/lib/quota-record.ts";
 import {
-  coolingBuckets,
   deadCliBreakerOpen,
   deadCliFailures,
   emptyOutputBreakerOpen,
-  quotaBucket,
   quotaCooling,
 } from "../../../skills/dispatch/scripts/policy/quota.ts";
 
@@ -32,13 +30,6 @@ test("a quota failure cools its key until its exact expiry, and a backwards cloc
     true,
     "an expired failure does not hide a newer one"
   );
-});
-
-test("the cooling buckets hold every failure that still cools", () => {
-  const now = 100 * HOUR + 100;
-
-  assert.deepEqual(coolingBuckets(now), [100, 99]);
-  assert.equal(quotaBucket(now - HOUR + 1), 99);
 });
 
 // SECTION: Empty-output breaker

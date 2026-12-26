@@ -16,6 +16,8 @@ export const parseJson: (text: string) => JsonValue = JSON.parse;
 export const isRecord = (value: unknown): value is JsonObject =>
   typeof value === "object" && value !== null && !Array.isArray(value);
 
+export const row = (value: unknown) => (isRecord(value) ? value : null);
+
 export const isCount = (value: unknown): value is number =>
   typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
 

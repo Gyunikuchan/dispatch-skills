@@ -33,7 +33,6 @@ export const prepared = snapshot("deliver-prepared", async () => {
   return { r, writer };
 });
 
-// Integration fix touching add, edit, delete, mode, binary bytes and both directory/file swaps.
 export const change = async (r: Repo) => {
   const w = r.integration;
 
@@ -144,7 +143,6 @@ const message = (r: Pick<Repo, "session">) => {
   return file;
 };
 
-/** Delivers with a commit message file; `hook` fires at the named delivery points. */
 export const deliverCommit = async (
   r: Pick<Session, "session" | "run" | "seedDeliverable">,
   hook?: Parameters<Repo["run"]>[1]

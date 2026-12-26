@@ -104,7 +104,7 @@ export const sanitizeEnv = (
   return clean;
 };
 
-/** The host's cmd.exe from ComSpec (Windows keeps the key as `ComSpec`; lookup is case-insensitive), else `cmd.exe`. */
+/** Windows keeps the key as `ComSpec`, but its own lookup is case-insensitive. */
 export const resolveComSpec = (
   env: Readonly<Record<string, string | undefined>>
 ) => {
@@ -126,12 +126,11 @@ export const resolveComSpec = (
 const isBatchLauncher = (os: string, binary: string) =>
   os === "win32" && /\.(?:bat|cmd)$/iu.test(binary);
 
-/** Whether the prompt must spill: over the argv ceiling, unsafe for a Windows command shim, or too large for a batch launcher. */
 export const mustSpill = (
   prompt: string,
   env: OsEnv,
   binary: string,
-  reservedBytes = 0
+  reservedBytes: number
 ) => {
   const size = Buffer.byteLength(prompt, "utf-8");
   const windowsShim = env.os === "win32" && /[\r\n%]/u.test(prompt);
@@ -188,10 +187,7 @@ export const spawnTree = (
 };
 
 /** True also when the group has already exited (ESRCH). */
-export const signalGroup = (
-  pid: number,
-  signal: NodeJS.Signals | 0
-): boolean => {
+export const signalGroup = (pid: number, signal: NodeJS.Signals): boolean => {
   try {
     process.kill(-pid, signal);
 
@@ -255,7 +251,7 @@ const escapeCmdArgument = (argument: string) => {
 export const batchInvocation = (
   binary: string,
   args: readonly string[],
-  comSpec = "cmd.exe"
+  comSpec: string
 ) => {
   if (args.some((arg) => /[\r\n]/u.test(arg))) {
     throw new Error(

@@ -3,14 +3,19 @@ import path from "node:path";
 import { readManifest } from "../lib/session.ts";
 import type { Manifest } from "../lib/session.ts";
 import { canonical } from "./contained-path.ts";
-import { INTEGRATION_REVIEW, reviewId } from "./domain/ids.ts";
+import {
+  ARTIFACT_REVIEW_KINDS,
+  INTEGRATION_REVIEW,
+  reviewId,
+} from "./domain/ids.ts";
+import type { ArtifactReviewKind } from "./domain/ids.ts";
 import { integrationRecord, openingBases } from "./integration-state.ts";
 import { binding } from "./records.ts";
 import type { BoundPaths, Fold } from "./records.ts";
 import type { Round } from "./review-state.ts";
 
 export interface BoundReview {
-  kind: "plan" | "design";
+  kind: ArtifactReviewKind;
   artifact: string;
   review: string;
 }
@@ -20,7 +25,7 @@ export const boundReviews = (
   bound: BoundPaths | undefined,
   repositoryRoot: string
 ) =>
-  (["plan", "design"] as const).flatMap((kind): BoundReview[] => {
+  ARTIFACT_REVIEW_KINDS.flatMap((kind): BoundReview[] => {
     const file = bound?.[kind];
 
     if (file === undefined) {

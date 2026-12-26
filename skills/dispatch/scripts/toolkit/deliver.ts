@@ -3,27 +3,34 @@ import path from "node:path";
 
 import { syncCaller } from "./caller-sync.ts";
 import {
-  dirtyPaths,
   entriesBetween,
   moveTree,
   pathsEqualTo,
   strayStaged,
 } from "./caller-tree.ts";
-import type { CallerTree, TreeEntry } from "./caller-tree.ts";
+import type { CallerTree } from "./caller-tree.ts";
+import {
+  blockedRecovery,
+  callerPlace,
+  requireCallerFree,
+  retainedAt,
+  staleWrite,
+  withDeliveryLock,
+  withdraw,
+} from "./caller-write.ts";
+import type { CallerBase, TreeWrite } from "./caller-write.ts";
 import { boundRejections } from "./confirmations.ts";
 import { deliveryReadiness, rejectionBlock } from "./delivery-gates.ts";
 import {
   diffPaths,
   git,
-  gitCommonDir,
+  gitDetail,
   gitOk,
   headCommit,
   headState,
   isAncestor,
-  isSparseCheckout,
   listCommits,
   parentsOf,
-  refCommit,
 } from "./git.ts";
 import type { HandlerContext, CliDeps } from "./handler.ts";
 import { readCommitMessage, readRequiredReason } from "./input.ts";
@@ -34,64 +41,26 @@ import {
   pendingSync,
   unlandedWrite,
 } from "./integration-state.ts";
-import type { IntegrateRow } from "./integration-state.ts";
+import { withPostFold } from "./ledger-append.ts";
+import type { LedgerTransaction } from "./ledger-append.ts";
+import { capSummary, result, refuse } from "./output.ts";
 import {
   refuseIntegrationPending,
   refuseLanded,
   refuseMovePending,
-} from "./integration.ts";
-import { withPostFold } from "./ledger-append.ts";
-import type { LedgerTransaction } from "./ledger-append.ts";
-import { withLockFile } from "./lock.ts";
-import { capSummary, result, refuse } from "./output.ts";
+} from "./pending-guards.ts";
 import { deliveredSourceRef } from "./refs.ts";
 import { requireClean, uncommittedMessage } from "./session-checkout.ts";
 
-const DELIVER_LOCK_WAIT_MS = 10_000;
-
-/** Holds the one lock of every Dispatch session that delivers into the repository at `root`. */
-export const withDeliveryLock = async <T>(
-  deps: CliDeps,
-  root: string,
-  fn: () => Promise<T>
-) =>
-  await withLockFile(
-    path.join(await gitCommonDir(deps, root), "dispatch-deliver.lock"),
-    deps,
-    DELIVER_LOCK_WAIT_MS,
-    fn
-  );
-
-type Dest = IntegrateRow<"opened">["data"]["dest"];
-
-interface Delivery {
-  caller: CallerTree;
+interface Delivery extends CallerBase, TreeWrite {
   /** The integration worktree. */
   cwd: string;
-  dest: Dest;
-  from: string;
-  source: string;
-  /** Keeps `source` when the integration branch is gone. */
-  ref: string;
-  entries: TreeEntry[];
-  paths: string[];
 }
-
-const overlaps = (p: string, q: string) =>
-  p === q || p.startsWith(`${q}/`) || q.startsWith(`${p}/`);
-
-const blockedRecovery = (message: string): never =>
-  refuse(
-    "recovery-blocked",
-    `${
-      message
-    }; preserve session refs and worktrees and inspect the recovery evidence`
-  );
 
 const landedResult = async (
   deps: CliDeps,
   { record, committed, commit }: NonNullable<ReturnType<typeof landedDelivery>>,
-  dest: Dest,
+  dest: CallerBase["dest"],
   ref: string
 ) => {
   const { source, from, noop } = record.data;
@@ -117,17 +86,17 @@ const landedResult = async (
 const commitToSync = async (
   deps: CliDeps,
   { fold }: LedgerTransaction,
-  dest: Dest
+  dest: CallerBase["dest"]
 ) => {
   const from = currentBase(fold);
   const { branch, head } = await headState(deps, dest.path);
 
   // A pending sync completes against its recorded target, so only the branch is judged then.
   const pending = pendingSync(fold);
-  const offBranch = branch !== dest.branch;
+  const strayed = branch !== dest.branch;
 
   if (
-    offBranch ||
+    strayed ||
     (!pending &&
       head !== from &&
       !(await isAncestor(deps, dest.path, from, head)))
@@ -135,10 +104,8 @@ const commitToSync = async (
     // Switching back is safe to name only when the branch moved; unrelated history needs a user decision.
     refuse(
       "caller-moved",
-      `Caller is ${
-        branch === null ? "detached" : `on ${branch}`
-      } at ${head}; delivery needs branch ${dest.branch} at or after ${from}; ${
-        offBranch
+      `${callerPlace(branch)} at ${head}; delivery needs branch ${dest.branch} at or after ${from}; ${
+        strayed
           ? `ask the user to run git switch ${dest.branch}, then rerun worktree deliver`
           : "ask the user how to continue"
       }`
@@ -160,91 +127,6 @@ const requireSource = async (deps: CliDeps, cwd: string, source: string) => {
   await requireClean(deps, cwd, uncommittedMessage("worktree deliver"));
 };
 
-/** An unlanded write of another source or base, whose own paths return to the caller HEAD before this delivery is written. */
-interface StaleWrite {
-  from: string;
-  source: string;
-  paths: string[];
-  /** Relative to the caller HEAD, which is the tree that the withdraw restores. */
-  entries: TreeEntry[];
-}
-
-export const staleWrite = async (
-  { caller: { deps, root }, from }: Delivery,
-  { data }: IntegrateRow<"deliver-started" | "delivered">
-): Promise<StaleWrite> => {
-  const paths = await diffPaths(deps, root, {
-    from: data.from,
-    to: data.source,
-  });
-
-  const entries = await entriesBetween(deps, root, from, data.source);
-
-  return {
-    from: data.from,
-    source: data.source,
-    paths,
-    entries: entries.filter((e) => paths.includes(e.path)),
-  };
-};
-
-/** With `resumed`, an earlier attempt may have written some delivered paths, so a path that still holds a tree of this delivery or of `stale` is ours. */
-export const requireCallerFree = async (
-  { caller, entries, paths, from, source, ref }: Delivery,
-  resumed: boolean,
-  stale?: StaleWrite
-) => {
-  const [sparse, stray] = await Promise.all([
-    isSparseCheckout(caller.deps, caller.root),
-    strayStaged(caller, source, paths),
-  ]);
-
-  if (sparse) {
-    refuse("unsupported-sparse");
-  }
-
-  if (entries.some((e) => e.modes.includes("160000"))) {
-    refuse("unsupported-entry");
-  }
-
-  if (stray.length) {
-    refuse(
-      "caller-dirty",
-      `Staged changes overlap the delivery: ${stray.join(
-        ", "
-      )}; unstage or commit them first`
-    );
-  }
-
-  const touched = [...paths, ...(stale?.paths ?? [])];
-  const changed = await dirtyPaths(caller);
-  const dirty = changed.filter((p) => touched.some((q) => overlaps(p, q)));
-
-  const refuseOthers = (ours: ReadonlySet<string>) => {
-    const blocked = dirty.filter((p) => !ours.has(p));
-
-    if (blocked.length) {
-      refuse(
-        "caller-dirty",
-        `Caller paths overlap delivered paths: ${blocked.join(
-          ", "
-        )}; restore with git restore --source=${
-          ref
-        } -- <path>, or move or discard them`
-      );
-    }
-  };
-
-  refuseOthers(new Set(resumed ? touched : []));
-  refuseOthers(
-    new Set([
-      ...(await pathsEqualTo(caller, from, dirty)),
-      ...(await pathsEqualTo(caller, source, dirty)),
-      ...(stale ? await pathsEqualTo(caller, stale.source, dirty) : []),
-    ])
-  );
-};
-
 const pathsOffSource = async ({ caller, source, paths }: Delivery) => {
   const equal = await pathsEqualTo(caller, source, paths);
 
@@ -252,32 +134,6 @@ const pathsOffSource = async ({ caller, source, paths }: Delivery) => {
 };
 
 // SECTION: caller writes
-
-export const withdraw = async (
-  tx: LedgerTransaction,
-  { caller, dest, from }: Delivery,
-  stale: StaleWrite
-) => {
-  const written = await pathsEqualTo(caller, stale.source, stale.paths);
-  const restore = stale.entries.filter((entry) => written.has(entry.path));
-
-  if (restore.length) {
-    await moveTree(caller, from, from, restore);
-  }
-
-  const restored = await pathsEqualTo(caller, from, stale.paths);
-
-  if (restored.size !== stale.paths.length) {
-    refuse("caller-dirty");
-  }
-
-  await tx.event("integrate", {
-    phase: "withdrawn",
-    dest,
-    from: stale.from,
-    source: stale.source,
-  });
-};
 
 // Paths a crashed attempt already wrote must enter the merge as `source`, or Git sees them as locally modified.
 const apply = async ({ caller, from, source, entries, paths }: Delivery) => {
@@ -316,7 +172,7 @@ const indexTree = async ({ deps, root }: CallerTree) => {
   if (out.exit) {
     refuse(
       "staged-changes",
-      `Git cannot write the index tree: ${capSummary(out.stderr || out.stdout)}`
+      `Git cannot write the index tree: ${capSummary(gitDetail(out))}`
     );
   }
 
@@ -390,7 +246,7 @@ const commitSource = async (
     refuse(
       "commit-failed",
       `git commit failed: ${capSummary(
-        made.stderr || made.stdout
+        gitDetail(made)
       )}; the prior index is restored`
     );
   }
@@ -438,28 +294,6 @@ const commitSource = async (
 
 // SECTION: delivery
 
-/** The commit that `ref` keeps, all zeros for none; the ref follows `source` to a descendant only, because any other move would drop the preserved copy. */
-export const retainedAt = async (
-  deps: CliDeps,
-  cwd: string,
-  ref: string,
-  source: string
-) => {
-  const retained = await refCommit(deps, cwd, ref);
-
-  if (retained === undefined) {
-    return "0".repeat(source.length);
-  }
-
-  if (retained !== source && !(await isAncestor(deps, cwd, retained, source))) {
-    blockedRecovery(
-      `${ref} keeps ${retained}, which the integration commit ${source} does not descend from`
-    );
-  }
-
-  return retained;
-};
-
 /** `write` has not landed: this delivery resumes it when it moved the same trees, else withdraws it first. */
 const land = async (
   tx: LedgerTransaction,
@@ -475,7 +309,7 @@ const land = async (
   const stale =
     write && !resuming ? await staleWrite(delivery, write) : undefined;
 
-  await requireCallerFree(delivery, resuming || stale !== undefined, stale);
+  await requireCallerFree(delivery, { delivery, resumed: resuming, stale });
 
   if (stale) {
     await withdraw(tx, delivery, stale);
@@ -497,7 +331,7 @@ const land = async (
 
   await deps.hook?.("deliver:before-apply");
   await requireSource(deps, cwd, source);
-  await requireCallerFree(delivery, true);
+  await requireCallerFree(delivery, { delivery, resumed: true });
   await apply(delivery);
   await deps.hook?.("deliver:after-apply");
   await requireSource(deps, cwd, source);

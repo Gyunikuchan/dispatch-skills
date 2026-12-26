@@ -1,6 +1,4 @@
-// Reads the test results from the event stream of `node --test`.
-
-/** Every event payload field that a reader uses; each stays unvalidated until narrowed at its use. */
+/** Each field stays unvalidated until narrowed at its use. */
 export interface EventData {
   name?: unknown;
   file?: unknown;
@@ -20,9 +18,7 @@ export interface EventData {
   tests?: unknown;
   topLevel?: unknown;
   passed?: unknown;
-  pass?: unknown;
   failed?: unknown;
-  fail?: unknown;
   skipped?: unknown;
   todo?: unknown;
 }

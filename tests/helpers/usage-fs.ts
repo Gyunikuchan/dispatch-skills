@@ -1,15 +1,13 @@
 import path from "node:path";
 
-import type { HostUsageFs } from "../../skills/dispatch/scripts/lib/usage/rows.ts";
+import type { HostUsageFs } from "../../skills/dispatch/scripts/lib/usage/store.ts";
 
-/** A `readDb` port of a machine without databases. */
 export const missingDb: HostUsageFs["readDb"] = (file) => {
   throw Object.assign(new Error(`Missing fixture database ${file}`), {
     code: "ENOENT",
   });
 };
 
-/** A usage-reader fs port over fixed file bytes and mtimes; `reads` records every read path. */
 export const usageFs = (
   files: Record<string, string | Buffer>,
   times: Record<string, number> = {}

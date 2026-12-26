@@ -3,6 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 
 import { nodeErrorCode } from "../lib/fs-ext.ts";
+import { planStem, storyName } from "../lib/session-paths.ts";
 import { ToolError } from "../lib/tool-error.ts";
 import { deliveredDiff } from "./delivered-diff.ts";
 import type { DeliveredFile } from "./domain/patch.ts";
@@ -16,6 +17,7 @@ import type { HandlerContext } from "./handler.ts";
 import { preservedInspections } from "./inspection-sync.ts";
 import {
   currentBase,
+  generatedPaths,
   integrationRecord,
   landedDelivery,
   openingFixes,
@@ -23,17 +25,11 @@ import {
 } from "./integration-state.ts";
 import { present } from "./narrow.ts";
 import { checks, loadPlan } from "./plan-view.ts";
-import type { Check } from "./plan-view.ts";
 import { proofView } from "./proof-view.ts";
+import type { ProofView } from "./proof-view.ts";
 import { binding } from "./records.ts";
 import type { Fold } from "./records.ts";
-
-/** The name that the story, the walkthrough page and the delivery gate share. */
-export const planStem = (planPath: string, title: string | null) =>
-  path.basename(planPath).replace(/\.plan\.md$/iu, "") ||
-  // oxlint-disable-next-line typescript/prefer-nullish-coalescing, typescript/strict-boolean-expressions -- empty stems and titles fall through to the walkthrough default.
-  title ||
-  "walkthrough";
+import type { VerificationTarget } from "./verification-state.ts";
 
 interface StoryState {
   path: string;
@@ -47,6 +43,7 @@ interface StoryState {
   commits: string[];
   /** The task, claim, issue and concern IDs of the run, which the page never shows. */
   ids: string[];
+  proofs: Record<VerificationTarget, ProofView | undefined>;
 }
 
 type Context = Pick<HandlerContext, "session" | "manifest" | "deps">;
@@ -91,13 +88,15 @@ const contentOf = async (
       };
 };
 
-/** The newest content of the work and its criteria: the delivered source once a delivery landed, else the checkout; without either, no content. */
+/** `content` is the delivered source once a delivery landed, else the checkout; null without either. */
 export const workState = async (
   ctx: Context,
   fold: Fold,
-  checkout: string | null,
-  planChecks: readonly Check[]
+  checkout: string | null
 ) => {
+  const plan = loadPlan(fold, ctx.manifest);
+  const planPath = present(binding(fold)?.plan, "the bound plan path");
+  const planChecks = checks(plan);
   const content = await contentOf(ctx, fold, checkout);
   const trees = content?.trees ?? null;
 
@@ -111,16 +110,33 @@ export const workState = async (
       content.trees
     ));
 
+  const statuses = criterionStatuses(
+    fold,
+    planChecks,
+    trees,
+    preserved ?? undefined
+  );
+
   return {
+    fold,
+    plan,
+    planStem: planStem(planPath, plan.title),
+    planChecks,
     content,
-    criteria: criterionStatuses(
-      fold,
-      planChecks,
-      trees,
-      preserved ?? undefined
-    ),
+    statuses,
+    /** The statuses in the plan's wording, which the page prints and the story check judges. */
+    criteria: statuses.map((row) => ({
+      ...row,
+      title:
+        plan.criteria.find((criterion) => criterion.id === row.criterion)
+          ?.title ?? row.criterion,
+    })),
+    // Without an integration there is no commit to start from.
+    history: integrationRecord(fold) ? workHistory(fold) : undefined,
   };
 };
+
+type WorkState = Awaited<ReturnType<typeof workState>>;
 
 // SECTION: paths of the work
 
@@ -158,7 +174,7 @@ const commitChanges = async (
   return changes;
 };
 
-/** The paths that the integration's deliveries, fixes and open work changed. A delivery alone can miss a fix, because its span is empty when the caller already held the content. */
+/** A delivery alone can miss a fix, because its span is empty when the caller already held the content. */
 const ownPaths = async (
   deps: GitDeps,
   { cwd, head }: WorkContent,
@@ -183,13 +199,11 @@ const ownPaths = async (
   return [...changed.flat(), ...fixed.flatMap(({ paths }) => paths)];
 };
 
-/** The diff of the whole work, from the commit before its first delivery to its newest content. */
 const workDiff = async (
   { deps, manifest, session }: Context,
-  fold: Fold,
+  { fold, plan }: WorkState,
   content: WorkContent,
-  history: ReturnType<typeof workHistory>,
-  generated: readonly string[]
+  history: ReturnType<typeof workHistory>
 ) => {
   const { base, landings, ownCommits } = history;
   const { cwd, head } = content;
@@ -200,7 +214,7 @@ const workDiff = async (
     cwd,
     from: base,
     to: head,
-    generated,
+    generated: [...generatedPaths(plan)],
   };
 
   // With no caller commit after the base, the range holds nothing but this work.
@@ -260,23 +274,19 @@ const readSource = (file: string) => {
 /** Without content there is no diff and no tree, so a story counts by its form. */
 export const storyState = async (
   ctx: Context,
-  fold: Fold,
-  checkout: string | null
+  state: WorkState
 ): Promise<StoryState> => {
-  const plan = loadPlan(fold, ctx.manifest);
-  const planPath = present(binding(fold)?.plan, "the bound plan path");
+  const { fold, plan, content, criteria, history } = state;
+  const file = path.join(ctx.session, storyName(state.planStem));
 
-  const file = path.join(
-    ctx.session,
-    `${planStem(planPath, plan.title)}.story.json`
-  );
-
-  const integration = proofView(fold, "integration");
-  const proofs = [integration, proofView(fold, "other")];
+  const proofs = {
+    integration: proofView(fold, "integration"),
+    other: proofView(fold, "other"),
+  };
 
   const ids = [
     ...plan.tasks.map((task) => task.id),
-    ...proofs.flatMap((proof) => [
+    ...[proofs.integration, proofs.other].flatMap((proof) => [
       ...(proof?.rows ?? []).flatMap(({ id, issue }) =>
         issue === undefined ? [id] : [id, issue]
       ),
@@ -284,32 +294,14 @@ export const storyState = async (
     ]),
   ];
 
-  const { content, criteria } = await workState(
-    ctx,
-    fold,
-    checkout,
-    checks(plan)
-  );
-
-  // Without an integration there is no commit to start from.
-  const history = integrationRecord(fold) ? workHistory(fold) : undefined;
-
   const work =
     content && history
-      ? await workDiff(
-          ctx,
-          fold,
-          content,
-          history,
-          plan.changes
-            .filter((change) => change.action === "GENERATED")
-            .map((change) => change.path)
-        )
+      ? await workDiff(ctx, state, content, history)
       : { files: [], shared: [], commits: history?.commits ?? [] };
 
   const source = readSource(file);
 
-  const common = { path: file, ids, ...work };
+  const common = { path: file, ids, proofs, ...work };
 
   if (source === null) {
     return { ...common, state: "missing", problems: [] };
@@ -317,15 +309,8 @@ export const storyState = async (
 
   const checked = checkStory(source, {
     files: content ? work.files : null,
-    claims: integration?.rows ?? [],
-    criteria: content
-      ? criteria.map((row) => ({
-          ...row,
-          title:
-            plan.criteria.find((criterion) => criterion.id === row.criterion)
-              ?.title ?? row.criterion,
-        }))
-      : [],
+    claims: proofs.integration?.rows ?? [],
+    criteria: content ? criteria : [],
     ids,
     followUps: history?.followUps ?? 0,
   });

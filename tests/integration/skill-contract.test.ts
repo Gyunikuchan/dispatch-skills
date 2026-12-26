@@ -239,7 +239,6 @@ test("guides name toolkit sections through resolving help pointers, never throug
   }
 });
 
-/** The backticked spans of the sentence that opens with `Actions: ` in the `## Tool loop` section and ends at the next full stop followed by a space. */
 const actionSpans = (skill: string) => {
   const loop = body(skill, "Tool loop");
   const start = loop.indexOf("Actions: ");
@@ -263,7 +262,6 @@ test("SKILL.md action list names every contract action and session action", () =
       .map((verb) => `${span.slice(0, space)} ${verb}`);
   });
 
-  // The sorted lists match exactly: a stale, missing or duplicated entry fails.
   assert.deepEqual(
     named.toSorted(byDefaultOrder),
     [

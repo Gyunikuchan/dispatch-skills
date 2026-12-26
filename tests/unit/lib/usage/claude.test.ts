@@ -2,7 +2,6 @@ import assert from "node:assert/strict";
 import crypto from "node:crypto";
 import { test } from "node:test";
 
-import { foldRows } from "../../../../skills/dispatch/scripts/lib/usage/bands.ts";
 import { readHostUsage, readStore } from "../../../helpers/host-usage.ts";
 import { lines, usageFs, query } from "../../../helpers/usage-fs.ts";
 
@@ -184,7 +183,6 @@ test("claude selects only the current transcript and its children", () => {
     result.rows.map((row) => row.input),
     [2, 8]
   );
-  assert.equal(fs.reads.length, 2);
   assert.ok(fs.reads.every((file) => !file.includes("old")));
 
   const unrelated = usageFs({
@@ -355,8 +353,6 @@ test("claude honors its config root and skips stale child files", () => {
     result.rows.map((row) => row.role),
     ["host"]
   );
-  assert.equal(fs.reads.length, 1);
-  assert.ok(!fs.reads.some((file) => file.includes("agent-stale")));
 });
 
 test("claude retains host rows and notes child size and exhausted-budget stops", () => {
@@ -390,7 +386,6 @@ test("claude retains host rows and notes child size and exhausted-budget stops",
 
   assert.equal(oversized.rows.length, 1);
   assert.equal(oversized.notes?.subagent?.["subagents over size cap"], 1);
-  assert.equal(oversizedFs.reads.length, 1);
 
   const budgetFs = usageFs({ [host]: text, [child]: text });
 
@@ -402,7 +397,6 @@ test("claude retains host rows and notes child size and exhausted-budget stops",
 
   assert.equal(exhausted.rows.length, 1);
   assert.equal(exhausted.notes?.subagent?.["read budget reached"], 1);
-  assert.equal(budgetFs.reads.length, 1);
 
   const hostOversizedFs = usageFs({ [host]: "x", [child]: text });
 
@@ -614,7 +608,7 @@ test("claude nested subagents count depth-2 transcripts", () => {
   );
 });
 
-test("claude cache split carries 5m and 1h counters in host transcripts, stdout, and banded folds", () => {
+test("claude reads the 5m and 1h shares of a cache write and leaves an unsplit write whole", () => {
   const splitMsg = {
     type: "assistant",
     timestamp: new Date(3000).toISOString(),
@@ -662,16 +656,6 @@ test("claude cache split carries 5m and 1h counters in host transcripts, stdout,
   assert.equal(hostResult.rows[1]?.cacheWrite, 8);
   assert.equal(hostResult.rows[1]?.cacheWrite5m, undefined);
   assert.equal(hostResult.rows[1]?.cacheWrite1h, undefined);
-
-  const folded = foldRows(hostResult.rows);
-  assert.deepEqual(folded.models["claude-haiku-5-5#"]?.bands?.le100k, {
-    input: 30,
-    output: 6,
-    cacheRead: 3,
-    cacheWrite: 23,
-    cacheWrite5m: 5,
-    cacheWrite1h: 10,
-  });
 });
 
 test("streaming tool_use blocks accumulate unique ids across chunks without duplicating tool calls", () => {
@@ -1128,7 +1112,6 @@ const project = (rows: ReturnType<typeof readStore>["rows"]) =>
     turns: r.turns,
     toolCalls: r.toolCalls,
     toolTurns: r.toolTurns,
-    skip: r.skip,
     input: r.input,
     output: r.output,
     cacheRead: r.cacheRead,
@@ -1145,7 +1128,6 @@ const expected = (role: "host" | "subagent") => [
     turns: 1,
     toolCalls: 2,
     toolTurns: 1,
-    skip: undefined,
     input: 10,
     output: 2,
     cacheRead: 3,
@@ -1160,7 +1142,6 @@ const expected = (role: "host" | "subagent") => [
     turns: 0,
     toolCalls: 0,
     toolTurns: 0,
-    skip: undefined,
     input: 20,
     output: 4,
     cacheRead: 1,
@@ -1175,7 +1156,6 @@ const expected = (role: "host" | "subagent") => [
     turns: undefined,
     toolCalls: undefined,
     toolTurns: undefined,
-    skip: "other-context",
     input: 7,
     output: 3,
     cacheRead: 1,

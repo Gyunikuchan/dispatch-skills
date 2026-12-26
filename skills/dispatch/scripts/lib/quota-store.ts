@@ -20,6 +20,7 @@ import {
   isQuotaGeneration,
   isQuotaObservation,
   keyTuple,
+  quotaBucket,
 } from "./quota-record.ts";
 import {
   getDoc,
@@ -169,11 +170,13 @@ export const quotaStore = (sessionDir: string) => {
       return generation;
     },
 
-    observations: (marker: QuotaGeneration, buckets: readonly number[]) => {
+    /** Reads the two buckets that can hold a failure still cooling at `now`. */
+    observations: (marker: QuotaGeneration, now: number) => {
       const base = quotaBase(marker.key);
+      const newest = quotaBucket(now);
 
       return readDb(session, (db) =>
-        buckets.flatMap((bucket): QuotaObservation[] => {
+        [newest, newest - 1].flatMap((bucket): QuotaObservation[] => {
           const value = getDoc(
             db,
             "quota",
@@ -190,7 +193,8 @@ export const quotaStore = (sessionDir: string) => {
     },
 
     /** True for the first observation of a bucket. It never changes a marker, so a late completion cannot revive its generation. */
-    observe: (marker: QuotaGeneration, bucket: number, observedAt: number) => {
+    observe: (marker: QuotaGeneration, observedAt: number) => {
+      const bucket = quotaBucket(observedAt);
       const row: QuotaObservation = { ...marker, bucket, observedAt };
       const docKey = `${quotaBase(marker.key)}/${marker.generation}.${bucket}.json`;
 

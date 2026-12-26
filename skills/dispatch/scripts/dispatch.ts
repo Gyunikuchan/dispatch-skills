@@ -4,7 +4,6 @@ import path from "node:path";
 import { isEntry } from "./lib/node-fs-ext.ts";
 import { AmbiguousSessionIdentityError, findRepoRoot } from "./lib/session.ts";
 import { ToolError } from "./lib/tool-error.ts";
-import { isToolAction } from "./toolkit/capture-store.ts";
 import { main as toolkitMain } from "./toolkit/cli.ts";
 import {
   isSessionAction,
@@ -17,21 +16,17 @@ import {
   helpHeadings,
   helpSection,
 } from "./toolkit/domain/markdown-structure.ts";
-import type { CliDeps } from "./toolkit/handler.ts";
+import { isToolAction } from "./toolkit/domain/tool-actions.ts";
+import type { ActionRef, CliDeps } from "./toolkit/handler.ts";
 import { nodeDeps } from "./toolkit/node-deps.ts";
-import { printReply, toolFailure } from "./toolkit/output.ts";
+import { printReply, refusalReply, toolFailure } from "./toolkit/output.ts";
 
 // SECTION: Help
 const printHelp = (heading: string, deps: CliDeps) => {
-  const fail = ({ message, reason, exit }: ToolError) => {
-    printReply(deps.stdout, {
-      ok: false,
-      summary: message,
-      path: null,
-      reason,
-    });
+  const fail = (error: ToolError) => {
+    printReply(deps.stdout, refusalReply(error));
 
-    return exit;
+    return error.exit;
   };
 
   const key = heading.toLowerCase();
@@ -104,8 +99,9 @@ const CANDIDATE_LIMIT = 5;
 const CANDIDATE_MAX_BYTES = 1024;
 
 const sessionFailure = (error: unknown, argv: readonly string[]) => {
-  const { message, reason, exit } = toolFailure(error, "fault");
-  const refusal = { ok: false, summary: message, path: null, reason };
+  const failure = toolFailure(error, "fault");
+  const { exit } = failure;
+  const refusal = refusalReply(failure);
 
   if (error instanceof AmbiguousSessionIdentityError) {
     const candidates: string[] = [];
@@ -126,7 +122,7 @@ const sessionFailure = (error: unknown, argv: readonly string[]) => {
     return {
       reply: {
         ...refusal,
-        help: "session reactivate",
+        help: "session reactivate" satisfies ActionRef,
         candidates,
         candidateCount,
         omitted: candidateCount - candidates.length,

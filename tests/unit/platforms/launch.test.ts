@@ -87,20 +87,18 @@ for (const [name, cls] of refusals) {
   });
 }
 
-test("the settings are read on the run's own ports, without steps when nobody asked for them", async () => {
+test("a run that collects no diagnostics reports no preflight steps", async () => {
   const h = harness(posix);
 
-  await launchDelegate(
-    resolving(async (_binary, _request, ports, steps) => {
+  const run = await launchDelegate(
+    resolving(async (_binary, _request, _env, steps) => {
       await Promise.resolve();
-      assert.deepEqual(ports, {
-        process: h.ports.process,
-        clock: h.ports.clock,
-        os: posix.os,
-        env: h.ports.env,
-        unlink: h.ports.fs.unlink,
+      steps?.push({
+        step: "debug-config",
+        elapsedMs: 1,
+        budgetMs: 2,
+        outcome: "failed",
       });
-      assert.equal(steps, undefined);
 
       return { kind: "fail", outcome: failOutcome("config", "no settings") };
     }),
@@ -108,6 +106,9 @@ test("the settings are read on the run's own ports, without steps when nobody as
     "cli",
     h.ports
   );
+
+  assert.equal(run.invocations.length, 1);
+  assert.equal(run.invocations[0]?.lifecycleSteps, undefined);
 });
 
 test("the run launches the resolved request with the time that preflight left", async () => {
@@ -142,15 +143,13 @@ test("the run launches the resolved request with the time that preflight left", 
 
 test("a blocked sandbox refuses the run before the settings are read", async () => {
   const h = harness(posix);
-  let reads = 0;
 
   const run = await launchDelegate(
     {
-      ...resolving(async (_binary, request) => {
+      ...resolving(async () => {
         await Promise.resolve();
-        reads += 1;
 
-        return { kind: "launch", request };
+        return { kind: "fail", outcome: failOutcome("config", "read") };
       }),
       sandbox: { inactive: /never/u, supported: () => false },
     },
@@ -163,7 +162,6 @@ test("a blocked sandbox refuses the run before the settings are read", async () 
     run.outcome.status === "fail" && run.outcome.cls,
     "sandbox-unsupported"
   );
-  assert.equal(reads, 0);
   assert.deepEqual(h.launches, []);
 });
 

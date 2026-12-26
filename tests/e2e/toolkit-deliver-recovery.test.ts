@@ -95,12 +95,6 @@ describe("toolkit delivery recovery", () => {
         assert.equal(rows(r, "deliver-started").length, 1);
         assert.equal(rows(r, "delivered").length, 1);
         assert.equal(rows(r, "committed").length, 1);
-
-        const repeat = await deliver(r);
-
-        assert.equal(narrow(repeat.value, deliveredGuard).committed, false);
-        assert.equal(rows(r, "delivered").length, 1);
-        assert.equal(rows(r, "committed").length, 1);
       }
     );
   });

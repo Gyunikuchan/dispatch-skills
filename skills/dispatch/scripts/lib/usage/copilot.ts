@@ -1,15 +1,16 @@
 import path from "node:path";
 
-import { hasText, isCount } from "../json.ts";
+import { hasText, isCount, row } from "../json.ts";
+import type { JsonObject } from "../json.ts";
+import { BASE_COUNTER_KEYS } from "./counters.ts";
 import {
   note,
   readErrorReason,
-  readTranscript,
+  readRoleTranscript,
   recordTime,
-  row,
 } from "./read.ts";
-import type { Row } from "./read.ts";
-import { BASE_COUNTER_KEYS } from "./rows.ts";
+import type { RecordTime } from "./read.ts";
+import { billingCoverageOf } from "./store.ts";
 import type {
   CallEvidence,
   HostNotes,
@@ -19,7 +20,7 @@ import type {
   ModelCall,
   StoreQuery,
   StoreRead,
-} from "./rows.ts";
+} from "./store.ts";
 
 const responseActorFor = (
   actor: string | null | undefined,
@@ -48,26 +49,22 @@ const readCopilotStore = (query: StoreQuery, fs: HostUsageFs): StoreRead => {
     "events.jsonl"
   );
 
-  const notes: HostNotes = {};
-  let text: string | undefined;
-
   try {
     if (!fs.stat(file)) {
       return { calls: [], unavailable: "host id file missing" };
     }
-
-    const { text: readText, stop } = readTranscript(fs, file, query.budget);
-
-    if (stop !== undefined) {
-      return stop === "budget"
-        ? { calls: [], notes: { host: { "read budget reached": 1 } } }
-        : { calls: [], unavailable: "transcript over size cap" };
-    }
-
-    text = readText;
   } catch (error) {
     return { calls: [], unavailable: readErrorReason(error) };
   }
+
+  const unread: StoreRead = { calls: [] };
+  const text = readRoleTranscript(fs, file, query.budget, unread, "host");
+
+  if (text === undefined) {
+    return unread;
+  }
+
+  const notes: HostNotes = {};
 
   const receipts = new Map<string, Receipt>();
   const sourceUsageIds = new Map<string, string>();
@@ -76,7 +73,7 @@ const readCopilotStore = (query: StoreQuery, fs: HostUsageFs): StoreRead => {
   const launchPrompts = new Map<string, string>();
   const conflicting = new Set<string>();
 
-  for (const line of (text ?? "").split("\n")) {
+  for (const line of text.split("\n")) {
     if (!line.trim()) {
       continue;
     }
@@ -97,7 +94,7 @@ const readCopilotStore = (query: StoreQuery, fs: HostUsageFs): StoreRead => {
       continue;
     }
 
-    let event: Row | null;
+    let event: JsonObject | null;
 
     try {
       event = row(JSON.parse(line));
@@ -190,7 +187,6 @@ const readCopilotStore = (query: StoreQuery, fs: HostUsageFs): StoreRead => {
       continue;
     }
 
-    // Whitelist the sampled persisted receipt and supported live counters.
     const usage = Object.fromEntries(
       [
         "model",
@@ -423,25 +419,15 @@ const readCopilotStore = (query: StoreQuery, fs: HostUsageFs): StoreRead => {
       Number.isFinite(multiplier) &&
       multiplier >= 0;
 
-    const measured = isCount(nano);
-
-    const billingCoverage = () => {
-      if (measured && status === "complete" && validMultiplier) {
-        return "complete";
-      }
-
-      if (measured) {
-        return "partial";
-      }
-
-      return "unknown";
+    const billed = {
+      ...(isCount(nano) && { totalNanoAiu: nano }),
+      ...(hasText(status) && { statuses: [status] }),
+      ...(validMultiplier && { multipliers: [multiplier] }),
     };
 
     const billing: CallEvidence["billing"] = {
-      coverage: billingCoverage(),
-      ...(measured && { totalNanoAiu: nano }),
-      ...(status !== undefined && status !== "" && { statuses: [status] }),
-      ...(validMultiplier && { multipliers: [multiplier] }),
+      coverage: billingCoverageOf(billed),
+      ...billed,
     };
 
     const model = configuration(u["model"]) ?? "";
@@ -496,10 +482,10 @@ interface Link {
 }
 
 interface Receipt {
-  time: { atMs: number; wholeSecond?: true };
+  time: RecordTime;
   actor?: string;
   actorSupplied: boolean;
-  usage: Row;
+  usage: JsonObject;
   signature: string;
   conflict?: true;
 }
@@ -521,7 +507,6 @@ const configuration = (v: unknown) =>
     : undefined;
 
 export const copilot: HostUsageAdapter = {
-  storeRoot: copilotStoreRoot,
   treeStore: true,
   read: readCopilotStore,
 };

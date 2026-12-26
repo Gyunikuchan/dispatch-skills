@@ -75,6 +75,15 @@ describe("worktree deliver commit hooks", { concurrency: true }, () => {
       assert.match(JSON.stringify(result.output), new RegExp(made, "u"));
       assert.equal(rows(r, "committed").length, 0);
 
+      // The record names every commit that the caller took, because a later sync and the page count them as delivered work.
+      if (reason === "commit-differs") {
+        assert.deepEqual(
+          defined(rows(r, "commit-differs").at(-1), "differing commit record")
+            .data.commits,
+          r.git(["rev-list", "--reverse", `${from}..HEAD`]).split("\n")
+        );
+      }
+
       // The commit goes and the written paths stay, as after a stop before the commit.
       fs.rmSync(path.join(r.root, ".git/hooked"));
       r.git(["switch", "-q", "main"]);

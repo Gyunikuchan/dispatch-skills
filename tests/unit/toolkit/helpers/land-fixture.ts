@@ -112,7 +112,7 @@ export const independentTasks = twoTasks.replace(
 
 assert.notEqual(independentTasks, twoTasks, "the T2 entry is in the plan");
 
-/** The tasks that landed on the integration, oldest first. */
+/** Oldest first. */
 export const doneRows = (r: Pick<CheckRepo, "session">) =>
   rowsOf(foldLedger(r.session), "integrate", "done");
 

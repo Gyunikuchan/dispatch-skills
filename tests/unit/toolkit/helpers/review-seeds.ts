@@ -5,23 +5,28 @@ import path from "node:path";
 import { artifactHash } from "../../../../skills/dispatch/scripts/toolkit/artifacts.ts";
 import { appendRecords } from "../../../../skills/dispatch/scripts/toolkit/ledger-append.ts";
 import { appendOne } from "../../../helpers/append-one.ts";
-import { planOf } from "../../../helpers/artifacts.ts";
 import {
   both,
-  defined,
   dictionaryOf,
   jsonObject,
   jsonValue,
   narrow,
-  numeric,
   optional,
   readJson,
   text,
   withFields,
 } from "../../../helpers/guards.ts";
 import type { JsonObject, JsonValue } from "../../../helpers/guards.ts";
-import type { fixture } from "../../../helpers/review-fixture.ts";
-import { CLEAN, report } from "../../../helpers/review-fixture.ts";
+import { scriptDelegate } from "../../../helpers/reporting-delegate.ts";
+import type { ReviewFixture } from "../../../helpers/review-fixture.ts";
+import {
+  CLEAN,
+  confirmReply,
+  patchConfig,
+  promptOf,
+  report,
+  requestIds,
+} from "../../../helpers/review-fixture.ts";
 import { saveRound } from "../../../helpers/review-round.ts";
 import { callTool } from "../../../helpers/session-call.ts";
 import type { ToolReply } from "../../../helpers/session-call.ts";
@@ -29,38 +34,7 @@ import type { ToolReply } from "../../../helpers/session-call.ts";
 export const blockedReport = (reason: string) =>
   JSON.stringify({ status: "BLOCKED", reason });
 
-export const reply = async (replyText: string) => ({
-  outcome: {
-    status: "ok" as const,
-    text: replyText,
-    sessionId: null,
-  },
-  invocations: [],
-});
-
-export const configure = (
-  f: Awaited<ReturnType<typeof fixture>>,
-  config: JsonObject,
-  rounds = 2
-) => {
-  fs.writeFileSync(
-    path.join(f.deps.skillRoot, "config.jsonc"),
-    JSON.stringify({
-      ...config,
-      phases: {
-        "plan-review": {
-          targets: { low: 0, medium: 2 },
-          rounds: { low: 0, medium: rounds },
-        },
-        "code-review": { targets: { low: 2 }, rounds: { low: 2 } },
-      },
-    })
-  );
-};
-
 // SECTION: Review ceiling
-export type ReviewFixture = Awaited<ReturnType<typeof fixture>>;
-
 export const PLAN_REVIEW = "plan-work.plan";
 
 export const ceilingId = (review: string, ceiling: number) =>
@@ -100,35 +74,8 @@ export const resolveCeiling = async (
     data: { id: ceilingId(review, ceiling), state: "resolved", summary },
   });
 
-export const planDelegate = (f: ReviewFixture, text: string) => {
-  f.deps.delegate = async (platform, request, mode) => {
-    await Promise.resolve();
-    f.launches.push({ platform, request, mode });
-
-    return {
-      outcome: { status: "ok", text, sessionId: null },
-      invocations: [],
-    };
-  };
-};
-
 export const singlePlanTarget = (f: ReviewFixture) => {
-  const file = path.join(f.deps.skillRoot, "config.jsonc");
-
-  const config = readJson(
-    file,
-    withFields({
-      phases: dictionaryOf(
-        withFields({
-          rounds: optional(dictionaryOf(numeric)),
-          targets: optional(dictionaryOf(numeric)),
-        })
-      ),
-    })
-  );
-
-  defined(defined(config.phases["plan-review"]).targets)["medium"] = 1;
-  fs.writeFileSync(file, JSON.stringify(config));
+  patchConfig(f, "plan-review", { targets: { medium: 1 } });
 };
 
 export const seedRound = (f: ReviewFixture, round: number) => {
@@ -168,7 +115,6 @@ export const seedCompletedRound = (
         slot: "claude[0]",
         platform: "claude",
         model: "fake",
-        index: 0,
         reserve: false,
       },
     ],
@@ -187,7 +133,6 @@ export const seedCompletedRound = (
   const directory = saveRound(f.session, PLAN_REVIEW, round, {
     metadata,
     findings,
-    result: { cap: 2, level: "medium", clusters: [] },
   });
 
   fs.writeFileSync(path.join(directory, "target.snapshot.md"), plan);
@@ -266,52 +211,21 @@ export const worktreeRun = (f: ReviewFixture) => {
   };
 };
 
-export const VALID_TASK_PLAN = planOf(
-  [
-    {
-      id: "T1",
-      title: "File",
-      criteria: ["SC1"],
-      files: ["[NEW] src/file.ts"],
-    },
-  ],
-  { checks: ["node check", "node contract"] }
-);
-
-export const configureAssignable = (f: ReviewFixture) => {
-  configure(f, {
-    reasoning: {
-      claude: { targets: [{ low: { model: "fake" } }] },
-      agy: { targets: [{ low: { model: "fake" } }] },
-      copilot: { targets: [{ low: { model: "fake" } }] },
-    },
-  });
-};
-
 export const rejectedMustRound = async (
   f: ReviewFixture,
   target: string,
   kind: "plan" | "code",
   level = "medium"
 ) => {
-  f.deps.delegate = async (platform, request, mode) => {
-    await Promise.resolve();
-    f.launches.push({ platform, request, mode });
-
-    const text =
-      platform === "agy"
-        ? report(
-            kind === "code" ? "src/file.ts:L1" : "§ Work",
-            "Writes are unbounded",
-            "MUST"
-          )
-        : CLEAN;
-
-    return {
-      outcome: { status: "ok", text, sessionId: null },
-      invocations: [],
-    };
-  };
+  scriptDelegate(f, (platform) =>
+    platform === "agy"
+      ? report(
+          kind === "code" ? "src/file.ts:L1" : "§ Work",
+          "Writes are unbounded",
+          "MUST"
+        )
+      : CLEAN
+  );
 
   const first = await f.call(kind, target, level);
   assert.equal(first.exit, 0, JSON.stringify(first));
@@ -326,33 +240,12 @@ export const rejectedMustRound = async (
 
 export const answerConfirmation = (f: ReviewFixture) => {
   const reads: { platform: string; prompt: string }[] = [];
-  f.deps.delegate = async (platform, request, mode) => {
-    await Promise.resolve();
-    f.launches.push({ platform, request, mode });
-    const prompt = fs.readFileSync(request.promptPath, "utf-8");
-    reads.push({ platform, prompt });
 
-    const ids = [...prompt.matchAll(/Request ID: `(?<g2>[^`]+)`/gu)].map(
-      (match) => defined(match[1])
-    );
+  scriptDelegate(f, (platform, request) => {
+    reads.push({ platform, prompt: promptOf(request) });
 
-    const text = ids.length
-      ? JSON.stringify({
-          status: "CLEAN",
-          findings: [],
-          confirmations: ids.map((requestId) => ({
-            requestId,
-            decision: "agree",
-            rationale: "The captured evidence bounds each write",
-          })),
-        })
-      : CLEAN;
-
-    return {
-      outcome: { status: "ok", text, sessionId: null },
-      invocations: [],
-    };
-  };
+    return confirmReply(requestIds(request));
+  });
 
   return reads;
 };
@@ -366,7 +259,6 @@ export const seedConfirmationRound = (
   const dir = saveRound(f.session, PLAN_REVIEW, round, {
     metadata: { ...metadata, round },
     findings,
-    result: { cap: 2, level: "medium", clusters: [] },
   });
 
   fs.writeFileSync(
@@ -386,11 +278,10 @@ export const rewriteRound = (
   fs.writeFileSync(file, JSON.stringify(metadata));
 };
 
-const seededSlot = (platform: string, index: number) => ({
+const seededSlot = (platform: string) => ({
   slot: `${platform}[0]`,
   platform,
   model: "fake",
-  index,
   reserve: false,
 });
 
@@ -401,7 +292,7 @@ export const seedGrantedRerun = async (
 ) => {
   seedCompletedRound(f, 1, []);
   rewriteRound(f, 1, (metadata) => {
-    metadata["roster"] = [seededSlot("claude", 0), seededSlot("agy", 1)];
+    metadata["roster"] = [seededSlot("claude"), seededSlot("agy")];
   });
 
   const first = narrow(

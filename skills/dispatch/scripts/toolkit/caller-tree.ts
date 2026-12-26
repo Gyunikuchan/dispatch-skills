@@ -3,6 +3,7 @@ import { ToolError } from "../lib/tool-error.ts";
 import {
   diffPaths,
   git,
+  gitDetail,
   gitPaths,
   gitRaw,
   readOnlyEnv,
@@ -191,10 +192,7 @@ export const moveTree = async (
         refuse("caller-dirty");
       }
 
-      throw new ToolError(
-        "fault",
-        merged.stderr || merged.stdout || "Git read-tree failed"
-      );
+      throw new ToolError("fault", gitDetail(merged) || "Git read-tree failed");
     }
   });
 };

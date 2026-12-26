@@ -25,7 +25,6 @@ export const readTextIfPresent = (file: string) => {
 };
 
 const writeSynced = (file: string, text: string) => {
-  // Effect folders appear lazily, so the first write into one creates it.
   fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
   const fd = fs.openSync(file, "wx", 0o600);
 
@@ -43,8 +42,7 @@ const tempBeside = (file: string) =>
     `.${path.basename(file)}.${crypto.randomUUID()}.tmp`
   );
 
-// NOTE: cap each Windows sharing-refusal wait at 640 ms within a ~5 s total retry budget.
-
+/** Blocks for about 5 s in total before a Windows sharing refusal throws. */
 export const renameRetrying = (
   from: string,
   to: string,

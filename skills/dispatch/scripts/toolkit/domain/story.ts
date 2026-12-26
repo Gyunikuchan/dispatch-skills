@@ -17,7 +17,7 @@ import type { ClaimRow, CriterionStatus } from "./types.ts";
 
 export const STORY_WORD_LIMIT = 500;
 export const UPDATE_WORD_LIMIT = 40;
-export const EXCERPT_LINE_LIMIT = 25;
+const EXCERPT_LINE_LIMIT = 25;
 
 /** The first ideas show in full; each further one shows its title only. */
 export const MAIN_IDEAS = 3;
@@ -44,15 +44,25 @@ interface Idea {
   detail?: Detail;
 }
 
+interface Flow {
+  before: string[];
+  after: string[];
+}
+
+interface Gap {
+  ref: string;
+  text: string;
+}
+
 export interface Story {
   title: string;
   outcome: string;
   why: { text: string; detail?: Detail };
-  flow?: { before: string[]; after: string[] };
+  flow?: Flow;
   ideas: Idea[];
   risks: { text: string; effect: string; detail?: Detail }[];
   undo: { text: string; detail?: Detail };
-  gaps?: { ref: string; text: string }[];
+  gaps?: Gap[];
   checks: {
     title: string;
     why: string;
@@ -71,7 +81,7 @@ export interface StoryProblem {
 }
 
 /** The records that a story reference can name. */
-export interface ProofRecords {
+interface ProofRecords {
   claims: readonly Pick<ClaimRow, "id" | "claim" | "action" | "observed">[];
   criteria: readonly (Pick<CriterionStatus, "criterion" | "state"> & {
     title?: string;
@@ -113,27 +123,53 @@ export const criterionName = (row: ProofRecords["criteria"][number]) =>
     ? "The project checks"
     : (row.title ?? row.criterion);
 
-/** The words of the record that a reference names, each with its lead word, as the page prints them; a claim ID wins over a criterion ID. */
-export const recordedWords = (
-  { claims, criteria }: ProofRecords,
+type CitedRecord<Claim, Criterion> =
+  | { claim: Claim }
+  | { criterion: Criterion }
+  | undefined;
+
+/** The record that a reference names; a claim ID wins over a criterion ID. */
+export const citedRecord = <
+  Claim extends ProofRecords["claims"][number],
+  Criterion extends ProofRecords["criteria"][number],
+>(
+  records: { claims: readonly Claim[]; criteria: readonly Criterion[] },
   ref: string
-): { lead?: string; words: string }[] => {
-  const claim = claims.find((row) => row.id === ref);
+): CitedRecord<Claim, Criterion> => {
+  const claim = records.claims.find((row) => row.id === ref);
 
   if (claim) {
-    const { action, observed } = claim;
+    return { claim };
+  }
+
+  const criterion = records.criteria.find((row) => row.criterion === ref);
+
+  return criterion && { criterion };
+};
+
+/** The words of a cited record, each with its lead word, as the page prints them. */
+export const recordedWords = (
+  record: CitedRecord<
+    ProofRecords["claims"][number],
+    ProofRecords["criteria"][number]
+  >
+): { lead?: string; words: string }[] => {
+  if (!record) {
+    return [];
+  }
+
+  if ("claim" in record) {
+    const { claim, action, observed } = record.claim;
 
     return action !== undefined && observed !== undefined
       ? [
           { lead: "We did", words: action },
           { lead: "We saw", words: observed },
         ]
-      : [{ words: claim.claim }];
+      : [{ words: claim }];
   }
 
-  const row = criteria.find((entry) => entry.criterion === ref);
-
-  return row ? [{ words: criterionName(row) }] : [];
+  return [{ words: criterionName(record.criterion) }];
 };
 
 /** A file name or path, which is a fact and keeps its letters. */
@@ -157,6 +193,11 @@ export const internalIdPattern = (runIds: readonly string[]) => {
     String.raw`(?<path>${PATH_SOURCE})|(?<![\w-])(?:${forms})\b`,
     "gu"
   );
+};
+
+/** The keys of a story part, each true when the part must hold it; the type makes the list follow the shape. */
+type PartKeys<Part> = {
+  readonly [Key in keyof Part]-?: undefined extends Part[Key] ? false : true;
 };
 
 /** Collects every problem in one pass, with the count of the words that show before the reader expands anything. */
@@ -189,11 +230,10 @@ const storyReader = (facts: StoryFacts) => {
     }
   };
 
-  const object = (
+  const object = <Part>(
     value: unknown,
     part: string,
-    required: readonly string[],
-    optional: readonly string[] = []
+    keys: PartKeys<Part>
   ): JsonObject | undefined => {
     if (!isRecord(value)) {
       report(part, "must be an object");
@@ -202,13 +242,13 @@ const storyReader = (facts: StoryFacts) => {
     }
 
     for (const key of Object.keys(value)) {
-      if (!required.includes(key) && !optional.includes(key)) {
+      if (!Object.hasOwn(keys, key)) {
         report(part, `has the unknown key ${JSON.stringify(key)}`);
       }
     }
 
-    for (const key of required) {
-      if (value[key] === undefined) {
+    for (const [key, required] of Object.entries(keys)) {
+      if (required === true && value[key] === undefined) {
         report(part, `lacks ${key}`);
       }
     }
@@ -225,7 +265,6 @@ const storyReader = (facts: StoryFacts) => {
     return isNonBlank(value) ? value : undefined;
   };
 
-  /** A story text: it names no internal ID, and its words count when it shows. */
   const prose = (value: unknown, part: string, shown = true) => {
     const text = string(value, part);
 
@@ -266,7 +305,7 @@ const storyReader = (facts: StoryFacts) => {
       return;
     }
 
-    const read = object(value, part, ["label", "text"]);
+    const read = object<Detail>(value, part, { label: true, text: true });
     prose(read?.["label"], `${part}.label`, shown);
     prose(read?.["text"], `${part}.text`, false);
   };
@@ -355,7 +394,12 @@ const checkCitation = (
   part: string,
   shown: boolean
 ) => {
-  const read = reader.object(value, part, ["path"], ["lines", "side", "note"]);
+  const read = reader.object<Citation>(value, part, {
+    path: true,
+    lines: false,
+    side: false,
+    note: false,
+  });
 
   if (!read) {
     return;
@@ -396,7 +440,6 @@ const checkCitation = (
   );
 };
 
-/** A claim ID wins over a criterion ID; a missing criterion proves nothing. */
 const checkRef = (
   reader: Reader,
   value: unknown,
@@ -406,19 +449,19 @@ const checkRef = (
 ) => {
   const ref = reader.string(value, part);
 
-  if (
-    ref === undefined ||
-    facts.files === null ||
-    facts.claims.some((claim) => claim.id === ref)
-  ) {
+  if (ref === undefined || facts.files === null) {
     return;
   }
 
-  const criterion = facts.criteria.find((row) => row.criterion === ref);
+  const record = citedRecord(facts, ref);
 
-  if (!criterion) {
+  if (!record) {
     reader.report(part, `${JSON.stringify(ref)} is no recorded proof`);
-  } else if (proves && criterion.state === "missing") {
+  } else if (
+    proves &&
+    "criterion" in record &&
+    record.criterion.state === "missing"
+  ) {
     reader.report(part, `${ref} has no recorded proof yet`);
   }
 };
@@ -430,12 +473,14 @@ const checkIdea = (
   part: string,
   main: boolean
 ) => {
-  const idea = reader.object(
-    value,
-    part,
-    ["title", "before", "after", "code", "proof"],
-    ["detail"]
-  );
+  const idea = reader.object<Idea>(value, part, {
+    title: true,
+    before: true,
+    after: true,
+    code: true,
+    proof: true,
+    detail: false,
+  });
 
   if (!idea) {
     return;
@@ -456,14 +501,20 @@ const checkIdea = (
   );
 
   reader.list(idea["proof"], `${part}.proof`, (item, at) => {
-    const proof = reader.object(item, at, ["refs"], ["text"]);
+    const proof = reader.object<Idea["proof"][number]>(item, at, {
+      refs: true,
+      text: false,
+    });
+
     const printed: string[] = [];
 
     reader.list(proof?.["refs"], `${at}.refs`, (ref, refAt) => {
       checkRef(reader, ref, facts, refAt, true);
 
       if (typeof ref === "string") {
-        printed.push(...recordedWords(facts, ref).map(({ words }) => words));
+        printed.push(
+          ...recordedWords(citedRecord(facts, ref)).map(({ words }) => words)
+        );
       }
     });
 
@@ -507,12 +558,18 @@ const checkUpdates = (reader: Reader, value: unknown, followUps: number) => {
 };
 
 const checkParts = (reader: Reader, value: unknown, facts: StoryFacts) => {
-  const story = reader.object(
-    value,
-    "story",
-    ["title", "outcome", "why", "ideas", "risks", "undo", "checks"],
-    ["flow", "gaps", "updates"]
-  );
+  const story = reader.object<Story>(value, "story", {
+    title: true,
+    outcome: true,
+    why: true,
+    ideas: true,
+    risks: true,
+    undo: true,
+    checks: true,
+    flow: false,
+    gaps: false,
+    updates: false,
+  });
 
   if (!story) {
     return;
@@ -522,13 +579,20 @@ const checkParts = (reader: Reader, value: unknown, facts: StoryFacts) => {
   reader.prose(story["outcome"], "outcome");
 
   if (story["why"] !== undefined) {
-    const why = reader.object(story["why"], "why", ["text"], ["detail"]);
+    const why = reader.object<Story["why"]>(story["why"], "why", {
+      text: true,
+      detail: false,
+    });
+
     reader.prose(why?.["text"], "why.text");
     reader.detail(why?.["detail"], "why.detail");
   }
 
   if (story["flow"] !== undefined) {
-    const flow = reader.object(story["flow"], "flow", ["before", "after"]);
+    const flow = reader.object<Flow>(story["flow"], "flow", {
+      before: true,
+      after: true,
+    });
 
     for (const side of ["before", "after"]) {
       reader.list(flow?.[side], `flow.${side}`, (step, at) => {
@@ -542,14 +606,23 @@ const checkParts = (reader: Reader, value: unknown, facts: StoryFacts) => {
   });
 
   reader.list(story["risks"], "risks", (item, at) => {
-    const risk = reader.object(item, at, ["text", "effect"], ["detail"]);
+    const risk = reader.object<Story["risks"][number]>(item, at, {
+      text: true,
+      effect: true,
+      detail: false,
+    });
+
     reader.prose(risk?.["text"], `${at}.text`);
     reader.prose(risk?.["effect"], `${at}.effect`);
     reader.detail(risk?.["detail"], `${at}.detail`);
   });
 
   if (story["undo"] !== undefined) {
-    const undo = reader.object(story["undo"], "undo", ["text"], ["detail"]);
+    const undo = reader.object<Story["undo"]>(story["undo"], "undo", {
+      text: true,
+      detail: false,
+    });
+
     reader.prose(undo?.["text"], "undo.text");
     reader.detail(undo?.["detail"], "undo.detail");
   }
@@ -558,7 +631,7 @@ const checkParts = (reader: Reader, value: unknown, facts: StoryFacts) => {
     story["gaps"],
     "gaps",
     (item, at) => {
-      const gap = reader.object(item, at, ["ref", "text"]);
+      const gap = reader.object<Gap>(item, at, { ref: true, text: true });
       checkRef(reader, gap?.["ref"], facts, `${at}.ref`, false);
       reader.prose(gap?.["text"], `${at}.text`);
     },
@@ -569,12 +642,13 @@ const checkParts = (reader: Reader, value: unknown, facts: StoryFacts) => {
     story["checks"],
     "checks",
     (item, at) => {
-      const check = reader.object(
-        item,
-        at,
-        ["title", "why"],
-        ["run", "path", "detail"]
-      );
+      const check = reader.object<Story["checks"][number]>(item, at, {
+        title: true,
+        why: true,
+        run: false,
+        path: false,
+        detail: false,
+      });
 
       reader.prose(check?.["title"], `${at}.title`);
       reader.prose(check?.["why"], `${at}.why`);

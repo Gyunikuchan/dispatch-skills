@@ -1,22 +1,21 @@
 import { isRecord } from "../lib/json.ts";
-import type { SessionRead } from "../lib/usage/delegate.ts";
-import { baseCounters, hasUsageTokens } from "../lib/usage/read.ts";
 import {
   addCounters,
   COUNTER_KEYS,
   emptyModelMap,
-  MAX_ACTUAL_MODELS,
   pickCounters,
   sameCounters,
-} from "../lib/usage/rows.ts";
+} from "../lib/usage/counters.ts";
+import type { Counters, DiagnosticModelUsage } from "../lib/usage/counters.ts";
+import type { SessionRead } from "../lib/usage/delegate.ts";
+import { MAX_ACTUAL_MODELS } from "../lib/usage/launch-usage.ts";
 import type {
-  Counters,
   CoverageReason,
-  DiagnosticModelUsage,
   DiagnosticUsage,
-  Generation,
   MeasuredUsage,
-} from "../lib/usage/rows.ts";
+} from "../lib/usage/launch-usage.ts";
+import { baseCounters, hasUsageTokens } from "../lib/usage/read.ts";
+import type { Generation } from "../lib/usage/store.ts";
 import type { SessionBaseline, StdoutUsage } from "./types.ts";
 
 // SECTION: Session baseline
@@ -204,7 +203,6 @@ const withGenerations = (
         return part !== undefined;
       });
 
-      // The split counts only when it adds up to the report.
       if (counted && sameCounters(sum, counters)) {
         models = perModel;
       }

@@ -1,6 +1,7 @@
-// Fixed inputs for the brief goldens (`scripts/brief-golden.ts`); the review prompts take theirs from `review-prompt-inputs.ts`.
-
-import { stateRel } from "../../skills/dispatch/scripts/lib/session-paths.ts";
+import {
+  SESSION_ROOT,
+  stateRel,
+} from "../../skills/dispatch/scripts/lib/session-paths.ts";
 
 const COMMIT = "a".repeat(40);
 
@@ -193,7 +194,7 @@ export const BRIEF_GOLDEN_INPUTS = {
   coldReadPage: "The fixture module now keeps its state pure.",
 } as const;
 
-/** Ledger rows that open the writer gate: bind, user confirmation, level, open integration, approval, one launched task. */
+/** Ledger rows that open the writer gate. */
 export const goldenLedgerRecords = (
   hashes: { spec: string; plan: string; design: string },
   review: string,
@@ -251,7 +252,7 @@ export const goldenLedgerRecords = (
 ];
 
 export const goldenIncrementFolder = (id: string) =>
-  `.scratch/dispatch-skills/20260101T0002Z-${id.toLowerCase()}`;
+  `${SESSION_ROOT}/20260101T0002Z-${id.toLowerCase()}`;
 
 interface CompletedData {
   commit?: string;
@@ -274,7 +275,6 @@ const goldenIncrement = (
   },
 });
 
-/** Ledger rows of the fixture design session: a current approval with the all-increments opt-in, I01 completed, I02 seeded and one I02 note. */
 export const goldenDesignRecords = (hashes: {
   spec: string;
   design: string;

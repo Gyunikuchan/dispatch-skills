@@ -60,7 +60,6 @@ const worktreeRounds = (session: string) =>
 
 interface SessionRow {
   name: string;
-  // Stages the session state of one row, committed or not, before the review.
   prepare: (f: ReviewRepo, session: string) => void;
   // Edits the session after the commit, so the round sees a change in each row.
   edit: (session: string) => void;

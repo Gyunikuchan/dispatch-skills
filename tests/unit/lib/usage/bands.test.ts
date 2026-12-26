@@ -6,7 +6,7 @@ import {
   boundModels,
   foldRows,
 } from "../../../../skills/dispatch/scripts/lib/usage/bands.ts";
-import type { UsageRow } from "../../../../skills/dispatch/scripts/lib/usage/rows.ts";
+import type { UsageRow } from "../../../../skills/dispatch/scripts/toolkit/domain/host-calls.ts";
 
 const row = (over: Partial<UsageRow> = {}) => ({
   model: "claude-sonnet-4-5",

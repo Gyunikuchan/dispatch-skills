@@ -1,4 +1,3 @@
-// What the review e2e tests share: a repository with mock review platforms, and readers of review output.
 import type { CliDeps } from "../../../skills/dispatch/scripts/toolkit/handler.ts";
 import { readJson } from "../../helpers/guards.ts";
 import { isRoundFile } from "../../helpers/session-results.ts";

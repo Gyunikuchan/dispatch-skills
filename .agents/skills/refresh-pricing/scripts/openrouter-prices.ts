@@ -6,11 +6,14 @@ import path from "node:path";
 import {
   configProblems,
   readConfig,
-} from "../../dispatch/scripts/lib/config.ts";
-import { isRecord } from "../../dispatch/scripts/lib/json.ts";
-import type { JsonObject, JsonValue } from "../../dispatch/scripts/lib/json.ts";
-import { isEntry } from "../../dispatch/scripts/lib/node-fs-ext.ts";
-import { resolvePricing } from "../../dispatch/scripts/lib/pricing.ts";
+} from "../../../../skills/dispatch/scripts/lib/config.ts";
+import { isRecord } from "../../../../skills/dispatch/scripts/lib/json.ts";
+import type {
+  JsonObject,
+  JsonValue,
+} from "../../../../skills/dispatch/scripts/lib/json.ts";
+import { isEntry } from "../../../../skills/dispatch/scripts/lib/node-fs-ext.ts";
+import { resolvePricing } from "../../../../skills/dispatch/scripts/lib/pricing.ts";
 
 const API = "https://openrouter.ai/api/v1/models";
 const TIMEOUT_MS = 30_000;
@@ -28,7 +31,7 @@ const MAKER_TAGS = new Map([
   ["x-ai", "xai"],
 ]);
 
-export type GetJson = (url: string) => Promise<unknown>;
+type GetJson = (url: string) => Promise<unknown>;
 
 const records = (value: unknown) =>
   Array.isArray(value) ? value.filter(isRecord) : [];

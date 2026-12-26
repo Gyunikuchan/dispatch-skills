@@ -1,7 +1,5 @@
-import type { DispatchRole } from "../../lib/usage/dispatch-role.ts";
-import { STAGE_ORDER } from "../../lib/usage/rows.ts";
 import { keysOf } from "./defined.ts";
-import { DASH } from "./format.ts";
+import type { DispatchRole } from "./dispatch-role.ts";
 import { REVIEW_KINDS, reviewStageOf } from "./ids.ts";
 
 export const ROLE_LABELS = {
@@ -45,6 +43,9 @@ const TIER_BY_DISPATCH_ROLE: Readonly<
   unknown: undefined,
 };
 
+/** In the order the glossary prints them. */
+export const DISPATCH_ROLES = keysOf(TIER_BY_DISPATCH_ROLE);
+
 export const TIER_GAP_ROLES: Partial<Record<DispatchTier, string>> = {
   host: "host",
   unknown: "subagent",
@@ -71,15 +72,4 @@ export const tierOf = (row: {
   return row.role === "delegate" && TIER_REASONING_STAGES.has(row.stage)
     ? "reasoning"
     : "unknown";
-};
-
-export const STAGE_NAMES: readonly string[] = STAGE_ORDER;
-
-export const isUnattributed = (stage: string) =>
-  stage === DASH || stage === "unattributed";
-
-export const stageRank = (stage: string) => {
-  const rank = STAGE_NAMES.indexOf(stage);
-
-  return rank === -1 ? 99 : rank;
 };

@@ -6,10 +6,7 @@ import type { PlatformId } from "../../../skills/dispatch/scripts/lib/platform-r
 import type { OsEnv } from "../../../skills/dispatch/scripts/lib/platform.ts";
 import { SPECS } from "../../../skills/dispatch/scripts/platforms/index.ts";
 import { launchDelegate } from "../../../skills/dispatch/scripts/platforms/runner.ts";
-import type {
-  ModeId,
-  ProcessResult,
-} from "../../../skills/dispatch/scripts/platforms/types.ts";
+import type { ProcessResult } from "../../../skills/dispatch/scripts/platforms/types.ts";
 import { immediatePorts } from "./helpers/runner-harness.ts";
 
 const env = (os: OsEnv["os"], bubblewrap = false) => ({
@@ -52,23 +49,15 @@ const UNGUARDED_ARGS = new Set([
   "bypassPermissions",
 ]);
 
-const argvFor = (
-  id: PlatformId,
-  sandbox: boolean,
-  mode: ModeId,
-  resume: boolean
-) => {
+const argvFor = (id: PlatformId, sandbox: boolean, resume: boolean) => {
   const base = request(sandbox);
 
   return SPECS[id].argv(
     resume
       ? { ...base, resume: RESUME_IDS[id], sessionPreset: RESUME_IDS[id] }
-      : base,
-    mode
-  ).argv;
+      : base
+  );
 };
-
-const fromBinary = (argv: readonly string[]) => argv.slice(argv.indexOf("bin"));
 
 const valueAfter = (argv: readonly string[], flag: string) => {
   const index = argv.indexOf(flag);
@@ -76,20 +65,18 @@ const valueAfter = (argv: readonly string[], flag: string) => {
   return index === -1 ? undefined : argv[index + 1];
 };
 
-test("every platform x mode x sandbox x fresh/resume argv has no flag that drops approvals and the sandbox together", () => {
+test("every platform x sandbox x fresh/resume argv has no flag that drops approvals and the sandbox together", () => {
   for (const id of PLATFORMS) {
-    for (const { id: mode } of SPECS[id].modes) {
-      for (const sandbox of [true, false]) {
-        for (const resume of [false, true]) {
-          const argv = argvFor(id, sandbox, mode, resume);
-          const label = `${id}/${mode}/${String(sandbox)}/${String(resume)}`;
+    for (const sandbox of [true, false]) {
+      for (const resume of [false, true]) {
+        const argv = argvFor(id, sandbox, resume);
+        const label = `${id}/${String(sandbox)}/${String(resume)}`;
 
-          assert.deepEqual(
-            argv.filter((arg) => UNGUARDED_ARGS.has(arg)),
-            [],
-            label
-          );
-        }
+        assert.deepEqual(
+          argv.filter((arg) => UNGUARDED_ARGS.has(arg)),
+          [],
+          label
+        );
       }
     }
   }
@@ -98,7 +85,7 @@ test("every platform x mode x sandbox x fresh/resume argv has no flag that drops
 test("claude runs headless with edits accepted and no prompt answerer, fresh and resumed", () => {
   for (const sandbox of [true, false]) {
     for (const resume of [false, true]) {
-      const argv = argvFor("claude", sandbox, "cli", resume);
+      const argv = argvFor("claude", sandbox, resume);
       const label = `${String(sandbox)}/${String(resume)}`;
 
       assert.equal(valueAfter(argv, "--permission-mode"), "acceptEdits", label);
@@ -127,18 +114,18 @@ test("claude runs headless with edits accepted and no prompt answerer, fresh and
 });
 
 test("codex runs with approvals off; sandbox true limits writes to the workspace, false drops the sandbox", () => {
-  const fresh = argvFor("codex", true, "cli", false);
+  const fresh = argvFor("codex", true, false);
   assert.equal(valueAfter(fresh, "--sandbox"), "workspace-write");
   assert.ok(fresh.includes('approval_policy="never"'));
   assert.ok(fresh.includes("--skip-git-repo-check"));
 
-  const open = argvFor("codex", false, "cli", false);
+  const open = argvFor("codex", false, false);
   assert.ok(!open.includes("--sandbox"));
   assert.ok(open.includes('sandbox_mode="danger-full-access"'));
   assert.ok(open.includes('approval_policy="never"'));
 
   for (const sandbox of [true, false]) {
-    const argv = argvFor("codex", sandbox, "cli", true);
+    const argv = argvFor("codex", sandbox, true);
 
     assert.ok(argv.includes("resume") && argv.includes("t-9"), String(sandbox));
     assert.ok(argv.includes('approval_policy="never"'), String(sandbox));
@@ -161,7 +148,7 @@ test("codex runs with approvals off; sandbox true limits writes to the workspace
 test("copilot allows all tools without prompts on every run; --sandbox only with sandbox true", () => {
   for (const sandbox of [true, false]) {
     for (const resume of [false, true]) {
-      const argv = argvFor("copilot", sandbox, "cli", resume);
+      const argv = argvFor("copilot", sandbox, resume);
       const label = `${String(sandbox)}/${String(resume)}`;
 
       for (const flag of ["--allow-all-tools", "--no-ask-user"]) {
@@ -185,7 +172,7 @@ test("copilot allows all tools without prompts on every run; --sandbox only with
   }
 
   assert.ok(
-    !argvFor("copilot", true, "cli", true).includes("--session-id"),
+    !argvFor("copilot", true, true).includes("--session-id"),
     "resume sets no session id"
   );
 });
@@ -193,7 +180,7 @@ test("copilot allows all tools without prompts on every run; --sandbox only with
 test("agy accepts edits and skips permission prompts; it adds no sandbox flag", () => {
   for (const sandbox of [true, false]) {
     for (const resume of [false, true]) {
-      const argv = argvFor("agy", sandbox, "cli", resume);
+      const argv = argvFor("agy", sandbox, resume);
       const label = `${String(sandbox)}/${String(resume)}`;
 
       assert.equal(valueAfter(argv, "--mode"), "accept-edits", label);
@@ -209,13 +196,13 @@ test("agy accepts edits and skips permission prompts; it adds no sandbox flag", 
 
 test("opencode runs the default agent headless; sandbox true binds the workspace writable", () => {
   for (const resume of [false, true]) {
-    const open = argvFor("opencode", false, "cli", resume);
+    const open = argvFor("opencode", false, resume);
     assert.equal(open[0], "bin");
     assert.ok(open.includes("--auto") && open.includes("run"));
     assert.equal(valueAfter(open, "--format"), "json");
     assert.ok(!open.includes("--agent"));
 
-    const boxed = argvFor("opencode", true, "cli", resume);
+    const boxed = argvFor("opencode", true, resume);
     assert.equal(boxed[0], "bwrap");
     assert.equal(boxed[boxed.indexOf("--chdir") + 1], "/repo");
     assert.ok(!boxed.includes("--agent"));
@@ -228,21 +215,13 @@ test("opencode runs the default agent headless; sandbox true binds the workspace
       assert.ok(session < boxed.lastIndexOf("--"));
     }
   }
-
-  assert.deepEqual(
-    fromBinary(argvFor("opencode", true, "cli", false)).slice(0, 6),
-    fromBinary(argvFor("opencode", false, "cli", false)).slice(0, 6)
-  );
 });
 
-test("opencode bwrap binds cwd writable before a brief directory that stays read-only", () => {
-  const { argv } = SPECS.opencode.argv(
-    {
-      ...request(true),
-      briefFile: "/repo/.scratch/briefs/b.md",
-    },
-    "cli"
-  );
+test("opencode bwrap isolates the namespaces and, over a read-only root, binds cwd writable before a brief directory that stays read-only", () => {
+  const argv = SPECS.opencode.argv({
+    ...request(true),
+    briefFile: "/repo/.scratch/briefs/b.md",
+  });
 
   const pairs: string[] = [];
 
@@ -255,17 +234,13 @@ test("opencode bwrap binds cwd writable before a brief directory that stays read
   const cwd = pairs.indexOf("--bind /repo");
   const brief = pairs.indexOf("--ro-bind /repo/.scratch/briefs");
 
+  assert.equal(pairs[0], "--ro-bind /");
   assert.ok(cwd > 0, pairs.join("|"));
   assert.ok(brief > cwd, "the brief directory bind must follow the cwd bind");
-  assert.deepEqual(argv.slice(0, 7), [
-    "bwrap",
-    "--unshare-user",
-    "--unshare-ipc",
-    "--unshare-pid",
-    "--unshare-uts",
-    "--ro-bind",
-    "/",
-  ]);
+
+  for (const namespace of ["user", "ipc", "pid", "uts"]) {
+    assert.ok(argv.includes(`--unshare-${namespace}`), namespace);
+  }
 });
 
 const okResult: ProcessResult = {

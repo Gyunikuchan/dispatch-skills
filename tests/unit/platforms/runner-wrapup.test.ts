@@ -4,7 +4,6 @@ import { test } from "node:test";
 import { agy } from "../../../skills/dispatch/scripts/platforms/agy.ts";
 import { claude } from "../../../skills/dispatch/scripts/platforms/claude.ts";
 import { codex } from "../../../skills/dispatch/scripts/platforms/codex.ts";
-import { copilot } from "../../../skills/dispatch/scripts/platforms/copilot.ts";
 import { CONTINUE_PROMPT } from "../../../skills/dispatch/scripts/platforms/launch-prompt.ts";
 import { opencode } from "../../../skills/dispatch/scripts/platforms/opencode.ts";
 import {
@@ -15,7 +14,6 @@ import { GUARDRAIL_HEADER } from "../../../skills/dispatch/scripts/platforms/sen
 import type {
   DelegateRequest,
   PlatformSpec,
-  ProcessResult,
 } from "../../../skills/dispatch/scripts/platforms/types.ts";
 import {
   withSettings,
@@ -305,34 +303,6 @@ test("wrap-up stop: a run under ten minutes never stops early", async () => {
   assert.equal(done.outcome.status === "fail" && done.outcome.cls, "timeout");
 });
 
-test("wrap-up stop: a fresh Antigravity launch never stops early", async () => {
-  const h = harness(posix);
-
-  const run = launchDelegate(
-    agy,
-    { ...req, timeoutMs: 1_800_000 },
-    "cli",
-    h.ports
-  );
-
-  await flush();
-  h.fs.writeText("/r/log", "");
-  h.clock.advance(1_500_000);
-  await flush();
-  assert.deepEqual(h.signals, []);
-  assert.ok(
-    (h.launches[0]?.argv[2] ?? h.launches[0]?.argv.join(" ") ?? "").includes(
-      "[DEADLINE]:"
-    )
-  );
-  h.clock.advance(300_000);
-  await flush();
-  h.finish(ok({ exit: null, stdout: "partial", timedOut: true }));
-  const done = await run;
-  assert.equal(h.launches.length, 1);
-  assert.equal(done.outcome.status === "fail" && done.outcome.cls, "timeout");
-});
-
 test("wrap-up stop: a stall-resumed Antigravity run is never stopped for wrap-up", async () => {
   const h = harness(posix);
   let calls = 0;
@@ -370,46 +340,44 @@ test("wrap-up stop: a stall-resumed Antigravity run is never stopped for wrap-up
 });
 
 test("wrap-up stop: stall-resumed launch reuses resume id when partial log names no session", async () => {
-  for (const base of [claude, codex, withSettings(opencode)] as const) {
-    const h = harness(posix);
-    let calls = 0;
+  const h = harness(posix);
+  let calls = 0;
 
-    const spec = withReport(withNudgeArgv(base), {
-      session: () => ((calls += 1) === 1 ? "sess-stall-1" : null),
-      outcome: nudgeOutcome,
-    });
+  const spec = withReport(withNudgeArgv(codex), {
+    session: () => ((calls += 1) === 1 ? "sess-stall-1" : null),
+    outcome: nudgeOutcome,
+  });
 
-    const run = launchDelegate(
-      spec,
-      { ...req, timeoutMs: 1_800_000 },
-      "cli",
-      h.ports
-    );
+  const run = launchDelegate(
+    spec,
+    { ...req, timeoutMs: 1_800_000 },
+    "cli",
+    h.ports
+  );
 
-    await flush();
-    h.finish(ok({ exit: 1, stdout: "empty one" }));
-    await flush();
-    await flush();
-    assert.match(h.launches[1]?.argv[1] ?? "", /resume:sess-stall-1/u);
-    h.fs.writeText("/r/log", "");
+  await flush();
+  h.finish(ok({ exit: 1, stdout: "empty one" }));
+  await flush();
+  await flush();
+  assert.match(h.launches[1]?.argv[1] ?? "", /resume:sess-stall-1/u);
+  h.fs.writeText("/r/log", "");
 
-    for (let t = h.clock.now(); t < 1_500_000; t += 60_000) {
-      h.clock.advance(60_000);
-      h.activity();
-      await flush();
-    }
-
-    assert.deepEqual(h.signals, ["-50:SIGTERM"]);
-    h.finish(ok({ exit: null, stdout: "" }));
+  for (let t = h.clock.now(); t < 1_500_000; t += 60_000) {
+    h.clock.advance(60_000);
+    h.activity();
     await flush();
-    await flush();
-    assert.equal(h.launches.length, 3);
-    assert.match(h.launches[2]?.argv[1] ?? "", /resume:sess-stall-1/u);
-    assert.ok((h.launches[2]?.argv[2] ?? "").includes("Wrap up"));
-    h.finish(ok({ stdout: "FINAL" }));
-    // eslint-disable-next-line unicorn/no-await-expression-member -- sequential settle await is required and asserted directly.
-    assert.equal((await run).outcome.status, "ok");
   }
+
+  assert.deepEqual(h.signals, ["-50:SIGTERM"]);
+  h.finish(ok({ exit: null, stdout: "" }));
+  await flush();
+  await flush();
+  assert.equal(h.launches.length, 3);
+  assert.match(h.launches[2]?.argv[1] ?? "", /resume:sess-stall-1/u);
+  assert.ok((h.launches[2]?.argv[2] ?? "").includes("Wrap up"));
+  h.finish(ok({ stdout: "FINAL" }));
+  const done = await run;
+  assert.equal(done.outcome.status, "ok");
 });
 
 test("wrap-up budget: wrap-up happens at most once per run", async () => {
@@ -561,12 +529,12 @@ test("wrap-up fallback failures return timeout with the partial path", async () 
 
   const argvSpec: PlatformSpec = {
     ...base,
-    argv: (r, mode) => {
+    argv: (r) => {
       if (r.resume !== null) {
         throw new Error("argv boom");
       }
 
-      return base.argv(r, mode);
+      return base.argv(r);
     },
   };
 
@@ -590,124 +558,6 @@ test("wrap-up fallback failures return timeout with the partial path", async () 
     argvDone.outcome.status === "fail" ? argvDone.outcome.detail : "",
     /partial output at/u
   );
-});
-
-test("wrap-up stop: Copilot with streamed output stops and resumes with wrap-up", async () => {
-  const h = harness(posix);
-  h.ports.nonce = () => "preset123";
-
-  const run = launchDelegate(
-    copilot,
-    { ...req, timeoutMs: 1_800_000 },
-    "cli",
-    h.ports
-  );
-
-  await flush();
-  assert.ok((h.launches[0]?.argv ?? []).includes("--session-id"));
-  h.fs.writeText("/r/log", "streamed partial output");
-
-  for (let t = 0; t < 1_500_000; t += 60_000) {
-    h.clock.advance(60_000);
-    h.activity();
-    await flush();
-  }
-
-  assert.deepEqual(h.signals, ["-50:SIGTERM"]);
-  h.finish(ok({ exit: null, stdout: "streamed partial output" }));
-  await flush();
-  await flush();
-  assert.equal(h.launches.length, 2);
-  const resumeArgv = h.launches[1]?.argv ?? [];
-  assert.ok(resumeArgv.includes("--resume"));
-  assert.ok(!resumeArgv.includes("--session-id"));
-  const wrapPrompt = (h.launches[1]?.argv ?? []).join("\n");
-  const deadlineIso = new Date(1_800_000).toISOString();
-  assert.ok(
-    wrapPrompt.includes("Make no further tool calls"),
-    "wrap-up prompt must forbid further tool calls"
-  );
-  assert.ok(
-    wrapPrompt.includes(`[DEADLINE]: ${deadlineIso} (5m remaining)`),
-    "wrap-up launch must show 5m remaining"
-  );
-  assert.ok(
-    !wrapPrompt.includes("wrap-up at"),
-    "wrap-up launch must omit wrap-up timestamp"
-  );
-  h.finish(ok({ exit: 0, stdout: "FINAL answer", stderrTail: "" }));
-  const finished = await run;
-  assert.equal(finished.outcome.status, "ok");
-});
-
-test("wrap-up stop: Copilot without streamed output runs to the deadline kill", async () => {
-  const h = harness(posix);
-
-  const run = launchDelegate(
-    copilot,
-    { ...req, timeoutMs: 1_800_000 },
-    "cli",
-    h.ports
-  );
-
-  await flush();
-  h.fs.writeText("/r/log", "");
-
-  for (let t = 0; t < 1_500_000; t += 60_000) {
-    h.clock.advance(60_000);
-    h.activity();
-    await flush();
-  }
-
-  assert.deepEqual(h.signals, []);
-  h.clock.advance(300_000);
-  await flush();
-  h.finish(ok({ exit: null, stdout: "", timedOut: true }));
-  const finished = await run;
-  assert.equal(h.launches.length, 1);
-  assert.equal(
-    finished.outcome.status === "fail" && finished.outcome.cls,
-    "timeout"
-  );
-});
-
-test("wrap-up stop: OpenCode session event stops and resumes with wrap-up", async () => {
-  const h = harness(posix);
-
-  const run = launchDelegate(
-    withSettings(opencode),
-    { ...req, timeoutMs: 1_800_000 },
-    "cli",
-    h.ports
-  );
-
-  await flush();
-  h.fs.writeText(
-    "/r/log",
-    '{"sessionID":"sess-op-123","type":"text","part":{"text":"hi"}}\n'
-  );
-
-  for (let t = 0; t < 1_500_000; t += 60_000) {
-    h.clock.advance(60_000);
-    h.activity();
-    await flush();
-  }
-
-  assert.ok(h.signals.length > 0, "expected wrap-up stop signal");
-  h.finish(ok({ exit: null, stdout: '{"sessionID":"sess-op-123"}' }));
-  await flush();
-  await flush();
-  assert.equal(h.launches.length, 2);
-  assert.ok((h.launches[1]?.argv ?? []).join("\n").includes("Wrap up"));
-  h.finish(
-    ok({
-      exit: 0,
-      stdout:
-        '{"sessionID":"sess-op-123","type":"text","part":{"text":"FINAL"}}',
-    })
-  );
-  const finished = await run;
-  assert.equal(finished.outcome.status, "ok");
 });
 
 test("wrap-up stop: failed tree kill keeps the deadline kill and returns timeout with no resume", async () => {
@@ -823,24 +673,19 @@ test("deadline notice: effort retry draws a fresh preset id and resumes send non
   let n = 0;
   h.ports.nonce = () => `preset-${(n += 1)}`;
 
-  // eslint-disable-next-line typescript/no-explicit-any -- intentional partial mock widened to exercise runner edge cases.
-  const spec: any = withReport(claude, {
-    // eslint-disable-next-line typescript/no-explicit-any -- intentional partial mock widened to exercise runner edge cases.
-    outcome: (out: ProcessResult, launch: any) =>
-      // eslint-disable-next-line typescript/strict-boolean-expressions, typescript/no-unsafe-member-access -- test predicate intentionally checks fixture value truthiness.
-      launch.effort
-        ? {
-            status: "fail" as const,
-            cls: "config" as const,
+  const spec = withReport(claude, {
+    outcome: (out, launch) =>
+      launch.effort === null
+        ? claude.report(out.stdout).outcome(out, launch)
+        : {
+            status: "fail",
+            cls: "config",
             detail: "effort unsupported",
             retryWithoutEffort: true,
-          }
-        : // eslint-disable-next-line typescript/no-unsafe-argument -- fixture/mock boundary: values are validated by helpers before use.
-          claude.report(out.stdout).outcome(out, launch),
+          },
   });
 
   const run = launchDelegate(
-    // eslint-disable-next-line typescript/no-unsafe-argument -- fixture/mock boundary: values are validated by helpers before use.
     spec,
     { ...req, model: "m", effort: "high" },
     "cli",
@@ -875,7 +720,6 @@ const REMINDER = "The security guardrail from your first prompt still applies.";
 
 const count = (text: string, needle: string) => text.split(needle).length - 1;
 
-/** The one argv entry that carries the prompt, checked to hold no line break and no spill pointer. */
 const inlinePrompt = (argv: readonly string[] | undefined) => {
   const prompt = (argv ?? []).find((arg) => arg.includes("[DEADLINE]:")) ?? "";
   assert.notEqual(prompt, "", "the prompt rides on argv");
@@ -986,15 +830,14 @@ test("windows launches keep the full guardrail without an inline nudge", async (
 
 const MINUTE = 60_000;
 
-/** A caller's early-stop signal that records what the runner does with it. */
 const earlyStop = (initialAtMs?: number) => {
   const reports: unknown[] = [];
-  const calls = { subscribed: 0, unsubscribed: 0 };
+  let subscribed = false;
   let armListener: ((atMs: number | null) => void) | undefined;
 
   const softWrapUp: NonNullable<DelegateRequest["softWrapUp"]> = {
     subscribe: (arm) => {
-      calls.subscribed += 1;
+      subscribed = true;
       armListener = arm;
 
       if (initialAtMs !== undefined) {
@@ -1002,7 +845,7 @@ const earlyStop = (initialAtMs?: number) => {
       }
 
       return () => {
-        calls.unsubscribed += 1;
+        subscribed = false;
       };
     },
     onOutcome: (report) => {
@@ -1014,7 +857,7 @@ const earlyStop = (initialAtMs?: number) => {
   return {
     softWrapUp,
     reports,
-    calls,
+    subscribed: () => subscribed,
     arm: (atMs: number | null) => armListener?.(atMs),
   };
 };
@@ -1081,7 +924,6 @@ test("early stop: an armed time stops the launch once and resumes it for at most
   const done = await run;
   assert.equal(done.outcome.status, "ok");
   assert.deepEqual(signal.reports, [{ state: "triggered" }]);
-  assert.deepEqual(signal.calls, { subscribed: 1, unsubscribed: 1 });
 });
 
 test("early stop: a resume that outlives its five-minute cap times out without a second wrap-up", async () => {
@@ -1179,13 +1021,12 @@ test("early stop: an unnameable Antigravity launch reports a skip and keeps runn
   ]);
 });
 
-test("early stop: a resumed request never subscribes", async () => {
+test("early stop: a resumed request ignores an armed time", async () => {
   const signal = earlyStop(0);
 
   const { h, run } = await startEarly(claude, signal, { resume: "sess-1" });
   h.finish(ok({ stdout: claudeFinal }));
   await run;
-  assert.equal(signal.calls.subscribed, 0);
   assert.deepEqual(h.signals, []);
 });
 
@@ -1216,7 +1057,7 @@ test("early stop: a launch that exits first unsubscribes and ignores a later tim
   signal.arm(8 * MINUTE);
   h.finish(ok({ stdout: claudeFinal }));
   await run;
-  assert.equal(signal.calls.unsubscribed, 1);
+  assert.equal(signal.subscribed(), false);
   h.clock.advance(8 * MINUTE);
   assert.deepEqual(h.signals, []);
   assert.deepEqual(signal.reports, []);

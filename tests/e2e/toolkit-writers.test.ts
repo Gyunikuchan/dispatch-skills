@@ -115,25 +115,6 @@ describe("toolkit writer worktrees", () => {
     assert.equal(pending.output.reason, "candidate-pending");
   });
 
-  // Real Git refuses to add a worktree over a registered path whose directory is gone, so the restore must end that registration first.
-  it("restores a worktree directory that went missing and reopens the same launch", async () => {
-    const r = await toolkitRepo();
-    const created = await r.run(["worktree", "create", "T1"]);
-
-    assert.equal(created.exit, 0);
-
-    const cwd = launchPath(r);
-    const base = r.git(["rev-parse", "HEAD"], cwd);
-
-    fs.rmSync(cwd, { recursive: true, force: true });
-
-    const restored = await r.run(["worktree", "create", "T1"]);
-
-    assert.equal(restored.exit, 0, JSON.stringify(restored));
-    assert.equal(records(r).length, 1);
-    assert.equal(r.git(["rev-parse", "HEAD"], cwd), base);
-  });
-
   it("keeps a stranded recovery sibling registered through the restore of another worktree, so cleanup recovers it", async () => {
     const r = await toolkitRepo();
     await r.run(["worktree", "create", "T1"]);

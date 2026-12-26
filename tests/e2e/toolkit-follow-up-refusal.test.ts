@@ -4,16 +4,20 @@ import { describe, it } from "node:test";
 
 import { writeFiles } from "../helpers/files.ts";
 import { caller } from "./helpers/deliver-fixture.ts";
-import { gitHook, head, refused } from "./helpers/delivery-run.ts";
+import {
+  gitHook,
+  head,
+  refused,
+  succeeds,
+  callerCommit,
+} from "./helpers/delivery-run.ts";
 import {
   REOPEN,
   DROP,
-  succeeds,
   reopen,
   resumesAt,
   stopAt,
   delivered,
-  callerCommit,
   tweak,
   settle,
   read,
@@ -28,7 +32,7 @@ describe("refusals of reopen and drop", { concurrency: true }, () => {
   it("reopen keeps uncommitted edits in the integration checkout that it would overwrite", async () => {
     const { r } = await delivered();
 
-    callerCommit(r, "in between", { "src/file.ts": "changed\n" });
+    callerCommit(r, { "src/file.ts": "changed\n" }, "in between");
     writeFiles(r.integration, { "src/file.ts": "stray\n" });
 
     const source = r.git(["rev-parse", "HEAD"], r.integration);
@@ -44,7 +48,7 @@ describe("refusals of reopen and drop", { concurrency: true }, () => {
 
     await reopen(r);
     await tweak(r, "tweaked\n");
-    callerCommit(r, "conflicting work", { "src/file.ts": "conflict\n" });
+    callerCommit(r, { "src/file.ts": "conflict\n" }, "conflicting work");
     await settle(r);
     refused(await r.run(DELIVER), "sync-conflict");
     refused(await r.run(DROP), "sync-pending");

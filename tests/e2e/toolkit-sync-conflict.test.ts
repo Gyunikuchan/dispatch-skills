@@ -8,18 +8,21 @@ import { foldLedger } from "../../skills/dispatch/scripts/toolkit/ledger.ts";
 import { defined } from "../helpers/guards.ts";
 import { crashAt } from "../helpers/session-call.ts";
 import { taskStep } from "../helpers/task-step.ts";
-import { rows, head, refused, gitHook } from "./helpers/delivery-run.ts";
+import {
+  rows,
+  head,
+  refused,
+  gitHook,
+  callerCommit,
+  resume,
+} from "./helpers/delivery-run.ts";
 import {
   prepared,
   integrationHead,
-  callerCommit,
   callerState,
   resolveInIntegration,
   unmerged,
   parentsOf,
-  resumeOf,
-  checked,
-  noteSyncReview,
   repair,
 } from "./helpers/sync-fixture.ts";
 import { deliver } from "./helpers/toolkit-repo.ts";
@@ -32,7 +35,6 @@ const conflicted = async () => {
   return { r, to, start };
 };
 
-// Each case builds its own repository, so the cases run concurrently.
 describe("sync conflict in integration", { concurrency: true }, () => {
   it("records the conflict paths, leaves the caller unchanged, reports it through resume and completes after the resolution and a commit that a hook refused", async () => {
     const { r, to, start } = await conflicted();
@@ -49,7 +51,7 @@ describe("sync conflict in integration", { concurrency: true }, () => {
       rows(r, "sync-conflict").map((row) => row.data),
       [{ phase: "sync-conflict", to, paths: ["src/file.ts"] }]
     );
-    assert.deepEqual(await resumeOf(r), {
+    assert.deepEqual(await resume(r), {
       next: "inspect",
       reason: "sync-conflict",
       action: "worktree deliver",
@@ -113,16 +115,6 @@ describe("sync conflict in integration", { concurrency: true }, () => {
 
     assert.deepEqual([resynced.from, resynced.to], [to, later]);
     assert.deepEqual(parentsOf(r, integrationHead(r)).slice(2), [later]);
-
-    await checked(r);
-    refused(await deliver(r), "sync-review-required");
-    await noteSyncReview(r, r.session, merged);
-
-    const landed = await deliver(r);
-
-    assert.equal(landed.exit, 0, JSON.stringify(landed));
-    assert.equal(r.git(["rev-parse", "HEAD^"]), later);
-    assert.equal(r.git(["show", "HEAD:src/file.ts"]), "resolved");
   });
 
   it("lists every resolved path across reruns, an unstaged edit outside the conflict and a kept side", async () => {
@@ -177,7 +169,6 @@ describe("sync conflict in integration", { concurrency: true }, () => {
     assert.equal(rows(r, "sync-started").length, 1);
     assert.equal(integrationHead(r), before);
 
-    // The rerun merges under the sync that already started.
     fs.rmSync(lock);
 
     const stopped = await deliver(r, crashAt("sync:after-merge"));
@@ -189,7 +180,6 @@ describe("sync conflict in integration", { concurrency: true }, () => {
     assert.deepEqual(parentsOf(r, merged), [merged, before, moved]);
     assert.equal(rows(r, "synced").length, 0);
 
-    // The rerun records the merge that Git already made.
     refused(await deliver(r), "checks-required");
     assert.equal(integrationHead(r), merged);
     assert.equal(rows(r, "sync-started").length, 1);

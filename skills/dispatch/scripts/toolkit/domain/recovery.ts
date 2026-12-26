@@ -63,7 +63,13 @@ const attemptCauseOf = (
   return { cause: undefined, rework: 0, extra: 0 };
 };
 
-/** The last recorded cap wins, as in H2, and round.json supplies it even when no findings.json exists. */
+/** The cap of the review's last round that records one. */
+export const reviewCapOf = (run: RunFacts, review: string) =>
+  run.roundTiming
+    ?.filter((timed) => timed.review === review && timed.cap !== undefined)
+    .toSorted((a, b) => a.round - b.round)
+    .at(-1)?.cap;
+
 export const reviewRoundsOf = (run: RunFacts) => {
   const timing = run.roundTiming ?? [];
   const workload = run.roundWorkload ?? [];
@@ -89,12 +95,14 @@ export const reviewRoundsOf = (run: RunFacts) => {
         ...new Set([...reviews, ...worked, ...timed].map((r) => r.round)),
       ].toSorted((a, b) => a - b);
 
-      const cap = [...reviews, ...timed]
-        .filter((r) => r.cap !== undefined)
-        .toSorted((a, b) => a.round - b.round)
-        .at(-1)?.cap;
-
-      return { key, reviews, timed, worked, rounds, cap };
+      return {
+        key,
+        reviews,
+        timed,
+        worked,
+        rounds,
+        cap: reviewCapOf(run, key),
+      };
     });
 };
 

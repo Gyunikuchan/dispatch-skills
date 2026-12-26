@@ -7,7 +7,6 @@ import {
   isSharingRefusal,
   nodeErrorCode,
 } from "../lib/fs-ext.ts";
-import { sha256 } from "../lib/hash.ts";
 import { hostOsOf } from "../lib/platform.ts";
 import { ToolError } from "../lib/tool-error.ts";
 
@@ -140,9 +139,11 @@ const isIndexLocked = (args: string[], result: GitResult) =>
   ["commit", "read-tree", "write-tree"].includes(subcommandOf(args)) &&
   result.stderr.includes("index.lock");
 
+export const gitDetail = ({ stderr, stdout }: GitResult) => stderr || stdout;
+
 /** `gitExit` is Git's own exit code; undefined when a signal ended Git. */
 export const gitFault = (args: string[], cwd: string, result: GitResult) => {
-  const detail = (result.stderr || result.stdout).trimEnd();
+  const detail = gitDetail(result).trimEnd();
   const how = result.signal ?? result.exit;
   const where = `Git exited ${how}: git ${subcommandOf(args)} in ${cwd}`;
 
@@ -268,7 +269,7 @@ const gitAnswer = async (deps: GitDeps, cwd: string, args: string[]) => {
   return out.exit === 0 ? out.stdout.trim() : undefined;
 };
 
-/** The short branch name HEAD points at, or null for a detached HEAD. */
+/** Null for a detached HEAD. */
 export const headBranch = async (deps: GitDeps, root: string) =>
   (await gitAnswer(deps, root, [
     "symbolic-ref",
@@ -347,10 +348,6 @@ export const withTempIndex = async <T>(
   }
 };
 
-// NOTE: a 16-hex prefix separates the conflict sets of one attempt.
-export const pathsDigest = (paths: readonly string[]) =>
-  sha256(JSON.stringify(paths.toSorted())).slice(0, 16);
-
 // SECTION: Named reads
 // Each takes no optional lock, reports a rename as its two paths, and reads raw NUL-separated paths, so no caller has to know those rules.
 
@@ -363,7 +360,7 @@ export const gitPaths = async (
   env?: NodeJS.ProcessEnv
 ) => splitPaths(await gitRaw(deps, cwd, args, readOnlyEnv(env)));
 
-/** The commits in `range`, oldest first. */
+/** Oldest first. */
 export const listCommits = async (
   deps: GitDeps,
   cwd: string,
@@ -379,7 +376,7 @@ export const listCommits = async (
 export const headCommit = async (deps: GitDeps, cwd: string) =>
   await gitOk(deps, cwd, ["rev-parse", "HEAD"], readOnlyEnv());
 
-/** The commit that `ref` names; undefined for a missing ref. */
+/** Undefined for a missing ref. */
 export const refCommit = async (deps: GitDeps, cwd: string, ref: string) =>
   await gitAnswer(deps, cwd, ["rev-parse", "--verify", "--quiet", ref]);
 
@@ -387,7 +384,7 @@ export const isIgnored = async (deps: GitDeps, root: string, file: string) =>
   (await gitAnswer(deps, root, ["check-ignore", "-q", "--", file])) !==
   undefined;
 
-/** Whether `ancestor` is reachable from `descendant`; no history joins a commit that Git no longer holds, such as a pruned one. */
+/** False for a commit that Git no longer holds, such as a pruned one. */
 export const isAncestor = async (
   deps: GitDeps,
   root: string,

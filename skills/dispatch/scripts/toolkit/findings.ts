@@ -1,5 +1,4 @@
 import { rejectionState } from "./confirmations.ts";
-import type { ConfirmationRound } from "./confirmations.ts";
 import {
   collectFindings,
   identityKey,
@@ -9,11 +8,7 @@ import {
 } from "./domain/finding-identity.ts";
 import { findingUnits } from "./domain/finding-units.ts";
 import { rejectionId } from "./domain/ids.ts";
-import {
-  parseReport,
-  requestAliases,
-  slotRequests,
-} from "./domain/review-reply.ts";
+import { parseSlotReport } from "./domain/review-reply.ts";
 import {
   findingRulings,
   gatingSeverity,
@@ -26,6 +21,7 @@ import type { LedgerRecord, RecordInput } from "./records.ts";
 import { headOf } from "./review-state.ts";
 import type {
   FindingsValue,
+  FinishedRound,
   RejectionReply,
   RepositoryReport,
   Round,
@@ -53,14 +49,12 @@ export const collectReplies = (
       return [];
     }
 
-    const requests = slotRequests(round.requests, reply.slot);
-
-    const parsed = parseReport({
+    const parsed = parseSlotReport(
       kind,
-      source: reply.slot,
-      text: reply.text,
-      expectedRequests: requestAliases(requests),
-    });
+      round.requests,
+      reply.slot,
+      reply.text
+    );
 
     if (!parsed.ok) {
       throw new Error(`Saved report is invalid: ${parsed.failure.detail}`);
@@ -72,7 +66,7 @@ export const collectReplies = (
 
     for (const confirmation of parsed.confirmations ?? []) {
       const request = present(
-        requests.find(
+        round.requests?.find(
           (candidate) => candidate.requestId === confirmation.requestId
         ),
         "rejection request"
@@ -193,7 +187,7 @@ interface RoundHistory {
   review: string;
   round: Round;
   /** The finished rounds before this one, oldest first. */
-  earlier: readonly ConfirmationRound[];
+  earlier: readonly FinishedRound[];
   rulings: readonly LedgerRecord<"ruling">[];
 }
 
@@ -204,9 +198,10 @@ const rejectionEscalations = (
   escalations: readonly LedgerRecord<"escalation">[]
 ) =>
   rejectionState(
+    review,
     [
       ...earlier,
-      { review, metadata: round, findings: { findings: [], confirmations } },
+      { metadata: round, findings: { findings: [], confirmations } },
     ],
     rulings,
     escalations
@@ -304,7 +299,6 @@ const linkEarlier = (
 export const finalizeRound = (
   input: RoundHistory & {
     kind: ReviewKind;
-    artifact: string;
     replies: readonly SlotOutcome[];
     reported: Omit<ReturnType<typeof collectReplies>, "findings"> & {
       findings: readonly RoundFinding[];
@@ -323,10 +317,6 @@ export const finalizeRound = (
 
   const findings = reported.findings.map((finding) =>
     linkEarlier(finding, input, input.moves)
-  );
-
-  const clusters = Map.groupBy(findings, ({ locus }) =>
-    kind === "code" ? (parseCodeLocus(locus)?.file ?? locus) : input.artifact
   );
 
   const cause =
@@ -376,15 +366,9 @@ export const finalizeRound = (
   return {
     review,
     round: n,
-    cap: round.cap,
-    level: round.level,
     findings,
     ...(omitted.length > 0 && { omitted }),
     units,
-    clusters: [...clusters].map(([file, items]) => ({
-      file,
-      findings: items.map(({ id }) => id),
-    })),
     failed: replies.filter((reply) => reply.state === "failed"),
     ...(cause && { cause }),
     ...(stepBack && { stepBack }),

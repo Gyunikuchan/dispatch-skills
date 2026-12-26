@@ -19,7 +19,7 @@ const REGENERATE = "run npm run maintain";
 // SECTION: Renders
 
 // NOTE: diagnostics are on so the host and child-orchestrator goldens show their fullest variant.
-export const renderBriefGoldens = async () =>
+const renderBriefGoldens = async () =>
   await withBriefFixture(
     {
       skillRoot: path.join(REPO_ROOT, "skills", "dispatch"),

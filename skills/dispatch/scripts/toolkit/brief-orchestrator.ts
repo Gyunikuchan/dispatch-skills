@@ -6,6 +6,7 @@ import { ToolError } from "../lib/tool-error.ts";
 import { contextMapOf } from "./artifacts.ts";
 import {
   dispatchRulesFor,
+  nextBriefPath,
   publishBrief,
   renderBriefTemplate,
   resolveHost,
@@ -17,7 +18,8 @@ import {
   recordedLevel,
 } from "./gates.ts";
 import type { HandlerContext } from "./handler.ts";
-import { designGates, incrementBoard } from "./increments.ts";
+import { phasesOf } from "./host-config.ts";
+import { admitIncrement, designGates } from "./increments.ts";
 import { foldLedger } from "./ledger.ts";
 import { textValue } from "./narrow.ts";
 import { rowsOf } from "./records.ts";
@@ -44,12 +46,13 @@ const incrementBriefSource = (ctx: HandlerContext, id: string) => {
   const { repositoryRoot } = ctx.manifest;
   const fold = foldLedger(ctx.session);
 
-  const { bound, hashes, parsed, approved } = designGates(
+  const gates = designGates(
     fold,
     repositoryRoot,
-    ctx.phases["plan-review"]
+    phasesOf(ctx.config)["plan-review"]
   );
 
+  const { bound, hashes, parsed } = gates;
   const designFile = bound?.design;
 
   if (
@@ -65,37 +68,32 @@ const incrementBriefSource = (ctx: HandlerContext, id: string) => {
     );
   }
 
-  const { design } = parsed;
+  const {
+    row,
+    board,
+    own: seeded,
+  } = admitIncrement(
+    { fold, repositoryRoot, gates },
+    id,
+    {
+      unapproved: "The design session holds no current design approval",
+      unknown: { reason: "invalid-input", design: "the bound design" },
+    },
+    () => {
+      const seed = rowsOf(fold, "increment", "seeded").findLast(
+        (item) => item.data.increment === id
+      );
 
-  if (!approved) {
-    throw new ToolError(
-      "design-approval-pending",
-      "The design session holds no current design approval"
-    );
-  }
+      if (seed === undefined) {
+        throw new ToolError(
+          "increment-not-seeded",
+          `${id} has no seeded session; run session seed-increment first`
+        );
+      }
 
-  const row = design.increments.find((item) => item.id === id);
-
-  if (row === undefined) {
-    throw new ToolError(
-      "invalid-input",
-      `${id} is not an increment of the bound design`
-    );
-  }
-
-  const seeded = rowsOf(fold, "increment", "seeded").findLast(
-    (item) => item.data.increment === id
+      return seed;
+    }
   );
-
-  if (seeded === undefined) {
-    throw new ToolError(
-      "increment-not-seeded",
-      `${id} has no seeded session; run session seed-increment first`
-    );
-  }
-
-  const board = incrementBoard(design, fold, repositoryRoot);
-  board.refuseClash(id);
 
   return {
     fold,
@@ -215,7 +213,7 @@ export const renderOrchestratorBrief = async (ctx: HandlerContext) => {
         parentModelEffort,
         priorIncrements: prior,
         launchAuthority: `Level ${level}: ${launchAuthority(
-          !planApprovalSkipped(fold, ctx.phases["plan-review"]),
+          !planApprovalSkipped(fold, phasesOf(ctx.config)["plan-review"]),
           optIn
         )}.`,
         incrementFacts: facts.join("\n"),
@@ -225,7 +223,8 @@ export const renderOrchestratorBrief = async (ctx: HandlerContext) => {
   );
 
   return publishBrief(ctx, {
-    kind: "orchestrator",
+    file: nextBriefPath(ctx.session, "orchestrator"),
+    title: "orchestrator brief",
     role: "child-orchestrator",
     text,
     resolved,

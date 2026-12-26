@@ -1,26 +1,28 @@
+import { unnamedSource } from "../lib/escape-regexp.ts";
 import {
   isPlatformId,
   normalizePlatform,
   PLATFORMS,
 } from "../lib/platform-registry.ts";
 import { ToolError } from "../lib/tool-error.ts";
+import type { ReplyReason, StepName } from "../lib/tool-error.ts";
 import { SPECS } from "../platforms/index.ts";
 import { renderOrchestratorBrief } from "./brief-orchestrator.ts";
 import { renderExplorerBrief } from "./brief-utility.ts";
 import { renderVerifierBrief } from "./brief-verifier.ts";
 import { createWorktree, renderBrief } from "./brief.ts";
-import { isToolAction } from "./capture-store.ts";
-import type { ToolAction } from "./capture-store.ts";
 import { checkAction } from "./check.ts";
 import { commit } from "./commit.ts";
 import { delegateRun } from "./delegate.ts";
 import { close, deliver } from "./deliver.ts";
 import { diagnosticsRender } from "./diagnostics.ts";
 import { doctorRun } from "./doctor.ts";
-import { isIncrementId } from "./domain/ids.ts";
+import { ARTIFACT_REVIEW_KINDS, isIncrementId } from "./domain/ids.ts";
+import { isToolAction } from "./domain/tool-actions.ts";
+import type { ToolAction } from "./domain/tool-actions.ts";
 import { renderLiteReview } from "./fix-review-lite.ts";
 import { drop, reopen } from "./follow-up.ts";
-import type { Handler, HandlerContext } from "./handler.ts";
+import type { Handler, HandlerContext, SessionAction } from "./handler.ts";
 import {
   checkRunHint,
   HINT_MAX_BYTES,
@@ -69,6 +71,8 @@ import { abandon } from "./writers.ts";
 
 export const CALL_TABLE_MAX_BYTES = 12_288;
 
+type RefusalHelp = Readonly<Partial<Record<ReplyReason, string>>>;
+
 export interface ActionContract {
   readonly arguments: string;
   readonly handler: Handler;
@@ -88,9 +92,9 @@ export interface ActionContract {
   readonly structured?: true | string;
   readonly okReason?: string;
   /** The step whose refusal points `help` at this action. */
-  readonly step?: string;
+  readonly step?: StepName;
   /** The help heading of a refusal reason whose recovery text stands outside the action's own section. */
-  readonly refusalHelp?: Readonly<Record<string, string>>;
+  readonly refusalHelp?: RefusalHelp;
   /** The boolean flag under which the observation's resume reference joins the result. */
   readonly resumeRef?: string;
   readonly observedKind?: (
@@ -142,7 +146,10 @@ const callTableIntro = (): readonly string[] => [
   "`\\|` separates alternatives; `?` marks optional record fields. `<...|->` reads a UTF-8 file or stdin (`-`, BOM ignored); prefer `-` or a file above 4,096 B. `ledger append` reads an object or array. `help <kind>` lists fields. Phased records list only the phases an agent appends; `help writer`, `help increment` and, for `integrate`, `help integrate` with `help ledger query` list every phase.",
 ];
 
-const helpAt = (heading: string, reasons: readonly string[]) =>
+const helpAt = (
+  heading: string,
+  reasons: readonly ReplyReason[]
+): RefusalHelp =>
   Object.fromEntries(reasons.map((reason) => [reason, heading]));
 
 export const ACTION_CONTRACTS = {
@@ -156,8 +163,7 @@ export const ACTION_CONTRACTS = {
   },
   "review run": {
     onHost: true,
-    arguments:
-      "review run <target> --session <session> [--kind plan|design|code] [--spec <path>] [--level <level>] [--pins <pins>] [--model <id>] [--effort <level>] [--native-failed '<attempt>=<reason>' ...] [--resume-ref <ref>] [--note <file|->]",
+    arguments: `review run <target> --session <session> [--kind ${[...ARTIFACT_REVIEW_KINDS, "code"].join("|")}] [--spec <path>] [--level <level>] [--pins <pins>] [--model <id>] [--effort <level>] [--native-failed '<attempt>=<reason>' ...] [--resume-ref <ref>] [--note <file|->]`,
     handler: reviewRun,
     okReason: "complete",
     step: "review",
@@ -179,7 +185,7 @@ export const ACTION_CONTRACTS = {
     positionals: {
       min: 1,
       max: 1,
-      refusal: `One review target is required: ${CODE_TARGETS}; plan and design targets are artifact paths`,
+      refusal: `One review target is required: ${CODE_TARGETS}; ${ARTIFACT_REVIEW_KINDS.join(" and ")} targets are artifact paths`,
     },
     observedKind: requestedReviewKind,
   },
@@ -372,7 +378,7 @@ export const ACTION_CONTRACTS = {
   },
 } as const satisfies Readonly<Record<ToolAction, ActionContract>>;
 
-export const TOOL_ACTIONS: readonly string[] = Object.keys(ACTION_CONTRACTS);
+export const TOOL_ACTIONS = Object.keys(ACTION_CONTRACTS).filter(isToolAction);
 
 export const actionContract = (action: string): ActionContract | undefined =>
   isToolAction(action) ? ACTION_CONTRACTS[action] : undefined;
@@ -490,7 +496,7 @@ export const parseHost = (raw: string) => {
 // SECTION: Session commands
 interface SessionContract {
   readonly arguments: string;
-  /** `--` before the objective is an `init` and `reactivate` habit; no other action takes a positional. */
+  /** Hosts still write a bare `--` before an objective, although `--objective` carries it; what follows is ignored. */
   readonly positional?: true;
   readonly run: (input: SessionInput) => SessionReply | Promise<SessionReply>;
 }
@@ -523,9 +529,7 @@ export const SESSION_CONTRACTS = {
       "session controller-capture --session-dir <session> --host <platform> [--ref <rev>]",
     run: captureCommand,
   },
-} as const satisfies Readonly<Record<string, SessionContract>>;
-
-type SessionAction = keyof typeof SESSION_CONTRACTS;
+} as const satisfies Readonly<Record<SessionAction, SessionContract>>;
 
 export const isSessionAction = (action: string): action is SessionAction =>
   Object.hasOwn(SESSION_CONTRACTS, action);
@@ -597,7 +601,9 @@ const readSessionFlags = (
     }
 
     if (!token.startsWith("--")) {
-      throw usage(`Unexpected argument ${token}; use -- before the objective`);
+      throw usage(
+        `Unexpected argument ${token}; session commands take only flags, such as --objective`
+      );
     }
 
     const name = token.slice(2);
@@ -730,11 +736,7 @@ export const renderCallTable = () => {
 export const GENERATED_MARKER =
   /<!-- (?<cap1>END )?GENERATED: (?<cap2>[^\s<>]+) -->/gu;
 
-// NOTE: names are stripped because the marker appears twice and Node 22 (V8 12.4) rejects duplicate named groups.
-const MARKER_SOURCE = GENERATED_MARKER.source.replaceAll(
-  /\(\?<[A-Za-z]\w*>/gu,
-  "("
-);
+const MARKER_SOURCE = unnamedSource(GENERATED_MARKER);
 
 const HELP_MARKER = new RegExp(
   `^${MARKER_SOURCE}(?:\\r?\\n|$)|${MARKER_SOURCE}`,

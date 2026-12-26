@@ -12,7 +12,6 @@ export interface GitResult {
   stderr: string;
 }
 
-/** What a scenario needs from a Git implementation; both tiers supply one. */
 export interface GitDriver {
   /** Absolute directory of this scenario, with forward slashes. */
   root: string;
@@ -217,13 +216,11 @@ const run = async (scenario: Scenario, driver: GitDriver) => {
   }
 };
 
-/** Runs one scenario against `driver`; a mismatch throws with the scenario, step and command. */
 export const runScenario = run;
 
 // SECTION: scenario table
 const ZERO = "0".repeat(40);
 
-// A full id that names no object.
 const ABSENT = "1".repeat(40);
 const EMPTY_TREE = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
 const HELLO_BLOB = "ce013625030ba8dba906f756967f9e9ca394464a";
@@ -255,7 +252,6 @@ const no = (exit = 1): Omit<GitStep, "git"> => ({
   stderr: "empty",
 });
 
-// Two commits on main: c1 holds a.txt, and c2 changes it and adds b.txt.
 const twoCommits: readonly Step[] = [
   write("a.txt", "one\n"),
   commit("c1", "one"),
@@ -264,7 +260,6 @@ const twoCommits: readonly Step[] = [
   commit("c2", "two"),
 ];
 
-// c3 adds c.txt on top of the two commits.
 const threeCommits: readonly Step[] = [
   ...twoCommits,
   write("c.txt", "sea\n"),

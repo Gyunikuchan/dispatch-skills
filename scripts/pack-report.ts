@@ -23,7 +23,7 @@ export interface Pack {
   limit?: number;
 }
 
-export interface PackRow {
+interface PackRow {
   label: string;
   text: string;
   rendered: number;

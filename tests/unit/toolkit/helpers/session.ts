@@ -4,6 +4,7 @@ import type { TestContext } from "node:test";
 
 import type { Phases } from "../../../../skills/dispatch/scripts/lib/config-types.ts";
 import type { JsonObject } from "../../../../skills/dispatch/scripts/lib/json.ts";
+import type { PlatformId } from "../../../../skills/dispatch/scripts/lib/platform-registry.ts";
 import type { QuotaKey } from "../../../../skills/dispatch/scripts/lib/quota-record.ts";
 import { quotaStore } from "../../../../skills/dispatch/scripts/lib/quota-store.ts";
 import {
@@ -14,6 +15,7 @@ import {
   writeManifestBody,
 } from "../../../../skills/dispatch/scripts/lib/session-db.ts";
 import { readManifest } from "../../../../skills/dispatch/scripts/lib/session.ts";
+import { CAPTURE_PREFIX } from "../../../../skills/dispatch/scripts/toolkit/capture-store.ts";
 import { cliHealth } from "../../../../skills/dispatch/scripts/toolkit/cli-health.ts";
 import { fanOut } from "../../../../skills/dispatch/scripts/toolkit/fanout.ts";
 import type {
@@ -26,9 +28,7 @@ import { observerField } from "../../../helpers/call-context.ts";
 import type { Caller } from "../../../helpers/call-context.ts";
 import { copySkill, minimalConfig } from "../../../helpers/skill-copy.ts";
 
-export { writeJson } from "../../../helpers/files.ts";
-
-/** Records a quota failure of `key` now, so its next launch is skipped for cooldown. */
+/** The next launch of `key` is then skipped for cooldown. */
 export const coolQuota = (
   f: { session: string; deps: Pick<CliDeps, "clock"> },
   key: QuotaKey
@@ -36,22 +36,19 @@ export const coolQuota = (
   cliHealth(quotaStore(f.session)).quotaFailed(key, f.deps.clock());
 };
 
-/** The first voice of `platform` in a roster. */
 export const slot = (
-  platform: string,
+  platform: PlatformId,
   model: string | string[] = "good",
   reserve = false,
   native = false
 ) => ({
   slot: `${platform}[0]`,
   platform,
-  index: 0,
   model,
   reserve,
   native,
 });
 
-/** The review group of a fan-out call: round 1 of `code`, unpinned, with no session to resume. */
 export const reviewLaunch = (
   f: { session: string },
   extra: Partial<ReviewLaunch> = {}
@@ -64,21 +61,27 @@ export const reviewLaunch = (
   ...extra,
 });
 
-export type FixtureFanOut = Omit<FanOutInput, "cwd" | "sessionRoot"> &
-  Partial<Pick<FanOutInput, "cwd" | "sessionRoot">>;
+/** A string `prompt` is the prompt of every slot. */
+export type FixtureFanOut = Omit<
+  FanOutInput,
+  "cwd" | "sessionRoot" | "prompt"
+> &
+  Partial<Pick<FanOutInput, "cwd" | "sessionRoot">> & {
+    prompt: string | FanOutInput["prompt"];
+  };
 
 type FanOutArgs = [
   input: FixtureFanOut,
   f: { session: string; deps: CliDeps; caller: Caller },
 ];
 
-/** Runs a fan-out in the fixture's session, from its repository root unless the input names another directory. */
-export const fanOutIn = async (...[input, f]: FanOutArgs) =>
+export const fanOutIn = async (...[{ prompt, ...input }, f]: FanOutArgs) =>
   await fanOut(
     {
       cwd: readManifest(f.session).repositoryRoot,
       sessionRoot: f.session,
       ...input,
+      prompt: typeof prompt === "string" ? () => prompt : prompt,
     },
     {
       deps: f.deps,
@@ -93,8 +96,6 @@ export const fanOutcomes = async (...args: FanOutArgs) => {
   return outcomes;
 };
 
-const CAPTURE_PREFIX = ".state/diagnostics/";
-
 /** Stores one capture row named like its former file (`<ref>.json` or `<ref>.json.failure.json`). */
 export const writeCapture = (session: string, name: string, body: unknown) => {
   writeDb(session, (tx) => {
@@ -102,7 +103,7 @@ export const writeCapture = (session: string, name: string, body: unknown) => {
   });
 };
 
-/** The stored body of one toolkit call `tool-action[-kind]`; without `end` the call was killed. */
+/** `call` is `tool-action[-kind]`; without `end` the call was killed. */
 export const captureBody = <T>(
   call: string,
   { start, end, ...fields }: { start: number; end?: number | undefined } & T
@@ -120,7 +121,7 @@ export const captureBody = <T>(
   };
 };
 
-/** The capture rows of `session` as file-style names and bodies, in name order. */
+/** File-style names, in name order. */
 export const listCaptures = (session: string) =>
   readDb(session, (db) => listDocs(db, "diagnostics", CAPTURE_PREFIX)).map(
     ({ key, body }) => ({ name: key.slice(CAPTURE_PREFIX.length), body })
@@ -156,7 +157,6 @@ export const failCaptureWrites = (session: string) => {
   };
 };
 
-/** Makes each rename onto `target` fail with `code`. */
 export const failRename = (t: TestContext, target: string, code?: "EACCES") => {
   const rename = fs.renameSync;
 
@@ -174,7 +174,6 @@ export const failRename = (t: TestContext, target: string, code?: "EACCES") => {
   t.mock.method(Atomics, "wait", () => "timed-out");
 };
 
-/** Stores one completed diagnostics run that holds `invocations`. */
 export const captureRuns = (session: string, invocations: unknown[]) => {
   writeCapture(
     session,

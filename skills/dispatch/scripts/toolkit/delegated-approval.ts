@@ -55,7 +55,7 @@ const planReviewGap = (
   const review = reviewId("plan", plan);
 
   const confirmed = new Set(
-    loadRejections(session, fold, [review])
+    loadRejections(session, fold, review)
       .filter(({ state }) => state === "confirmed")
       .map(({ request }) => request.finding)
   );

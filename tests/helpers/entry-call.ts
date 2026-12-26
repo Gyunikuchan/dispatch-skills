@@ -8,7 +8,6 @@ import { onlyLine, printed, readOutput } from "./session-call.ts";
 export const runEntry = async (deps: StubDeps, args: string[]) =>
   await printed(deps, async (sinkDeps) => await main(args, sinkDeps));
 
-/** The one line that such a command prints; it must end with `exit`. */
 export const entryLine = async (
   deps: StubDeps,
   exit: number,
@@ -25,6 +24,5 @@ export const entryLine = async (
   return onlyLine(reply.lines);
 };
 
-/** The reply envelope of `entryLine`. */
 export const expectEntry = async (...args: Parameters<typeof entryLine>) =>
   readOutput(await entryLine(...args));

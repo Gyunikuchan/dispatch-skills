@@ -188,6 +188,8 @@ export const startOwned = (
     if (!confirmTeardown) {
       const result = await done;
 
+      exited = true;
+
       return {
         result: { ...result, timedOut: result.timedOut || stopped },
       };

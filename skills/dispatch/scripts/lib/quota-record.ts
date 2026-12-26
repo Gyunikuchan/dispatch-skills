@@ -21,6 +21,11 @@ export type QuotaObservation = QuotaGeneration & {
   observedAt: number;
 };
 
+export const QUOTA_COOLDOWN_MS = 3_600_000;
+
+/** Failures of one bucket share a stored row, so a busy key writes one row per cooldown. */
+export const quotaBucket = (at: number) => Math.floor(at / QUOTA_COOLDOWN_MS);
+
 // SECTION: Empty-output breaker
 
 export interface EmptyOutputKey {

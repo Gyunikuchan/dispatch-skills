@@ -17,7 +17,6 @@ import type { LedgerInput } from "./ledger-row.ts";
 
 type Session = ReturnType<typeof sessionFixture>;
 
-/** A plan of `count` independent tasks, each with one new file, one criterion and one command, beside a shared contract command. */
 export const reportPlan = (count = 4) => {
   const numbers = Array.from({ length: count }, (_, index) => index + 1);
 
@@ -37,7 +36,6 @@ export const reportPlan = (count = 4) => {
   ).replace("# Work\n", "# Report fixture\n");
 };
 
-/** Appends one ledger record, past the command line, under its own key or one that no earlier record holds. */
 export const append = async (
   f: Pick<Session, "session" | "deps">,
   record: LedgerInput
@@ -169,7 +167,6 @@ export const openFollowUpWork = async (
     foreign,
     /** The caller commit that the follow-up starts from, which `include` names. */
     named: to,
-    /** Delivers the follow-up. */
     land: async () => {
       await recordDelivered(
         f,
@@ -180,6 +177,5 @@ export const openFollowUpWork = async (
   };
 };
 
-/** `callTool` with the arguments spread. */
 export const invoke = async (f: CallScope, ...args: string[]) =>
   await callTool(f, args);

@@ -1,5 +1,3 @@
-// Throwaway brief fixture shared by the brief goldens and the path-bytes pack report: one seeded session, one renderer set, one path normalization.
-
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -75,7 +73,7 @@ export interface BriefRender {
   render: () => Promise<string> | string;
 }
 
-export interface RenderedBrief {
+interface RenderedBrief {
   name: string;
   text: string;
   portable: string;
@@ -165,7 +163,6 @@ interface PathRoot {
   placeholder: string;
 }
 
-// Ends a path run inside prose: whitespace, quotes, the backtick and list punctuation.
 const PATH_END = String.raw`\s"'<>|*?()\[\]{},;` + String.fromCodePoint(96);
 
 export const portableText = (text: string, roots: readonly PathRoot[]) => {

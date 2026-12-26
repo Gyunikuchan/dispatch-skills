@@ -43,7 +43,7 @@ interface DesignContext {
   warning?: string;
 }
 
-/** The design increment a plan pins, as a prompt section; empty when the plan pins none. */
+/** `section` is empty when the plan pins no increment. */
 export const designContextOf = (
   planSource: string | null,
   read: (relativePath: string) => string | null,
@@ -105,7 +105,7 @@ const CONTEXT_HEADING = "\n### Context";
 
 const readUtf8 = (file: string) => fs.readFileSync(file, "utf-8");
 
-/** Where a prompt reads its templates: a round passes a memoizing reader so its slots share one read. */
+/** A round passes a memoizing reader, so its slots share one read. */
 interface TemplateSource {
   skillRoot: string;
   readTemplate?: (file: string) => string;
@@ -133,7 +133,7 @@ const shownDefects = (settled: readonly SettledEntry[]) =>
     )
   );
 
-/** The reviewed text sits last: the per-round sections go before the template's closing `### Context` block. An empty `dynamic` leaves the prompt byte-identical. */
+/** The reviewed text sits last: the per-round sections go before the template's closing `### Context` block. */
 const beforeContext = (prompt: string, dynamic: string) => {
   if (dynamic === "") {
     return prompt;
@@ -257,27 +257,23 @@ export const reviewPrompt = (
     );
   }
 
-  // NOTE: the map is a pre-change locator, so code reviews never receive it; a leading newline keeps an absent map from leaving a blank line.
+  // NOTE: the map is a pre-change locator, so code reviews never receive it.
   const contextMap =
     context.contextMapPath !== undefined && context.contextMapPath !== ""
       ? `\n- Context Map: ${context.contextMapPath} — pre-change locator, not a completeness claim: verify claims at source, and run your own consumer and caller search for each contract the artifact changes.`
       : "";
 
-  let kindSection: PromptValues;
-
-  if (kind === "plan") {
-    kindSection = { "Plan Path": context.artifact, "Context Map": contextMap };
-  } else if (kind === "design") {
-    kindSection = {
+  const kindSection: Record<ReviewKind, () => PromptValues> = {
+    plan: () => ({ "Plan Path": context.artifact, "Context Map": contextMap }),
+    design: () => ({
       "Design Path": context.artifact,
       "Context Map": contextMap,
-    };
-  } else {
-    kindSection = {
+    }),
+    code: () => ({
       "Plan Path": context.planPath ?? "None",
       "Task Summary": present(context.taskSummary, "task summary"),
-    };
-  }
+    }),
+  };
 
   const values: PromptValues = {
     "Spec Path": context.spec.path,
@@ -287,7 +283,7 @@ export const reviewPrompt = (
       context.diffPacket !== undefined && context.diffPacket !== ""
         ? `\n${context.diffPacket}`
         : "",
-    ...kindSection,
+    ...kindSection[kind](),
   };
 
   const requests = context.requests ?? [];
@@ -334,18 +330,14 @@ export const confirmationPrompt = (
     ]
   );
 
-  let kindContext: string[];
-
-  if (kind === "plan") {
-    kindContext = [`- Plan: ${context.artifact}`];
-  } else if (kind === "design") {
-    kindContext = [`- Design: ${context.artifact}`];
-  } else {
-    kindContext = [
+  const kindContext: Record<ReviewKind, () => string[]> = {
+    plan: () => [`- Plan: ${context.artifact}`],
+    design: () => [`- Design: ${context.artifact}`],
+    code: () => [
       `- Plan: ${context.planPath ?? "None"}`,
       `- Task: ${present(context.taskSummary, "task summary")}`,
-    ];
-  }
+    ],
+  };
 
   const aliases = requestAliases(context.requests);
 
@@ -385,7 +377,7 @@ export const confirmationPrompt = (
         ...(context.cwd !== undefined && context.cwd !== ""
           ? [`- Checkout Path: ${context.cwd}`]
           : []),
-        ...kindContext,
+        ...kindContext[kind](),
       ].join("\n"),
       "Review Scope": context.scope,
     }),

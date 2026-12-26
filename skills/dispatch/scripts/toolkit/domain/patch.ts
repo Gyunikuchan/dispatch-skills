@@ -1,5 +1,3 @@
-// Reads the text of a `git diff` patch.
-
 export interface PatchHunk {
   header: string;
   body: string;
@@ -17,7 +15,7 @@ export interface DeliveredFile {
   hunks: PatchHunk[];
 }
 
-export interface NumberedRow {
+interface NumberedRow {
   mark: "+" | "-" | " ";
   old?: number;
   new?: number;
@@ -53,6 +51,31 @@ export const patchFiles = (patch: string) => {
   }
 
   return files;
+};
+
+/** The files of `git diff --numstat -z`, in patch order; null counts mark a binary file. */
+export const numstatRows = (numstat: string) =>
+  numstat
+    .split("\0")
+    .filter(Boolean)
+    .map((record) => {
+      const [added, removed, ...rest] = record.split("\t");
+
+      return {
+        path: rest.join("\t"),
+        added: added === "-" ? null : Number(added),
+        removed: removed === "-" ? null : Number(removed),
+      };
+    });
+
+/** The k-th group of a patch belongs to the k-th row, so both must come from the same selection of files. */
+export const withHunks = <T extends { path: string }>(
+  rows: readonly T[],
+  patch: string
+) => {
+  const groups = patchFiles(patch);
+
+  return rows.map((row, index) => ({ ...row, hunks: groups[index] ?? [] }));
 };
 
 export const numberedRows = ({ body }: PatchHunk): NumberedRow[] => {

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { MAX_RESPONSE_AGENTS } from "../../../../skills/dispatch/scripts/lib/usage/rows.ts";
+import { MAX_RESPONSE_AGENTS } from "../../../../skills/dispatch/scripts/lib/usage/folds.ts";
 import { isActorAgent } from "../../../../skills/dispatch/scripts/toolkit/domain/diagnostic-events.ts";
 
 test("diagnostic actor aliases accept exactly the serials the usage collector mints", () => {

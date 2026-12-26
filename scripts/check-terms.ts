@@ -100,7 +100,6 @@ const scanProseLine = (
 
     if (replaced !== remaining) {
       errors.push(`${file}:${lineNumber}: ${word} (use ${term})`);
-      // Strip matched Layer 1 phrase so Layer 2 only flags independent tokens.
       remaining = replaced;
     }
   }

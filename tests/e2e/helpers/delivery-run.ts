@@ -1,4 +1,3 @@
-// What every e2e delivery test reads and drives: integration records, commits, refusals and stops.
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
@@ -10,6 +9,7 @@ import { writeFiles } from "../../helpers/files.ts";
 import {
   flag,
   listOf,
+  narrow,
   optional,
   text,
   withFields,
@@ -32,7 +32,6 @@ export const deliveredGuard = withFields({
   paths: listOf(text),
 });
 
-// Cases use independent repositories, so run them concurrently and name the failing case.
 export const each = async (
   modes: string[],
   fn: (mode: string) => Promise<void>
@@ -56,6 +55,48 @@ export const head = (r: Pick<ToolkitRepo, "git">) =>
 export const tree = (r: Pick<ToolkitRepo, "git">, rev: string, cwd?: string) =>
   r.git(["rev-parse", `${rev}^{tree}`], cwd);
 
+export const succeeds = async (
+  r: Pick<ToolkitRepo, "run">,
+  args: string[],
+  hook?: Parameters<ToolkitRepo["run"]>[1]
+) => {
+  const result = await r.run(args, hook);
+
+  assert.equal(result.exit, 0, JSON.stringify(result.output));
+
+  return result.value;
+};
+
+const resumeGuard = withFields({
+  next: text,
+  reason: text,
+  action: optional(text),
+  guide: optional(text),
+});
+
+/** The step that `status show --resume` names. */
+export const resume = async (r: Pick<ToolkitRepo, "run">) => {
+  const { next, reason, action, guide } = narrow(
+    await succeeds(r, ["status", "show", "--resume"]),
+    resumeGuard
+  );
+
+  return { next, reason, action, guide };
+};
+
+/** Commits `files` on the caller's branch outside Dispatch, as the user or another session does. */
+export const callerCommit = (
+  r: Pick<ToolkitRepo, "git" | "root">,
+  files: Record<string, string>,
+  message = "caller change"
+) => {
+  writeFiles(r.root, files);
+  r.git(["add", "--", ...Object.keys(files)]);
+  r.git(["commit", "-qm", message]);
+
+  return head(r);
+};
+
 export const refused = (
   result: { exit: number; output: { reason: string | undefined } },
   reason: string
@@ -76,7 +117,6 @@ export const gitHook = (
   );
 };
 
-/** Lands a T1 writer that holds `files`, by default a changed `src/file.ts`; returns the writer directory. */
 export const landTask = async (
   r: Pick<ToolkitRepo, "session" | "run" | "approveLow">,
   files?: Record<string, string>

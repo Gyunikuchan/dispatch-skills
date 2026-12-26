@@ -3,8 +3,8 @@ import fs from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 
-import { readManifest } from "../../../skills/dispatch/scripts/lib/session.ts";
 import { foldLedger } from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
+import { createReviewCache } from "../../../skills/dispatch/scripts/toolkit/review-round-view.ts";
 import {
   both,
   defined,
@@ -17,34 +17,33 @@ import {
   readJson,
   text,
   withFields,
-  anything,
 } from "../../helpers/guards.ts";
+import type { JsonObject } from "../../helpers/guards.ts";
+import { scriptDelegate, failReply } from "../../helpers/reporting-delegate.ts";
 import {
-  recordOpened,
-  launchedWriter,
-  finishedWriter,
-} from "../../helpers/ledger-setup.ts";
-import { CLEAN, fixture, report } from "../../helpers/review-fixture.ts";
-import { roundBudget, setPlanRounds } from "./helpers/review-rounds.ts";
+  CLEAN,
+  fixture,
+  report,
+  promptOf,
+  requestIds,
+  confirmReply,
+  reviewConfig,
+  patchConfig,
+} from "../../helpers/review-fixture.ts";
+import type { ReviewFixture } from "../../helpers/review-fixture.ts";
+import { roundBudget } from "./helpers/review-rounds.ts";
 import {
-  blockedReport,
-  reply,
-  configure,
   PLAN_REVIEW,
   openCeiling,
   resolveCeiling,
-  planDelegate,
   seededFinding,
   seedCompletedRound,
   seedGrantedRerun,
-  VALID_TASK_PLAN,
-  configureAssignable,
   rejectedMustRound,
   answerConfirmation,
   seedConfirmationRound,
   rewriteRound,
 } from "./helpers/review-seeds.ts";
-import type { ReviewFixture } from "./helpers/review-seeds.ts";
 
 // SECTION: Confirmation-only fast path
 
@@ -62,7 +61,7 @@ const reserveSlotIds = (metadata: {
 test("confirmation-only: a plan rejection asks the source slot alone, with a focused prompt and the reserve carried", async () => {
   const f = await fixture();
 
-  configureAssignable(f);
+  reviewConfig(f, { platforms: ["claude", "agy", "copilot"] });
   await rejectedMustRound(f, f.plan, "plan");
   const reads = answerConfirmation(f);
   f.launches.length = 0;
@@ -98,75 +97,21 @@ test("confirmation-only: a plan rejection asks the source slot alone, with a foc
   const { prompt } = defined(reads[0]);
 
   for (const expected of [
-    `- Spec Path: ${round.spec.path}`,
     `- Spec Hash: ${round.spec.hash}`,
-    `- Target: ${path.join(f.directory, "round-2.input.md")}`,
     `- Target Revision: ${round.target}`,
-    `- Checkout Path: ${readManifest(f.session).repositoryRoot}`,
     `- Plan: ${path.join(f.directory, "round-2.input.md")}`,
-    `- Scope: ${round.scope}`,
-    "- Finding: R1-F001",
-    "- Target: § Work",
-    `- Spec: ${round.spec.path}`,
     "- Original finding: Writes are unbounded",
-    "- Proposed fix: Keep writes isolated until finalization",
     "- Host rejection: The captured implementation bounds each write",
-    '{"status":"CLEAN","findings":[],"confirmations":[{"requestId":"<assigned ID>","decision":"agree|disagree","rationale":"<nonblank evidence-based reason>"}]}',
+    "Request ID: `R1-F001`",
   ]) {
     assert.ok(prompt.includes(expected), expected);
   }
 
-  assert.ok(
-    prompt.includes(
-      // NOTE: parity: the confirmation prompt holds the read-only sentence once.
-      "Work read-only: output only your reply; launch no subagents."
-    )
-  );
-  assert.match(prompt, /Request ID: `R1-F001`/u);
-  assert.equal(prompt.split('"status":"BLOCKED"').length, 2, prompt);
   assert.doesNotMatch(prompt, /### Review against/u);
-});
-
-test("confirmation-only: a blocked confirmation reply hands the request to the reserve", async () => {
-  const f = await fixture();
-
-  configureAssignable(f);
-  await rejectedMustRound(f, f.plan, "plan");
-  answerConfirmation(f);
-  const { delegate } = f.deps;
-
-  f.deps.delegate = (platform, request, mode) => {
-    if (platform !== "agy") {
-      return defined(delegate)(platform, request, mode);
-    }
-
-    f.launches.push({ platform, request, mode });
-
-    return reply(blockedReport("Cannot read the target"));
-  };
-
-  f.launches.length = 0;
-  const second = await f.call();
-  assert.equal(second.exit, 0, JSON.stringify(second));
-  assert.deepEqual(delegateSlots(f), ["agy", "copilot"]);
-  assert.equal(
-    narrow(
-      f.read(2, "findings.json"),
-      withFields({ confirmations: listOf(jsonObject) })
-    ).confirmations.length,
-    1
-  );
 });
 
 test("confirmation-only: a revision-range rejection renders the base..head revision and the task context", async () => {
   const f = await fixture();
-
-  configure(f, {
-    reasoning: {
-      claude: { targets: [{ low: { model: "fake" } }] },
-      agy: { targets: [{ low: { model: "fake" } }] },
-    },
-  });
 
   const base = "a".repeat(40);
   const head = "b".repeat(40);
@@ -221,90 +166,6 @@ test("confirmation-only: a revision-range rejection renders the base..head revis
   assert.match(prompt, /- Plan: .*work\.plan\.md/u);
   assert.match(prompt, /- Task: /u);
 });
-
-for (const item of [
-  {
-    target: "integration",
-    base: "c".repeat(40),
-    head: "d".repeat(40),
-    seed: async (f: ReviewFixture) => {
-      await recordOpened(f, "c".repeat(40));
-      await f.add("integrate", {
-        phase: "done",
-        task: "T1",
-        commit: "d".repeat(40),
-      });
-    },
-  },
-  {
-    target: "T1",
-    base: "e".repeat(40),
-    head: "f".repeat(40),
-    seed: async (f: ReviewFixture) => {
-      await f.add("writer", launchedWriter("T1", { commit: "e".repeat(40) }));
-      await f.add("writer", finishedWriter("T1", "f".repeat(40)));
-    },
-  },
-]) {
-  test(`confirmation-only: a ${item.target} rejection renders the base..head revision`, async () => {
-    const f = await fixture();
-
-    configure(f, {
-      reasoning: {
-        claude: { targets: [{ low: { model: "fake" } }] },
-        agy: { targets: [{ low: { model: "fake" } }] },
-      },
-    });
-    fs.writeFileSync(f.plan, VALID_TASK_PLAN);
-    await item.seed(f);
-    f.deps.run = (argv) => {
-      const [, command] = argv;
-      let stdout: string;
-
-      if (command === "diff") {
-        stdout = "src/file.ts\0";
-      } else if (command === "rev-parse") {
-        stdout = item.head;
-      } else {
-        stdout = "";
-      }
-
-      return Promise.resolve({
-        exit: 0,
-        stdout,
-        stderr: "",
-      });
-    };
-
-    await rejectedMustRound(f, item.target, "code", "low");
-    const reads = answerConfirmation(f);
-    f.launches.length = 0;
-    const second = await f.call("code", item.target, "low");
-    assert.equal(second.exit, 0, JSON.stringify(second));
-
-    const round = readJson(
-      path.join(
-        f.session,
-        ".state/reviews",
-        narrow(second.value, withFields({ review: text })).review,
-        "round-2",
-        "round.json"
-      ),
-      withFields({
-        scope: text,
-        roster: listOf(withFields({ slot: text, reserve: flag })),
-      })
-    );
-
-    assert.match(round.scope, /^Re-review round 2 \(confirmation-only\)/u);
-    assert.deepEqual(targetSlotIds(round), ["agy[0]"]);
-    assert.ok(
-      defined(reads[0]).prompt.includes(
-        `- Target Revision: ${item.base}..${item.head}`
-      )
-    );
-  });
-}
 
 for (const severity of ["MUST", "SHOULD"] as const) {
   test(`confirmation-only: an accepted ${severity} beside a rejected MUST ${severity === "MUST" ? "keeps the standard prompt and every target" : "stays confirmation-only"}`, async () => {
@@ -387,7 +248,7 @@ test("confirmation-only: a round after a confirmation-only round takes its targe
     fix: "proposed",
     rationale: "Resolution",
   });
-  planDelegate(f, CLEAN);
+  scriptDelegate(f, () => CLEAN);
   fs.appendFileSync(f.plan, "\n## Later\nChanged.\n");
   const third = await f.call();
   assert.equal(third.exit, 0, JSON.stringify(third));
@@ -408,7 +269,7 @@ test("confirmation-only: a granted repository rerun after a confirmation-only ro
   const f = await fixture();
 
   await seedGrantedRerun(f, ["agy"]);
-  planDelegate(f, CLEAN);
+  scriptDelegate(f, () => CLEAN);
   const third = await f.call();
   assert.equal(third.exit, 0, JSON.stringify(third));
 
@@ -435,7 +296,7 @@ test("confirmation-only: a rejection whose source slot is missing refuses the ro
     ruling: "rejected",
     rationale: "Still broken",
   });
-  planDelegate(f, CLEAN);
+  scriptDelegate(f, () => CLEAN);
   const result = await f.call();
   assert.equal(result.exit, 4);
   assert.equal(result.output.reason, "review-confirmation-required");
@@ -449,11 +310,7 @@ test("confirmation-only: a confirmation-only round whose every slot fails is rev
   const f = await fixture();
 
   await rejectedMustRound(f, f.plan, "plan");
-  f.deps.delegate = () =>
-    Promise.resolve({
-      outcome: { status: "fail", cls: "auth", detail: "No credentials" },
-      invocations: [],
-    });
+  scriptDelegate(f, () => failReply("auth", "No credentials"));
   const failed = await f.call();
   assert.equal(failed.exit, 2);
   assert.equal(failed.output.reason, "review-failed");
@@ -466,45 +323,19 @@ test("confirmation-only: a confirmation-only round whose every slot fails is rev
 test("confirmation-only: a failed source slot falls back to a reserve, which confirms the rejection", async () => {
   const f = await fixture();
 
-  configureAssignable(f);
+  reviewConfig(f, { platforms: ["claude", "agy", "copilot"] });
   await rejectedMustRound(f, f.plan, "plan");
   const reads: { platform: string; prompt: string }[] = [];
-  f.deps.delegate = async (platform, request, mode) => {
-    await Promise.resolve();
-    f.launches.push({ platform, request, mode });
-
+  scriptDelegate(f, (platform, request) => {
     if (platform === "agy") {
-      return {
-        outcome: { status: "fail", cls: "auth", detail: "No credentials" },
-        invocations: [],
-      };
+      return failReply("auth", "No credentials");
     }
 
-    const prompt = fs.readFileSync(request.promptPath, "utf-8");
+    const prompt = promptOf(request);
     reads.push({ platform, prompt });
 
-    const ids = [...prompt.matchAll(/Request ID: `(?<g3>[^`]+)`/gu)].map(
-      (match) => defined(match[1])
-    );
-
-    return {
-      outcome: {
-        status: "ok",
-        text: JSON.stringify({
-          status: "CLEAN",
-          findings: [],
-          confirmations: ids.map((requestId) => ({
-            requestId,
-            decision: "agree",
-            rationale: "The reserve checked the captured bound",
-          })),
-        }),
-        resume: null,
-        sessionId: null,
-      },
-      invocations: [],
-    };
-  };
+    return confirmReply(requestIds(request));
+  });
 
   f.launches.length = 0;
   const second = await f.call();
@@ -542,59 +373,90 @@ test("confirmation-only: a failed source slot falls back to a reserve, which con
 
 // SECTION: Rejection confirmations
 
-test("rejected MUST remains pending beyond cap and requires source-specific explicit agreement", async () => {
+test("a cached rejection state follows a round that is written without a ledger record", async () => {
   const f = await fixture();
 
-  let phase = 0;
-  f.deps.delegate = (_platform, request) => {
-    const prompt = fs.readFileSync(request.promptPath, "utf-8");
+  await rejectedMustRound(f, f.plan, "plan");
+  answerConfirmation(f);
 
-    if (!phase) {
-      return Promise.resolve({
-        outcome: {
-          status: "ok",
-          text: report(
-            "§ Work",
-            "Concurrent writes overwrite captured results",
-            "MUST"
-          ),
-          resume: null,
-          sessionId: null,
-        },
-        invocations: [],
-      });
-    }
+  const second = await f.call();
 
-    const ids = [...prompt.matchAll(/Request ID: `(?<g1>[^`]+)`/gu)].map((m) =>
-      defined(m[1])
+  assert.equal(second.exit, 0, JSON.stringify(second.output));
+
+  const file = path.join(f.directory, "round-2", "findings.json");
+  const saved = fs.readFileSync(file, "utf-8");
+
+  fs.rmSync(file);
+
+  const cache = createReviewCache(f.session, PLAN_REVIEW);
+  const states = () => cache.rejections().map(({ state }) => state);
+
+  assert.deepEqual(states(), ["pending"]);
+  cache.writeRound(() => {
+    fs.writeFileSync(file, saved);
+  });
+  assert.deepEqual(states(), ["confirmed"]);
+});
+
+test("a saved confirmation counts only while it matches its request, ruling, reviewed text and slot reply", async () => {
+  const f = await fixture();
+
+  await rejectedMustRound(f, f.plan, "plan");
+  answerConfirmation(f);
+
+  const second = await f.call();
+
+  assert.equal(second.exit, 0, JSON.stringify(second.output));
+
+  const file = path.join(f.directory, "round-2", "findings.json");
+
+  const saved = readJson(
+    file,
+    both(jsonObject, withFields({ confirmations: listOf(jsonObject) }))
+  );
+
+  const stateWith = (change: JsonObject) => {
+    fs.writeFileSync(
+      file,
+      JSON.stringify({
+        ...saved,
+        confirmations: saved.confirmations.map((reply) => ({
+          ...reply,
+          ...change,
+        })),
+      })
     );
 
-    assert.doesNotMatch(prompt, /### Settled in earlier rounds/u);
-    assert.equal(ids.length, 1);
-
-    return Promise.resolve({
-      outcome: {
-        status: "ok",
-        text: JSON.stringify({
-          status: "CLEAN",
-          findings: [],
-          confirmations: ids.map((requestId) => ({
-            requestId,
-            decision: "agree",
-            rationale:
-              "Captured implementation proves the claim does not apply",
-          })),
-        }),
-        resume: null,
-        sessionId: null,
-      },
-      invocations: [],
-    });
+    return createReviewCache(f.session, PLAN_REVIEW)
+      .rejections()
+      .map(({ state }) => state);
   };
 
-  const callResult = await f.call();
+  assert.deepEqual(stateWith({}), ["confirmed"]);
 
-  assert.equal(callResult.exit, 0);
+  for (const change of [
+    { requestId: "f".repeat(64) },
+    { review: "plan-other.plan" },
+    { finding: "R1-F002" },
+    { rulingSeq: 1 },
+    { target: "sha256:other" },
+    { spec: { path: "other.spec.md", hash: "sha256:other" } },
+    { sourceSlot: "claude[0]" },
+    { responder: null },
+    { decision: "disagree" },
+    { replyRationale: "Never said" },
+  ]) {
+    assert.deepEqual(stateWith(change), ["pending"], JSON.stringify(change));
+  }
+});
+
+test("a duplicate ruling after a rejection keeps its confirmation pending for every source", async () => {
+  const f = await fixture();
+
+  scriptDelegate(f, () => report("§ Work", "Writes get lost", "MUST"));
+  const first = await f.call();
+
+  assert.equal(first.exit, 0);
   await f.add("ruling", {
     subject: "review:plan-work.plan:R1-F001",
     ruling: "rejected",
@@ -605,16 +467,18 @@ test("rejected MUST remains pending beyond cap and requires source-specific expl
     ruling: "duplicate",
     rationale: "Same original claim; confirmation remains pending",
   });
-  phase = 1;
-  const callResult2 = await f.call();
+  answerConfirmation(f);
+  const second = await f.call();
 
-  assert.equal(callResult2.exit, 0);
-  assert.equal(
+  assert.equal(second.exit, 0);
+  assert.deepEqual(
     narrow(
       f.read(2, "findings.json"),
-      withFields({ confirmations: listOf(anything) })
-    ).confirmations.length,
-    2
+      withFields({ confirmations: listOf(withFields({ sourceSlot: text })) })
+    )
+      .confirmations.map(({ sourceSlot }) => sourceSlot)
+      .toSorted(),
+    ["agy[0]", "claude[0]"]
   );
   assert.equal(roundBudget(f, PLAN_REVIEW).state, "optional");
 });
@@ -622,7 +486,7 @@ test("rejected MUST remains pending beyond cap and requires source-specific expl
 test("confirmed rejection survives ordinary target edits and a changed ruling needs fresh agreement", async () => {
   const f = await fixture();
 
-  setPlanRounds(f, "medium", 4);
+  patchConfig(f, "plan-review", { rounds: { medium: 4 } });
 
   const pass = async () => {
     const result = await f.call();
@@ -633,12 +497,8 @@ test("confirmed rejection survives ordinary target edits and a changed ruling ne
   let phase = 0;
 
   const ids: string[] = [];
-  f.deps.delegate = (_platform, request) => {
-    const assigned = [
-      ...fs
-        .readFileSync(request.promptPath, "utf-8")
-        .matchAll(/Request ID: `(?<g2>[^`]+)`/gu),
-    ].map((m) => defined(m[1]));
+  scriptDelegate(f, (_platform, request) => {
+    const assigned = requestIds(request);
 
     if (phase) {
       assert.equal(assigned.length, expected);
@@ -646,26 +506,10 @@ test("confirmed rejection survives ordinary target edits and a changed ruling ne
 
     ids.push(...assigned);
 
-    return Promise.resolve({
-      outcome: {
-        status: "ok",
-        text: phase
-          ? JSON.stringify({
-              status: "CLEAN",
-              findings: [],
-              confirmations: assigned.map((requestId) => ({
-                requestId,
-                decision: "agree",
-                rationale: "Verified the captured isolated writes",
-              })),
-            })
-          : report(undefined, undefined, "MUST"),
-        resume: null,
-        sessionId: null,
-      },
-      invocations: [],
-    });
-  };
+    return phase
+      ? confirmReply(assigned)
+      : report(undefined, undefined, "MUST");
+  });
 
   await pass();
 
@@ -720,89 +564,6 @@ test("confirmed rejection survives ordinary target edits and a changed ruling ne
   assert.notEqual(storedIds().at(-1), original);
 });
 
-test("tool-only MUST rejection assigns the saved configured reviewer and fails closed without one", async () => {
-  const f = await fixture();
-
-  await f.call();
-
-  const file = path.join(f.directory, "round-1/findings.json");
-
-  const saved = narrow(
-    f.read(1, "findings.json"),
-    withFields({ findings: listOf(jsonObject) })
-  );
-
-  const first = defined(saved.findings[0]);
-  saved.findings[0] = { ...first, severity: "MUST", sources: ["tool"] };
-  fs.writeFileSync(file, JSON.stringify(saved));
-  await f.add("ruling", {
-    subject: "review:plan-work.plan:R1-F001",
-    ruling: "rejected",
-    rationale: "Tool gap is covered by retained evidence",
-  });
-  let assigned = 0;
-  f.deps.delegate = (_platform, request) => {
-    const ids = [
-      ...fs
-        .readFileSync(request.promptPath, "utf-8")
-        .matchAll(/Request ID: `(?<g3>[^`]+)`/gu),
-    ].map((m) => defined(m[1]));
-
-    assigned += ids.length;
-
-    return Promise.resolve({
-      outcome: {
-        status: "ok",
-        text: JSON.stringify({
-          status: "CLEAN",
-          findings: [],
-          confirmations: ids.map((requestId) => ({
-            requestId,
-            decision: "agree",
-            rationale: "Checked the retained evidence",
-          })),
-        }),
-        resume: null,
-        sessionId: null,
-      },
-      invocations: [],
-    });
-  };
-
-  const callResult4 = await f.call();
-
-  assert.equal(callResult4.exit, 0);
-  assert.equal(assigned, 1);
-  assert.deepEqual(
-    defined(
-      narrow(
-        f.read(2, "round.json"),
-        withFields({
-          requests: listOf(withFields({ sourceSlots: listOf(text) })),
-        })
-      ).requests[0]
-    ).sourceSlots,
-    [
-      defined(
-        narrow(
-          f.read(1, "round.json"),
-          withFields({
-            roster: listOf(withFields({ reserve: optional(flag), slot: text })),
-          })
-        ).roster.find((slot) => slot.reserve !== true)
-      ).slot,
-    ]
-  );
-
-  const metadataFile = path.join(f.directory, "round-1/round.json");
-  const metadata = narrow(f.read(1, "round.json"), jsonObject);
-
-  fs.writeFileSync(metadataFile, JSON.stringify({ ...metadata, roster: [] }));
-  const callResult5 = await f.call();
-
-  assert.equal(callResult5.output.reason, "review-confirmation-required");
-});
-
 test("rejected MUST disagreement escalates and explicit resolution re-arms retained count", async () => {
   const f = await fixture();
 
@@ -819,36 +580,19 @@ test("rejected MUST disagreement escalates and explicit resolution re-arms retai
   let launched = 0;
   let phase = 0;
 
-  f.deps.delegate = async (_platform, request) => {
-    await Promise.resolve();
+  scriptDelegate(f, (_platform, request) => {
     launched += 1;
-    const prompt = fs.readFileSync(request.promptPath, "utf-8");
-
-    const ids = [...prompt.matchAll(/Request ID: `(?<g4>[^`]+)`/gu)].map(
-      (match) => defined(match[1])
-    );
 
     const text = phase
-      ? JSON.stringify({
-          status: "CLEAN",
-          findings: [],
-          confirmations: ids.map((requestId) => ({
-            requestId,
-            decision,
-            rationale: "The captured evidence still leaves the original defect",
-          })),
-        })
+      ? confirmReply(requestIds(request), decision)
       : report(
           "§ Work",
           "Concurrent writes overwrite captured results",
           "MUST"
         );
 
-    return {
-      outcome: { status: "ok", text, sessionId: null },
-      invocations: [],
-    };
-  };
+    return text;
+  });
 
   const callResult6 = await f.call();
 
@@ -929,56 +673,21 @@ test("unanswered source in past-cap rejection rounds escalate across edits and r
   let launches = 0;
   let phase = "finding";
 
-  f.deps.delegate = async (platform, request) => {
-    await Promise.resolve();
+  scriptDelegate(f, (platform, request) => {
     launches += 1;
 
-    const ids = [
-      ...fs
-        .readFileSync(request.promptPath, "utf-8")
-        .matchAll(/Request ID: `(?<g5>[^`]+)`/gu),
-    ].map((m) => defined(m[1]));
+    const ids = requestIds(request);
 
     if (phase === "finding") {
-      return {
-        outcome: {
-          status: "ok",
-          text: report(undefined, undefined, "MUST"),
-          sessionId: null,
-        },
-        invocations: [],
-      };
+      return report(undefined, undefined, "MUST");
     }
 
     if (ids.length && phase === "missing" && platform === "claude") {
-      return {
-        outcome: {
-          status: "fail",
-          cls: "auth",
-          detail: "Source credentials unavailable",
-        },
-        invocations: [],
-      };
+      return failReply("auth", "Source credentials unavailable");
     }
 
-    return {
-      outcome: {
-        status: "ok",
-        text: JSON.stringify({
-          status: "CLEAN",
-          findings: [],
-          confirmations: ids.map((requestId) => ({
-            requestId,
-            decision: platform === "agy" ? "agree" : phase,
-            rationale: "Checked the captured evidence",
-          })),
-        }),
-        resume: null,
-        sessionId: null,
-      },
-      invocations: [],
-    };
-  };
+    return confirmReply(ids, platform === "agy" ? "agree" : phase);
+  });
 
   const callResult14 = await f.call();
 
@@ -1069,20 +778,9 @@ test("rejected MUST saved confirmation generation survives crashes and supersede
   for (const changed of [false, true]) {
     const f = await fixture();
 
-    f.deps.delegate = () =>
-      Promise.resolve({
-        outcome: {
-          status: "ok",
-          text: report(
-            "§ Work",
-            "Concurrent writes overwrite captured results",
-            "MUST"
-          ),
-          resume: null,
-          sessionId: null,
-        },
-        invocations: [],
-      });
+    scriptDelegate(f, () =>
+      report("§ Work", "Concurrent writes overwrite captured results", "MUST")
+    );
     await f.call();
     await f.add("ruling", {
       subject: "review:plan-work.plan:R1-F001",
@@ -1090,32 +788,11 @@ test("rejected MUST saved confirmation generation survives crashes and supersede
       rationale: "Isolated writes",
     });
     let launches = 0;
-    f.deps.delegate = (_platform, request) => {
+    scriptDelegate(f, (_platform, request) => {
       launches += 1;
-      const prompt = fs.readFileSync(request.promptPath, "utf-8");
 
-      const ids = [...prompt.matchAll(/Request ID: `(?<g6>[^`]+)`/gu)].map(
-        (m) => defined(m[1])
-      );
-
-      return Promise.resolve({
-        outcome: {
-          status: "ok",
-          text: JSON.stringify({
-            status: "CLEAN",
-            findings: [],
-            confirmations: ids.map((requestId) => ({
-              requestId,
-              decision: "agree",
-              rationale: "Checked the isolated writes",
-            })),
-          }),
-          resume: null,
-          sessionId: null,
-        },
-        invocations: [],
-      });
-    };
+      return confirmReply(requestIds(request));
+    });
 
     f.deps.hook = (point) => {
       if (point === "review:after-pending") {

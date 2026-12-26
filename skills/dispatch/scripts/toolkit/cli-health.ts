@@ -8,10 +8,8 @@ import type {
 } from "../lib/quota-record.ts";
 import type { QuotaStore } from "../lib/quota-store.ts";
 import {
-  coolingBuckets,
   deadCliFailures,
   emptyOutputBreakerOpen,
-  quotaBucket,
   quotaCooling,
 } from "../policy/quota.ts";
 
@@ -23,7 +21,7 @@ const failOpen = <T>(work: () => T, fallback: T) => {
   }
 };
 
-/** What the session knows about a CLI before and after a launch. A store fault never fails a launch: reads answer healthy and writes are lost. */
+/** A store fault never fails a launch: reads answer healthy and writes are lost. */
 export const cliHealth = (store: QuotaStore) => {
   const quotas = new Map<
     string,
@@ -39,7 +37,7 @@ export const cliHealth = (store: QuotaStore) => {
         const marker = store.generation(key);
 
         const observations = failOpen(
-          () => store.observations(marker, coolingBuckets(now)),
+          () => store.observations(marker, now),
           []
         );
 
@@ -61,7 +59,7 @@ export const cliHealth = (store: QuotaStore) => {
       const marker = quotaOf(key, now)?.marker;
 
       if (marker !== undefined) {
-        failOpen(() => store.observe(marker, quotaBucket(now), now), false);
+        failOpen(() => store.observe(marker, now), false);
       }
     },
 
@@ -90,7 +88,7 @@ export const cliHealth = (store: QuotaStore) => {
   };
 };
 
-/** The user's explicit retry: the key and every breaker of its platform start clean. A store fault surfaces. */
+/** The user's explicit retry, so a store fault surfaces. */
 export const reprobeCli = (store: QuotaStore, key: QuotaKey, now: number) => {
   store.renewGeneration(key);
   store.appendEmptyOutput(key, "empty-output-reset", now);

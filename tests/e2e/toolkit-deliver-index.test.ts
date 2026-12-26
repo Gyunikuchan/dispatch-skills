@@ -53,7 +53,6 @@ describe("worktree deliver caller index", { concurrency: true }, () => {
 
     fs.rmSync(path.join(r.root, ".git/hooks/pre-commit"));
 
-    // The repair drops one delivered file and rewrites another.
     const w = r.integration;
 
     fs.rmSync(path.join(w, "bin/blob.bin"));

@@ -3,7 +3,11 @@ import path from "node:path";
 
 import { toPosixPath } from "../lib/fs-ext.ts";
 import { writeAtomic } from "../lib/node-fs-ext.ts";
-import { statePath } from "../lib/session-paths.ts";
+import {
+  statePath,
+  SUMMARY_FILE,
+  walkthroughName,
+} from "../lib/session-paths.ts";
 import { ToolError } from "../lib/tool-error.ts";
 import { writeBrief } from "./brief-shared.ts";
 import { coldReadBrief } from "./cold-read.ts";
@@ -22,11 +26,12 @@ import {
   parseReviewSubject,
   rejectionId,
 } from "./domain/ids.ts";
+import { isScreenshot } from "./domain/relative-path.ts";
 import type { ParsedPlan } from "./domain/types.ts";
 import {
   criterionStatusCounts,
   currentTree,
-  inspectionSubjects,
+  owedProof,
   isCleanTree,
   verifiedStage,
 } from "./evidence.ts";
@@ -41,14 +46,13 @@ import {
   landedDelivery,
   liteCoveredCommits,
   openFollowUp,
-  workHistory,
 } from "./integration-state.ts";
 import { lateFixScope } from "./late-fix-paths.ts";
 import { withLedger } from "./ledger-append.ts";
 import { foldLedger } from "./ledger.ts";
 import { present } from "./narrow.ts";
-import { checks, loadPlan, ownedPaths } from "./plan-view.ts";
-import { proofView } from "./proof-view.ts";
+import { checks, ownedPaths } from "./plan-view.ts";
+import { proofView, proofWarnings } from "./proof-view.ts";
 import type { ProofView } from "./proof-view.ts";
 import {
   binding,
@@ -62,17 +66,21 @@ import { retroWarning } from "./retro.ts";
 import { reviewRows } from "./review-findings.ts";
 import { completedReviewRounds } from "./review-state.ts";
 import { squashState } from "./squash.ts";
-import { planStem, storyState, workState } from "./story-state.ts";
-import { currentRuntimeVerification } from "./verification-state.ts";
+import { storyState, workState } from "./story-state.ts";
+import {
+  currentRuntimeVerification,
+  lateFixes,
+  openRechecks,
+} from "./verification-state.ts";
 import { renderVerificationSummary } from "./verification-summary.ts";
-import { isScreenshot, walkthroughPage } from "./walkthrough-page.ts";
+import { walkthroughPage } from "./walkthrough-page.ts";
 import type { WalkthroughView } from "./walkthrough-page.ts";
 
 interface ReviewFixReport {
   commit: string;
   reason: string;
   metadata: ReviewFix;
-  status: "re-reviewed" | "verified but not re-reviewed" | "not verified";
+  status: WalkthroughView["reviewFixes"][number]["status"];
   paths: string[];
   verification?: {
     tree: string;
@@ -85,36 +93,21 @@ type Snapshot = Awaited<ReturnType<typeof capture>>;
 
 type StoryState = Awaited<ReturnType<typeof storyState>>;
 
-const SUMMARY_FILE = "verification-summary.md";
-
-/** The completed integration review rounds that reviewed their own target and kept a done slot; a missing or malformed file drops its round. */
+/** A missing or malformed file drops its round. */
 const doneReviewRounds = (session: string) =>
   completedReviewRounds(session).filter((round) => round.done);
 
 const walkthroughPaths = (session: string, snapshot: Snapshot) => {
-  const file = path.join(session, `${snapshot.planStem}.walkthrough.html`);
+  const file = path.join(session, walkthroughName(snapshot.planStem));
 
   return { file, relative: toPosixPath(path.relative(session, file)) };
 };
 
-/** Captures only the plan, ledger and Git facts needed to decide completion. */
 // oxlint-disable-next-line eslint/complexity -- capture branches per bind state, integration presence, and fix-record kind.
 const capture = async (ctx: HandlerContext, fold: Fold) => {
-  const plan = loadPlan(fold, ctx.manifest);
-  const bound = present(binding(fold), "the bind record");
-  const planPath = present(bound.plan, "the bound plan path");
-  const integration = integrationRecord(fold);
   const integrationPath = integrationCheckout(ctx.session, fold);
-
-  const checkRows = checks(plan);
-
-  const { content, criteria } = await workState(
-    ctx,
-    fold,
-    integrationPath,
-    checkRows
-  );
-
+  const work = await workState(ctx, fold, integrationPath);
+  const { plan, planChecks: checkRows, content } = work;
   const head = content?.head ?? null;
   const current = content?.trees ?? null;
 
@@ -150,8 +143,7 @@ const capture = async (ctx: HandlerContext, fold: Fold) => {
 
     const verification =
       !reviewed &&
-      typeof head === "string" &&
-      head !== "" &&
+      head !== null &&
       hasCurrentVerification &&
       // oxlint-disable-next-line eslint/no-await-in-loop -- iterations share mutable orchestration state and control flow; sequential execution is by design.
       (await isAncestor(ctx.deps, repository, commit, head))
@@ -193,8 +185,6 @@ const capture = async (ctx: HandlerContext, fold: Fold) => {
     planTaskIds.has(task)
   );
 
-  const stem = planStem(planPath, plan.title);
-
   let rejectionConfirmations: RejectionState[] = [];
   let confirmationError: string | undefined;
 
@@ -214,18 +204,11 @@ const capture = async (ctx: HandlerContext, fold: Fold) => {
   const coverage = coverageState(ctx.session, fold, INTEGRATION_REVIEW);
 
   return {
-    fold,
-    bound,
-    plan,
-    planStem: stem,
-    integration,
+    ...work,
+    bound: present(binding(fold), "the bind record"),
+    integration: integrationRecord(fold),
     integrationPath,
-    head,
-    current,
-    statuses: criteria,
     landed: landedDelivery(fold),
-    // Without an integration there is no commit to start from.
-    history: integration ? workHistory(fold) : undefined,
     integrated: integrated.length,
     rejectionConfirmations,
     confirmationError,
@@ -282,7 +265,6 @@ const materialize = (
     .filter((change) => change.owners.length === 0)
     .map((change) => change.path);
 
-  // A file goes to its first owner in plan order.
   const taskGroups =
     plan.tasks.length > 1
       ? [
@@ -404,7 +386,7 @@ const materialize = (
     review = { rows: [], rounds: [] };
   }
 
-  const proof = proofView(snapshot.fold, "integration");
+  const proof = story.proofs.integration;
   const commit = landed?.commit ?? null;
 
   const view: WalkthroughView = {
@@ -420,7 +402,7 @@ const materialize = (
     diffRange: {
       // NOTE: without an integration there is no base, and no file to diff.
       base: history?.base ?? "HEAD",
-      commit: commit ?? snapshot.head ?? "HEAD",
+      commit: commit ?? snapshot.content?.head ?? "HEAD",
     },
     risk: { tier: plan.risk.level, reason: plan.risk.reason },
     story: story.story ?? null,
@@ -428,15 +410,18 @@ const materialize = (
     files: story.files,
     shared: story.shared,
     scope: lateFixScope(plan),
-    criteria: snapshot.statuses.map((row) => ({
-      ...row,
-      title:
-        plan.criteria.find((criterion) => criterion.id === row.criterion)
-          ?.title ?? row.criterion,
-    })),
+    criteria: snapshot.criteria,
     ...(proof && { proof }),
     proofFinal:
       !proof || currentRuntimeVerification(snapshot.fold) !== undefined,
+    owedRechecks: proof
+      ? openRechecks(snapshot.fold).map(({ data }) => data.reason)
+      : [],
+    uncoveredFixes: proof
+      ? lateFixes(snapshot.fold).fixes.filter(
+          (fix) => fix.state === "unaddressed"
+        )
+      : [],
     screenshots: screenshotsOf(ctx.session, proof),
     openEscalations,
     ids: story.ids,
@@ -463,7 +448,7 @@ const materialize = (
       ),
     })),
     reviewsUnreadable: confirmationError !== undefined,
-    ...(snapshot.coverage !== undefined && { coverage: snapshot.coverage }),
+    coverage: snapshot.coverage,
     reviewFixes: snapshot.reviewFixes,
     unplanned,
     edits,
@@ -545,12 +530,15 @@ const publishReport = (
 
   writeAtomic(file, `<!doctype html>${renderHtml(page)}`);
 
-  const otherProof = proofView(snapshot.fold, "other");
+  const otherProof = story.proofs.other;
 
   if (otherProof) {
     writeAtomic(
       path.join(ctx.session, SUMMARY_FILE),
-      renderVerificationSummary(otherProof)
+      renderVerificationSummary(
+        otherProof,
+        proofWarnings(snapshot.fold, "other")
+      )
     );
   }
 
@@ -587,8 +575,7 @@ const publishReport = (
       : `; confirmation unavailable: ${value.confirmationError}`;
 
   return {
-    ok: true,
-    exit: 0,
+    ok: true as const,
     summary:
       (complete ? "complete: " : "") +
       summary +
@@ -626,12 +613,11 @@ const unboundSummary = (ctx: HandlerContext, fold: Fold) => {
 
   writeAtomic(
     path.join(ctx.session, SUMMARY_FILE),
-    renderVerificationSummary(proof)
+    renderVerificationSummary(proof, proofWarnings(fold, "other"))
   );
 
   return {
-    ok: true,
-    exit: 0,
+    ok: true as const,
     summary: `verification summary ${SUMMARY_FILE}; target other; cycle ${proof.cycle}; outcome ${proof.outcome}`,
     value: {
       path: SUMMARY_FILE,
@@ -667,38 +653,34 @@ export const reportRender = async (ctx: HandlerContext) => {
     throw noIntegration();
   }
 
-  const story = await storyState(ctx, fold, snapshot.integrationPath);
+  const story = await storyState(ctx, snapshot);
   ctx.observer?.walkthrough(writtenAt(story.path));
 
   return publishReport(ctx, snapshot, story, "rendered", diagnostics);
 };
 
 const nextActions = (plan: ParsedPlan, missing: readonly string[]) => {
-  const rows = checks(plan).filter((row) => missing.includes(row.criterion));
-  const rulings = inspectionSubjects(rows, missing);
-
-  const reviews = rows
-    .filter((row) => row.evidenceClass === "review")
-    .map((row) => row.criterion);
+  const owed = owedProof(checks(plan), missing);
 
   return [
-    rulings.length > 0 && `ruling ${rulings.join(", ")} on the current tree`,
-    reviews.length > 0 && `user manual-complete for ${reviews.join(", ")}`,
-    rulings.length + reviews.length < rows.length && "check run",
+    owed.inspections.length > 0 &&
+      `ruling ${owed.inspections.join(", ")} on the current tree`,
+    owed.reviews.length > 0 &&
+      `user manual-complete for ${owed.reviews.join(", ")}`,
+    owed.checks.length > 0 && "check run",
   ]
     .filter((step) => step !== false)
     .join("; ");
 };
 
-/** Why no delivery holds the work: none landed, or the checkout, when there is one, moved on from the delivered source. */
 const undelivered = async (
   ctx: HandlerContext,
   snapshot: Snapshot
 ): Promise<string | undefined> => {
-  const { landed, integrationPath, head } = snapshot;
+  const { landed, integrationPath, content } = snapshot;
 
   if (!landed) {
-    return `No landed delivery matches integration HEAD ${head ?? "unknown"}; run worktree deliver`;
+    return `No landed delivery matches integration HEAD ${content?.head ?? "unknown"}; run worktree deliver`;
   }
 
   if (integrationPath === null) {
@@ -743,8 +725,7 @@ const refusal = async (ctx: HandlerContext, snapshot: Snapshot) => {
     .map((status) => status.criterion);
 
   const dirty =
-    snapshot.current !== null &&
-    snapshot.current.testedTree !== snapshot.current.headTree;
+    snapshot.content !== null && !isCleanTree(snapshot.content.trees);
 
   if (missing.length) {
     return new ToolError(
@@ -763,12 +744,11 @@ export const reportComplete = async (ctx: HandlerContext) => {
     const snapshot = await capture(ctx, tx.fold);
     const blocked = await refusal(ctx, snapshot);
 
-    // The diff is read only when every other delivery gate passes.
     if (blocked) {
       return { snapshot, refusal: blocked };
     }
 
-    const story = await storyState(ctx, tx.fold, snapshot.integrationPath);
+    const story = await storyState(ctx, snapshot);
 
     const refused = storyRefusal(story);
 
@@ -792,8 +772,7 @@ export const reportComplete = async (ctx: HandlerContext) => {
 
   if (captured.refusal) {
     return {
-      ok: false,
-      exit: captured.refusal.exit,
+      ok: false as const,
       reason: captured.refusal.reason,
       summary: captured.refusal.message,
       value: {

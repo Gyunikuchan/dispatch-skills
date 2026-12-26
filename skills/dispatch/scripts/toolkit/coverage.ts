@@ -4,12 +4,7 @@ import { quotaStore } from "../lib/quota-store.ts";
 import { deadCliBreakerOpen } from "../policy/quota.ts";
 import { cliHealth } from "./cli-health.ts";
 import { coverageIdPrefix } from "./domain/ids.ts";
-import {
-  attemptsFile,
-  isFailedAttempts,
-  isSlotOutcome,
-  slotFile,
-} from "./fanout/store.ts";
+import { attemptsFile, isFailedAttempts, readSlot } from "./fanout/store.ts";
 import type { SlotOutcome } from "./fanout/store.ts";
 import { coverageDecision, isQuotedByUser, rowsOf } from "./records.ts";
 import type { Fold } from "./records.ts";
@@ -26,7 +21,6 @@ import { readStoredAs, valueOrRefuse } from "./stored-file.ts";
 
 export type CoverageDecision = "none" | "rerun" | "majority" | "user";
 
-/** No coverage can be established; the message names the file that cannot be trusted. */
 interface UnreadableCoverage {
   state: "unreadable";
   message: string;
@@ -34,16 +28,11 @@ interface UnreadableCoverage {
 
 export interface CoverageState {
   state: "readable";
-  // saved non-reserve logical slots across applicable rounds
-  targets: string[];
-  // closed targets whose latest event in applicable rounds is a whole-target completion
-  completed: string[];
-  // failed targets with no later whole-target completion and no override
+  // failed non-reserve slots of applicable rounds with no later whole-target completion and no override
   open: string[];
   // open slots whose failures after the first include a whole-target failure
   reran: string[];
   overridden: { slot: string; quote: string; seq: number }[];
-  coverageRounds: number[];
   // a round before the current incomplete round has `coverageUse: 'free'`
   freeUsed: boolean;
   // grant records outnumber such rounds with `coverageUse: 'grant'`
@@ -106,9 +95,9 @@ const coverageRounds = (session: string, fold: Fold, review: string) => {
     const saved: [string, SlotOutcome | null][] = [];
 
     for (const slot of slots) {
-      const read = readStoredAs(
-        slotFile(reviewGenerationDirectory(dir, metadata.generation), slot),
-        isSlotOutcome
+      const read = readSlot(
+        reviewGenerationDirectory(dir, metadata.generation),
+        slot
       );
 
       if (read.state === "missing") {
@@ -265,14 +254,9 @@ export const coverageState = (
 
   return {
     state: "readable",
-    targets,
-    completed,
     open,
     reran: open.filter(rerun),
     overridden,
-    coverageRounds: rounds
-      .filter((round) => round.metadata.mode === "coverage")
-      .map((round) => round.number),
     decision,
     incomplete,
     freeUsed: rounds.some(

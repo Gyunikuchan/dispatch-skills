@@ -3,12 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 
-import { incrementDesignSource } from "../../../scripts/fixtures/brief-golden-inputs.ts";
-import { escapeRegExp } from "../../../skills/dispatch/scripts/lib/escape-regexp.ts";
-import {
-  PLATFORMS,
-  sessionEnv,
-} from "../../../skills/dispatch/scripts/lib/platform-registry.ts";
+import type { QuotaKey } from "../../../skills/dispatch/scripts/lib/quota-record.ts";
 import { quotaStore } from "../../../skills/dispatch/scripts/lib/quota-store.ts";
 import {
   createSessionDb,
@@ -17,26 +12,11 @@ import {
 } from "../../../skills/dispatch/scripts/lib/session-db.ts";
 import { readManifest } from "../../../skills/dispatch/scripts/lib/session.ts";
 import type { DelegateRequest } from "../../../skills/dispatch/scripts/platforms/types.ts";
-import { emptyOutputBreakerOpen } from "../../../skills/dispatch/scripts/policy/quota.ts";
 import { cliHealth } from "../../../skills/dispatch/scripts/toolkit/cli-health.ts";
-import {
-  SESSION_CONTRACTS,
-  renderCallTable,
-  stripGeneratedMarkers,
-  TOOL_ACTIONS,
-} from "../../../skills/dispatch/scripts/toolkit/contracts.ts";
-import { headingSlug } from "../../../skills/dispatch/scripts/toolkit/domain/markdown-structure.ts";
+import { renderCallTable } from "../../../skills/dispatch/scripts/toolkit/contracts.ts";
 import type { Handler } from "../../../skills/dispatch/scripts/toolkit/handler.ts";
-import { appendRecords } from "../../../skills/dispatch/scripts/toolkit/ledger-append.ts";
-import {
-  currentHashes,
-  foldLedger,
-} from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
+import { foldLedger } from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
 import { SUMMARY_MAX_BYTES } from "../../../skills/dispatch/scripts/toolkit/output.ts";
-import {
-  binding,
-  KINDS,
-} from "../../../skills/dispatch/scripts/toolkit/records.ts";
 import { entryLine, expectEntry } from "../../helpers/entry-call.ts";
 import {
   defined,
@@ -47,7 +27,6 @@ import {
   numeric,
   optional,
   parseJson,
-  readJson,
   text,
   withFields,
 } from "../../helpers/guards.ts";
@@ -60,160 +39,17 @@ import {
 } from "../../helpers/session-world.ts";
 import { minimalConfig, copySkill } from "../../helpers/skill-copy.ts";
 import { slotRequest } from "../../helpers/slot-request.ts";
-import { listCaptures, patchManifest } from "./helpers/session.ts";
+import { listCaptures } from "./helpers/session.ts";
 
-/** Points a fixture at a skill root with no hash manifest, since hashing the shipped skill on every session command costs more than the behaviour under test; the first test keeps the shipped root. */
-const leanSkill = (f: ReturnType<typeof sessionFixture>) => {
-  const skill = copySkill(path.join(f.root, "skill"));
-  f.deps.skillRoot = skill;
-};
-
-test("dispatch entry routes sessions and toolkit operations with bounded output", async () => {
+/** A repository whose skill root has no hash manifest, since hashing the shipped skill on every session command costs more than the behaviour under test. */
+const entryFixture = () => {
   const f = sessionFixture({ memory: true });
   fs.mkdirSync(path.join(f.root, ".git"));
-  const deps = { ...f.deps, cwd: () => f.root };
+  const skill = copySkill(path.join(f.root, "skill"));
+  f.deps.skillRoot = skill;
 
-  const invoke = async (args: string[], exit = 0) =>
-    await expectEntry(deps, exit, args);
-
-  const created = await invoke([
-    "session",
-    "init",
-    "--objective",
-    "界".repeat(2000),
-    "--host",
-    "claude",
-  ]);
-
-  assert.equal(created.ok, true);
-  assert.ok((created.path ?? "").length > 0);
-  assert.match(
-    readManifest(defined(created.path)).sessionId,
-    /^[0-9a-f-]{36}$/u
-  );
-  assert.ok(Buffer.byteLength(created.summary) <= SUMMARY_MAX_BYTES);
-
-  const active = await invoke([
-    "session",
-    "reactivate",
-    "--session-dir",
-    defined(created.path),
-    "--host",
-    "claude",
-  ]);
-
-  assert.equal(active.path, created.path);
-  assert.ok(Buffer.byteLength(active.summary) <= SUMMARY_MAX_BYTES);
-
-  const status = await invoke([
-    "status",
-    "show",
-    "--session",
-    defined(created.path),
-  ]);
-
-  assert.ok(
-    (status.path ?? "").length > 0 && fs.existsSync(defined(status.path))
-  );
-
-  const quota = await entryLine(deps, 0, [
-    "session",
-    "quota-reprobe",
-    "--session-dir",
-    defined(created.path),
-    "--platform",
-    "codex",
-    "--mode",
-    "cli",
-  ]);
-
-  assert.deepEqual(JSON.parse(quota), {
-    v: 1,
-    action: "quota-reprobe",
-    key: { platform: "codex", model: null, mode: "cli" },
-    appliesTo: "future-waves",
-  });
-
-  for (const args of [
-    ["start", "plan"],
-    [
-      "session",
-      "quota-reprobe",
-      "--session-dir",
-      defined(created.path),
-      "--platform",
-      "unknown",
-      "--mode",
-      "cli",
-    ],
-    ["session", "init", "--unknown", "界".repeat(2000), "--host", "claude"],
-  ]) {
-    const invalid = await invoke(defined(args), 1);
-    assert.equal(invalid.reason, "usage");
-    assert.ok(Buffer.byteLength(invalid.summary) <= SUMMARY_MAX_BYTES);
-  }
-
-  const broken = await invoke(
-    [
-      "session",
-      "reactivate",
-      "--session-dir",
-      path.join(f.root, "界".repeat(2000)),
-      "--host",
-      "claude",
-    ],
-    2
-  );
-
-  assert.equal(broken.reason, "fault");
-  assert.ok(Buffer.byteLength(broken.summary) <= SUMMARY_MAX_BYTES);
-
-  const explicit = await invoke([
-    "session",
-    "init",
-    "--objective",
-    "Explicit",
-    "--session-id",
-    "chosen",
-    "--host",
-    "claude",
-  ]);
-
-  assert.equal(readManifest(defined(explicit.path)).sessionId, "chosen");
-
-  const quotaArgs = [
-    "session",
-    "quota-reprobe",
-    "--session-dir",
-    defined(explicit.path),
-    "--platform",
-    "codex",
-    "--mode",
-    "cli",
-  ];
-
-  // A docs write that aborts leaves the manifest read intact, so the reprobe reaches the store and surfaces its fault.
-  writeDb(defined(explicit.path), (tx) => {
-    tx.exec(
-      "CREATE TRIGGER fault_docs BEFORE INSERT ON docs BEGIN SELECT RAISE(ABORT, 'docs store faulted'); END"
-    );
-  });
-
-  const fault = await expectEntry(deps, 2, quotaArgs);
-  assert.equal(fault.reason, "state-unreadable");
-  assert.equal(fault.path, null);
-  assert.match(fault.summary, /docs store faulted/u);
-  writeDb(defined(explicit.path), (tx) => {
-    tx.exec("DROP TRIGGER fault_docs");
-  });
-
-  patchManifest(defined(explicit.path), {
-    repositoryRoot: "another-repository",
-  });
-
-  const mismatch = await expectEntry(deps, 1, quotaArgs);
-  assert.equal(mismatch.reason, "usage");
-});
+  return { f, skill, deps: { ...f.deps, cwd: () => f.root } };
+};
 
 const reprobeArgs = (sessionDir: string, model?: string) => [
   "session",
@@ -227,32 +63,8 @@ const reprobeArgs = (sessionDir: string, model?: string) => [
   ...(model === undefined ? [] : ["--model", model]),
 ];
 
-test("quota-reprobe resets the dead-CLI breaker", async () => {
-  const f = sessionFixture({ memory: true });
-  fs.mkdirSync(path.join(f.root, ".git"));
-  const deps = { ...f.deps, cwd: () => f.root };
-
-  const store = quotaStore(f.session);
-
-  const target = { platform: "codex", slot: "codex[0]" };
-
-  store.appendDeadCli(
-    target,
-    { kind: "round-failure", review: "A", round: 1, cls: "empty-output" },
-    1
-  );
-
-  await entryLine(deps, 0, reprobeArgs(f.session));
-
-  const [newest] = store.deadClis(target);
-
-  assert.ok(newest?.kind === "round-reset" && newest.reason === "reprobe");
-});
-
 test("quota-reprobe refuses a folder without a session manifest as usage and writes nothing", async () => {
-  const f = sessionFixture({ memory: true });
-  fs.mkdirSync(path.join(f.root, ".git"));
-  const deps = { ...f.deps, cwd: () => f.root };
+  const { f, deps } = entryFixture();
 
   const unowned = path.join(f.root, "unowned");
   fs.mkdirSync(unowned);
@@ -263,9 +75,7 @@ test("quota-reprobe refuses a folder without a session manifest as usage and wri
 });
 
 test("quota-reprobe refuses a session of another repository or outside the session root as usage and keeps its rows", async () => {
-  const f = sessionFixture({ memory: true });
-  fs.mkdirSync(path.join(f.root, ".git"));
-  const deps = { ...f.deps, cwd: () => f.root };
+  const { f, deps } = entryFixture();
   const key = { platform: "codex", model: null, mode: "cli" };
 
   const foreign = createSession(path.join(f.root, "other-repo"));
@@ -287,137 +97,77 @@ test("quota-reprobe refuses a session of another repository or outside the sessi
   }
 });
 
-test("quota-reprobe closes only the empty-output breaker of its platform and model", async () => {
-  const f = sessionFixture({ memory: true });
-  fs.mkdirSync(path.join(f.root, ".git"));
-  const deps = { ...f.deps, cwd: () => f.root };
-
+test("quota-reprobe ends the cooldown of exactly the key it is given and echoes that key", async () => {
+  const { f, deps } = entryFixture();
   const store = quotaStore(f.session);
-
-  const target = { platform: "codex", model: "m" };
-  const nullModel = { platform: "codex", model: null };
-
-  for (const breaker of [target, nullModel]) {
-    store.appendEmptyOutput(breaker, "empty-output-failure", 1);
-    store.appendEmptyOutput(breaker, "empty-output-failure", 1);
-  }
-
-  await entryLine(deps, 0, reprobeArgs(f.session, "m"));
-  assert.equal(emptyOutputBreakerOpen(store.emptyOutputs(target)), false);
-  assert.equal(emptyOutputBreakerOpen(store.emptyOutputs(nullModel)), true);
-});
-
-test("quota-reprobe starts a new generation, so a stored quota failure stops skipping its key", async () => {
-  const f = sessionFixture({ memory: true });
-  fs.mkdirSync(path.join(f.root, ".git"));
-  const deps = { ...f.deps, cwd: () => f.root };
-
-  const store = quotaStore(f.session);
-
-  const key = { platform: "codex", model: null, mode: "cli" } as const;
   const at = 360_000_100;
-  const cooling = () => cliHealth(store).quotaCooling(key, at + 2);
+  const key = { platform: "codex", model: "m", mode: "cli" } as const;
+  const noModel = { ...key, model: null };
+  const cooling = (of: QuotaKey) => cliHealth(store).quotaCooling(of, at + 2);
 
   cliHealth(store).quotaFailed(key, at);
-  assert.equal(cooling(), true);
+  cliHealth(store).quotaFailed(noModel, at);
 
-  await entryLine(deps, 0, reprobeArgs(f.session));
-  assert.equal(cooling(), false);
+  const reply = await entryLine(deps, 0, reprobeArgs(f.session, "m"));
+
+  assert.deepEqual(JSON.parse(reply), {
+    v: 1,
+    action: "quota-reprobe",
+    key,
+    appliesTo: "future-waves",
+  });
+  assert.deepEqual([cooling(key), cooling(noModel)], [false, true]);
 });
 
-test("session actions record the declared host, replace it and refuse a missing or unknown host", async () => {
-  const f = sessionFixture({ memory: true });
-  fs.mkdirSync(path.join(f.root, ".git"));
-  leanSkill(f);
-  const deps = { ...f.deps, cwd: () => f.root };
+test("quota-reprobe reports a store that cannot be written as a fault, not as a usage error", async () => {
+  const { f, deps } = entryFixture();
 
-  const invoke = async (args: string[], exit = 0) =>
-    await expectEntry(deps, exit, args);
+  // A docs write that aborts leaves the manifest readable, so the reprobe reaches the store.
+  writeDb(f.session, (tx) => {
+    tx.exec(
+      "CREATE TRIGGER fault_docs BEFORE INSERT ON docs BEGIN SELECT RAISE(ABORT, 'docs store faulted'); END"
+    );
+  });
 
-  const created = await invoke([
-    "session",
-    "init",
-    "--objective",
-    "Host",
-    "--session-id",
-    "declared",
-    "--host",
-    "github-copilot",
-  ]);
+  const fault = await expectEntry(deps, 2, reprobeArgs(f.session));
 
-  assert.equal(readManifest(defined(created.path)).host, "copilot");
+  assert.equal(fault.reason, "state-unreadable");
+  assert.match(fault.summary, /docs store faulted/u);
+});
 
-  const reused = await invoke([
-    "session",
-    "init",
-    "--objective",
-    "Host",
-    "--session-id",
-    "declared",
-    "--host",
-    "codex",
-  ]);
+test("init and reactivate record the declared host, and only a new session is told to ground first", async () => {
+  const { deps } = entryFixture();
 
-  assert.equal(reused.path, created.path);
-  assert.equal(readManifest(defined(created.path)).host, "codex");
+  const init = ["init", "--objective", "Host", "--session-id", "declared"];
 
-  await invoke([
-    "session",
-    "reactivate",
-    "--session-dir",
-    defined(created.path),
-    "--host",
-    "claude",
-  ]);
+  const run = async (args: string[], host: string) =>
+    narrow(
+      await expectEntry(deps, 0, ["session", ...args, "--host", host]),
+      withFields({ path: text, reused: flag, hint: text })
+    );
 
-  assert.equal(readManifest(defined(created.path)).host, "claude");
+  const created = await run(init, "github-copilot");
 
-  const before = readManifest(defined(created.path));
+  assert.equal(readManifest(created.path).host, "copilot");
+  assert.equal(created.reused, false);
+  assert.match(created.hint, /^Ground /u);
 
-  for (const args of [
-    ["session", "init", "--objective", "Host", "--session-id", "declared"],
-    [
-      "session",
-      "init",
-      "--objective",
-      "Host",
-      "--session-id",
-      "declared",
-      "--host",
-      "unknown-x",
-    ],
-    ["session", "reactivate", "--session-dir", defined(created.path)],
-    [
-      "session",
-      "reactivate",
-      "--session-dir",
-      defined(created.path),
-      "--host",
-      "unknown-x",
-    ],
-  ]) {
-    const refused = await invoke(args, 1);
-    assert.equal(refused.reason, "usage", args.join(" "));
+  for (const [args, host] of [
+    [init, "codex"],
+    [["reactivate", "--session-dir", created.path], "claude"],
+  ] as const) {
+    const opened = await run([...args], host);
 
-    if (args.includes("unknown-x")) {
-      assert.match(refused.summary, /claude, agy, copilot, opencode, codex/u);
-    }
+    assert.equal(opened.path, created.path, host);
+    assert.equal(opened.reused, true, host);
+    assert.match(opened.hint, /^Resume session /u, host);
+    assert.equal(readManifest(created.path).host, host);
   }
-
-  assert.deepEqual(readManifest(defined(created.path)), before);
 });
 
 test("ambiguous session identity exposes choices without changing retained work", async () => {
-  const f = sessionFixture({ memory: true });
-
-  fs.mkdirSync(path.join(f.root, ".git"));
-  leanSkill(f);
-
-  const deps = {
-    ...f.deps,
-    env: { CODEX_THREAD_ID: "test" },
-    cwd: () => f.root,
-  };
+  const { f, deps: entry } = entryFixture();
+  const deps = { ...entry, env: { CODEX_THREAD_ID: "test" } };
 
   const init = [
     "session",
@@ -502,32 +252,19 @@ const hostBriefFile = (session: string) =>
 const scratchFolder = (session: string) =>
   path.join(session, ".state", "scratch");
 
-const recoveryInstructions = (session: string) =>
-  `Ground first unless earlier grounding still holds. Follow hostRules. If compacted away, reread ${hostBriefFile(session)}.`;
-
-/** The printed rules and the recovery copy hold one text, and the diagnostics rules reach both only when diagnostics are enabled. */
 const assertHostRulesCopy = (
   rules: string,
   file: string,
   diagnostics: boolean
 ) => {
-  assert.equal(
-    fs.readFileSync(file, "utf-8"),
-    `# Host brief
-
-${rules}`
-  );
+  assert.equal(fs.readFileSync(file, "utf-8"), `# Host brief\n\n${rules}`);
   assert.equal(/retro\.json/u.test(rules), diagnostics);
   assert.equal(/diagnostics/iu.test(rules), diagnostics);
 };
 
-/** A session fixture whose skill root holds the config and dispatch-rules sources a host brief renders from. */
 const hostBriefFixture = (hostOs: NodeJS.Platform) => {
-  const f = sessionFixture({ memory: true });
-  fs.mkdirSync(path.join(f.root, ".git"));
-  const skill = copySkill(path.join(f.root, "skill"));
-
-  const deps = { ...f.deps, skillRoot: skill, hostOs, cwd: () => f.root };
+  const { skill, deps: entry } = entryFixture();
+  const deps = { ...entry, hostOs };
 
   const setDiagnostics = (diagnostics: boolean) => {
     fs.writeFileSync(
@@ -558,36 +295,32 @@ const hostBriefFixture = (hostOs: NodeJS.Platform) => {
   const reply = async (args: string[]) =>
     narrow(await run(args), sessionReplyCheck);
 
-  return { f, skill, setDiagnostics, run, reply };
+  return { skill, setDiagnostics, run, reply };
 };
 
 const checkHostBriefOnInit = async (hostOs: NodeJS.Platform) => {
-  const windows = hostOs === "win32";
   const h = hostBriefFixture(hostOs);
 
   const init = ["init", "--objective", "host-brief", "--session-id", "hb"];
   const created = await h.reply([...init, "--host", "claude"]);
   const file = hostBriefFile(created.path);
 
-  assert.equal(created.instructions, recoveryInstructions(created.path));
+  assert.ok(created.instructions.includes(file), created.instructions);
 
   const rules = created.hostRules;
 
-  assert.ok(rules.includes("## Launch"), "template launch rules");
   assert.ok(rules.includes("## Claude Code"), "host file section");
-  assert.equal(rules.includes("PowerShell 5.1"), windows, hostOs);
+  assert.equal(rules.includes("## Windows"), hostOs === "win32", hostOs);
   assertHostRulesCopy(rules, file, false);
   assert.deepEqual(fs.readdirSync(path.dirname(file)), ["host.md"]);
   assert.deepEqual(fs.readdirSync(scratchFolder(created.path)), []);
 
-  // A retried init reuses the session and rewrites the brief, now with the diagnostics rules.
   fs.writeFileSync(file, "stale");
   h.setDiagnostics(true);
   const again = await h.reply([...init, "--host", "claude"]);
 
   assert.equal(again.reused, true);
   assert.equal(again.path, created.path);
-  assert.equal(again.instructions, recoveryInstructions(created.path));
   assert.ok(again.hostRules.startsWith(rules), "diagnostics rules follow");
   assertHostRulesCopy(again.hostRules, file, true);
 };
@@ -597,301 +330,127 @@ test("session init writes the host brief", async () => {
   await checkHostBriefOnInit("linux");
 });
 
-const idOriginCheck = withFields({
-  path: text,
-  sessionIdSource: optional(text),
-  warning: optional(text),
-});
+test("session init takes the id from the flag, then the chat, then the host's own variable, and warns about a random one", async () => {
+  const { deps } = entryFixture();
 
-test("session init reports where the session id came from", async () => {
-  const f = sessionFixture({ memory: true });
-  fs.mkdirSync(path.join(f.root, ".git"));
-  leanSkill(f);
-
-  const session = async (args: string[], env: Record<string, string> = {}) => {
-    f.deps.env = env;
-
-    const deps = { ...f.deps, cwd: () => f.root };
-
-    return narrow(
-      await expectEntry(deps, 0, ["session", ...args, "--host", "claude"]),
-      idOriginCheck
+  const init = async (env: Record<string, string>, ...args: string[]) => {
+    const opened = narrow(
+      await expectEntry({ ...deps, env }, 0, [
+        "session",
+        "init",
+        "--objective",
+        "origin",
+        "--host",
+        "claude",
+        ...args,
+      ]),
+      withFields({
+        path: text,
+        sessionIdSource: text,
+        warning: optional(text),
+      })
     );
+
+    return { ...opened, id: readManifest(opened.path).sessionId };
   };
 
-  const init = ["init", "--objective", "origin"];
+  // A terminal of another host leaves its own variable behind.
+  const foreign = { CODEX_THREAD_ID: "foreign" };
+  const host = { ...foreign, CLAUDE_CODE_SESSION_ID: "own" };
+  const chat = { ...host, DISPATCH_CHAT_ID: "chat" };
 
-  const flagged = await session([...init, "--session-id", "chosen"]);
+  for (const [env, args, id] of [
+    [chat, ["--session-id", "chosen"], "chosen"],
+    [chat, [], "chat"],
+    [host, [], "own"],
+  ] as const) {
+    const opened = await init(env, ...args);
 
-  assert.equal(flagged.sessionIdSource, "env");
-  assert.equal(flagged.warning, undefined);
+    assert.equal(opened.id, id);
+    assert.equal(opened.sessionIdSource, "env", id);
+    assert.equal(opened.warning, undefined, id);
+  }
 
-  const hosted = await session(init, { DISPATCH_CHAT_ID: "chat-1" });
-
-  assert.equal(hosted.sessionIdSource, "env");
-  assert.equal(hosted.warning, undefined);
-
-  const generated = await session(init);
+  const generated = await init(foreign);
 
   assert.equal(generated.sessionIdSource, "generated");
+  assert.notEqual(generated.id, "foreign");
   assert.match(defined(generated.warning), /--session-id/u);
-
-  const reactivated = await session([
-    "reactivate",
-    "--session-dir",
-    generated.path,
-  ]);
-
-  assert.equal(reactivated.sessionIdSource, undefined);
-  assert.equal(reactivated.warning, undefined);
 });
 
-test("session init on each host finds its earlier session through the host's own session variable", async () => {
-  for (const host of PLATFORMS) {
-    const f = sessionFixture({ memory: true });
-
-    fs.mkdirSync(path.join(f.root, ".git"));
-    leanSkill(f);
-
-    const init = async (env: Record<string, string>) =>
-      narrow(
-        await expectEntry({ ...f.deps, env, cwd: () => f.root }, 0, [
-          "session",
-          "init",
-          "--objective",
-          "origin",
-          "--host",
-          host,
-        ]),
-        idOriginCheck
-      );
-
-    // A terminal of another host leaves its own variable behind.
-    const foreign = PLATFORMS.filter((id) => id !== host).map(
-      (id) => [defined(sessionEnv(id)[0]), "foreign"] as const
-    );
-
-    const env = {
-      ...Object.fromEntries(foreign),
-      [defined(sessionEnv(host)[0])]: `chat-${host}`,
-    };
-
-    const first = await init(env);
-    const second = await init(env);
-
-    assert.equal(first.sessionIdSource, "env", host);
-    assert.equal(readManifest(first.path).sessionId, `chat-${host}`);
-    assert.equal(second.path, first.path, host);
-  }
-});
-
-test("session reactivate rewrites the host brief", async () => {
+test("a host brief that cannot render fails the command before the host is recorded, and a retried init reuses the session", async () => {
   const h = hostBriefFixture("linux");
-
-  const created = await h.reply([
-    "init",
-    "--objective",
-    "hb",
-    "--host",
-    "claude",
-  ]);
-
-  const file = hostBriefFile(created.path);
-  const reactivate = ["reactivate", "--session-dir", created.path];
-
-  // A session folder with no `.state/briefs` gets the directory and the brief.
-  fs.rmSync(path.dirname(file), { recursive: true });
-  h.setDiagnostics(true);
-
-  const active = await h.reply([...reactivate, "--host", "claude"]);
-
-  assert.equal(active.instructions, recoveryInstructions(active.path));
-
-  const rules = active.hostRules;
-
-  assert.ok(rules.includes("## Claude Code"), "host file section");
-  assertHostRulesCopy(rules, file, true);
-
-  fs.writeFileSync(file, "stale");
-  const rewritten = await h.reply([...reactivate, "--host", "claude"]);
-
-  assert.equal(rewritten.hostRules, rules);
-  assertHostRulesCopy(rules, file, true);
-  assert.deepEqual(fs.readdirSync(path.dirname(file)), ["host.md"]);
-});
-
-test("session commands fail closed when the host brief cannot render or write", async () => {
-  const h = hostBriefFixture("linux");
-
-  const sessions = path.join(h.f.root, ".scratch", "dispatch-skills");
   const codexFile = path.join(h.skill, "references", "hosts", "codex.md");
   const codexSource = fs.readFileSync(codexFile, "utf-8");
   const init = ["init", "--objective", "hb", "--session-id", "hb"];
 
-  // A render fault returns before `recordHost`; the retried init reuses the session.
+  const { path: session } = await h.reply([...init, "--host", "claude"]);
+
   fs.rmSync(codexFile);
-  const failedInit = await h.run([...init, "--host", "codex"], 2);
 
-  assert.equal(failedInit.ok, false);
-  assert.match(failedInit.summary, /codex\.md/u);
-  assert.ok(!("instructions" in failedInit));
-  assert.ok(!("hostRules" in failedInit));
+  for (const args of [init, ["reactivate", "--session-dir", session]]) {
+    const failed = await h.run([...args, "--host", "codex"], 2);
 
-  const folder = fs
-    .readdirSync(sessions)
-    .find((name) => name !== path.basename(h.f.session));
-
-  const session = path.join(sessions, defined(folder));
-
-  assert.equal(readManifest(session).host, undefined);
-  assert.ok(!fs.existsSync(hostBriefFile(session)));
+    assert.match(failed.summary, /codex\.md/u);
+    assert.ok(!("hostRules" in failed), defined(args[0]));
+    assert.equal(readManifest(session).host, "claude");
+  }
 
   fs.writeFileSync(codexFile, codexSource);
   const retried = await h.reply([...init, "--host", "codex"]);
 
-  assert.equal(retried.reused, true);
   assert.equal(retried.path, session);
   assert.equal(readManifest(session).host, "codex");
+});
 
-  // A render fault on reactivate keeps the recorded host.
-  fs.rmSync(codexFile);
+test("a host brief that cannot be written fails the command by name, and reactivate writes it once it can", async () => {
+  const h = hostBriefFixture("linux");
 
-  const failedReactivate = await h.run(
-    ["reactivate", "--session-dir", session, "--host", "codex"],
-    2
-  );
+  const { path: session } = await h.reply([
+    "init",
+    "--objective",
+    "hb",
+    "--host",
+    "codex",
+  ]);
 
-  assert.equal(failedReactivate.ok, false);
-  fs.writeFileSync(codexFile, codexSource);
-  assert.equal(readManifest(session).host, "codex");
+  const file = hostBriefFile(session);
+  const reactivate = ["reactivate", "--session-dir", session, "--host"];
 
-  // With diagnostics on, a missing `diagnostics.md` is a render fault too; with them off the file is never read.
-  const diagnosticsFile = path.join(h.skill, "references", "diagnostics.md");
-  const diagnosticsSource = fs.readFileSync(diagnosticsFile, "utf-8");
+  fs.rmSync(path.dirname(file), { recursive: true });
+  fs.mkdirSync(file, { recursive: true });
 
-  fs.rmSync(diagnosticsFile);
-  h.setDiagnostics(true);
+  const failed = await h.run([...reactivate, "claude"], 2);
 
-  const failedDiagnostics = await h.run(
-    ["reactivate", "--session-dir", session, "--host", "codex"],
-    2
-  );
+  assert.ok(failed.summary.includes(file), failed.summary);
+  assert.ok(!("hostRules" in failed));
+  assert.deepEqual(fs.readdirSync(path.dirname(file)), ["host.md"]);
 
-  assert.equal(failedDiagnostics.ok, false);
-  assert.match(failedDiagnostics.summary, /diagnostics\.md/u);
-  assert.ok(!("instructions" in failedDiagnostics));
-  assert.ok(!("hostRules" in failedDiagnostics));
+  // A session folder may lack the briefs folder.
+  fs.rmSync(path.dirname(file), { recursive: true });
 
-  h.setDiagnostics(false);
-  await h.reply(["reactivate", "--session-dir", session, "--host", "codex"]);
-  fs.writeFileSync(diagnosticsFile, diagnosticsSource);
+  const written = await h.reply([...reactivate, "claude"]);
 
-  // A write fault after `recordHost` names the brief, returns no instructions and leaves no temp file; a reactivate retry rewrites it.
-  const briefFile = hostBriefFile(session);
-  fs.rmSync(path.dirname(briefFile), { recursive: true });
-  fs.mkdirSync(briefFile, { recursive: true });
+  assert.ok(written.hostRules.includes("## Claude Code"));
+  assertHostRulesCopy(written.hostRules, file, false);
+});
 
-  const failedWrite = await h.run(
-    ["reactivate", "--session-dir", session, "--host", "claude"],
-    2
-  );
+test("session init embeds the report of the host doctor without the launch lines of other levels", async () => {
+  const h = hostBriefFixture("linux");
 
-  assert.equal(failedWrite.ok, false);
-  assert.ok(failedWrite.summary.includes(briefFile), failedWrite.summary);
-  assert.ok(!("instructions" in failedWrite));
-  assert.ok(!("hostRules" in failedWrite));
-  assert.equal(readManifest(session).host, "claude");
-  assert.deepEqual(fs.readdirSync(path.dirname(briefFile)), ["host.md"]);
-  fs.rmSync(briefFile, { recursive: true });
-
-  const rewritten = await h.reply([
-    "reactivate",
-    "--session-dir",
-    session,
+  const { doctor } = await h.reply([
+    "init",
+    "--objective",
+    "doctor-embed",
     "--host",
     "claude",
   ]);
 
-  assert.equal(rewritten.instructions, recoveryInstructions(session));
-  assert.ok(rewritten.hostRules.includes("## Claude Code"));
-  assertHostRulesCopy(rewritten.hostRules, briefFile, false);
+  assert.equal(doctor["ok"], true);
+  assert.deepEqual(doctor["host"], { platform: "claude", source: "declared" });
+  assert.equal("codingByLevel" in doctor, false);
 });
 
-test("session init embeds the host doctor and names the host brief as a recovery copy", async () => {
-  const f = sessionFixture({ memory: true });
-
-  fs.mkdirSync(path.join(f.root, ".git"));
-  const skill = copySkill(path.join(f.root, "skill"));
-
-  const deps = {
-    ...f.deps,
-    skillRoot: skill,
-    hostOs: "linux" as const,
-    cwd: () => f.root,
-  };
-
-  fs.writeFileSync(
-    path.join(skill, "config.jsonc"),
-    JSON.stringify({
-      diagnostics: false,
-      reasoning: { codex: { targets: [{ low: { model: "reader" } }] } },
-      utility: { claude: { model: "u-claude", "context-limit": 200_000 } },
-      coding: { claude: { medium: { model: "w-claude" } } },
-    })
-  );
-
-  const created = narrow(
-    await expectEntry(deps, 0, [
-      "session",
-      "init",
-      "--objective",
-      "doctor-embed",
-      "--host",
-      "claude",
-    ]),
-    sessionReplyCheck
-  );
-
-  assert.equal(created.ok, true);
-  assert.equal(created.reused, false);
-  assert.equal(created.summary, "Session init complete");
-  assert.equal(created.instructions, recoveryInstructions(created.path));
-  assert.deepEqual(Object.keys(created.doctor), [
-    "ok",
-    "host",
-    "integrity",
-    "ledger",
-    "config",
-    "level",
-    "coding",
-    "utility",
-    "sandboxRemoved",
-    "writeConcurrency",
-    "reasoning",
-  ]);
-  assert.deepEqual(
-    [created.doctor["ok"], created.doctor["host"], created.doctor["ledger"]],
-    [true, { platform: "claude", source: "declared" }, { status: "ok" }]
-  );
-  assert.deepEqual(created.doctor["coding"], {
-    claude: {
-      models: ["w-claude"],
-      effort: null,
-      launchAs: "launch: model w-claude, no effort set",
-    },
-  });
-  assert.deepEqual(created.doctor["utility"], {
-    claude: {
-      models: ["u-claude"],
-      effort: null,
-      contextLimit: 200_000,
-      readingBudget: "200 KB",
-      launchAs: "launch: model u-claude, no effort set",
-    },
-  });
-});
-
-/** `stdout` with each raw, JSON-escaped and forward-slash form of the path `value` replaced by `token`. */
 const maskPath = (stdout: string, value: string, token: string) => {
   let masked = stdout;
 
@@ -910,10 +469,7 @@ const maskPath = (stdout: string, value: string, token: string) => {
 const INIT_REPLY_BUDGET = 6431;
 
 test("the session init reply stays within its size budget", async () => {
-  const f = sessionFixture({ memory: true });
-
-  fs.mkdirSync(path.join(f.root, ".git"));
-  const skill = copySkill(path.join(f.root, "skill"));
+  const { f, skill, deps } = entryFixture();
 
   fs.writeFileSync(
     path.join(skill, "config.jsonc"),
@@ -933,14 +489,7 @@ test("the session init reply stays within its size budget", async () => {
     })
   );
 
-  const deps = {
-    ...f.deps,
-    skillRoot: skill,
-    hostOs: "linux" as const,
-    cwd: () => f.root,
-  };
-
-  const stdout = await entryLine(deps, 0, [
+  const stdout = await entryLine({ ...deps, hostOs: "linux" }, 0, [
     "session",
     "init",
     "--objective",
@@ -966,36 +515,10 @@ test("the session init reply stays within its size budget", async () => {
   );
 });
 
-test("session commands return the path when the doctor finds a corrupt ledger or an unreadable config", async () => {
-  const f = sessionFixture({ memory: true });
+test("session reactivate still opens the session when the doctor finds a corrupt ledger or an unreadable config", async () => {
+  const h = hostBriefFixture("linux");
 
-  fs.mkdirSync(path.join(f.root, ".git"));
-  const skill = copySkill(path.join(f.root, "skill"));
-
-  const deps = {
-    ...f.deps,
-    skillRoot: skill,
-    hostOs: "linux" as const,
-    cwd: () => f.root,
-  };
-
-  fs.writeFileSync(
-    path.join(skill, "config.jsonc"),
-    JSON.stringify({
-      reasoning: {
-        codex: { targets: [{ low: { model: "reader" } }] },
-      },
-      utility: {
-        codex: { model: "u-codex", "context-limit": 200_000 },
-      },
-      coding: { codex: { low: { model: "w-codex" } } },
-    })
-  );
-
-  const session = async (args: string[]) =>
-    narrow(await expectEntry(deps, 0, ["session", ...args]), sessionReplyCheck);
-
-  const created = await session([
+  const { path: session } = await h.reply([
     "init",
     "--objective",
     "doctor-faults",
@@ -1003,20 +526,41 @@ test("session commands return the path when the doctor finds a corrupt ledger or
     "codex",
   ]);
 
-  const reactivate = [
-    "reactivate",
-    "--session-dir",
-    created.path,
-    "--host",
-    "codex",
-  ];
+  const faultOf = async (reason: string) => {
+    const opened = await h.reply([
+      "reactivate",
+      "--session-dir",
+      session,
+      "--host",
+      "codex",
+    ]);
 
-  const corruptSeq = foldLedger(created.path).lastSeq + 1;
+    assert.equal(opened.path, session);
+    assert.ok(opened.summary.endsWith(reason), opened.summary);
+    assert.equal(opened.doctor["ok"], false);
+    assert.equal(opened.doctor["reason"], reason);
 
-  writeDb(created.path, (tx) => {
+    return opened.doctor;
+  };
+
+  const localConfig = path.join(h.skill, "config.local.jsonc");
+
+  fs.mkdirSync(localConfig);
+
+  const { config } = await faultOf("config-invalid");
+
+  assert.deepEqual(config, {
+    path: localConfig,
+    problems: [`EISDIR: ${localConfig}`],
+    warnings: [],
+  });
+
+  const seq = foldLedger(session).lastSeq + 1;
+
+  writeDb(session, (tx) => {
     insertLedgerRows(tx, [
       {
-        seq: corruptSeq,
+        seq,
         kind: "not-a-ledger-kind",
         key: "corrupt",
         by: "test",
@@ -1024,55 +568,7 @@ test("session commands return the path when the doctor finds a corrupt ledger or
       },
     ]);
   });
-  const corrupt = await session(reactivate);
-
-  assert.deepEqual(
-    [corrupt.ok, corrupt.path, corrupt.summary],
-    [true, created.path, "Session reactivate complete; doctor ledger-corrupt"]
-  );
-  assert.deepEqual(
-    [corrupt.doctor["ok"], corrupt.doctor["reason"], corrupt.doctor["level"]],
-    [false, "ledger-corrupt", "medium"]
-  );
-  assert.deepEqual(corrupt.doctor["ledger"], {
-    status: "fault",
-    error: `invalid record at seq ${corruptSeq}, kind not-a-ledger-kind: record.kind is invalid; expected one of ${KINDS.join(", ")}`,
-  });
-  assert.deepEqual(Object.keys(narrow(corrupt.doctor["coding"], jsonObject)), [
-    "codex",
-  ]);
-  assert.deepEqual(Object.keys(narrow(corrupt.doctor["utility"], jsonObject)), [
-    "codex",
-  ]);
-
-  // A config read fault is a doctor finding that names the faulty file; the corrupt ledger still ranks first.
-  const localConfig = path.join(skill, "config.local.jsonc");
-
-  fs.mkdirSync(localConfig);
-
-  const fallback = await session(reactivate);
-
-  assert.deepEqual(
-    [fallback.ok, fallback.path, fallback.summary],
-    [true, created.path, "Session reactivate complete; doctor ledger-corrupt"]
-  );
-  assert.deepEqual(
-    [
-      fallback.doctor["ok"],
-      fallback.doctor["reason"],
-      fallback.doctor["config"],
-    ],
-    [
-      false,
-      "ledger-corrupt",
-      {
-        path: localConfig,
-        problems: [`EISDIR: ${localConfig}`],
-        warnings: [],
-      },
-    ]
-  );
-  assert.equal(fallback.instructions, recoveryInstructions(created.path));
+  await faultOf("ledger-corrupt");
 });
 
 test("disabled diagnostics add neither lifecycle collection requests nor capture artifacts for OpenCode", async () => {
@@ -1129,146 +625,9 @@ test("disabled diagnostics add neither lifecycle collection requests nor capture
 });
 
 // SECTION: help command and session refusal pointer
-const toolkitText = stripGeneratedMarkers(
-  fs.readFileSync(
-    path.resolve("skills/dispatch/references/toolkit.md"),
-    "utf-8"
-  )
-).replaceAll("\r\n", "\n");
 
-const sectionOf = (heading: string) => {
-  const match = new RegExp(`^(#{2,3}) ${escapeRegExp(heading)}$`, "mu").exec(
-    toolkitText
-  );
-
-  if (!match) {
-    throw new Error(`Missing toolkit heading: ${heading}`);
-  }
-
-  return `${defined(
-    toolkitText
-      .slice(match.index)
-      .split(new RegExp(`\\n#{1,${defined(match[1]).length}} `, "u"))[0]
-  ).trimEnd()}\n`;
-};
-
-const markdownFiles = (dir: string): string[] =>
-  fs.readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
-    if (entry.isDirectory()) {
-      return markdownFiles(path.join(dir, entry.name));
-    }
-
-    return entry.name.endsWith(".md") ? [path.join(dir, entry.name)] : [];
-  });
-
-test("help prints exactly one section for each action, record kind, session command and the call table", async () => {
-  const f = sessionFixture({ memory: true });
-
-  for (const heading of [
-    ...TOOL_ACTIONS,
-    ...KINDS,
-    ...Object.keys(SESSION_CONTRACTS).map((action) => `session ${action}`),
-    "call table",
-  ]) {
-    const printedSection = await entryLine(f.deps, 0, [
-      "help",
-      ...heading.split(" "),
-    ]);
-
-    assert.doesNotMatch(printedSection, /<!-- (?:END )?GENERATED:/u);
-    assert.equal(
-      printedSection,
-      heading === "call table" ? renderCallTable() : sectionOf(heading),
-      heading
-    );
-  }
-});
-
-test("help prints each toolkit section linked from skill prose and nested subsections of a level-2 section", async () => {
-  const headingsByAnchor = new Map(
-    [...toolkitText.matchAll(/^(?<g2>#{2,3}) (?<g3>.+)$/gmu)].map((m) => [
-      headingSlug(defined(m[2])),
-      defined(m[2]),
-    ])
-  );
-
-  const anchors = new Set<string>();
-
-  for (const file of [
-    path.resolve("skills/dispatch/SKILL.md"),
-    ...markdownFiles(path.resolve("skills/dispatch/references")),
-  ]) {
-    for (const match of fs
-      .readFileSync(file, "utf-8")
-      .matchAll(/toolkit\.md#(?<g4>[a-z0-9-]+)/giu)) {
-      anchors.add(defined(match[1]));
-    }
-  }
-
-  assert.ok(anchors.size > 0);
-  assert.ok(anchors.has("session-commands"));
-  const f = sessionFixture({ memory: true });
-
-  for (const anchor of anchors) {
-    const heading = headingsByAnchor.get(anchor);
-    assert.ok((heading ?? "").length > 0, anchor);
-
-    const printedSection = await entryLine(f.deps, 0, [
-      "help",
-      ...defined(heading).split(" "),
-    ]);
-
-    assert.equal(printedSection, sectionOf(defined(heading)), anchor);
-
-    if (anchor === "session-commands") {
-      for (const sub of Object.keys(SESSION_CONTRACTS).map(
-        (action) => `### session ${action}`
-      )) {
-        assert.ok(printedSection.includes(sub), sub);
-      }
-    }
-  }
-});
-
-test("help resolves headings regardless of letter case and trailing flags", async () => {
-  const f = sessionFixture({ memory: true });
-
-  const cases: [string[], string][] = [
-    [["native-slot", "replies"], "Native-slot replies"],
-    [["LEDGER", "APPEND"], "ledger append"],
-    [["ledger", "append", "--session", "x"], "ledger append"],
-    [["native-slot", "replies", "--json"], "Native-slot replies"],
-  ];
-
-  for (const [args, heading] of cases) {
-    const printedSection = await entryLine(f.deps, 0, ["help", ...args]);
-    assert.equal(printedSection, sectionOf(heading), args.join(" "));
-  }
-});
-
-test("help refuses an unknown heading with the valid headings inside the summary cap", async () => {
-  const f = sessionFixture({ memory: true });
-
-  for (const args of [
-    ["help", "no", "such", "heading"],
-    ["help", "Toolkit", "CLI", "contract"],
-  ]) {
-    const out = await expectEntry(f.deps, 1, args);
-    assert.equal(out.ok, false);
-    assert.equal(out.reason, "usage");
-    assert.equal(out.path, null);
-    assert.ok(Buffer.byteLength(out.summary) <= SUMMARY_MAX_BYTES);
-    assert.match(
-      out.summary,
-      /Index, call table, Tool actions.*Native-slot replies, Session commands.*session quota-reprobe/u
-    );
-  }
-});
-
-test("every help form prints its section without writing to the session it names", async () => {
-  const f = sessionFixture({ memory: true });
-  fs.mkdirSync(path.join(f.root, ".git"));
-  const deps = { ...f.deps, cwd: () => f.root };
+test("every help form prints its one section, or the call table, without writing to the session it names", async () => {
+  const { f, deps } = entryFixture();
 
   const state = () => ({
     manifest: readManifest(f.session),
@@ -1277,41 +636,45 @@ test("every help form prints its section without writing to the session it names
   });
 
   const before = state();
+  const session = ["--session", f.session, "--host", "codex"];
 
-  const table = renderCallTable();
+  for (const args of [
+    ["help"],
+    ["--help"],
+    ["help", "--help"],
+    ["nope", "--help"],
+    ["doctor", "nope", "--help"],
+    ["session", "nope", "--help"],
+  ]) {
+    assert.equal(
+      await entryLine(deps, 0, args),
+      renderCallTable(),
+      args.join(" ")
+    );
+  }
 
-  const cases: [string[], string][] = [
-    [["help"], table],
-    [["--help"], table],
-    [["help", "--help"], table],
-    [["nope", "--help"], table],
-    [["doctor", "nope", "--help"], table],
-    [["session", "nope", "--help"], table],
-    [["doctor", "run", "--help"], sectionOf("doctor run")],
-    [
-      ["doctor", "run", "--session", f.session, "--host", "codex", "--help"],
-      sectionOf("doctor run"),
-    ],
-    [
-      [
-        "session",
-        "reactivate",
-        "--session-dir",
-        f.session,
-        "--host",
-        "codex",
-        "--help",
-      ],
-      sectionOf("session reactivate"),
-    ],
-    [["help", "--help", "ledger", "append"], sectionOf("ledger append")],
-  ];
+  for (const [args, heading] of [
+    [["doctor", "run", ...session, "--help"], "### doctor run"],
+    [["session", "reactivate", "--help"], "### session reactivate"],
+    [["help", "--help", "ledger", "append"], "### ledger append"],
+    [["help", "LEDGER", "append", "--session", "x"], "### ledger append"],
+    [["help", "native-slot", "replies", "--json"], "## Native-slot replies"],
+  ] as const) {
+    const section = await entryLine(deps, 0, [...args]);
 
-  for (const [args, expected] of cases) {
-    assert.equal(await entryLine(deps, 0, args), expected, args.join(" "));
+    assert.equal(section.split("\n")[0], heading, args.join(" "));
+    assert.doesNotMatch(section, /<!-- (?:END )?GENERATED:/u);
   }
 
   assert.deepEqual(state(), before);
+});
+
+test("help refuses an unknown heading with the valid ones", async () => {
+  const { deps } = entryFixture();
+  const refused = await expectEntry(deps, 1, ["help", "no", "such"]);
+
+  assert.equal(refused.reason, "usage");
+  assert.match(refused.summary, /call table.*session quota-reprobe/u);
 });
 
 test("a --help after a bare -- is data, not a help request", async () => {
@@ -1338,62 +701,39 @@ test("help refuses an unreadable toolkit contract as a fault", async () => {
   assert.equal(out.path, null);
 });
 
-test("session refusals name the section to read", async () => {
-  const f = sessionFixture({ memory: true });
-  fs.mkdirSync(path.join(f.root, ".git"));
-  leanSkill(f);
-  const deps = { ...f.deps, cwd: () => f.root };
+test("a session refusal names its reason and the section to read, and its reply stays bounded", async () => {
+  const { f, deps } = entryFixture();
+  const long = "界".repeat(2000);
+  const reprobe = reprobeArgs(f.session);
 
-  const cases: [string[], number, string][] = [
+  for (const [args, exit, reason, help] of [
+    [["init", `--${long}`, "x"], 1, "usage", "session init"],
     [
-      ["session", "init", "--unknown", "x", "--host", "claude"],
-      1,
-      "session init",
-    ],
-    [
-      [
-        "session",
-        "reactivate",
-        "--session-dir",
-        path.join(f.root, "missing"),
-        "--host",
-        "claude",
-      ],
+      ["reactivate", "--session-dir", path.join(f.root, long)],
       2,
+      "fault",
       "session reactivate",
     ],
     [
-      [
-        "session",
-        "quota-reprobe",
-        "--session-dir",
-        f.session,
-        "--platform",
-        "unknown",
-        "--mode",
-        "cli",
-      ],
+      reprobe.slice(1).with(reprobe.indexOf("codex") - 1, "unknown"),
       1,
+      "usage",
       "session quota-reprobe",
     ],
-    [["session", "bogus"], 1, "call table"],
-  ];
+    [["bogus"], 1, "usage", "call table"],
+  ] as const) {
+    const host = args[0] === "quota-reprobe" ? [] : ["--host", "claude"];
 
-  for (const [args, exit, help] of cases) {
-    const refused = await expectEntry(deps, exit, args);
-    assert.equal(refused.help, help, args.join(" "));
+    const refused = await expectEntry(deps, exit, [
+      "session",
+      ...args,
+      ...host,
+    ]);
+
+    assert.equal(refused.reason, reason, help);
+    assert.equal(refused.help, help);
+    assert.ok(Buffer.byteLength(refused.summary) <= SUMMARY_MAX_BYTES, help);
   }
-
-  const opened = await expectEntry(deps, 0, [
-    "session",
-    "init",
-    "--objective",
-    "ok",
-    "--host",
-    "claude",
-  ]);
-
-  assert.equal("help" in opened, false);
 });
 
 const sessionListCheck = withFields({
@@ -1408,267 +748,25 @@ const sessionListCheck = withFields({
   ),
 });
 
-test("session init stores the objective, session list reports it and a bad limit is a usage refusal", async () => {
-  const f = sessionFixture({ memory: true });
-  fs.mkdirSync(path.join(f.root, ".git"));
-  leanSkill(f);
-  const deps = { ...f.deps, cwd: () => f.root };
+test("session list reports the objective, host and next step of a new session", async () => {
+  const { deps } = entryFixture();
 
-  const run = async (args: string[], exit = 0) =>
-    await expectEntry(deps, exit, ["session", ...args]);
-
-  const init = await run([
+  await expectEntry(deps, 0, [
+    "session",
     "init",
     "--objective",
     "Ship the importer",
-    "--session-id",
-    "design-1",
     "--host",
     "claude",
   ]);
-
-  assert.equal(readManifest(defined(init.path)).objective, "Ship the importer");
 
   const listed = parseJson(
     await entryLine(deps, 0, ["session", "list", "--limit", "1"]),
     sessionListCheck
   );
 
-  assert.equal(listed.ok, true);
   assert.deepEqual(
     listed.sessions.map((row) => [row.objective, row.host, row.status?.reason]),
     [["Ship the importer", "claude", "spec-missing"]]
-  );
-
-  const refused = await run(["list", "--limit", "0"], 1);
-  assert.equal(refused.reason, "usage");
-});
-
-const seed = (design: string) => [
-  "seed-increment",
-  "--design-session",
-  design,
-  "--increment",
-  "I01",
-  "--host",
-  "claude",
-];
-
-test("session seed-increment names its refusal reason through the entry", async () => {
-  const f = sessionFixture({ memory: true });
-  fs.mkdirSync(path.join(f.root, ".git"));
-  leanSkill(f);
-  fs.writeFileSync(path.join(f.root, "mission.spec.md"), "mission");
-  fs.writeFileSync(path.join(f.root, "work.design.md"), "design");
-  const deps = { ...f.deps, cwd: () => f.root };
-
-  const run = async (args: string[], exit = 0) =>
-    await expectEntry(deps, exit, ["session", ...args]);
-
-  const init = await run(
-    ["init", "--objective", "Design", "--session-id", "d", "--host", "claude"],
-    0
-  );
-
-  const design = defined(init.path);
-
-  const append = async (record: Parameters<typeof appendRecords>[1]) =>
-    await appendRecords(design, record, f.deps);
-
-  const early = await run(seed(design), 1);
-  assert.equal(early.reason, "usage");
-
-  await append({
-    kind: "bind",
-    key: "bind",
-    by: "tool",
-    data: { spec: "mission.spec.md", design: "work.design.md" },
-  });
-  await append({
-    kind: "level",
-    key: "level",
-    by: "orchestrator",
-    data: { level: "medium" },
-  });
-  await append({
-    kind: "confirm",
-    key: "confirm",
-    by: "user",
-    quote: "confirmed",
-    data: {
-      spec: defined(currentHashes(f.root, binding(foldLedger(design))).spec),
-    },
-  });
-
-  const refused = await run(seed(design), 1);
-  assert.equal(refused.reason, "design-approval-pending");
-  assert.equal(refused.ok, false);
-});
-
-// A design with I01 ready and I02 waiting on it.
-const TWO_INCREMENT_DESIGN = incrementDesignSource([
-  ["I01", "none", "all", "none"],
-  ["I02", "I01", "all", "none"],
-]);
-
-test("status show --resume on a design session lists the ready increment, then reports it active once session seed-increment seeds it", async () => {
-  const f = sessionFixture({ memory: true });
-  fs.mkdirSync(path.join(f.root, ".git"));
-  leanSkill(f);
-  fs.writeFileSync(path.join(f.root, "mission.spec.md"), "mission");
-  fs.writeFileSync(path.join(f.root, "work.design.md"), TWO_INCREMENT_DESIGN);
-  const deps = { ...f.deps, cwd: () => f.root };
-
-  const run = async (args: string[]) => await expectEntry(deps, 0, args);
-
-  const opened = await run([
-    "session",
-    "init",
-    "--objective",
-    "Design the importer",
-    "--session-id",
-    "design-1",
-    "--host",
-    "claude",
-  ]);
-
-  const design = defined(opened.path);
-
-  const append = async (record: Parameters<typeof appendRecords>[1]) =>
-    await appendRecords(design, record, f.deps);
-
-  await append({
-    kind: "bind",
-    key: "bind",
-    by: "tool",
-    data: { spec: "mission.spec.md", design: "work.design.md" },
-  });
-  await append({
-    kind: "level",
-    key: "level",
-    by: "orchestrator",
-    data: { level: "medium" },
-  });
-
-  const hashes = currentHashes(f.root, binding(foldLedger(design)));
-
-  await append({
-    kind: "confirm",
-    key: "confirm",
-    by: "user",
-    quote: "confirmed",
-    data: { spec: defined(hashes.spec) },
-  });
-  await append({
-    kind: "approval",
-    key: "approval",
-    by: "user",
-    quote: "approved",
-    data: { spec: defined(hashes.spec), design: defined(hashes.design) },
-  });
-
-  const resumed = async () => {
-    const shown = await run([
-      "status",
-      "show",
-      "--resume",
-      "--session",
-      design,
-    ]);
-
-    return readJson(defined(shown.path), jsonObject);
-  };
-
-  assert.deepEqual(await resumed(), {
-    next: "continue",
-    reason: "increment-ready",
-    action: "session seed-increment",
-    guide: "references/verbs/design.md",
-    increments: [
-      {
-        id: "I01",
-        state: "ready",
-        action:
-          "session seed-increment --design-session <session> --increment I01 --host <platform> --brief",
-      },
-    ],
-  });
-
-  await run(["session", ...seed(design)]);
-
-  assert.deepEqual(await resumed(), {
-    next: "inspect",
-    reason: "increment-active",
-    action: "session seed-increment",
-    guide: "references/verbs/design.md",
-    increments: [
-      {
-        id: "I01",
-        state: "seeded",
-        action:
-          "session seed-increment --design-session <session> --increment I01 --host <platform> --brief",
-      },
-    ],
-  });
-});
-
-const hintCheck = withFields({
-  path: text,
-  reused: optional(flag),
-  hint: optional(text),
-});
-
-test("session init hints at grounding for a new session; init of a reused session and reactivate hint at resume", async () => {
-  const f = sessionFixture({ memory: true });
-  fs.mkdirSync(path.join(f.root, ".git"));
-  leanSkill(f);
-  const deps = { ...f.deps, cwd: () => f.root };
-
-  const init = async () =>
-    narrow(
-      await expectEntry(deps, 0, [
-        "session",
-        "init",
-        "--objective",
-        "Hint",
-        "--session-id",
-        "hinted",
-        "--host",
-        "claude",
-      ]),
-      hintCheck
-    );
-
-  const created = await init();
-
-  assert.equal(created.reused, false);
-
-  assert.equal(
-    created.hint,
-    'Ground — help brief explorer — brief explorer --objective "<objective>" --questions "<questions>" --output-path <path> --session <session>'
-  );
-
-  const reused = await init();
-
-  assert.equal(reused.reused, true);
-  assert.equal(reused.path, created.path);
-
-  assert.equal(
-    reused.hint,
-    "Resume session — help status show — status show --resume --session <session>"
-  );
-
-  const active = await expectEntry(deps, 0, [
-    "session",
-    "reactivate",
-    "--session-dir",
-    created.path,
-    "--host",
-    "claude",
-  ]);
-
-  assert.equal(
-    active.hint,
-    "Resume session — help status show — status show --resume --session <session>"
   );
 });

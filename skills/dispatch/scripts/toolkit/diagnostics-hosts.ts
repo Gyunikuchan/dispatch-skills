@@ -4,35 +4,35 @@ import type { PlatformId } from "../lib/platform-registry.ts";
 import { isPlatformId } from "../lib/platform-registry.ts";
 import { hostModel } from "../lib/platform.ts";
 import { hostSessionId } from "../lib/session-id.ts";
-import type { LaunchScope } from "../lib/usage/dispatch-role.ts";
-import {
-  readHostRaw,
-  nodeHostUsageFs,
-  foldHostUsage,
-} from "../lib/usage/index.ts";
-import type { AliasSerials, RenderMark } from "../lib/usage/index.ts";
-import { readErrorReason } from "../lib/usage/read.ts";
-import type {
-  HostWindow,
-  UsageRow,
-  HostUsageResult,
-  HostUsageFacts,
-  HostUsageRow,
-  HostUnavailable,
-  Milestone,
-  PhaseMilestone,
-} from "../lib/usage/rows.ts";
 import {
   COUNTER_KEYS,
-  addCounters,
-  readGap,
+  pickActivity,
+  pickCounters,
   usageKey,
-} from "../lib/usage/rows.ts";
+} from "../lib/usage/counters.ts";
+import type { DiagnosticModelUsage } from "../lib/usage/counters.ts";
+import { readGap } from "../lib/usage/store.ts";
+import type { HostUnavailable } from "../lib/usage/store.ts";
+import { hostThreadOf, isCall } from "./capture-store.ts";
 import type { StoredCapture } from "./capture-store.ts";
-import { hostThreadOf } from "./diagnostics-capture.ts";
+import { readHostRaw } from "./diagnostics-host-read.ts";
+import type { HostWindow } from "./diagnostics-host-read.ts";
+import { opt } from "./domain/defined.ts";
 import type { RoundWorkload } from "./domain/diagnostics-facts.ts";
-import type { ModelUsage } from "./domain/diagnostics-usage.ts";
 import { mergeModelUsage } from "./domain/diagnostics-usage.ts";
+import type { LaunchScope } from "./domain/dispatch-role.ts";
+import type {
+  RenderMark,
+  UsageRow,
+  HostUsageResult,
+} from "./domain/host-calls.ts";
+import { foldHostUsage } from "./domain/host-usage.ts";
+import type {
+  AliasSerials,
+  HostUsageFacts,
+  HostUsageRow,
+} from "./domain/host-usage.ts";
+import type { Milestone, PhaseMilestone } from "./domain/stages.ts";
 import { billedTokens } from "./domain/usage-math.ts";
 import type { CliDeps } from "./handler.ts";
 import { present } from "./narrow.ts";
@@ -109,7 +109,6 @@ export const rowsInSeveralRuns = (logs: readonly HostReadLog[]) => {
   );
 };
 
-/** The span of one host subagent, with the digests of the prompt files its first prompt names. */
 export type SubagentSpan = NonNullable<
   HostUsageResult["subagentSpans"]
 >[number];
@@ -145,8 +144,7 @@ const newHostSession = (
 const hostSessionsOf = (
   session: string,
   captures: readonly StoredCapture[],
-  env: { platform: PlatformId | null; id: string | undefined },
-  envOnly: boolean
+  env: { platform: PlatformId | null; id: string | undefined }
 ) => {
   const known = new Map<string, HostSession>();
   const unread = new Map<string, HostSession>();
@@ -226,19 +224,16 @@ const hostSessionsOf = (
     Math.min(...s.captures.map(({ start }) => start));
 
   const withEnv =
-    envOnly ||
     !captures.some((c) => c.host !== undefined) ||
     (env.id !== undefined && envSession.captures.length > 0);
 
-  const order = envOnly
-    ? [envSession]
-    : [
-        ...(withEnv ? [envSession] : []),
-        ...[...known.values()]
-          .filter((s) => s.kind === "known")
-          .toSorted((a, b) => firstStart(a) - firstStart(b) || 0),
-        ...unread.values(),
-      ];
+  const order = [
+    ...(withEnv ? [envSession] : []),
+    ...[...known.values()]
+      .filter((s) => s.kind === "known")
+      .toSorted((a, b) => firstStart(a) - firstStart(b) || 0),
+    ...unread.values(),
+  ];
 
   return { order, owner, envSession: withEnv ? envSession : undefined };
 };
@@ -293,7 +288,6 @@ interface HostRun {
     marks: readonly (RenderMark & { host?: string | undefined })[];
     launches: LaunchScope;
   };
-  /** Spans of host sessions that other runs of the same report count; this run drops the rows inside them. */
   excludeWindows: readonly HostWindow[] | undefined;
   roundPhases: readonly PhaseMilestone[];
 }
@@ -317,7 +311,6 @@ const readHostSessions = (
         reopenedMs,
         own: reopeners[index] === session,
       })),
-      phases: run.phases,
       launches: run.launches,
       parentLaunches: run.parentLaunches,
       renders: {
@@ -330,7 +323,6 @@ const readHostSessions = (
         ),
       },
       excludeWindows: run.excludeWindows,
-      ...(run.roundPhases.length > 0 && { roundPhases: run.roundPhases }),
       // NOTE: the rendering host's model variables name no model of another host session.
       ...(session.kind === "known" && session.id !== undefined
         ? { sessionId: session.id }
@@ -342,17 +334,12 @@ const readHostSessions = (
           }),
     });
 
-  const readRaw = (session: HostSession, endMs: number): HostUsageResult => {
-    try {
-      return readHostRaw(
-        session.platform,
-        inputOf(session, endMs),
-        run.deps.hostUsageFs ?? nodeHostUsageFs
-      );
-    } catch (error) {
-      return { rows: [], unavailable: readErrorReason(error) };
-    }
-  };
+  const readRaw = (session: HostSession, endMs: number) =>
+    readHostRaw(
+      session.platform,
+      inputOf(session, endMs),
+      run.deps.hostUsageFs
+    );
 
   // SECTION: raw reads
 
@@ -433,7 +420,7 @@ const readHostSessions = (
       for (const id of raw.childSessionIds ?? []) {
         const child = indexOfId.get(sessionKey(session.platform, id));
 
-        // The first parent in session order wins; a link that closes a cycle is skipped.
+        // A link that closes a cycle is skipped.
         if (
           child !== undefined &&
           child !== index &&
@@ -488,7 +475,7 @@ const readHostSessions = (
   let aliasStart: AliasSerials = { host: 0, subagent: 0 };
 
   const reads = slots.flatMap(
-    ({ session, endMs, raw, unreadable }, index): SessionUsage[] => {
+    ({ session, raw, unreadable }, index): SessionUsage[] => {
       if (unreadable !== undefined) {
         return [unreadable];
       }
@@ -499,7 +486,12 @@ const readHostSessions = (
 
       const { aliasNext, roundRows, ...facts } = foldHostUsage(
         session.platform,
-        { ...inputOf(session, endMs), aliasStart },
+        {
+          stages: run.stages,
+          phases: run.phases,
+          aliasStart,
+          ...(run.roundPhases.length > 0 && { roundPhases: run.roundPhases }),
+        },
         raw
       );
 
@@ -547,15 +539,13 @@ const unreadHostSessionCount = (reads: readonly SessionUsage[]) =>
 
 /** A row without bands drops the bands of its key, since a partial band split would misprice. */
 const hostModelsOf = (rows: readonly HostUsageRow[]) => {
-  const models = new Map<string, ModelUsage>();
+  const models = new Map<string, DiagnosticModelUsage>();
 
   for (const row of rows) {
-    const usage: ModelUsage = {
-      ...addCounters({ input: 0, output: 0 }, row),
-      ...(row.bands && { bands: row.bands }),
-      ...(row.turns !== undefined && { turns: row.turns }),
-      ...(row.toolCalls !== undefined && { toolCalls: row.toolCalls }),
-      ...(row.toolTurns !== undefined && { toolTurns: row.toolTurns }),
+    const usage: DiagnosticModelUsage = {
+      ...pickCounters(row),
+      ...opt("bands", row.bands),
+      ...pickActivity(row),
     };
 
     const key = usageKey(row.model, row.effort);
@@ -570,7 +560,6 @@ export interface HostReads {
   usages: HostUsageFacts[];
   unread: number;
   spans: readonly SubagentSpan[];
-  /** The follow-up starts that a kept read took from a user message. */
   followUpStarts: NonNullable<HostUsageResult["followUpStarts"]>;
   log: HostReadLog;
   /** A round's host tokens: those of the one session that ran all its captures; none when they span sessions or reach an unread one. */
@@ -583,36 +572,27 @@ export interface HostReads {
   >;
 }
 
-/** `envOnly` reads only the rendering host's session and counts no unread ones. */
 export const readHosts = (
   session: string,
   captures: readonly StoredCapture[],
-  run: HostRun,
-  envOnly: boolean
+  run: HostRun
 ): HostReads => {
   const platform = run.host;
 
-  const { order, owner, envSession } = hostSessionsOf(
-    session,
-    captures,
-    {
-      platform,
-      id:
-        platform === null
-          ? undefined
-          : hostSessionId(platform, (name) => run.deps.env[name]),
-    },
-    envOnly
-  );
+  const { order, owner, envSession } = hostSessionsOf(session, captures, {
+    platform,
+    id:
+      platform === null
+        ? undefined
+        : hostSessionId(platform, (name) => run.deps.env[name]),
+  });
 
-  // The session of the `worktree reopen` call that was running at each reopening.
   const reopeners = run.followUps.map(({ reopenedMs }) => {
     const call = captures.findLast(
-      ({ tool, action, start, result }) =>
-        tool === "worktree" &&
-        action === "reopen" &&
-        start <= reopenedMs &&
-        (result === undefined || result.end >= reopenedMs)
+      (capture) =>
+        isCall(capture, "worktree reopen") &&
+        capture.start <= reopenedMs &&
+        (capture.result === undefined || capture.result.end >= reopenedMs)
     );
 
     return call && owner.get(call);
@@ -632,7 +612,7 @@ export const readHosts = (
 
   return {
     usages: reads.map(({ facts }) => facts),
-    unread: envOnly ? 0 : unreadHostSessionCount(reads),
+    unread: unreadHostSessionCount(reads),
     spans,
     followUpStarts,
     log,

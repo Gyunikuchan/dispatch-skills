@@ -4,6 +4,7 @@ import path from "node:path";
 import { errorMessage } from "../lib/fs-ext.ts";
 import type { PlatformId } from "../lib/platform-registry.ts";
 import { ToolError } from "../lib/tool-error.ts";
+import type { LaunchRole } from "./domain/dispatch-role.ts";
 import { isRelativeLinkTarget, renderTemplate } from "./template-blocks.ts";
 
 export const DISPATCH_RULES_ROLES = [
@@ -11,7 +12,7 @@ export const DISPATCH_RULES_ROLES = [
   "child-orchestrator",
   "explorer",
   "verifier-lead",
-] as const;
+] as const satisfies readonly (LaunchRole | "host")[];
 
 export type DispatchRulesRole = (typeof DISPATCH_RULES_ROLES)[number];
 
@@ -102,7 +103,6 @@ export const renderDispatchRules = (input: DispatchRulesInput) => {
   const references = path.join(skillRoot, "references");
   const templates = path.join(references, "templates");
   const hosts = path.join(references, "hosts");
-  const entry = role === "host" ? null : utility;
 
   const template = roleSections(
     readSource(path.join(templates, "dispatch-rules.md")),
@@ -114,8 +114,8 @@ export const renderDispatchRules = (input: DispatchRulesInput) => {
     absoluteLinks(template, templates),
     {
       slots: {
-        utilityLaunch: entry
-          ? `Utility tier for this host — ${entry.launchAs}.`
+        utilityLaunch: utility
+          ? `Utility tier for this host — ${utility.launchAs}.`
           : UNCONFIGURED,
       },
     }

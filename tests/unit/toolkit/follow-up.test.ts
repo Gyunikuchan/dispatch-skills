@@ -132,7 +132,7 @@ test("drop refuses without a follow-up or a reason, and over uncommitted work", 
   await open.refuses(DROP, "integration-dirty");
 });
 
-test("drop refuses a saved list with a path that leaves the session or the repository", async () => {
+test("drop refuses a saved list that is not JSON or holds a path that leaves the session or the repository", async () => {
   const { f, repo, refuses } = await opened();
   await openFollowUpWork(f, repo);
 
@@ -157,6 +157,9 @@ test("drop refuses a saved list with a path that leaves the session or the repos
     // oxlint-disable-next-line eslint/no-await-in-loop -- one session.
     await refuses(DROP, "state-unreadable", `proof: ${file}`);
   }
+
+  fs.writeFileSync(list, "{");
+  await refuses(DROP, "state-unreadable", "not JSON");
 });
 
 /** A session with three commits of the work in one line. */

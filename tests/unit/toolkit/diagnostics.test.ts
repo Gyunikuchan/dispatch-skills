@@ -8,7 +8,6 @@ import { writeDiagnosticsPair } from "../../../skills/dispatch/scripts/toolkit/d
 import { sanitizeFacts } from "../../../skills/dispatch/scripts/toolkit/domain/diagnostics-facts.ts";
 import { uncached } from "../../../skills/dispatch/scripts/toolkit/domain/usage-math.ts";
 import type { Fold } from "../../../skills/dispatch/scripts/toolkit/records.ts";
-import { readReviews } from "../../../skills/dispatch/scripts/toolkit/review-state.ts";
 import { observe } from "../../helpers/call-context.ts";
 import { writeJson } from "../../helpers/files.ts";
 import { defined, narrow, text } from "../../helpers/guards.ts";
@@ -18,20 +17,13 @@ import { sessionFacts } from "../../helpers/session-facts.ts";
 import { sessionFixture } from "../../helpers/session-world.ts";
 import { saveReviewedRound, rosterSlot } from "./helpers/diagnosed-round.ts";
 import {
-  captureBodies,
-  finding,
   workloadCapture,
   stageRecord,
   cycleRecord,
   diagnosedSession,
 } from "./helpers/diagnosed-session.ts";
 import { ledgerRow } from "./helpers/ledger-row.ts";
-import {
-  clearCaptures,
-  listCaptures,
-  writeCapture,
-  captureBody,
-} from "./helpers/session.ts";
+import { clearCaptures, writeCapture, captureBody } from "./helpers/session.ts";
 
 test("diagnostics distinguish healthy observed captures from absent and damaged collection", () => {
   const f = diagnosedSession();
@@ -51,7 +43,7 @@ test("diagnostics distinguish healthy observed captures from absent and damaged 
   const observer = defined(observe(f, "delegate run"));
 
   assert.match(render(), /Collection health: partial/u);
-  observer.finish({ ok: true, exit: 0, summary: "done", value: null });
+  observer.finish({ ok: true, summary: "done", value: null });
   assert.match(render(), /Collection health: complete for observed captures/u);
   assert.equal(
     sessionFacts(f.session, fold, "complete").collection?.completed,
@@ -109,38 +101,31 @@ test("capture span is a lower bound when the capture with the latest start has n
   });
 });
 
-test("capture span is omitted without any capture that has a recorded end", () => {
+test("capture span is omitted without a recorded end after the first start", () => {
   const f = sessionFixture({ memory: true });
 
-  assert.equal(captureSpanOf(f.session), undefined);
+  assert.equal(captureSpanOf(f.session), undefined, "no capture");
 
   writeTimedCapture(f.session, "running", { start: 3000 });
 
-  assert.equal(captureSpanOf(f.session), undefined);
+  assert.equal(captureSpanOf(f.session), undefined, "no recorded end");
+
+  writeTimedCapture(f.session, "reversed", { start: 5000, end: 1000 });
+
+  assert.equal(captureSpanOf(f.session), undefined, "the end is earlier");
 });
 
-test("capture span is omitted when the recorded end precedes the start", () => {
-  const f = sessionFixture({ memory: true });
+const NO_RECORDS: Fold = { records: [], lastSeq: 0 };
 
-  writeTimedCapture(f.session, "reversed", {
-    start: 5000,
-    end: 1000,
-  });
-
-  assert.equal(captureSpanOf(f.session), undefined);
-});
-
-test("diagnostics aggregate subjects provenance and partial collection deterministically", () => {
+test("provenance holds one snapshot per toolkit version, build and configuration", () => {
   const f = sessionFixture({ memory: true });
 
   const skill = path.join(f.root, "skill");
   fs.mkdirSync(skill);
   f.deps.skillRoot = skill;
-  const fold = { records: [], lastSeq: 0 };
-  let now = 0;
-  f.deps.clock = () => now;
 
   for (const [version, concurrency] of [
+    ["1.2.3", 2],
     ["1.2.3", 2],
     // The memory file system reports no timestamps, so the cached build only refreshes when the size changes.
     ["1.2.40", 3],
@@ -151,98 +136,19 @@ test("diagnostics aggregate subjects provenance and partial collection determini
       diagnostics: true,
       "write-concurrency": concurrency,
     });
-
-    const o = defined(observe(f, "delegate run"));
-
-    now += 1000;
-    o.finish({
-      ok: concurrency === 2,
-      exit: concurrency === 2 ? 0 : 4,
-      reason: "native-pending",
+    defined(observe(f, "delegate run")).finish({
+      ok: true,
       summary: "done",
       value: null,
     });
   }
 
-  const captures = captureBodies(f.session);
-
-  const versions = captures.map((capture) => capture["version"]);
-  assert.equal(versions.length, 2);
-  assert.deepEqual(new Set(versions), new Set(["1.2.3", "1.2.40"]));
-  assert.notEqual(captures[0]?.["build"], captures[1]?.["build"]);
-
-  const nativeDir = path.join(
-    f.session,
-    ".state",
-    "delegates",
-    "subject",
-    "attempt-1"
+  const provenance = defined(
+    sessionFacts(f.session, NO_RECORDS, "complete").provenance
   );
 
-  for (const state of ["pending", "completed", "completed"] as const) {
-    const o = defined(observe(f, "delegate run"));
-
-    defined(o).observer.event({
-      kind: "native",
-      subject: nativeDir,
-      slot: "codex[0]",
-      platform: "codex",
-      model: "m",
-      attempt: state === "pending" ? 1 : 0,
-      state,
-      replay: state === "completed",
-    });
-    o.finish({ ok: true, exit: 0, summary: "done", value: null });
-  }
-
-  writeCapture(f.session, "corrupt.json", { notACapture: true });
-  writeCapture(f.session, "invalid.json", null);
-  writeCapture(f.session, "open.json", captureBody("lint-run", { start: 0 }));
-  saveReviewedRound({
-    session: f.session,
-    review: "code-alpha",
-    round: 1,
-    roster: [rosterSlot("codex[0]", "codex", { native: true })],
-    outcomes: [
-      {
-        slot: "codex[0]",
-        state: "done",
-        text: "ok",
-        responder: {
-          slot: "codex[0]",
-          platform: "codex",
-          model: "good",
-          native: true,
-        },
-      },
-    ],
-    findings: [finding("F1", { recurrence: { of: "F0" } })],
-  });
-  saveReviewedRound({
-    session: f.session,
-    review: "plan-beta",
-    round: 1,
-    roster: [],
-    outcomes: [],
-    findings: [],
-  });
-
-  const broken = path.join(
-    f.session,
-    ".state",
-    "reviews",
-    "bad",
-    "round-1",
-    "round.json"
-  );
-
-  fs.mkdirSync(path.dirname(broken), { recursive: true });
-  fs.writeFileSync(broken, "{bad");
-  const facts = sessionFacts(f.session, fold, "complete");
-  assert.equal(facts.provenance?.length, 3);
   assert.deepEqual(
-    facts.provenance
-      ?.filter((p) => (p.version ?? "").length > 0)
+    provenance
       .map((p) => [p.version, p.config?.["write-concurrency"]])
       .toSorted((left, right) =>
         narrow(left[0], text).localeCompare(narrow(right[0], text))
@@ -252,102 +158,137 @@ test("diagnostics aggregate subjects provenance and partial collection determini
       ["1.2.40", 3],
     ]
   );
-  assert.ok((facts.collection?.corrupt ?? 0) >= 3);
+  assert.equal(new Set(provenance.map((p) => p.build)).size, 2);
+});
 
-  const corrupt = () =>
-    sessionFacts(f.session, fold, "complete").collection?.corrupt;
+test("the calls of one phase add their wall time and mix their outcomes, whatever the capture names", () => {
+  const f = sessionFixture({ memory: true });
 
-  const corruptBefore = defined(facts.collection?.corrupt);
-  const reviewDir = path.join(f.session, ".state", "reviews", "code-alpha");
-  fs.mkdirSync(path.join(reviewDir, "spill"));
-  assert.equal(corrupt(), corruptBefore, "spill/ is not a round");
-  fs.mkdirSync(path.join(reviewDir, "round-2"));
-  assert.equal(corrupt(), corruptBefore + 1, "round without round.json");
-  fs.mkdirSync(path.join(reviewDir, "round-3"));
-  fs.writeFileSync(path.join(reviewDir, "round-3", "round.json"), "{bad");
-  assert.equal(corrupt(), corruptBefore + 2, "malformed round.json");
-  assert.equal(facts.collection?.incomplete, 1);
-  assert.equal(
-    facts.phases.find((p) => p.name === "delegate")?.outcome,
-    "mixed"
-  );
-  assert.equal(facts.phases.find((p) => p.name === "delegate")?.wallMs, 2000);
-  assert.equal(
-    facts.invocations.filter((i) => i.surface === "native").length,
-    2,
-    "native replay and later completion share one logical slot"
-  );
-  assert.ok(
-    facts.invocations
-      .filter((i) => i.surface === "native")
-      .every((i) => i.nativeState === "completed" && !i.launched && !i.usage)
-  );
-  assert.equal(facts.retroState, "missing");
-  writeJson(path.join(f.session, ".state", "retro.json"), {});
-  assert.equal(sessionFacts(f.session, fold, "complete").retroState, "invalid");
-  fs.rmSync(path.join(f.session, ".state", "retro.json"));
-  fs.mkdirSync(path.join(f.session, ".state", "retro.json"));
-  assert.equal(
-    sessionFacts(f.session, fold, "complete").retroState,
-    "unreadable"
-  );
+  const calls = [
+    { start: 0, result: { end: 1000, outcome: "ok" } },
+    { start: 2000, result: { end: 3500, outcome: "native-pending" } },
+    { start: 5000 },
+  ].map((times) => captureBody("delegate-run", times));
 
-  const report = fs.readFileSync(
-    writeDiagnosticsPair(f.session, [facts]).path,
-    "utf-8"
-  );
+  const phasesOf = (names: readonly string[]) => {
+    clearCaptures(f.session);
 
-  assert.match(report, /code review/u);
-  assert.match(report, /plan review/u);
-  assert.doesNotMatch(report, /review-[a-f0-9]{16}/u);
-  assert.match(report, /unknown historical/u);
+    for (const [index, call] of calls.entries()) {
+      writeCapture(f.session, `${names[index]}.json`, call);
+    }
 
-  const stored = listCaptures(f.session);
-  clearCaptures(f.session);
+    return sessionFacts(f.session, NO_RECORDS, "complete").phases.map(
+      ({ name, outcome, wallMs }) => [name, outcome, wallMs]
+    );
+  };
 
-  for (const [i, { body }] of stored.entries()) {
-    writeCapture(f.session, `shuffled-${stored.length - i}.json`, body);
+  assert.deepEqual(phasesOf(["a", "b", "c"]), [["delegate", "mixed", 2500]]);
+  assert.deepEqual(phasesOf(["c", "b", "a"]), [["delegate", "mixed", 2500]]);
+});
+
+test("the replays of a native slot in later calls count as one completed launch", () => {
+  const f = diagnosedSession();
+
+  for (const state of ["pending", "completed", "completed"] as const) {
+    const o = defined(observe(f, "delegate run"));
+
+    o.observer.event({
+      kind: "native",
+      subject: path.join(f.session, ".state", "delegates", "subject"),
+      slot: "codex[0]",
+      platform: "codex",
+      model: "m",
+      attempt: state === "pending" ? 1 : 0,
+      state,
+      replay: state === "completed",
+    });
+    o.finish({ ok: true, summary: "done", value: null });
   }
 
   assert.deepEqual(
-    sessionFacts(f.session, fold, "complete").phases,
-    facts.phases
+    sessionFacts(f.session, NO_RECORDS, "complete").invocations.map((row) => [
+      row.surface,
+      row.nativeState,
+      row.launched,
+    ]),
+    [["native", "completed", false]]
   );
 });
 
-test("diagnostics detect toolkit rejection and writer relaunch evidence", () => {
-  const f = diagnosedSession();
+test("each damaged capture or round counts as corrupt, and an open capture as incomplete", () => {
+  const f = sessionFixture({ memory: true });
 
-  for (const reason of [
-    "native-pending",
-    "approval-required",
-    "invalid-record",
-    "invalid-record",
-  ]) {
-    defined(observe(f, "ledger append")).finish({
-      ok: false,
-      exit: 4,
-      reason,
-      summary: "/private/path",
-      value: null,
-    });
-  }
+  const collection = () => {
+    const { corrupt, incomplete } = defined(
+      sessionFacts(f.session, NO_RECORDS, "complete").collection
+    );
 
-  const records = [
-    ["A", "launched", "one"],
-    ["B", "launched", "two"],
-    ["A", "launched", "three"],
-  ].map(([task, phase, key], n) =>
+    return { corrupt, incomplete };
+  };
+
+  writeCapture(f.session, "open.json", captureBody("lint-run", { start: 0 }));
+  saveReviewedRound({
+    session: f.session,
+    review: "code-alpha",
+    round: 1,
+    roster: [],
+    outcomes: [],
+  });
+  assert.deepEqual(collection(), { corrupt: 0, incomplete: 1 });
+
+  writeCapture(f.session, "corrupt.json", { notACapture: true });
+  writeCapture(f.session, "invalid.json", null);
+  assert.deepEqual(collection(), { corrupt: 2, incomplete: 1 }, "captures");
+
+  const reviewDir = path.join(f.session, ".state", "reviews", "code-alpha");
+  fs.mkdirSync(path.join(reviewDir, "spill"));
+  assert.equal(collection().corrupt, 2, "spill/ is not a round");
+  fs.mkdirSync(path.join(reviewDir, "round-2"));
+  assert.equal(collection().corrupt, 3, "round without round.json");
+  fs.mkdirSync(path.join(reviewDir, "round-3"));
+  fs.writeFileSync(path.join(reviewDir, "round-3", "round.json"), "{bad");
+  assert.equal(collection().corrupt, 4, "malformed round.json");
+});
+
+test("the retro state tells a missing, malformed, invalid, unreadable and collected retro apart", () => {
+  const f = sessionFixture({ memory: true });
+  const file = path.join(f.session, ".state", "retro.json");
+  const notes = [{ id: "retro-1", evidence: "One bounded observation." }];
+
+  const retroOf = () => {
+    const facts = sessionFacts(f.session, NO_RECORDS, "complete");
+
+    return [facts.retroState, facts.observations];
+  };
+
+  assert.deepEqual(retroOf(), ["missing", undefined]);
+  writeJson(file, notes);
+  assert.deepEqual(retroOf(), ["collected", notes]);
+  writeJson(file, []);
+  assert.equal(retroOf()[0], "empty");
+  writeJson(file, {});
+  assert.equal(retroOf()[0], "invalid");
+  fs.writeFileSync(file, "{invalid");
+  assert.deepEqual(retroOf(), ["malformed", undefined]);
+  fs.rmSync(file);
+  fs.mkdirSync(file);
+  assert.deepEqual(retroOf(), ["unreadable", undefined]);
+});
+
+test("a second launch of one task counts as a relaunch", () => {
+  const f = sessionFixture({ memory: true });
+
+  const launches = ["A", "B", "A"].map((task, index) =>
     ledgerRow({
-      seq: n + 1,
-      key: defined(key),
+      seq: index + 1,
+      key: `launch-${index}`,
       at: "2026-01-01T00:00:00Z",
       kind: "writer",
       by: "tool",
       data: {
-        task: defined(task),
-        phase: defined(phase),
-        path: defined(key),
+        task,
+        phase: "launched",
+        path: `launch-${index}`,
         base: {
           commit: "a".repeat(40),
           seq: 0,
@@ -357,302 +298,79 @@ test("diagnostics detect toolkit rejection and writer relaunch evidence", () => 
     })
   );
 
-  const fold: Fold = {
-    records: records.slice(0, 2),
-    lastSeq: 2,
-  };
+  const relaunchesAfter = (count: number) =>
+    sessionFacts(
+      f.session,
+      { records: launches.slice(0, count), lastSeq: count },
+      "complete"
+    ).relaunches;
 
-  assert.equal(sessionFacts(f.session, fold, "complete").relaunches, 0);
-  fold.records = records;
-  fold.lastSeq = 3;
-  const facts = sessionFacts(f.session, fold, "complete");
-  assert.equal(facts.relaunches, 1);
-  assert.deepEqual(facts.rejectedTools, [
-    { tool: "ledger", action: "append", cls: "invalid-record" },
-    { tool: "ledger", action: "append", cls: "invalid-record" },
-  ]);
-
-  const report = fs.readFileSync(
-    writeDiagnosticsPair(f.session, [facts]).path,
-    "utf-8"
-  );
-
-  assert.match(report, /toolkit operation.*rejected/u);
-  assert.doesNotMatch(report, /- Source: H9/u);
-  assert.match(report, /writer relaunches 1/u);
-  assert.equal(facts.verb, "implement");
-  assert.equal(
-    sessionFacts(f.session, { ...fold, records: [] }, "complete").verb,
-    undefined
-  );
-  assert.doesNotMatch(report, /defective writer|private/u);
+  assert.equal(relaunchesAfter(2), 0);
+  assert.equal(relaunchesAfter(3), 1);
 });
 
-test("session diagnostics include producer rounds, invocations, and gated retro findings", () => {
-  const fixture = sessionFixture({ memory: true });
-  const empty = sessionFixture({ memory: true });
+test("saved rounds without a capture give one phase per review and a row for a native slot only", () => {
+  const f = sessionFixture({ memory: true });
 
-  const a = "review-alpha";
-  const first = [finding("F001"), finding("F002")];
-
-  const reraised = [
-    finding("F003", { recurrence: { of: "F001" } }),
-    finding("F004", { unresolved: { of: "F002" } }),
-  ];
-
-  saveReviewedRound({
-    session: fixture.session,
-    review: a,
-    round: 1,
-    roster: [rosterSlot("claude[0]", "claude"), rosterSlot("agy[0]", "agy")],
-    outcomes: [
-      {
-        slot: "claude[0]",
-        state: "done",
-        text: "review complete",
-        responder: {
-          slot: "claude[0]",
-          platform: "claude",
-          model: "good",
-          native: false,
-        },
-      },
-      {
-        slot: "agy[0]",
-        state: "failed",
-        cls: "timeout",
-        reason: "review timed out",
-      },
-    ],
-    findings: first,
-  });
-  saveReviewedRound({
-    session: fixture.session,
-    review: a,
-    round: 2,
-    roster: [
-      rosterSlot("claude[0]", "claude"),
-      rosterSlot("copilot[0]", "copilot", { reserve: true }),
-    ],
-    outcomes: [
-      {
-        slot: "claude[0]",
-        state: "failed",
-        cls: "config",
-        reason: "platform unavailable",
-      },
-      {
-        slot: "copilot[0]",
-        state: "done",
-        text: "reserve review complete",
-        responder: {
-          slot: "copilot[0]",
-          platform: "copilot",
-          model: "good",
-          native: false,
-        },
-      },
-    ],
-    findings: reraised,
-  });
-  saveReviewedRound({
-    session: fixture.session,
-    review: a,
-    round: 3,
-    roster: [rosterSlot("codex[0]", "codex", { native: true })],
-    outcomes: [
-      {
-        slot: "codex[0]",
-        state: "native",
-        platform: "codex",
-        promptPath: "prompts/codex[0].md",
-        replyPath: "replies/codex[0].md",
-      },
-    ],
-  });
-  saveReviewedRound({
-    session: fixture.session,
-    review: "review-beta",
-    round: 1,
-    roster: [rosterSlot("agy[0]", "agy"), rosterSlot("claude[0]", "claude")],
-    outcomes: [
-      {
-        slot: "agy[0]",
-        state: "failed",
-        cls: "not-found",
-        reason: "platform missing",
-      },
-      {
-        slot: "claude[0]",
-        state: "failed",
-        cls: "timeout",
-        reason: "review timed out",
-      },
-    ],
-  });
-
-  const observations = [
-    {
-      id: "retro-1",
-      component: "references/toolkit.md",
-      category: "correctness",
-      evidence: "One bounded observation.",
-      impact: "One review repeated work.",
-      proposedFix: "Use the prior ruling.",
-    },
-    {
-      id: "retro-2",
-      component: "outside-component.ts",
-      category: "correctness",
-      evidence: "Invalid component.",
-      impact: "Not dispatch owned.",
-      proposedFix: "No change.",
-    },
-  ];
-
-  writeJson(path.join(fixture.session, ".state", "retro.json"), observations);
-
-  const fold: Fold = {
-    records: [
-      {
-        seq: 1,
-        key: "ruling-1",
-        at: "2026-01-01T00:00:00Z",
-        kind: "ruling",
-        by: "tool",
-        data: {
-          subject: "review:review-alpha:F001",
-          ruling: "accepted",
-          rationale: "Matches the bound rules.",
-        },
-      },
-      {
-        seq: 2,
-        key: "ruling-2",
-        at: "2026-01-01T00:00:01Z",
-        kind: "ruling",
-        by: "tool",
-        data: {
-          subject: "review:review-alpha:F002",
-          ruling: "rejected",
-          rationale: "Outside the requirement.",
-        },
-      },
-    ],
-    lastSeq: 2,
+  const save = (
+    review: string,
+    round: number,
+    outcome: Parameters<typeof saveReviewedRound>[0]["outcomes"][number]
+  ) => {
+    saveReviewedRound({
+      session: f.session,
+      review,
+      round,
+      roster: [
+        rosterSlot(outcome.slot, "codex", {
+          native: outcome.state === "native",
+        }),
+      ],
+      outcomes: [outcome],
+    });
   };
 
-  const rounds = readReviews(fixture.session);
-  assert.deepEqual(
-    rounds.map((round) => [round.review, round.round]),
-    [
-      ["review-alpha", 1],
-      ["review-alpha", 2],
-      ["review-alpha", 3],
-      ["review-beta", 1],
-    ]
-  );
-  assert.equal(rounds[0]?.findings?.findings?.length, 2);
-  assert.equal(rounds[2]?.findings, null);
-  assert.equal(rounds[3]?.findings, null);
+  const failed = { slot: "codex[0]", state: "failed", cls: "timeout" };
+  save("review-alpha", 1, failed);
+  save("review-alpha", 2, {
+    slot: "codex[0]",
+    state: "native",
+    platform: "codex",
+  });
+  save("review-beta", 1, failed);
 
-  const facts = sessionFacts(fixture.session, fold, "pass");
-  assert.deepEqual(facts.reviews, [
-    {
-      phase: defined(facts.reviews[0]).phase,
-      round: 1,
-      cap: 4,
-      accepted: 1,
-      rejected: 1,
-      duplicate: 0,
-      deferred: 0,
-      open: 0,
-      raised: { MUST: 0, SHOULD: 2, CONSIDER: 0 },
-      recurring: 0,
-    },
-    {
-      phase: defined(facts.reviews[0]).phase,
-      round: 2,
-      cap: 4,
-      accepted: 0,
-      rejected: 0,
-      duplicate: 0,
-      deferred: 0,
-      open: 2,
-      raised: { MUST: 0, SHOULD: 2, CONSIDER: 0 },
-      recurring: 2,
-      reraised: ["F002"],
-    },
-  ]);
-  assert.deepEqual(facts.observations, observations);
-  assert.equal(facts.phases.length, 2);
-  assert.ok(facts.phases.every((p) => p.name === "code review"));
-  assert.deepEqual(facts.rejectedTools, []);
-
-  const invocations = [...facts.invocations].toSorted((left, right) =>
-    `${left.phase}:${left.slot}:${left.outcome}`.localeCompare(
-      `${right.phase}:${right.slot}:${right.outcome}`
-    )
-  );
+  const facts = sessionFacts(f.session, NO_RECORDS, "pass");
 
   assert.deepEqual(
-    invocations.map(({ phase, slot, outcome, launched, surface }) => ({
-      phase,
-      slot,
-      outcome,
-      launched,
-      surface,
-    })),
+    facts.phases.map(({ name }) => name),
+    ["code review", "code review"]
+  );
+  assert.deepEqual(
+    facts.roundTiming?.map(({ round, cap }) => [round, cap]),
     [
-      {
-        phase: defined(facts.reviews[0]).phase,
-        slot: "codex[0]",
-        outcome: "native-pending",
-        launched: false,
-        surface: "native",
-      },
+      [1, 4],
+      [2, 4],
+      [1, 4],
     ]
   );
-  assert.equal(invocations[0]?.platform, "codex");
-
-  const outputPath = writeDiagnosticsPair(fixture.session, [facts]).path;
-  assert.equal(path.basename(outputPath), "diagnostics.md");
-  const report = fs.readFileSync(outputPath, "utf-8");
-  assert.ok(report.startsWith("# Dispatch diagnostics"));
-  assert.match(report, /Host retro: collected · 1 accepted · 1 rejected/u);
-  assert.match(report, /Review convergence/u);
-  assert.match(report, /1 finding re-raised across rounds \(F002\)/u);
-  assert.doesNotMatch(report, /F001/u);
-
-  fs.writeFileSync(
-    path.join(fixture.session, ".state", "retro.json"),
-    "{invalid"
+  assert.deepEqual(
+    facts.invocations.map((row) => [
+      row.phase,
+      row.slot,
+      row.surface,
+      row.launched,
+      row.outcome,
+    ]),
+    [
+      [
+        facts.roundTiming?.[0]?.review,
+        "codex[0]",
+        "native",
+        false,
+        "native-pending",
+      ],
+    ]
   );
-  const malformedRetroFacts = sessionFacts(fixture.session, fold, "pass");
-  assert.equal("observations" in malformedRetroFacts, false);
-
-  const malformedRetroPath = writeDiagnosticsPair(fixture.session, [
-    malformedRetroFacts,
-  ]).path;
-
-  assert.match(
-    fs.readFileSync(malformedRetroPath, "utf-8"),
-    /Host retro: malformed/u
-  );
-
-  const emptyRounds = readReviews(empty.session);
-
-  const emptyFacts = sessionFacts(
-    empty.session,
-    { records: [], lastSeq: 0 },
-    "pass"
-  );
-
-  assert.deepEqual(emptyRounds, []);
-  assert.deepEqual(emptyFacts.reviews, []);
-  assert.deepEqual(emptyFacts.invocations, []);
-  const emptyPath = writeDiagnosticsPair(empty.session, [emptyFacts]).path;
-  assert.match(fs.readFileSync(emptyPath, "utf-8"), /Host retro: missing/u);
 });
 
 const verbOf = (

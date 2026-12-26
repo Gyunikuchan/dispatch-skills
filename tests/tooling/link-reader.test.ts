@@ -96,7 +96,6 @@ const captioned = (captionTracks: CaptionTrack[]) => ({
   captions: { playerCaptionsTracklistRenderer: { captionTracks } },
 });
 
-/** YouTube as a fetch port: the player response with `overrides`, and `other` for every other URL. */
 const youtubeFetch =
   (
     overrides: Parameters<typeof playerResponse>[0],
@@ -450,77 +449,49 @@ test("failure: empty caption body with unavailable yt-dlp prints metadata and un
   assert.match(markdown, /Transcript unavailable:/iu);
 });
 
-test("failure fallback: when yt-dlp returns a json3 file, its transcript is rendered with fallback language label", async (t) => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ytdlp-fixture-"));
-  t.after(() => {
-    fs.rmSync(dir, { recursive: true, force: true });
+for (const { file, heading } of [
+  { file: "jP9yjEDlc4k.en.json3", heading: "## Transcript (en)" },
+  {
+    file: "jP9yjEDlc4k.en.asr.json3",
+    heading: "## Transcript (en, auto-generated)",
+  },
+]) {
+  test(`failure fallback: a ${file} from yt-dlp is rendered under its own language label`, async (t) => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ytdlp-fixture-"));
+
+    t.after(() => {
+      fs.rmSync(dir, { recursive: true, force: true });
+    });
+
+    const json3 = path.join(dir, file);
+    fs.writeFileSync(
+      json3,
+      JSON.stringify({
+        events: [{ tStartMs: 12_000, segs: [{ utf8: "Recovered." }] }],
+      })
+    );
+
+    const { deps, out } = makeDeps({
+      fetch: youtubeFetch(
+        captioned([
+          {
+            baseUrl: "https://captions.example/ja",
+            languageCode: "ja",
+            kind: "asr",
+          },
+        ]),
+        () => new Response("")
+      ),
+      runYtDlp: async () => json3,
+    });
+
+    assert.equal(await main(["https://youtu.be/jP9yjEDlc4k"], deps), 0);
+
+    const lines = out.join("").split("\n");
+    assert.ok(lines.includes(heading), heading);
+    assert.ok(lines.includes("[0:12] Recovered."));
   });
-  const json3Path = path.join(dir, "jP9yjEDlc4k.en.json3");
-  fs.writeFileSync(
-    json3Path,
-    JSON.stringify({
-      events: [{ tStartMs: 12_000, segs: [{ utf8: "Recovered via yt-dlp." }] }],
-    }),
-    "utf-8"
-  );
-
-  const { deps, out } = makeDeps({
-    fetch: youtubeFetch(
-      captioned([
-        {
-          baseUrl: "https://captions.example/ja",
-          languageCode: "ja",
-          kind: "asr",
-        },
-      ]),
-      () => new Response("")
-    ),
-    runYtDlp: async () => {
-      await Promise.resolve();
-
-      return json3Path;
-    },
-  });
-
-  const code = await main(["https://youtu.be/jP9yjEDlc4k"], deps);
-  assert.equal(code, 0);
-  const markdown = out.join("");
-  assert.match(markdown, /## Transcript \(en\)/u);
-  assert.doesNotMatch(markdown, /ja, auto-generated/u);
-  assert.match(markdown, /\[0:12\] Recovered via yt-dlp\./u);
-});
-
-test("failure fallback: when yt-dlp returns an .asr.json3 file, its transcript is labeled auto-generated", async (t) => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ytdlp-asr-fixture-"));
-  t.after(() => {
-    fs.rmSync(dir, { recursive: true, force: true });
-  });
-  const asrJson3Path = path.join(dir, "jP9yjEDlc4k.en.asr.json3");
-  fs.writeFileSync(
-    asrJson3Path,
-    JSON.stringify({
-      events: [
-        { tStartMs: 5000, segs: [{ utf8: "Auto-generated via yt-dlp." }] },
-      ],
-    }),
-    "utf-8"
-  );
-
-  const { deps, out } = makeDeps({
-    fetch: youtubeFetch({}, () => new Response("")),
-    runYtDlp: async () => {
-      await Promise.resolve();
-
-      return asrJson3Path;
-    },
-  });
-
-  const code = await main(["https://youtu.be/jP9yjEDlc4k"], deps);
-  assert.equal(code, 0);
-  const markdown = out.join("");
-  assert.match(markdown, /## Transcript \(en, auto-generated\)/u);
-  assert.match(markdown, /\[0:05\] Auto-generated via yt-dlp\./u);
-});
+}
 
 test("failure: caption body read rejection falls back cleanly and exits 0", async () => {
   let ytDlpCalled = false;

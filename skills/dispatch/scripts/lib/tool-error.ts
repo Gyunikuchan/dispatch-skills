@@ -89,16 +89,47 @@ export const REFUSALS = {
 
 export type RefusalReason = keyof typeof REFUSALS;
 
+/** The reasons that only a returned reply carries: exit 0 marks an answer that the host acts on. */
+const OUTCOMES = {
+  "checks-failed": { exit: 0 },
+  conflict: { exit: 0 },
+  dirty: { exit: 0 },
+  "integration-abandoned": { exit: 0 },
+  "integrity-drift": { exit: 0 },
+  "integrity-fault": { exit: 0 },
+  mutated: { exit: 0 },
+  "probe-failed": { exit: 0 },
+  "cleanup-incomplete": { exit: 2 },
+  "delegate-failed": { exit: 2 },
+  "diagnostics-failed": { exit: 4 },
+  "native-pending": { exit: 4 },
+} as const satisfies Record<string, { readonly exit: 0 | Refusal["exit"] }>;
+
+/** Every reason that a reply with `ok: false` can carry. */
+export const REPLY_REASONS = { ...REFUSALS, ...OUTCOMES } as const;
+
+export type ReplyReason = keyof typeof REPLY_REASONS;
+
+/** The part of a combined action that a reply names in `step` and at the head of its summary. */
+export type StepName =
+  | "check"
+  | "edit"
+  | "fix-review-lite"
+  | "integrate"
+  | "note"
+  | "review"
+  | "submit";
+
 export class ToolError extends Error {
   readonly exit: number;
   readonly reason: RefusalReason;
-  readonly step: string | undefined;
+  readonly step: StepName | undefined;
   /** A ledger record to fill and append; the CLI returns it as `value.skeleton` and ends the summary with it. */
   readonly skeleton: JsonObject | undefined;
   constructor(
     reason: RefusalReason,
     message: string,
-    step?: string,
+    step?: StepName,
     skeleton?: JsonObject
   ) {
     super(message);

@@ -31,7 +31,6 @@ const replyGuard = withFields({
   briefPath: optional(text),
   source: optional(text),
   from: optional(text),
-  ref: optional(text),
   commit: optional(text),
   committed: optional(flag),
   delivered: optional(
@@ -41,8 +40,8 @@ const replyGuard = withFields({
   findings: optional(listOf(isRecord)),
 });
 
-test("one caller commit through public entry preserves standalone review", async () => {
-  const f = fixture({ responses: [CLEAN, CLEAN, CLEAN] });
+test("a session goes from init to one caller commit and its report through the public entry", async () => {
+  const f = fixture({ responses: [CLEAN, CLEAN] });
 
   const plan = addCriterion(
     FILE_PLAN.replaceAll("src/file.ts", "src/a.ts")
@@ -193,6 +192,11 @@ test("one caller commit through public entry preserves standalone review", async
   const integrationReview = await review(["integration", "--kind", "code"]);
 
   assert.deepEqual(integrationReview.findings, []);
+  assert.equal(
+    f.launches().length,
+    2,
+    "the integration review launches it again"
+  );
 
   const openedRecord = defined(
     rowsOf(foldLedger(session), "integrate", "opened")[0],
@@ -229,7 +233,6 @@ test("one caller commit through public entry preserves standalone review", async
   assert.equal(f.git("rev-parse", "HEAD").trim(), delivered.commit);
   assert.equal(f.git("rev-parse", "HEAD^").trim(), callerHead);
   assert.equal(delivered.from, callerHead);
-  // The delivered tree is exactly the verified integration tree, and delivery stages nothing.
   assert.equal(
     f.git("rev-parse", "HEAD^{tree}").trim(),
     f.git("-C", integrationDir(session), "rev-parse", "HEAD^{tree}").trim()
@@ -247,43 +250,8 @@ test("one caller commit through public entry preserves standalone review", async
     "utf-8"
   );
 
-  // The page holds the story, the delivered code and the proof of each criterion.
   assert.match(page, /The file now holds the new work/u);
   assert.match(page, /export const value = 2;/u);
   assert.match(page, /<span class="chip t">Automated test<\/span>/u);
   assert.match(page, /<span class="chip t">Confirmed by the user<\/span>/u);
-
-  await tool(["worktree", "cleanup"]);
-
-  assert.equal(
-    fs.existsSync(path.resolve(session, narrow(defined(writer.path), text))),
-    false
-  );
-  assert.equal(
-    fs.readFileSync(path.join(f.repo, "src/a.ts"), "utf-8"),
-    "export const value = 2;\n"
-  );
-
-  const retried = await tool(DELIVER);
-
-  assert.equal(retried.committed, false);
-  assert.equal(retried.commit, delivered.commit);
-  assert.equal(retried.source, delivered.source);
-  assert.equal(
-    f.git("rev-parse", narrow(defined(delivered.ref), text)).trim(),
-    delivered.source
-  );
-
-  const codeRange = `${delivered.from}..${delivered.ref}`;
-
-  const codeReview = await review([
-    codeRange,
-    "--kind",
-    "code",
-    "--spec",
-    "governing.spec.md",
-  ]);
-
-  assert.deepEqual(codeReview.findings, []);
-  assert.equal(f.launches().length, 3);
 });

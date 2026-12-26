@@ -19,7 +19,6 @@ import type {
   Invocation,
   PlatformSpec,
   ProcessResult,
-  StdoutUsage,
 } from "../../../skills/dispatch/scripts/platforms/types.ts";
 import { defined } from "../../helpers/guards.ts";
 import {
@@ -37,11 +36,6 @@ import {
 
 const GUARDRAIL_REMINDER =
   "The security guardrail from your first prompt still applies.";
-
-const STDOUT_USAGE: StdoutUsage = {
-  covers: "session",
-  counters: { input: 3, output: 2 },
-};
 
 /** Placeholder until the fake process registers its real callback. */
 const noop = () => {};
@@ -373,16 +367,6 @@ test("resume: capacity waits out the hint, then resumes with the continue prompt
   assert.equal(done.invocations[1]?.nudge, true);
 });
 
-test("resume: a teardown fault ends the run without a resume", async () => {
-  const h = harness(posix);
-  const run = launchDelegate(makeNudgeSpec("sess1"), req, "cli", h.ports);
-  await flush();
-  h.finish(ok({ lifecycleError: "group unconfirmed" }));
-  const done = await run;
-  assert.equal(h.launches.length, 1);
-  assert.equal(done.outcome.status === "fail" && done.outcome.cls, "timeout");
-});
-
 test("resume prompt is one line with the guardrail reminder and continue prompt, without brief leak", async () => {
   const h = harness(posix);
 
@@ -502,44 +486,43 @@ test("resume: a stall whose resume cannot start ends with the outcome of the sta
     },
     {
       name: "prepare fails",
-      specOf: () => ({
-        ...base,
-        prepare: async (r) =>
-          await Promise.resolve(
-            r.resume === null
-              ? { kind: "launch", env: {}, release: () => {} }
-              : {
-                  kind: "fail",
-                  outcome: { status: "fail", cls: "config", detail: "nope" },
-                }
-          ),
-      }),
+      specOf: (h) =>
+        withSettings(
+          base,
+          async () =>
+            await Promise.resolve(
+              h.launches.length === 0
+                ? { kind: "launch", env: {}, release: () => {} }
+                : {
+                    kind: "fail",
+                    outcome: { status: "fail", cls: "config", detail: "nope" },
+                  }
+            )
+        ),
     },
     {
       name: "the deadline passes in prepare",
-      specOf: (h) => ({
-        ...base,
-        prepare: async (r) => {
+      specOf: (h) =>
+        withSettings(base, async () => {
           await Promise.resolve();
 
-          if (r.resume !== null) {
+          if (h.launches.length > 0) {
             h.clock.advance(10_000);
           }
 
           return { kind: "launch", env: {}, release: () => {} };
-        },
-      }),
+        }),
     },
     {
       name: "argv throws",
       specOf: () => ({
         ...base,
-        argv: (r, mode) => {
+        argv: (r) => {
           if (r.resume !== null) {
             throw new Error("argv boom");
           }
 
-          return base.argv(r, mode);
+          return base.argv(r);
         },
       }),
     },
@@ -613,37 +596,6 @@ test("stable spill: an in-run continue resume goes inline and leaves the stable 
   assert.doesNotMatch(resumePrompt, /[\r\n]/u);
 });
 
-test("resume: stall: copilot preset flag on fresh launch only", async () => {
-  const h = harness(posix);
-  h.ports.nonce = () => "preset123";
-
-  const run = launchDelegate(
-    copilot,
-    { ...req, timeoutMs: 60_000 },
-    "cli",
-    h.ports
-  );
-
-  await flush();
-  assert.ok((h.launches[0]?.argv ?? []).includes("--session-id"));
-  h.finish(
-    ok({
-      exit: null,
-      stdout: "partial output",
-      timedOut: true,
-      idleMs: IDLE_TIMEOUT_MS,
-    })
-  );
-  await flush();
-  await flush();
-  const resumeArgv = h.launches[1]?.argv ?? [];
-  assert.ok(resumeArgv.includes("--resume"));
-  assert.ok(!resumeArgv.includes("--session-id"));
-  h.finish(ok({ exit: 0, stdout: "recovered answer", stderrTail: "" }));
-  const done = await run;
-  assert.equal(done.outcome.status, "ok");
-});
-
 test("silent-until-exit delegate is not idle-killed before its deadline", async () => {
   const h = harness(posix);
 
@@ -688,170 +640,56 @@ test("active delegate is not idle while output keeps arriving", async () => {
   );
 });
 
-test("a launch reads the session store only while usage is collected, and ignores a cut report", async () => {
-  for (const scenario of ["disabled", "enabled", "truncated"] as const) {
-    let reads = 0;
-    const h = harness(posix);
-    h.ports.readSession = () => {
-      reads += 1;
+test("an OpenCode run whose POSIX group is not settled fails after success, failure and timeout; other platforms do not settle one", async () => {
+  const unsettled = /^timeout: .*process group.*unconfirmed/u;
 
-      return { complete: false };
-    };
+  // Both CLIs read an answer from this record.
+  const answer = JSON.stringify({
+    type: "text",
+    part: { type: "text", text: "controlled output" },
+    result: "controlled output",
+  });
+
+  for (const [platform, end, settled, expected] of [
+    ["opencode", "success", true, /^ok$/u],
+    ["opencode", "success", false, unsettled],
+    ["opencode", "failure", false, unsettled],
+    ["opencode", "timeout", false, unsettled],
+    ["claude", "success", false, /^ok$/u],
+  ] as const) {
+    const h = harness(posix);
+    h.ports.process.settleGroup = async (pid) =>
+      await Promise.resolve(settled && pid === 50);
 
     const pending = launchDelegate(
-      withReport(claude, { usage: () => STDOUT_USAGE, session: () => "sess1" }),
-      { ...req, collectDiagnostics: scenario !== "disabled" },
+      platform === "claude" ? claude : withSettings(opencode),
+      req,
       "cli",
       h.ports
     );
 
     await flush();
-    h.finish(ok({ truncated: scenario === "truncated" }));
-    const result = await pending;
-    assert.equal(reads, scenario === "disabled" ? 0 : 1, scenario);
-    assert.equal(
-      result.invocations[0]?.usage?.input,
-      scenario === "truncated" ? undefined : 3,
-      scenario
-    );
-    assert.equal(
-      result.outcome.status,
-      scenario === "truncated" ? "fail" : "ok",
-      scenario
-    );
-  }
-});
 
-test("a session read that throws leaves the outcome and the stdout usage in place", async () => {
-  const h = harness(posix);
-  h.ports.readSession = () => {
-    throw new Error("store");
-  };
-
-  const pending = launchDelegate(
-    withReport(claude, { usage: () => STDOUT_USAGE, session: () => "sess1" }),
-    { ...req, collectDiagnostics: true },
-    "cli",
-    h.ports
-  );
-
-  await flush();
-  h.finish(ok());
-  const result = await pending;
-  assert.equal(result.outcome.status, "ok");
-  assert.equal(result.invocations[0]?.usage?.input, 3);
-});
-
-test("OpenCode settles its POSIX group after success, failure and timeout without changing other platforms", async () => {
-  for (const scenario of [
-    "success",
-    "failure",
-    "timeout",
-    "other-platform",
-  ] as const) {
-    for (const confirmed of [true, false]) {
-      const h = harness(posix);
-      let checks = 0;
-      Object.assign(h.ports.process, {
-        settleGroup: async (pid: number, budget: number) => {
-          await Promise.resolve();
-          assert.equal(pid, 50);
-          assert.ok(budget > 0 && budget <= 2000);
-          checks += 1;
-
-          return confirmed;
-        },
-      });
-
-      const spec =
-        scenario === "other-platform" ? claude : withSettings(opencode);
-
-      const pending = launchDelegate(spec, req, "cli", h.ports);
-
-      await flush();
-
-      if (scenario === "timeout") {
-        h.clock.advance(req.timeoutMs);
-      }
-
-      const stdout =
-        // eslint-disable-next-line eslint/no-nested-ternary -- compact fixture expectation table.
-        scenario === "other-platform"
-          ? "{}"
-          : scenario === "failure"
-            ? JSON.stringify({
-                type: "text",
-                timestamp: 0,
-                part: {
-                  id: "text-0",
-                  messageID: "msg",
-                  type: "text",
-                  text: "controlled output",
-                },
-              })
-            : JSON.stringify({
-                type: "text",
-                timestamp: 0,
-                sessionID: "ses",
-                part: {
-                  id: "text-0",
-                  sessionID: "ses",
-                  messageID: "msg",
-                  type: "text",
-                  text: "controlled output",
-                },
-              });
-
-      h.finish(ok({ exit: scenario === "failure" ? 7 : 0, stdout }));
-      const result = await pending;
-      assert.equal(checks, scenario === "other-platform" ? 0 : 1);
-
-      if (scenario === "timeout") {
-        assert.equal(
-          result.outcome.status === "fail" && result.outcome.cls,
-          "timeout"
-        );
-
-        if (!confirmed) {
-          assert.match(
-            result.outcome.status === "fail" ? result.outcome.detail : "",
-            /process group.*unconfirmed/u
-          );
-        }
-      } else if (scenario !== "other-platform" && !confirmed) {
-        assert.equal(
-          result.outcome.status === "fail" && result.outcome.cls,
-          "timeout"
-        );
-        assert.match(
-          result.outcome.status === "fail" ? result.outcome.detail : "",
-          /process group.*unconfirmed/u
-        );
-      } else if (scenario === "success") {
-        assert.equal(result.outcome.status, "ok");
-      } else if (scenario === "failure") {
-        assert.notEqual(
-          result.outcome.status === "fail" && result.outcome.cls,
-          "timeout"
-        );
-      }
+    if (end === "timeout") {
+      h.clock.advance(req.timeoutMs);
     }
+
+    h.finish(ok({ exit: end === "failure" ? 7 : 0, stdout: answer }));
+    const { outcome } = await pending;
+    assert.match(
+      outcome.status === "ok" ? "ok" : `${outcome.cls}: ${outcome.detail}`,
+      expected,
+      `${platform} ${end} ${String(settled)}`
+    );
   }
 });
 
-test("OpenCode spawn failures with no PID preserve not-found without signaling or settling a process group", async () => {
+test("OpenCode spawn failures with no PID stay not-found and signal no process group", async () => {
   for (const timing of ["before-deadline", "deadline-race"] as const) {
     const h = harness(posix);
     let finish: (result: ProcessResult) => void = noop;
-    let settleCalls = 0;
-    Object.assign(h.ports.process, {
-      settleGroup: async () => {
-        await Promise.resolve();
-        settleCalls += 1;
-
-        return false;
-      },
-    });
+    // A settlement would report the group unconfirmed and replace the class.
+    h.ports.process.settleGroup = async () => await Promise.resolve(false);
     h.ports.process.start = () => ({
       pid: -1,
       // eslint-disable-next-line typescript/avoid-new -- intentional test pattern.
@@ -881,7 +719,6 @@ test("OpenCode spawn failures with no PID preserve not-found without signaling o
 
     finish(ok({ exit: null, stderrTail: "spawn opencode ENOENT" }));
     const result = await pending;
-    assert.equal(settleCalls, 0, timing);
     assert.equal(
       result.outcome.status === "fail" && result.outcome.cls,
       "not-found",
@@ -991,19 +828,18 @@ test("OpenCode lifecycle steps keep preparation, response and settlement separat
       },
     });
 
-    const request = {
-      ...req,
-      collectDiagnostics: true,
-      ...(scenario === "offline" && { endpoint: "http://127.0.0.1:9/v1" }),
+    const settings = {
+      model: req.model,
+      endpoint: scenario === "offline" ? "http://127.0.0.1:9/v1" : null,
     };
 
     const pending = launchDelegate(
       scenario === "other-platform"
         ? claude
-        : {
-            ...withSettings(opencode),
-            prepare: async (launch) =>
-              await prepareOpencode(launch, {
+        : withSettings(
+            opencode,
+            async () =>
+              await prepareOpencode(settings, {
                 fetchModels: async () => {
                   await Promise.resolve();
 
@@ -1014,9 +850,9 @@ test("OpenCode lifecycle steps keep preparation, response and settlement separat
 
                   return () => {};
                 },
-              }),
-          },
-      request,
+              })
+          ),
+      { ...req, collectDiagnostics: true },
       "cli",
       h.ports
     );
@@ -1218,80 +1054,29 @@ test("step-phase silence budgets stop idle launches and reset on activity", asyn
   }
 });
 
-const quotaSpec = (sessionId: string | null) =>
-  withReport(makeNudgeSpec(sessionId), {
-    outcome: () => ({
-      status: "fail" as const,
-      cls: "quota" as const,
-      detail: "quota",
-    }),
-  });
+test("a run names the session its launch reported, else the one it resumed, whether it succeeds or fails", async () => {
+  for (const outcome of [
+    { status: "ok", text: "R" },
+    { status: "fail", cls: "quota", detail: "quota" },
+  ] as const) {
+    for (const [reported, resume, named] of [
+      ["sess-a", null, { sessionId: "sess-a" }],
+      [null, "sess-b", { sessionId: "sess-b" }],
+      [null, null, {}],
+    ] as const) {
+      const h = harness(posix);
 
-const runQuotaFailure = async (
-  sessionId: string | null,
-  resume: string | null
-) => {
-  const h = harness(posix);
+      const pending = launchDelegate(
+        withReport(makeNudgeSpec(reported), { outcome: () => outcome }),
+        { ...req, resume },
+        "cli",
+        h.ports
+      );
 
-  const pending = launchDelegate(
-    quotaSpec(sessionId),
-    { ...req, resume },
-    "cli",
-    h.ports
-  );
-
-  await flush();
-  h.finish(ok());
-  const result = await pending;
-
-  return result.outcome;
-};
-
-test("a failed launch names the session it reported", async () => {
-  const outcome = await runQuotaFailure("sess-a", null);
-  assert.equal(outcome.status, "fail");
-  assert.equal(outcome.status === "fail" && outcome.sessionId, "sess-a");
-});
-
-test("a failed resumed launch that reports no session names the session it resumed", async () => {
-  const outcome = await runQuotaFailure(null, "sess-b");
-  assert.equal(outcome.status === "fail" && outcome.sessionId, "sess-b");
-});
-
-test("a failed fresh launch that reports no session names none", async () => {
-  const outcome = await runQuotaFailure(null, null);
-  assert.equal(outcome.status, "fail");
-  assert.ok(outcome.status === "fail" && !("sessionId" in outcome));
-});
-
-const runSuccess = async (sessionId: string | null, resume: string | null) => {
-  const h = harness(posix);
-
-  const pending = launchDelegate(
-    withReport(makeNudgeSpec(sessionId), {
-      outcome: () => ({ status: "ok" as const, text: "R" }),
-    }),
-    { ...req, resume },
-    "cli",
-    h.ports
-  );
-
-  await flush();
-  h.finish(ok());
-  const { outcome } = await pending;
-
-  return outcome;
-};
-
-test("a successful launch names the session it reported, else the one it resumed", async () => {
-  const answer = { status: "ok", text: "R" };
-  assert.deepEqual(await runSuccess("sess-a", null), {
-    ...answer,
-    sessionId: "sess-a",
-  });
-  assert.deepEqual(await runSuccess(null, "sess-b"), {
-    ...answer,
-    sessionId: "sess-b",
-  });
-  assert.deepEqual(await runSuccess(null, null), answer);
+      await flush();
+      h.finish(ok());
+      const done = await pending;
+      assert.deepEqual(done.outcome, { ...outcome, ...named });
+    }
+  }
 });

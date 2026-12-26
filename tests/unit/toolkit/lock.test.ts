@@ -10,7 +10,6 @@ import { withLockFile } from "../../../skills/dispatch/scripts/toolkit/lock.ts";
 import { pretendOs } from "../../helpers/host-os.ts";
 import { expectCall } from "../../helpers/session-call.ts";
 import { sessionFixture } from "../../helpers/session-world.ts";
-import { leaseNames } from "./helpers/session.ts";
 
 test("lock file creates parents refuses a live owner and reclaims a dead owner", async () => {
   const f = sessionFixture({ memory: true });
@@ -38,7 +37,7 @@ test("lock file creates parents refuses a live owner and reclaims a dead owner",
   assert.equal(fs.existsSync(file), false);
 });
 
-test("session lease waits refuses reclaims and releases on failure", async () => {
+test("a ledger append waits 10 s for a live session owner and records the takeover of a dead one", async () => {
   const f = sessionFixture({ memory: true });
 
   const input = f.artifact(
@@ -54,44 +53,28 @@ test("session lease waits refuses reclaims and releases on failure", async () =>
   const run = async (exit: number) =>
     await expectCall(f, exit, ["ledger", "append", input]);
 
-  const plant = (pid: number, host: string) => {
-    writeDb(f.session, (tx) => {
-      tx.prepare(
-        "INSERT OR REPLACE INTO leases(name, pid, host, at) VALUES ('session', ?, ?, 'now')"
-      ).run(pid, host);
-    });
-  };
-
+  writeDb(f.session, (tx) => {
+    tx.prepare(
+      "INSERT INTO leases(name, pid, host, at) VALUES ('session', 99, ?, 'now')"
+    ).run(f.deps.host);
+  });
   f.deps.isAlive = () => true;
-  plant(99, f.deps.host);
   const { output } = await run(3);
+  assert.equal(output.reason, "lock-held");
   assert.equal(
     f.sleeps.reduce((a, b) => a + b, 0),
     10_000
   );
-  assert.match(output.summary, /99/u);
-  assert.deepEqual(leaseNames(f.session), ["session"]);
+
   f.deps.isAlive = () => false;
   await run(0);
-  assert.deepEqual(leaseNames(f.session), []);
-
-  const records = foldLedger(f.session).records.map((row) => [row.by, row.key]);
-
-  assert.deepEqual(records, [
-    ["tool", `stale-lock:${f.deps.host}:99:now`],
-    ["tool", "a"],
-  ]);
-  fs.writeFileSync(input, '{"kind":"bad"}');
-  await run(1);
-  assert.deepEqual(leaseNames(f.session), []);
-  plant(99, "foreign");
-  await run(3);
-  assert.deepEqual(leaseNames(f.session), ["session"]);
+  assert.deepEqual(
+    foldLedger(f.session).records.map((row) => row.key),
+    [`stale-lock:${f.deps.host}:99:now`, "a"]
+  );
 });
 
 // SECTION: Windows transient contention
-
-const TRANSIENT_CODES = ["EPERM", "EACCES", "EBUSY"];
 
 const FOREIGN_HOLDER = JSON.stringify({
   pid: 99,
@@ -102,16 +85,15 @@ const FOREIGN_HOLDER = JSON.stringify({
 const codeError = (code: string) =>
   Object.assign(new Error(`${code}: injected`), { code });
 
-/** Makes `fs.readFileSync` throw `code` for `target` while `active()` holds; other calls reach the real function. */
 const refuseRead = (
   t: TestContext,
   target: string,
   code: string,
-  active: () => boolean
+  active = () => true
 ) => {
   const original = fs.readFileSync;
 
-  return t.mock.method(
+  t.mock.method(
     fs,
     "readFileSync",
     (...args: Parameters<typeof fs.readFileSync>) => {
@@ -124,21 +106,15 @@ const refuseRead = (
   );
 };
 
-/** Makes `fs.writeFileSync` (the exclusive create) throw `code` for `target` while `active()` holds. */
-const refuseWrite = (
-  t: TestContext,
-  target: string,
-  code: string,
-  active: () => boolean
-) => {
+const refuseCreate = (t: TestContext, target: string, active = () => true) => {
   const original = fs.writeFileSync;
 
-  return t.mock.method(
+  t.mock.method(
     fs,
     "writeFileSync",
     (...args: Parameters<typeof fs.writeFileSync>) => {
       if (args[0] === target && active()) {
-        throw codeError(code);
+        throw codeError("EPERM");
       }
 
       original(...args);
@@ -146,25 +122,39 @@ const refuseWrite = (
   );
 };
 
+const firstTimes = (times: number) => {
+  let left = times;
+
+  return () => {
+    left -= 1;
+
+    return left >= 0;
+  };
+};
+
+const onOs = async (
+  osId: "win32" | "linux",
+  body: (f: ReturnType<typeof sessionFixture>, lock: string) => Promise<void>
+) => {
+  const f = sessionFixture({ memory: true });
+  const restoreOs = pretendOs(osId);
+
+  try {
+    const lock = path.join(f.session, ".state", "test.lock");
+    fs.mkdirSync(path.dirname(lock));
+    f.deps.isAlive = () => true;
+    await body(f, lock);
+  } finally {
+    restoreOs();
+  }
+};
+
 test("a transient read refusal keeps a contender waiting until the holder releases, then acquires", async (t) => {
-  for (const code of TRANSIENT_CODES) {
+  for (const code of ["EPERM", "EACCES", "EBUSY"]) {
     await t.test(code, async (st) => {
-      const f = sessionFixture({ memory: true });
-      const restoreOs = pretendOs("win32");
-
-      try {
-        const lock = path.join(f.session, ".state", "test.lock");
-        fs.mkdirSync(path.dirname(lock));
+      await onOs("win32", async (f, lock) => {
         fs.writeFileSync(lock, FOREIGN_HOLDER);
-        f.deps.isAlive = () => true;
-        let reads = 0;
-
-        refuseRead(st, lock, code, () => {
-          reads += 1;
-
-          return reads <= 3;
-        });
-
+        refuseRead(st, lock, code, firstTimes(3));
         f.deps.sleep = async (ms) => {
           await Promise.resolve();
           f.sleeps.push(ms);
@@ -173,137 +163,58 @@ test("a transient read refusal keeps a contender waiting until the holder releas
 
         assert.equal(
           await withLockFile(lock, f.deps, 10_000, async () => "ran"),
-          "ran",
-          `${code}: contender should acquire after the holder released`
+          "ran"
         );
-        assert.deepEqual(
-          f.sleeps,
-          [100],
-          `${code}: one wait, taken while the holder still held the lock`
-        );
-      } finally {
-        restoreOs();
-      }
+        assert.deepEqual(f.sleeps, [100]);
+      });
     });
   }
 });
 
 test("a transient read refusal on every lock read ends in lock-held after the wait", async (t) => {
-  for (const code of TRANSIENT_CODES) {
-    await t.test(code, async (st) => {
-      const f = sessionFixture({ memory: true });
-      const restoreOs = pretendOs("win32");
-
-      try {
-        const lock = path.join(f.session, ".state", "test.lock");
-        fs.mkdirSync(path.dirname(lock));
-        fs.writeFileSync(lock, FOREIGN_HOLDER);
-        f.deps.isAlive = () => true;
-        refuseRead(st, lock, code, () => true);
-        await assert.rejects(
-          withLockFile(lock, f.deps, 300, async () => "ran"),
-          { exit: 3, reason: "lock-held" },
-          `${code}: every read refused should end in lock-held`
-        );
-        assert.equal(
-          f.sleeps.reduce((a, b) => a + b, 0),
-          300,
-          `${code}: the wait should total the 300 ms bound`
-        );
-      } finally {
-        restoreOs();
-      }
-    });
-  }
-});
-
-test("a transient exclusive-create refusal waits then acquires, or ends in lock-held", async (t) => {
-  for (const code of TRANSIENT_CODES) {
-    await t.test(code, async (st) => {
-      const f = sessionFixture({ memory: true });
-      const restoreOs = pretendOs("win32");
-
-      try {
-        const lock = path.join(f.session, ".state", "test.lock");
-        fs.mkdirSync(path.dirname(lock));
-        let failures = 2;
-
-        refuseWrite(st, lock, code, () => {
-          failures -= 1;
-
-          return failures >= 0;
-        });
-
-        assert.equal(
-          await withLockFile(lock, f.deps, 10_000, async () => "ran"),
-          "ran",
-          `${code}: two refused creates should then acquire`
-        );
-        assert.deepEqual(f.sleeps, [100, 100], `${code}: two waits`);
-        assert.equal(fs.existsSync(lock), false, `${code}: lock released`);
-        failures = Infinity;
-        f.sleeps.length = 0;
-        await assert.rejects(
-          withLockFile(lock, f.deps, 300, async () => "ran"),
-          { exit: 3, reason: "lock-held" },
-          `${code}: every create refused should end in lock-held`
-        );
-        assert.equal(
-          f.sleeps.reduce((a, b) => a + b, 0),
-          300,
-          `${code}: the wait should total the 300 ms bound`
-        );
-      } finally {
-        restoreOs();
-      }
-    });
-  }
-});
-
-for (const waitMs of [10_000, 0]) {
-  test(`a transient read refusal at release still removes the lock when waitMs is ${waitMs}`, async (t) => {
-    for (const code of TRANSIENT_CODES) {
-      await t.test(code, async (st) => {
-        const f = sessionFixture({ memory: true });
-        const restoreOs = pretendOs("win32");
-
-        try {
-          const lock = path.join(f.session, ".state", "test.lock");
-          fs.mkdirSync(path.dirname(lock));
-          let armed = false;
-          let failures = 2;
-
-          refuseRead(st, lock, code, () => {
-            if (!armed) {
-              return false;
-            }
-
-            failures -= 1;
-
-            return failures >= 0;
-          });
-
-          await withLockFile(lock, f.deps, waitMs, async () => {
-            await Promise.resolve();
-            armed = true;
-          });
-          assert.equal(
-            fs.existsSync(lock),
-            false,
-            `${code}: lock should be removed after release retries`
-          );
-          assert.deepEqual(
-            f.sleeps,
-            [100, 100],
-            `${code}: two release retries`
-          );
-        } finally {
-          restoreOs();
-        }
-      });
-    }
+  await onOs("win32", async (f, lock) => {
+    fs.writeFileSync(lock, FOREIGN_HOLDER);
+    refuseRead(t, lock, "EPERM");
+    await assert.rejects(
+      withLockFile(lock, f.deps, 300, async () => "ran"),
+      { exit: 3, reason: "lock-held" }
+    );
+    assert.deepEqual(f.sleeps, [100, 100, 100]);
   });
-}
+});
+
+test("a transient exclusive-create refusal waits, then acquires", async (t) => {
+  await onOs("win32", async (f, lock) => {
+    refuseCreate(t, lock, firstTimes(2));
+    assert.equal(
+      await withLockFile(lock, f.deps, 10_000, async () => "ran"),
+      "ran"
+    );
+    assert.deepEqual(f.sleeps, [100, 100]);
+  });
+});
+
+test("an exclusive-create refusal that lasts ends in lock-held after the wait", async (t) => {
+  await onOs("win32", async (f, lock) => {
+    refuseCreate(t, lock);
+    await assert.rejects(
+      withLockFile(lock, f.deps, 300, async () => "ran"),
+      { exit: 3, reason: "lock-held" }
+    );
+    assert.deepEqual(f.sleeps, [100, 100, 100]);
+  });
+});
+
+test("a transient read refusal at release still removes the lock, also when the claim may not wait", async (t) => {
+  await onOs("win32", async (f, lock) => {
+    await withLockFile(lock, f.deps, 0, async () => {
+      await Promise.resolve();
+      refuseRead(t, lock, "EPERM", firstTimes(2));
+    });
+    assert.equal(fs.existsSync(lock), false);
+    assert.deepEqual(f.sleeps, [100, 100]);
+  });
+});
 
 test("a non-contention read error still throws without waiting", async (t) => {
   for (const [osId, code] of [
@@ -311,24 +222,15 @@ test("a non-contention read error still throws without waiting", async (t) => {
     ["linux", "EPERM"],
   ] as const) {
     await t.test(`${code} on ${osId}`, async (st) => {
-      const f = sessionFixture({ memory: true });
-      const restoreOs = pretendOs(osId);
-
-      try {
-        const lock = path.join(f.session, ".state", "test.lock");
-        fs.mkdirSync(path.dirname(lock));
+      await onOs(osId, async (f, lock) => {
         fs.writeFileSync(lock, FOREIGN_HOLDER);
-        f.deps.isAlive = () => true;
-        refuseRead(st, lock, code, () => true);
+        refuseRead(st, lock, code);
         await assert.rejects(
           withLockFile(lock, f.deps, 300, async () => 1),
-          { code },
-          `${code} on ${osId}: should surface as-is, not as contention`
+          { code }
         );
-        assert.deepEqual(f.sleeps, [], `${code} on ${osId}: no wait`);
-      } finally {
-        restoreOs();
-      }
+        assert.deepEqual(f.sleeps, []);
+      });
     });
   }
 });

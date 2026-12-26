@@ -163,7 +163,6 @@ const parseYouTubeParts = (
   return null;
 };
 
-/** Classifies an X/Twitter or YouTube URL into its site and canonical ID, or null if unsupported. */
 export const parseLink = (input: string) => {
   let url: URL;
 
@@ -884,7 +883,7 @@ const runYtDlpPass = async (
     };
   }
 
-  // Non-zero exit or timeout kill: ignore partial output, as execFile did.
+  // A failed or killed run can leave partial output.
   if (exitCode !== 0) {
     return { file: null, missingBinary: false };
   }
@@ -936,7 +935,6 @@ const defaultWriteTemp = (name: string, text: string) => {
   return filePath;
 };
 
-/** Reads an X post or YouTube video URL and prints Markdown to stdout. */
 export const main = async (argv: string[], deps?: Partial<Deps>) => {
   const resolved: Deps = {
     fetch: deps?.fetch ?? globalThis.fetch,

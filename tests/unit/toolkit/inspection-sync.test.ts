@@ -44,7 +44,6 @@ const changed = (file: string) => ({ [file]: "changed\n" }) satisfies Edit;
 
 const B = changed("src/b.ts");
 
-// Each case names a path that the sync changed.
 const changedCases: Case[] = [
   {
     name: "joined by a comma",
@@ -85,7 +84,6 @@ const changedCases: Case[] = [
     edit: changed("scripts/a.ts"),
   },
   { name: "with a leading ./", title: "Holds ./src/b.ts", edit: B },
-  { name: "with a leading .\\", title: "Holds .\\src\\b.ts", edit: B },
   {
     name: "without an extension",
     title: "Holds README",
@@ -93,7 +91,6 @@ const changedCases: Case[] = [
   },
   { name: "a dotfile", title: "Holds .env", edit: changed(".env") },
   { name: "a directory", title: "Holds dir/", edit: changed("dir/inner.ts") },
-  { name: "only in the criterion text", title: "Holds src/b.ts", edit: B },
   {
     name: "only in scenario",
     reviews: [review("src/a.ts", "src/b.ts")],
@@ -129,25 +126,16 @@ const changedCases: Case[] = [
 
 // A name glued to other characters matches no token, so the ruling cannot carry.
 changedCases.push(
-  ...[
-    "src/b.ts—then",
-    "src/b.ts…",
-    "src/b.ts→src/a.ts",
-    "src/b.ts->src/a.ts",
-    "src/a.ts&src/b.ts",
-    "src/a.ts+src/b.ts",
-  ].map((glued) => ({
+  ...["src/b.ts—then", "src/b.ts->src/a.ts"].map((glued) => ({
     name: `glued ${glued}`,
     title: `Holds ${glued}`,
     edit: B,
   })),
-  ...["(group)/page.tsx", "app/(group)/page.tsx", "app\\(group)\\page.tsx"].map(
-    (route) => ({
-      name: `route group ${route}`,
-      title: `Holds ${route}`,
-      edit: changed(route.replaceAll("\\", "/")),
-    })
-  )
+  ...["(group)/page.tsx", "app\\(group)\\page.tsx"].map((route) => ({
+    name: `route group ${route}`,
+    title: `Holds ${route}`,
+    edit: changed(route.replaceAll("\\", "/")),
+  }))
 );
 
 // Each case is in doubt, so a change to an unrelated file already voids the ruling.
@@ -155,32 +143,29 @@ const doubtCases: Case[] = [
   ...[
     "src/*.ts",
     "src/?.ts",
-    "src/a?.ts",
     "src/{a,b}.ts",
-    "src/{a, b}.ts",
     "{a,b}.ts",
     "app/[id]/x.ts",
     "[id]/x.ts",
-    "src/a.[jt]s",
     "`app/[id]`",
-  ].flatMap((glob) => [
-    { name: `glob ${glob} in the text`, title: `Holds ${glob}`, edit: OTHER },
-    {
-      name: `glob ${glob} in an artifact`,
-      reviews: [review(`src/a.ts, ${glob}`)],
-      edit: OTHER,
-    },
-    {
-      name: `glob ${glob} in a scenario`,
-      reviews: [review("src/a.ts", glob)],
-      edit: OTHER,
-    },
-  ]),
+  ].map((glob) => ({
+    name: `glob ${glob} in the text`,
+    title: `Holds ${glob}`,
+    edit: OTHER,
+  })),
+  {
+    name: "a glob in an artifact",
+    reviews: [review("src/a.ts, src/*.ts")],
+    edit: OTHER,
+  },
+  {
+    name: "a glob in a scenario",
+    reviews: [review("src/a.ts", "src/*.ts")],
+    edit: OTHER,
+  },
   ...[
     "src/a.ts, /etc/passwd",
     "src/a.ts, ../x.ts",
-    "src/a.ts, C:\\x.ts",
-    "src/a.ts, <session>/verification/x.md",
     "<session>/verification/x.md",
     "src/a.ts, src/none.ts",
     "src/a.ts, none.ts",

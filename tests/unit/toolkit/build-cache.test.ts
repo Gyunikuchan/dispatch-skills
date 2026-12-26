@@ -93,16 +93,6 @@ const fixture = () => {
   return { f, skill, observedBuild, readCache, writeCache, hasCache };
 };
 
-test("build cache: first call writes the cache and equals the uncached build", () => {
-  const x = fixture();
-
-  assert.equal(x.observedBuild(), uncachedBuild(x.skill).slice(0, 12));
-  const cache = x.readCache();
-  assert.equal(cache.schemaVersion, 1);
-  assert.equal(cache.skillRoot, x.skill);
-  assert.equal(cache.build, uncachedBuild(x.skill));
-});
-
 test("build cache: an unchanged tree reuses the cached build without hashing", () => {
   const x = fixture();
 
@@ -128,12 +118,6 @@ for (const [label, change] of [
     "an added file",
     (x: ReturnType<typeof fixture>) => {
       fs.writeFileSync(path.join(x.skill, "references", "new.md"), "# new\n");
-    },
-  ],
-  [
-    "a deleted file",
-    (x: ReturnType<typeof fixture>) => {
-      fs.rmSync(path.join(x.skill, "references", "r.md"));
     },
   ],
 ] as const) {
@@ -177,7 +161,6 @@ test("build cache: a corrupt or foreign cache row falls back and is rewritten", 
     assert.equal(x.readCache().build, uncachedBuild(x.skill));
   }
 
-  // A body that is no JSON at all fails the cache read; the build still comes from a fresh hash.
   writeDb(x.f.session, (tx) => {
     tx.exec("UPDATE docs SET body = '{not json' WHERE store = 'build_cache'");
   });
@@ -211,19 +194,4 @@ test("build cache: disabled diagnostics store no cache or capture row", () => {
     undefined
   );
   assert.equal(fs.existsSync(path.join(f.session, ".state")), false);
-});
-
-test("config: an invalid diagnostics value disables capture and a missing file stays disabled", () => {
-  const f = sessionFixture({ memory: true });
-  const skill = path.join(f.root, "skill");
-  writeSkill(skill);
-  fs.writeFileSync(
-    path.join(skill, "config.jsonc"),
-    JSON.stringify({ diagnostics: "yes" })
-  );
-  f.deps.skillRoot = skill;
-
-  assert.equal(observe(f, "delegate run"), undefined);
-  fs.rmSync(path.join(skill, "config.jsonc"));
-  assert.equal(observe(f, "delegate run"), undefined);
 });

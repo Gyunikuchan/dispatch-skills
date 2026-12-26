@@ -3,8 +3,9 @@ import path from "node:path";
 
 import type { PhasePolicy } from "../lib/config-types.ts";
 import { ToolError } from "../lib/tool-error.ts";
+import type { RefusalReason } from "../lib/tool-error.ts";
 import { incompatibleIncrements, parseDesign } from "./domain/design.ts";
-import type { ParsedDesign } from "./domain/types.ts";
+import type { DesignIncrement, ParsedDesign } from "./domain/types.ts";
 import { confirmGate, designApprovalCurrent } from "./gates.ts";
 import { currentSnapshot } from "./ledger.ts";
 import { binding, rowsOf } from "./records.ts";
@@ -115,15 +116,52 @@ export const incrementBoard = (
     stateOf,
     inState,
     clashes,
-    refuseClash: (id: string) => {
-      const beside = clashes(id);
-
-      if (beside.length > 0) {
-        throw new ToolError(
-          "increment-unsafe",
-          `${id} is unsafe beside ${beside.join(", ")}; rerun status show --resume after they complete or block`
-        );
-      }
-    },
   };
+};
+
+/** The one gate order of every action that works on an increment of the approved design. */
+export const admitIncrement = <T>(
+  {
+    fold,
+    repositoryRoot,
+    gates: { parsed, approved },
+  }: {
+    fold: Fold;
+    repositoryRoot: string;
+    gates: ReturnType<typeof designGates>;
+  },
+  id: string,
+  refusal: {
+    unapproved: string;
+    unknown: { reason: RefusalReason; design: string };
+  },
+  /** The action's own conditions, which refuse before the clash check. */
+  own: (row: DesignIncrement, board: ReturnType<typeof incrementBoard>) => T
+) => {
+  if (!approved) {
+    throw new ToolError("design-approval-pending", refusal.unapproved);
+  }
+
+  const design = parsed?.ok === true ? parsed.design : undefined;
+  const row = design?.increments.find((item) => item.id === id);
+
+  if (design === undefined || row === undefined) {
+    throw new ToolError(
+      refusal.unknown.reason,
+      `${id} is not an increment of ${refusal.unknown.design}`
+    );
+  }
+
+  const board = incrementBoard(design, fold, repositoryRoot);
+  const admitted = own(row, board);
+  const beside = board.clashes(id);
+
+  if (beside.length > 0) {
+    throw new ToolError(
+      "increment-unsafe",
+      `${id} is unsafe beside ${beside.join(", ")}; rerun status show --resume after they complete or block`
+    );
+  }
+
+  return { row, board, own: admitted };
 };

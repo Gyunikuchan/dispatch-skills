@@ -1,16 +1,15 @@
 import { spawn } from "node:child_process";
 import crypto from "node:crypto";
 import fs from "node:fs";
-import os from "node:os";
-import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 
 import { nodeErrorCode } from "../lib/fs-ext.ts";
+import { nodeLockPorts } from "../lib/lock-file.ts";
 import { PLATFORMS } from "../lib/platform-registry.ts";
 import type { PlatformId } from "../lib/platform-registry.ts";
 import { currentOs } from "../lib/platform.ts";
 import { readDelegateSession } from "../lib/usage/delegate.ts";
-import { nodeHostUsageFs } from "../lib/usage/index.ts";
+import { nodeHostUsageFs } from "../lib/usage/node-usage-fs.ts";
 import { MAX_TOTAL_BYTES } from "../lib/usage/read.ts";
 import { createNodeDiscovery } from "../platforms/discovery.ts";
 import { SPECS } from "../platforms/index.ts";
@@ -24,10 +23,9 @@ import { launchDelegate, sandboxBlocked } from "../platforms/runner.ts";
 import type { CliDeps } from "./handler.ts";
 import { present } from "./narrow.ts";
 
-const clock = () => Date.now();
-
 export const nodeDeps = (): CliDeps => {
   const osEnv = currentOs();
+  const lockPorts = nodeLockPorts();
   const discovery = createNodeDiscovery(osEnv);
 
   const modes = (platform: PlatformId) =>
@@ -42,10 +40,11 @@ export const nodeDeps = (): CliDeps => {
       discovery,
       exists: fs.existsSync,
       cwd: process.cwd(),
-      now: clock,
+      now: lockPorts.clock,
     },
     modes,
     readStdin: () => fs.readFileSync(0, "utf-8"),
+    hostUsageFs: nodeHostUsageFs,
     liveness: Object.fromEntries(
       PLATFORMS.map((platform) => [platform, modes(platform).length > 0])
     ),
@@ -114,21 +113,8 @@ export const nodeDeps = (): CliDeps => {
       process.stdout.write(line);
     },
     env: process.env,
-    clock,
-    sleep: async (ms) => {
-      await delay(ms);
-    },
+    ...lockPorts,
     pid: process.pid,
-    host: os.hostname(),
-    isAlive: (pid) => {
-      try {
-        process.kill(pid, 0);
-
-        return true;
-      } catch (error) {
-        return nodeErrorCode(error) === "EPERM";
-      }
-    },
     skillRoot: fileURLToPath(new URL("../..", import.meta.url)),
   };
 };

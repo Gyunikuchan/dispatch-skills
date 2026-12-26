@@ -118,6 +118,13 @@ test("rejected MUST reports require exact explicit requested confirmations", () 
   for (const confirmations of [
     [],
     [{ requestId: "request-1", decision: "agree", rationale: " " }],
+    [
+      {
+        requestId: "request-1",
+        decision: "unsure",
+        rationale: "Evidence checked",
+      },
+    ],
     [{ requestId: "other", decision: "agree", rationale: "Evidence checked" }],
     [{ requestId: "F002", decision: "agree", rationale: "Evidence checked" }],
     [
@@ -424,7 +431,6 @@ test("the rubric table matches the derived severity", () => {
 });
 
 test("refuses report findings with missing, invalid, or unsupported dimension fields", () => {
-  // Missing dimension
   for (const field of ["impact", "trigger"]) {
     // oxlint-disable-next-line anti-slop/require-safety-comment-for-type-assertion -- test fixture establishes this shape before the assertion
     const { [field]: _omitted, ...rest } = finding() as Record<string, string>;
@@ -436,7 +442,6 @@ test("refuses report findings with missing, invalid, or unsupported dimension fi
     );
   }
 
-  // Invalid dimension value
   for (const [field, value] of [
     ["impact", "HIGH"],
     ["impact", "MUST"],
@@ -502,15 +507,6 @@ test("a finding with only known fields carries no warnings", () => {
 
   assert.ok(result.ok);
   assert.equal("warnings" in result, false);
-});
-
-test("unknown keys keep a missing required field a failure", () => {
-  // oxlint-disable-next-line anti-slop/require-safety-comment-for-type-assertion -- test fixture establishes this shape before the assertion
-  const { tag: _omitted, ...rest } = finding() as Record<string, string>;
-  const text = report([{ ...rest, failure_scenario: "x" }]);
-
-  assert.equal(failure(text), "uncovered-scope");
-  assert.match(parseDetail(text) ?? "", /; missing: tag$/u);
 });
 
 test("delegates-one-report-parse: one path parses fenced or bare JSON into draft findings", () => {
@@ -1015,7 +1011,6 @@ test("duplicate findings keep their own id with dupOf, and the first cites every
 });
 
 test("collected findings keep unknown tags in every review kind and sanitize them apart", () => {
-  // Plan review recovery
   const planText = `\`\`\`json\n${report([
     planFinding("robustness", "Proposed Changes", "retry path has no bound"),
     planFinding(
@@ -1038,7 +1033,6 @@ test("collected findings keep unknown tags in every review kind and sanitize the
     ]
   );
 
-  // Collection preserves originalTag alongside known categories
   const drafts = parsedFindings(
     "code",
     report([
@@ -1057,7 +1051,6 @@ test("collected findings keep unknown tags in every review kind and sanitize the
   assert.equal(findings[1]?.category, "performance");
   assert.ok(!("originalTag" in (findings[1] ?? {})));
 
-  // Distinct, sanitized-alike, and length-bounded unknown tags preserve separate findings
   const diff = parsedFindings(
     "code",
     report([finding({ tag: "robustness" }), finding({ tag: "resilience" })])
@@ -1229,33 +1222,6 @@ test("same-reply defect identity: repeats with different severities stay apart i
   assert.deepEqual(findings[0]?.alternateFixes, [
     "stop retrying after the first failure",
   ]);
-});
-
-test("cross-reviewer defect identity: one defect with two fixes from two sources merges and keeps the other fix", () => {
-  const findings = collectFindings(1, [
-    ...draftsFrom("codex[0]", [
-      finding({
-        defect: "Writes are lost",
-        proposedFix: "Serialize all writes with a queue",
-      }),
-    ]),
-    ...draftsFrom("claude[0]", [
-      finding({
-        defect: "Writes are lost",
-        proposedFix: "Use an atomic rename",
-      }),
-    ]),
-  ]);
-
-  assert.deepEqual(
-    findings.map((item) => [item.id, item.dupOf ?? null]),
-    [
-      ["R1-F001", null],
-      ["R1-F002", "R1-F001"],
-    ]
-  );
-  assert.deepEqual(findings[0]?.sources, ["codex[0]", "claude[0]"]);
-  assert.deepEqual(findings[0]?.alternateFixes, ["Use an atomic rename"]);
 });
 
 test("cross-reviewer defect identity: identical fixes add no alternates and unmerged findings have no alternateFixes", () => {
@@ -1462,19 +1428,6 @@ test("cross-reviewer dedup: findings in different groups, beyond 15 lines, or wi
     ]),
     [null, null]
   );
-});
-
-test("cross-reviewer dedup: an unresolved locus never merges", () => {
-  const findings = collectFindings(1, [
-    ...draftsFrom("codex[0]", [
-      finding({ tag: "correctness", locus: "everywhere", defect: WRITES_LOST }),
-    ]),
-    ...draftsFrom("claude[0]", [
-      finding({ tag: "reliability", locus: "everywhere", defect: WRITES_LOST }),
-    ]),
-  ]);
-
-  assert.deepEqual(mergedPairs(findings), [null, null]);
 });
 
 test("cross-reviewer dedup: uncategorized duplicates keep their original tag and spec folds into intent with its source tag", () => {

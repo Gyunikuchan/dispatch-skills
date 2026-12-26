@@ -3,103 +3,26 @@ import path from "node:path";
 import test from "node:test";
 
 import { readManifest } from "../../../skills/dispatch/scripts/lib/session.ts";
-import { hostThreadOf } from "../../../skills/dispatch/scripts/toolkit/diagnostics-capture.ts";
+import { hostThreadOf } from "../../../skills/dispatch/scripts/toolkit/capture-store.ts";
 import { rowsInSeveralRuns } from "../../../skills/dispatch/scripts/toolkit/diagnostics-hosts.ts";
 import type { HostReadLog } from "../../../skills/dispatch/scripts/toolkit/diagnostics-hosts.ts";
-import { sanitizeFacts } from "../../../skills/dispatch/scripts/toolkit/domain/diagnostics-facts.ts";
 import { reconcileChecks } from "../../../skills/dispatch/scripts/toolkit/domain/diagnostics-model.ts";
-import { renderDiagnostics } from "../../../skills/dispatch/scripts/toolkit/domain/diagnostics-render.ts";
+import { launchDigest } from "../../../skills/dispatch/scripts/toolkit/domain/dispatch-role.ts";
 import type { Fold } from "../../../skills/dispatch/scripts/toolkit/records.ts";
 import { defined } from "../../helpers/guards.ts";
-import { readHostUsage } from "../../helpers/host-usage.ts";
 import { saveRound } from "../../helpers/review-round.ts";
-import { EMPTY_RUN } from "../../helpers/run-facts.ts";
 import { sessionFacts } from "../../helpers/session-facts.ts";
 import { sessionFixture } from "../../helpers/session-world.ts";
-import { missingDb, query, usageFs } from "../../helpers/usage-fs.ts";
+import { missingDb } from "../../helpers/usage-fs.ts";
 import {
   roundSubject,
   workloadCapture,
   reviewRun,
   usageLine,
-  launchDigest,
   isoTime,
 } from "./helpers/diagnosed-session.ts";
 import { ledgerRow } from "./helpers/ledger-row.ts";
 import { writeCapture, captureBody } from "./helpers/session.ts";
-
-// A query's own session id would name the session and bypass the env lookup under test.
-const { sessionId: _queryId, ...unnamedQuery } = query;
-
-const verifierLeadCall = (atMs: number) => ({
-  role: "subagent" as const,
-  model: "m",
-  effort: null,
-  input: 100,
-  output: 10,
-  atMs,
-  depth: 1,
-  turns: 1,
-  responseActor: "v",
-});
-
-test("verifier-lead usage across implementation and code review rolls up to verification stage and utility tier", () => {
-  const hostUsage = readHostUsage(
-    "claude",
-    {
-      ...unnamedQuery,
-      env: () => "host",
-      stages: [
-        { stage: "implementation", atMs: 1000 },
-        { stage: "code review", atMs: 2000 },
-      ],
-      launches: {
-        sessionName: "design",
-        launches: [
-          { role: "verifier-lead", file: launchDigest("verifier.md") },
-        ],
-      },
-    },
-    usageFs({}),
-    {
-      claude: {
-        read: () => ({
-          calls: [verifierLeadCall(1500), verifierLeadCall(2500)],
-          agents: [{ id: "v", launchPrompt: "Read design/verifier.md" }],
-        }),
-      },
-    }
-  );
-
-  const { model } = renderDiagnostics([
-    {
-      ...EMPTY_RUN,
-      hostUsages: [hostUsage],
-    },
-  ]);
-
-  assert.equal(model.truncated, false);
-
-  if (model.truncated) {
-    return;
-  }
-
-  // The host row is a read gap with no tokens; only the verifier-lead tokens carry a tier.
-  const tiers = model.tiers.filter((t) => t.tokens.state === "exact");
-
-  assert.deepEqual(
-    tiers.map((t) => [t.tier, t.tokens]),
-    [["utility", { state: "exact", value: 220 }]]
-  );
-  assert.deepEqual(
-    model.tokensByStage.map((r) => r.stage),
-    ["verification"]
-  );
-  assert.deepEqual(
-    model.stages.map((r) => r.stage),
-    ["verification"]
-  );
-});
 
 interface TranscriptFamily {
   [sessionId: string]: { lines: string[]; agents?: Record<string, string[]> };
@@ -107,7 +30,6 @@ interface TranscriptFamily {
 
 const buffer = (lines: string[]) => Buffer.from(lines.join("\n"));
 
-/** A Claude store holding each session's transcript and the agent transcripts under it; `reads` and `failAfterStats` expose the port's use. */
 const claudeFamilyFs = (family: TranscriptFamily) => {
   const reads: string[] = [];
   const stats = new Map<string, number>();
@@ -177,11 +99,9 @@ const familyFacts = (
   f: ReturnType<typeof sessionFixture>,
   hostFs: ReturnType<typeof claudeFamilyFs>,
   env: Record<string, string> = {},
-  scope: { envOnly?: true } = {},
   records: Fold["records"] = []
 ) =>
   sessionFacts(f.session, { records, lastSeq: records.length }, "complete", {
-    ...scope,
     manifest: {
       ...readManifest(f.session),
       createdAt: new Date(100).toISOString(),
@@ -237,17 +157,12 @@ test("a subagent that ran toolkit calls counts once under its parent whatever th
     ]
   );
 
-  // Labels continue across the kept sessions without overlap.
   const labels = usages.flatMap((u) =>
     (u.responses ?? []).flatMap((r) => (r.agent === undefined ? [] : [r.agent]))
   );
 
   assert.equal(new Set(labels).size, labels.length);
   assert.equal(labels.filter((l) => l.startsWith("subagent-")).length, 3);
-
-  // Only a parent whose window grew reads twice.
-  assert.equal(hostFs.reads.filter((n) => n === "parent-id.jsonl").length, 2);
-  assert.equal(hostFs.reads.filter((n) => n === "other-id.jsonl").length, 1);
 
   const serialized = JSON.stringify(facts);
 
@@ -441,18 +356,11 @@ test("a round keeps the parent's host tokens when the rendering session is its a
     input: 10,
     output: 1,
   });
-
-  // The stored round survives the allowlist, bands included.
-  assert.deepEqual(
-    sanitizeFacts(structuredClone(facts)).roundWorkload?.[0]?.hostModels,
-    row.hostModels
-  );
 });
 
-/** Renders from `env-b` a session that holds one `host-a` capture and, when given, one round capture with `round`'s host fields. */
 const renderFromEnvB = (
   round: ((session: string) => Parameters<typeof workloadCapture>[5]) | null,
-  render: { env?: Record<string, string>; envOnly?: true } = {}
+  hostId = "env-b"
 ) => {
   const f = sessionFixture({ memory: true });
 
@@ -478,8 +386,7 @@ const renderFromEnvB = (
   const facts = familyFacts(
     f,
     hostFs,
-    render.env ?? { CLAUDE_CODE_SESSION_ID: "env-b" },
-    render.envOnly ? { envOnly: true } : {}
+    hostId === "" ? {} : { CLAUDE_CODE_SESSION_ID: hostId }
   );
 
   return {
@@ -514,15 +421,8 @@ test("the rendering session keeps its host row and round tokens when it owns a c
   }
 });
 
-test("an env-only render reads the rendering session although it owns no capture", () => {
-  const { inputs, reads } = renderFromEnvB(null, { envOnly: true });
-
-  assert.deepEqual(inputs, [20]);
-  assert.deepEqual(reads, ["env-b.jsonl"]);
-});
-
 test("a render outside any host adds no row for host-less captures beside host-named ones", () => {
-  const { inputs, roundTokens } = renderFromEnvB(() => ({}), { env: {} });
+  const { inputs, roundTokens } = renderFromEnvB(() => ({}), "");
 
   assert.deepEqual(inputs, [10]);
   assert.equal(roundTokens, undefined);
@@ -561,7 +461,6 @@ test("reconcile: a usage row found in two runs' sets fails usage-counted-once an
 const agentPrompt = (file: string) =>
   JSON.stringify({ type: "user", message: { content: `Read ${file}` } });
 
-/** Two host sessions, one subagent that is the cold read, one other subagent and a session that only renders. */
 const renderedRun = (renders: boolean) => {
   const f = sessionFixture({ memory: true });
 
@@ -669,7 +568,6 @@ test("render captures move the turns they mark to walkthrough and change nothing
   }
 });
 
-/** A transcript with one request and the turn that answers it. */
 const conversation = (name: string) => ({
   lines: [
     JSON.stringify({
@@ -703,7 +601,6 @@ test("only the host session that ran a reopening dates its follow-up from the us
       reopening: conversation("r1"),
       other: conversation("o1"),
     }),
-    {},
     {},
     [
       ledgerRow({

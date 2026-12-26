@@ -79,7 +79,6 @@ const namedPathsHold = async (
     )
   );
 
-  // Equal listings: a path in either tree is unchanged, so the ruled listing answers existence too.
   if (ruled === undefined || ruled !== current) {
     return false;
   }
@@ -116,7 +115,6 @@ const holds = async (
 ) => {
   const named = check.inspectPaths;
 
-  // NOTE: a failed Git read keeps the refusal; the criterion needs a new inspection.
   try {
     return (
       !!named &&

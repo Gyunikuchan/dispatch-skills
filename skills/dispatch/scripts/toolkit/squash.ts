@@ -1,7 +1,8 @@
 // Replaces the commits of a delivered work by one commit of the same content, on the user's request.
-import { withDeliveryLock } from "./deliver.ts";
+import { offBranch, withDeliveryLock } from "./caller-write.ts";
 import {
   git,
+  gitDetail,
   gitOk,
   gitRaw,
   headState,
@@ -13,6 +14,7 @@ import {
 import type { CliDeps, HandlerContext } from "./handler.ts";
 import { readCommitMessage } from "./input.ts";
 import {
+  finishedMoves,
   integrationClosed,
   integrationRecord,
   landedDelivery,
@@ -21,29 +23,18 @@ import {
   workHistory,
 } from "./integration-state.ts";
 import type { IntegrateRow } from "./integration-state.ts";
-import { refuseMovePending } from "./integration.ts";
 import { withPostFold } from "./ledger-append.ts";
 import type { LedgerTransaction } from "./ledger-append.ts";
+import { refuseMove, resumeMove } from "./move.ts";
 import { present } from "./narrow.ts";
 import { capSummary, refuse, result } from "./output.ts";
-import { allRows, rowsOf } from "./records.ts";
 import type { Fold } from "./records.ts";
 import { squashedRef } from "./refs.ts";
 
 type Squashed = IntegrateRow<"squashed">["data"];
 
-/** Where the caller is; null when it is on the recorded branch. */
-export const offBranch = (
-  caller: { branch: string | null },
-  recorded: string
-) =>
-  caller.branch === recorded
-    ? null
-    : `Caller is ${caller.branch === null ? "detached" : `on ${caller.branch}`}`;
-
 // SECTION: the check
 
-/** The reason that the records alone give against a squash. */
 const recordedBlock = (fold: Fold) => {
   if (integrationClosed(fold)) {
     return "This session is closed, so its commits stay as they are";
@@ -189,7 +180,7 @@ const makeCommit = async (
   if (made.exit) {
     refuse(
       "commit-failed",
-      `Git could not make the squashed commit, and the branch is unchanged: ${capSummary(made.stderr || made.stdout)}`
+      `Git could not make the squashed commit, and the branch is unchanged: ${capSummary(gitDetail(made))}`
     );
   }
 
@@ -210,11 +201,10 @@ const startSquash = async (
 
   const { commits: replaced, head } = state;
 
-  // Every squash that ever finished counts, so no ref of an earlier one is overwritten.
-  const n =
-    rowsOf({ records: allRows(tx.fold) }, "integrate", "squashed").length + 1;
-
-  const ref = squashedRef(manifest.safeSessionId, n);
+  const ref = squashedRef(
+    manifest.safeSessionId,
+    finishedMoves(tx.fold, "squashed") + 1
+  );
 
   await gitOk(deps, root, ["update-ref", ref, head]);
   await deps.hook?.("squash:after-ref");
@@ -241,42 +231,17 @@ const startSquash = async (
   ]);
 
   if (moved.exit) {
-    await tx.event("integrate", { phase: "move-cancelled", action: "squash" });
-    refuse(
+    await refuseMove(
+      tx,
+      "squash",
       "caller-moved",
-      `Git did not move branch ${branch} from ${head}: ${capSummary(moved.stderr || moved.stdout)}; rerun worktree squash`
+      `Git did not move branch ${branch} from ${head}: ${capSummary(gitDetail(moved))}; rerun worktree squash`
     );
   }
 
   await deps.hook?.("squash:after-move");
 
   return end;
-};
-
-/** The end row of a squash that already moved the branch; one that stopped before that is cancelled, so the squash starts afresh. */
-const movedSquash = async (
-  deps: CliDeps,
-  tx: LedgerTransaction,
-  { path: root, branch }: IntegrateRow<"opened">["data"]["dest"]
-) => {
-  refuseMovePending(tx.fold, "squash");
-
-  const move = pendingMove(tx.fold);
-
-  if (move?.data.end.phase !== "squashed") {
-    return null;
-  }
-
-  // The recorded branch and not HEAD: the user can have switched away or committed on top since.
-  const at = await refCommit(deps, root, `refs/heads/${branch}`);
-
-  if (at !== undefined && (await isAncestor(deps, root, move.data.to, at))) {
-    return move.data.end;
-  }
-
-  await tx.event("integrate", { phase: "move-cancelled", action: "squash" });
-
-  return null;
 };
 
 export const squash = async (ctx: HandlerContext) => {
@@ -287,10 +252,19 @@ export const squash = async (ctx: HandlerContext) => {
     const { dest } = (integrationRecord(tx.fold) ?? refuse("no-integration"))
       .data;
 
+    // The recorded branch and not HEAD: the user can have switched away or committed on top since.
+    const holds = async (commit: string) => {
+      const at = await refCommit(deps, dest.path, `refs/heads/${dest.branch}`);
+
+      return (
+        at !== undefined && (await isAncestor(deps, dest.path, commit, at))
+      );
+    };
+
     return await withDeliveryLock(deps, dest.path, async () => {
-      const end =
-        (await movedSquash(deps, tx, dest)) ??
-        (await startSquash(ctx, tx, dest, message));
+      const pending = await resumeMove(tx, "squash", holds);
+
+      const end = pending?.end ?? (await startSquash(ctx, tx, dest, message));
 
       await tx.event("integrate", end);
 

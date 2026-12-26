@@ -5,9 +5,9 @@ import { test } from "node:test";
 
 import { appendRecords } from "../../../skills/dispatch/scripts/toolkit/ledger-append.ts";
 import { defined } from "../../helpers/guards.ts";
+import { CLEAN } from "../../helpers/review-fixture.ts";
 import { pendingRun, reviewResult } from "../../helpers/session-results.ts";
 import {
-  CLEAN,
   MUST_FINDING,
   PLATFORMS,
   coverageReview,

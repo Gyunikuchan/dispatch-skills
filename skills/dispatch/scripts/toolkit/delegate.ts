@@ -195,9 +195,8 @@ export const delegateRun = async (ctx: HandlerContext) => {
 
     if (!answers.length) {
       return {
-        ok: false,
-        exit: 2,
-        reason: "delegate-failed",
+        ok: false as const,
+        reason: "delegate-failed" as const,
         summary,
         value,
       };
@@ -205,6 +204,6 @@ export const delegateRun = async (ctx: HandlerContext) => {
 
     writeJsonAtomic(path.join(dir, "answers.json"), value);
 
-    return { ok: true, exit: 0, summary, value };
+    return { ok: true as const, summary, value };
   });
 };

@@ -1,20 +1,20 @@
 import {
   diffPaths,
   git,
+  gitDetail,
   gitFault,
   gitOk,
   headCommit,
   isAncestor,
   listCommits,
   parentsOf,
-  pathsDigest,
   readOnlyEnv,
   refCommit,
   unmergedPaths,
 } from "./git.ts";
 import type { GitDeps } from "./git.ts";
 import type { CliDeps } from "./handler.ts";
-import { openingRows, pendingSync } from "./integration-state.ts";
+import { conflictKey, openingRows, pendingSync } from "./integration-state.ts";
 import type { LedgerTransaction } from "./ledger-append.ts";
 import { present, textValue } from "./narrow.ts";
 import { capSummary, refuse } from "./output.ts";
@@ -145,7 +145,7 @@ const conflictRefusal = async (
   await tx.event(
     "integrate",
     { phase: "sync-conflict", to: started.to, paths: unmerged },
-    `${started.seq}:${pathsDigest(unmerged)}`
+    conflictKey(started, unmerged)
   );
 
   return refuse(
@@ -163,7 +163,7 @@ const startMerge = async (deps: SyncDeps, cwd: string, to: string) => {
 
   if (merged.exit && now.mergeHead === undefined && !now.unmerged.length) {
     blocked(
-      `git merge failed: ${capSummary(merged.stderr || merged.stdout)}`,
+      `git merge failed: ${capSummary(gitDetail(merged))}`,
       `clear the cause that Git names in ${cwd}, then ${RERUN}`
     );
   }
@@ -181,7 +181,7 @@ const commitMerge = async (deps: SyncDeps, cwd: string) => {
 
   if (made.exit) {
     blocked(
-      `git commit of the merge failed: ${capSummary(made.stderr || made.stdout)}`,
+      `git commit of the merge failed: ${capSummary(gitDetail(made))}`,
       `clear the cause in ${cwd}, then ${RERUN}`
     );
   }
@@ -196,7 +196,6 @@ const beginSync = async (
   const head = await headCommit(deps, cwd);
   const base = { from: target.from, to: target.to, head };
 
-  // An integration that already holds `to` needs no merge; the base still moves.
   if (await isAncestor(deps, cwd, target.to, head)) {
     return await recordSynced(deps, tx, cwd, { ...base, merge: head }, []);
   }

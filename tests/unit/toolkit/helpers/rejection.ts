@@ -12,7 +12,6 @@ import type { sessionFixture } from "../../../helpers/session-world.ts";
 
 type Fixture = ReturnType<typeof sessionFixture>;
 
-/** The review of the bound `p.plan.md` and the finding that the fixtures reject. */
 export const REJECTED_REVIEW = "plan-p.plan";
 export const REJECTED_FINDING = "R1-F001";
 
@@ -27,13 +26,11 @@ export const REJECTED_ROSTER = [
   {
     slot: "claude[0]",
     platform: "claude",
-    index: 0,
     reserve: false,
     native: false,
   },
 ];
 
-/** The stored finding of the source slot that a ruling rejects. */
 export const rejectedFinding = (severity = "MUST", id = REJECTED_FINDING) => ({
   id,
   severity,
@@ -90,7 +87,6 @@ const metadata = (f: Fixture) => ({
   roster: REJECTED_ROSTER,
 });
 
-/** Saves a round with one MUST finding and appends the ruling that rejects it: a pending MUST rejection of the bound plan. */
 export const rejectMust = async (f: Fixture) => {
   saveRound(f.session, REJECTED_REVIEW, 1, {
     metadata: metadata(f),
@@ -112,10 +108,9 @@ export const rejectMust = async (f: Fixture) => {
   );
 };
 
-/** Saves the confirmation-only round in which the source slot agrees with the rejection. */
 export const confirmRejection = (f: Fixture) => {
   const { request } = defined(
-    loadRejections(f.session, foldLedger(f.session), [REJECTED_REVIEW])[0]
+    loadRejections(f.session, foldLedger(f.session), REJECTED_REVIEW)[0]
   );
 
   saveRound(f.session, REJECTED_REVIEW, 2, {
@@ -137,7 +132,6 @@ export const corruptRejectionRound = (f: Fixture) => {
   );
 };
 
-/** Opens the escalation that the review tool raises for a disputed MUST rejection, which leaves its state `escalated`. */
 export const escalateRejection = async (f: Fixture) => {
   await appendRecords(
     f.session,

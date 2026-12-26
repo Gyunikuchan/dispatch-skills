@@ -11,7 +11,6 @@ import type { CheckRepo } from "./helpers/check-fixture.ts";
 
 const DELIVER = ["worktree", "deliver", "--message", "deliver the increment"];
 
-/** Opens the integration, moves the caller and records the start of the sync that brings it in. */
 const startSync = async (r: CheckRepo) => {
   const opened = await r.run(["check", "run"]);
 

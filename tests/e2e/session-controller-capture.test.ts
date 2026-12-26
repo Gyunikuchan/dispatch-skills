@@ -146,7 +146,6 @@ const filesUnder = (root: string) =>
     )
     .toSorted();
 
-/** Every blob of the commit's skill tree, with the bytes Git stores for it. */
 const treeBlobs = (repo: string, commit: string) =>
   git(repo, ["ls-tree", "-r", `${commit}:${SKILL}`])
     .split(/\r?\n/u)

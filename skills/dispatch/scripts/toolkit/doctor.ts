@@ -1,3 +1,4 @@
+import { platformEntries } from "../lib/config-types.ts";
 import type {
   LaunchEntry,
   PlatformMap,
@@ -10,7 +11,6 @@ import { errorMessage } from "../lib/fs-ext.ts";
 import { checkIntegrity } from "../lib/integrity.ts";
 import { DEFAULT_LEVEL, isLevel, LEVELS } from "../lib/level.ts";
 import type { Level, LevelMap } from "../lib/level.ts";
-import { isPlatformId } from "../lib/platform-registry.ts";
 import type { PlatformId } from "../lib/platform-registry.ts";
 import { pricingProblems } from "../lib/pricing.ts";
 import { ToolError } from "../lib/tool-error.ts";
@@ -234,18 +234,6 @@ const readDoctor = ({
 export const doctorReport = (options: DoctorOptions) =>
   readDoctor(options).report;
 
-type DoctorReport = ReturnType<typeof doctorReport>;
-
-export const doctorFault = (error: unknown) =>
-  ({
-    ok: false,
-    reason: "fault",
-    error: errorMessage(error),
-    level: DEFAULT_LEVEL,
-    coding: {},
-    utility: {},
-  }) satisfies Partial<DoctorReport> & { error: string };
-
 const withProbe = async (
   { report, reasoning }: ReturnType<typeof readDoctor>,
   probeDeps: ProbeDeps
@@ -254,11 +242,10 @@ const withProbe = async (
     return report;
   }
 
-  const targets = Object.entries(reasoning).flatMap(([platform, delegate]) =>
-    isPlatformId(platform)
-      ? [{ platform, sandboxRequired: delegate.sandbox === true }]
-      : []
-  );
+  const targets = platformEntries(reasoning).map(([platform, delegate]) => ({
+    platform,
+    sandboxRequired: delegate.sandbox === true,
+  }));
 
   const probe = await probePlatforms(targets, probeDeps);
 
@@ -268,7 +255,7 @@ const withProbe = async (
     ...(probe.probeSummary.failed &&
       report.reason === undefined && {
         ok: false,
-        reason: "probe-failed" satisfies DoctorReason,
+        reason: "probe-failed" as const satisfies DoctorReason,
       }),
   };
 };
@@ -296,11 +283,11 @@ export const doctorRun = async ({
     values["probe"] === true ? await withProbe(read, deps.probe) : read.report;
 
   return {
-    ok: value.ok,
+    ...(value.reason === undefined
+      ? { ok: true as const }
+      : { ok: false as const, reason: value.reason, exit: 0 as const }),
     value,
     summary: JSON.stringify(value),
-    exit: 0,
-    ...(value.reason !== undefined && { reason: value.reason }),
     ...(fold && { postFold: fold }),
   };
 };

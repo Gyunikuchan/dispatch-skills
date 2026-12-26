@@ -30,7 +30,7 @@ import { onRelease } from "../../helpers/release.ts";
 import { useMemorySessionDb } from "../../helpers/session-db.ts";
 import { sessionManifest } from "../../helpers/session-world.ts";
 
-// A fake Git answers only the reads the checkout capture issues; tiers 1-5 spawn nothing.
+// A fake Git answers only the reads that the checkout capture issues.
 interface FakeRepo {
   head: string;
   untracked: string[];
@@ -85,7 +85,6 @@ const sessionFixture = () => {
   return { root, checkout, own, round: path.join(root, "round-1") };
 };
 
-/** Captures the generation-1 baseline, applies the change, then compares the round as review recovery does. */
 const roundReport = async (
   round: string,
   repo: FakeRepo,
@@ -273,6 +272,26 @@ test("a task target's worktree lookup surfaces a corrupt ledger instead of compa
       reason: "ledger-corrupt",
     }
   );
+});
+
+test("a review compares the checkout that it reviews and the repository root, each once", () => {
+  const { checkout, own } = sessionFixture();
+  const integration = path.join(own, "worktrees", "integration");
+
+  const dirsFor = (cwd: string) =>
+    comparedDirs({
+      session: own,
+      repositoryRoot: checkout,
+      cwd,
+      target: "integration",
+      requested: "integration",
+    });
+
+  assert.deepEqual(dirsFor(integration), [
+    path.resolve(integration),
+    path.resolve(checkout),
+  ]);
+  assert.deepEqual(dirsFor(checkout), [path.resolve(checkout)]);
 });
 
 test("repository changes detect a second edit of an already dirty path", async () => {

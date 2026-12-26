@@ -53,7 +53,6 @@ export const impatientFileSessionDbFactory: SessionDbFactory = {
   },
 };
 
-/** One in-memory database per session path; `drop` closes the databases under one root and `dispose` closes every database. */
 export const memorySessionDbFactory = () => {
   const databases = new Map<string, DatabaseSync>();
 

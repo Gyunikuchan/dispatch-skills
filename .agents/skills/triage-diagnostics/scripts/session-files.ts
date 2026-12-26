@@ -1,5 +1,3 @@
-// Reads session folders and dates components, for every view of the triage script.
-
 import path from "node:path";
 
 import {
@@ -26,6 +24,16 @@ export interface Skipped {
   folder: string;
   skipped: string;
 }
+
+export interface SkippedReason {
+  folder: string;
+  reason: string;
+}
+
+export const skippedReason = ({ folder, skipped }: Skipped): SkippedReason => ({
+  folder,
+  reason: skipped,
+});
 
 interface SessionDir {
   folder: string;
@@ -167,9 +175,7 @@ export const changedLabel = (changed: ChangedState) =>
 export const tableRow = (cells: (string | number)[]) =>
   `| ${cells.join(" | ")} |`;
 
-export const skippedLines = (
-  skipped: readonly { folder: string; reason: string }[]
-) =>
+export const skippedLines = (skipped: readonly SkippedReason[]) =>
   skipped.length === 0
     ? []
     : [

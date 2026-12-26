@@ -60,7 +60,6 @@ const keyOf = (cwd: string) =>
 // Git prints paths with forward slashes on every OS.
 const posix = (file: string) => path.resolve(file).replaceAll("\\", "/");
 
-// Paths whose blob differs between two snapshots, sorted.
 const changed = (
   before: ReadonlyMap<string, string>,
   after: ReadonlyMap<string, string>
@@ -106,7 +105,6 @@ interface RevListOptions {
   operands: string[];
 }
 
-// `rev-list` options the model holds; undefined for any other.
 const revListOptions = (
   args: readonly string[]
 ): RevListOptions | undefined => {
@@ -150,7 +148,6 @@ const revListOptions = (
 };
 
 // SECTION: review diffs
-// The argv forms of the review diff packet.
 const PACKET_OPTIONS = [
   "--no-color",
   "--no-ext-diff",
@@ -321,7 +318,6 @@ const LOG_PATHS = [
 
 const COMMIT_FLAGS = new Set(["-q", "--amend", "--no-edit", "--allow-empty"]);
 
-// The `commit` options the model holds; undefined for any other.
 const commitOptions = (args: readonly string[]) => {
   const paragraphs = args.filter((_, at) => args[at - 1] === "-m");
   const flags = args.filter((arg, at) => arg !== "-m" && args[at - 1] !== "-m");
@@ -350,7 +346,6 @@ const linesOf = (bytes: Buffer) =>
 
 const modeOf = (present: boolean) => (present ? "100644" : "000000");
 
-// The status letter of a path between two trees.
 const letterOf = (before: string | undefined, after: string | undefined) => {
   if (before === after) {
     return ".";
@@ -456,7 +451,7 @@ const nameStatus = (
   );
 };
 
-// One file of the patch; `block` is undefined for a binary file.
+// `block` is undefined for a binary file.
 const patchSection = (
   name: string,
   [old, now]: readonly [string | undefined, string | undefined],
@@ -526,7 +521,6 @@ interface Checkout {
   pick?: { commit: string; message: string } | undefined;
 }
 
-/** A canned answer for matching argv; see `fail`. */
 interface Fault {
   match: (args: readonly string[], cwd: string) => boolean;
   result: Result;
@@ -546,7 +540,6 @@ const PEELED = /^(?<inner>.*)\^\{(?<type>commit|tree)\}$/u;
 
 const shortBranch = (ref: string) => ref.replace(/^refs\/heads\//u, "");
 
-// The temporary index file a command runs against, if `GIT_INDEX_FILE` names one.
 const indexFile = (cwd: string, env: NodeJS.ProcessEnv | undefined) => {
   const file = env?.["GIT_INDEX_FILE"];
 
@@ -876,7 +869,6 @@ export const gitModel = (ignored: readonly string[] = []) => {
       : undefined;
   };
 
-  // Applies `^{tree}`, `^{commit}`, `^<n>` and `~<n>` in order.
   const walk = (start: Found, steps: string) => {
     let at: Found | undefined = start;
     let index = 0;
@@ -969,7 +961,6 @@ export const gitModel = (ignored: readonly string[] = []) => {
     return seen;
   };
 
-  // The checkout that has `ref` checked out, if any.
   const usedBy = (ref: string) =>
     [...checkouts.values()].find((one) => one.head.ref === ref);
 
@@ -1252,7 +1243,6 @@ export const gitModel = (ignored: readonly string[] = []) => {
       return unmodelled(["update-ref", ...args]);
     }
 
-    // HEAD names the branch it points at, or itself when detached.
     const ref = name === "HEAD" ? checkout.head.ref : name;
     const current = ref === undefined ? headCommit(checkout) : refs.get(ref);
     const expected = remove ? value : old;
@@ -1325,7 +1315,6 @@ export const gitModel = (ignored: readonly string[] = []) => {
     return ok();
   };
 
-  // An old-value operand: a revision whose id names the object.
   const commitOrObject = (checkout: Checkout, spec: string) =>
     resolve(checkout, spec)?.id;
 
@@ -1641,7 +1630,7 @@ export const gitModel = (ignored: readonly string[] = []) => {
     return ok();
   };
 
-  // The tree the index holds: a temporary index file's tree, else the checkout's own. An unmerged path keeps its HEAD blob there.
+  // An unmerged path keeps its HEAD blob in the checkout's own index.
   const indexTree = (checkout: Checkout, file: string | undefined) => {
     if (file === undefined) {
       return checkout.index ?? headTree(checkout);
@@ -1789,7 +1778,6 @@ export const gitModel = (ignored: readonly string[] = []) => {
     );
   };
 
-  // One path of `--numstat -z` or of the patch.
   const fileDiff = (
     name: string,
     ids: readonly [string | undefined, string | undefined],
@@ -1888,7 +1876,6 @@ export const gitModel = (ignored: readonly string[] = []) => {
 
   const DIFF_FORMATS = ["--name-only", "--name-status", "--raw"];
 
-  // A tree-ish (a commit or a tree) as its path-to-blob map.
   const treeIshOf = (checkout: Checkout, spec: string) => {
     const at = resolve(checkout, spec);
     const id = at?.kind === "commit" ? commits.get(at.id)?.tree : at?.id;
@@ -2404,7 +2391,6 @@ export const gitModel = (ignored: readonly string[] = []) => {
     return `[${branchName} ${id.slice(0, SHORT)}] ${subject}\n`;
   };
 
-  // Commits the index on `parents` and ends any pick.
   const commitIndex = (
     checkout: Checkout,
     parents: readonly string[],

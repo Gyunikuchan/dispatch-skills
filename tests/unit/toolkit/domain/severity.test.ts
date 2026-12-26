@@ -94,16 +94,6 @@ describe("effectiveSeverity", () => {
     );
   });
 
-  test("lowers a critical impact fully on an accepted ruling", () => {
-    assert.equal(
-      effectiveSeverity(
-        { severity: "MUST", impact: "critical", trigger: "realistic" },
-        [ruling("accepted", { impact: "minor" })]
-      ),
-      "CONSIDER"
-    );
-  });
-
   test("keeps the higher of original and corrected on rejected and deferred rulings", () => {
     for (const decision of ["rejected", "deferred"]) {
       assert.equal(
@@ -138,6 +128,13 @@ describe("effectiveSeverity", () => {
         ruling("deferred", { rationale: "later" }),
       ]),
       "MUST"
+    );
+    assert.equal(
+      effectiveSeverity(MUST, [
+        ruling("accepted", { impact: "minor" }),
+        ruling("duplicate", { rationale: "duplicate of F002" }),
+      ]),
+      "CONSIDER"
     );
   });
 

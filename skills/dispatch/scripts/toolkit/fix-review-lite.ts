@@ -20,7 +20,6 @@ import { canonical } from "./contained-path.ts";
 import { governedText } from "./domain/document-lint.ts";
 import {
   consumerSearchText,
-  excludeSpec,
   liteNoteSkeleton,
   nextNoteOrdinal,
   skippedNote,
@@ -30,13 +29,13 @@ import {
   findingRound,
   INTEGRATION_REVIEW,
   isArtifactReviewKind,
-  liteNoteKey,
   reviewId,
   syncReviewKeyPrefix,
   VERIFICATION_SUBJECT,
   worktreeSeries,
 } from "./domain/ids.ts";
 import { sectionBodies } from "./domain/markdown-structure.ts";
+import { excludeSpec, literalSpec } from "./domain/pathspec.ts";
 import { displayPath, safeText } from "./domain/sanitize.ts";
 import { skipBlockers } from "./domain/skip-blockers.ts";
 import {
@@ -61,8 +60,9 @@ import { foldLedger } from "./ledger.ts";
 import {
   briefSources,
   codeFixes,
+  boundDocument,
   fixOf,
-  nextLiteOrdinal,
+  nextLiteNoteKey,
   NO_CHANGE,
   nextOwedLite,
   owedLiteRound,
@@ -71,8 +71,7 @@ import {
 import type { Fix } from "./lite-debt.ts";
 import { warningCount } from "./output.ts";
 import type { Fold, LedgerRecord } from "./records.ts";
-import { binding, rowsOf } from "./records.ts";
-import { boundReviews } from "./review-binding.ts";
+import { rowsOf } from "./records.ts";
 import { worktreeSnapshot } from "./review-capture.ts";
 import {
   plannedNewPaths,
@@ -195,11 +194,7 @@ const planDesignCollector = async (
   const scope = sessionScope(root, ctx.session);
   const inputFile = reviewerInputPath(reviewDir, round.number);
 
-  const noteKey = liteNoteKey(
-    review,
-    round.number,
-    nextLiteOrdinal(fold, review, round.number)
-  );
+  const noteKey = nextLiteNoteKey(fold, review, round.number);
 
   return {
     kind,
@@ -477,7 +472,7 @@ const readSyncRanges = async (
             title: `${displayPath(file)}: merge base ${sides.base} to ${label}`,
             from: sides.base,
             to: commit,
-            pathspec: `:(literal)${file}`,
+            pathspec: literalSpec(file),
           }))
         )
       : []),
@@ -508,7 +503,7 @@ const syncCollector = (
 
   const repairs = rowsOf(fold, "integrate", "fix")
     .filter((row) => owed.repairs.includes(row.data.commit))
-    .map((row) => fixOf(row));
+    .map((row) => fixOf(row.data));
 
   return {
     kind: "sync",
@@ -740,7 +735,7 @@ const codeCollector = (
   return {
     kind: "code",
     fold,
-    noteKey: liteNoteKey(review, round, nextLiteOrdinal(fold, review, round)),
+    noteKey: nextLiteNoteKey(fold, review, round),
     collect: async ({ diffFile, written }) => {
       const { edits, diff, specPath, changed, withheld, excludes } =
         await readCodeEdits(ctx, fold, selection).catch((error: unknown) => {
@@ -796,10 +791,9 @@ const barSlots = (ctx: HandlerContext, kind: LiteReviewKind) => {
     proportionality: briefBarBullet(ctx.deps.skillRoot, "proportionality"),
     grounding,
     evidence: briefBarBullet(ctx.deps.skillRoot, "evidence"),
-    altitude:
-      kind === "plan" || kind === "design"
-        ? `\n${briefBarBullet(ctx.deps.skillRoot, kind)}`
-        : "",
+    altitude: isArtifactReviewKind(kind)
+      ? `\n${briefBarBullet(ctx.deps.skillRoot, kind)}`
+      : "",
   };
 };
 
@@ -861,8 +855,7 @@ const renderLiteBrief = async <Identity extends object, Counts extends object>(
     };
 
     return {
-      ok: true,
-      exit: 0,
+      ok: true as const,
       value,
       summary: briefSummary(
         collected.summary,
@@ -958,7 +951,7 @@ const skipLiteReview = async (ctx: HandlerContext, target?: string) => {
   }
 
   return await withLedger(ctx.session, ctx.deps, async ({ fold, append }) => {
-    const [bound] = boundReviews(binding(fold), ctx.manifest.repositoryRoot);
+    const bound = boundDocument(ctx.session, fold);
 
     if (
       target !== undefined &&
@@ -1002,11 +995,7 @@ const skipLiteReview = async (ctx: HandlerContext, target?: string) => {
       );
     }
 
-    const noteKey = liteNoteKey(
-      owed.review,
-      owed.round,
-      nextLiteOrdinal(fold, owed.review, owed.round)
-    );
+    const noteKey = nextLiteNoteKey(fold, owed.review, owed.round);
 
     const hash = artifactHash(bound.kind, source);
 
@@ -1018,8 +1007,7 @@ const skipLiteReview = async (ctx: HandlerContext, target?: string) => {
     });
 
     return {
-      ok: true,
-      exit: 0,
+      ok: true as const,
       value: { skipped: true, ...owed, noteKey, hash, seq },
       summary: `fix-review-lite skipped for ${owed.review} round ${owed.round}: note ${noteKey}`,
       postFold: fold,

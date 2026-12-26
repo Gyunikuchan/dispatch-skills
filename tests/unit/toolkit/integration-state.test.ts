@@ -412,25 +412,16 @@ const spans = (fold: Fold) =>
     verifiers,
   }));
 
-test("cycle fold keeps the first brief as the start across a relaunch and counts every brief", () => {
+test("cycle fold keeps the first brief as the start across a relaunch and counts every brief of each record", () => {
   assert.deepEqual(
     spans(
       timed(
         ["10:00:00", brief(1)],
-        ["10:05:00", brief(1)],
+        ["10:05:00", brief(1, 3)],
         ["10:12:04", claimed("proved", 1)]
       )
     ),
-    [{ cycle: 1, span: { ms: 724_000 }, briefs: 2, verifiers: 1 }]
-  );
-});
-
-test("cycle fold counts the briefs that one record lists", () => {
-  assert.equal(
-    verificationCycles(
-      timed(["10:00:00", brief(1, 3)], ["10:01:00", claimed("proved", 1)])
-    )[0]?.briefs,
-    3
+    [{ cycle: 1, span: { ms: 724_000 }, briefs: 4, verifiers: 1 }]
   );
 });
 
@@ -718,13 +709,11 @@ test("re-check closes through unaffected rulings only for a non-empty set with n
     true
   );
 
-  // one fix without a ruling keeps the re-check open
   assert.equal(
     closed(withRulings(ruling(`late-fix:${B}`, "unaffected"))),
     false
   );
 
-  // a ruling with another value rules nothing
   assert.equal(
     closed(
       withRulings(
@@ -893,7 +882,6 @@ test("current proof is blocked while a re-check follows it and returns once a co
     undefined
   );
 
-  // a no-op record closes nothing
   assert.equal(
     currentRuntimeVerification(
       ledger(

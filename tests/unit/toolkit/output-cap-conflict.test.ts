@@ -14,7 +14,6 @@ const PATHS = Array.from(
   (_, i) => `src/conflict-${String(i).padStart(3, "0")}.ts`
 );
 
-// PLAN with T1 owning 60 files instead of src/file.ts.
 const conflictPlan = PLAN.replace(
   "#### [MODIFY] src/file.ts\n- Purpose: implements behavior.",
   PATHS.map((p) => `#### [MODIFY] ${p}\n- Purpose: conflict.`).join("\n")

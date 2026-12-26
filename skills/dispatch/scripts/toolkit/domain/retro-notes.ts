@@ -28,7 +28,7 @@ export const RETRO_FIELDS = [
   "proposedFix",
 ] as const satisfies readonly (keyof RetroObservation)[];
 
-/** Retro gate rejection reasons, in the order the Summary lists them. */
+/** Retro gate rejection reasons, in the order the report lists them. */
 export const RETRO_REJECTIONS = [
   "over cap",
   "invalid id",

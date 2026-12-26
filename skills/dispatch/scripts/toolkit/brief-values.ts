@@ -61,16 +61,9 @@ const checkValues = <const Field extends BriefField>(
     }
   }
 
-  const isComplete = (
-    values: typeof out
-  ): values is typeof out & BriefValues<Field> =>
-    fields.every(({ key, optional }) => optional === true || key in values);
-
-  if (!isComplete(out)) {
-    throw refusal("Missing value");
-  }
-
-  return out;
+  // SAFETY: the loop above throws for a required field without a value.
+  // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- a keyed loop cannot narrow the record.
+  return out as BriefValues<Field>;
 };
 
 const payloadSpec = (label: string, fields: readonly BriefField[]) => ({

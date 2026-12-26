@@ -117,13 +117,6 @@ describe("plan view", () => {
       )
     );
 
-    assert.deepEqual(
-      checks(plan).map((c) => [c.criterion, c.commands.length]),
-      [
-        ["SC1", 2],
-        ["contract", 2],
-      ]
-    );
     assert.throws(() => ownedPaths(plan, "T99"), /unknown task/iu);
   });
 

@@ -296,9 +296,7 @@ const checkRunResult = (state: RunState) => {
   const reusedSuffix = reused > 0 ? `; reused ${reused}` : "";
 
   return {
-    ok: reason === undefined,
-    exit: 0,
-    ...(reason && { reason }),
+    ...(reason ? { ok: false as const, reason } : { ok: true as const }),
     summary: summaryWithItems(
       checkRunSummary({
         checks: records.length,
@@ -381,8 +379,7 @@ export const checkAction = async (ctx: HandlerContext) => {
   loadPlan(foldLedger(ctx.session), ctx.manifest);
 
   return {
-    ok: true,
-    exit: 0,
+    ok: true as const,
     summary: "integration checkout open; no check ran",
     value: { checkout: await openIntegration(ctx) },
   };

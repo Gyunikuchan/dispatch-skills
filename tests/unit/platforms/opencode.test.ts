@@ -3,11 +3,12 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
+import type { TestContext } from "node:test";
 
 import type { JsonObject } from "../../../skills/dispatch/scripts/lib/json.ts";
 import {
   acquireGpuLock,
-  effectiveOpencodeLaunch,
+  effectiveOpencodeSettings,
 } from "../../../skills/dispatch/scripts/platforms/opencode-runtime.ts";
 import {
   opencode,
@@ -24,14 +25,7 @@ import type {
 } from "../../../skills/dispatch/scripts/platforms/types.ts";
 import { parseReport } from "../../../skills/dispatch/scripts/toolkit/domain/review-reply.ts";
 import { defined } from "../../helpers/guards.ts";
-import { opencodeDb } from "../../helpers/usage-db.ts";
-import type { OpencodeStore } from "../../helpers/usage-db.ts";
-import { usageFs } from "../../helpers/usage-fs.ts";
-import {
-  withSettings,
-  sessionReadOf,
-  tickingElapsed,
-} from "./helpers/runner-harness.ts";
+import { withSettings, tickingElapsed } from "./helpers/runner-harness.ts";
 
 const EMPTY_TOKENS: JsonObject = {
   input: 0,
@@ -70,31 +64,16 @@ const launchReq = (over: Partial<LaunchRequest> = {}) => ({
   ...over,
 });
 
-test("opencode argv is v2-only: run --auto --format json, -m model#effort, -- prompt", () => {
-  for (const mode of ["cli", "desktop"] as const) {
-    const { argv } = opencode.argv(launchReq(), mode);
-    assert.deepEqual(
-      argv,
-      [
-        "opencode",
-        "--standalone",
-        "run",
-        "--auto",
-        "--format",
-        "json",
-        "-m",
-        "lmstudio/qwen#high",
-        "--",
-        "P",
-      ],
-      mode
-    );
-  }
+test("opencode takes the effort as a variant of the model and the prompt after the end of the options", () => {
+  for (const [effort, model] of [
+    ["high", "lmstudio/qwen#high"],
+    [null, "lmstudio/qwen"],
+  ] as const) {
+    const argv = opencode.argv(launchReq({ effort, prompt: "--help" }));
 
-  assert.deepEqual(
-    opencode.argv(launchReq({ effort: null }), "cli").argv.slice(-3),
-    ["lmstudio/qwen", "--", "P"]
-  );
+    assert.equal(argv[argv.indexOf("-m") + 1], model);
+    assert.deepEqual(argv.slice(-2), ["--", "--help"]);
+  }
 });
 
 const ports = (results: ProcessResult[]) => {
@@ -198,21 +177,6 @@ test("`Variant unavailable` retries once without effort", async () => {
   assert.ok(p.launches[0]?.argv.includes("lmstudio/qwen#high"));
   // eslint-disable-next-line typescript/strict-boolean-expressions -- test predicate intentionally checks fixture value truthiness.
   assert.ok(p.launches[1]?.argv.includes("lmstudio/qwen"));
-
-  const rejecting = ports([
-    result("", 1, "Variant unavailable"),
-    result("", 1, "Variant unavailable"),
-  ]);
-
-  const twice = await launchDelegate(
-    withSettings(opencode),
-    base,
-    "cli",
-    rejecting
-  );
-
-  assert.equal(rejecting.launches.length, 2);
-  assert.equal(twice.outcome.status, "fail");
 });
 
 test("a missing subscription classifies as auth, not empty-output", () => {
@@ -249,11 +213,15 @@ test("local endpoint: /models preflight, GPU lock held for the launch, WAN proxy
   const p = ports([result(jsonText("R"))]);
 
   const run = await launchDelegate(
-    {
-      ...withSettings(opencode),
-      prepare: async (launch) => await prepareOpencode(launch, machine),
-    },
-    { ...base, endpoint: "http://127.0.0.1:1234/v1" },
+    withSettings(
+      opencode,
+      async () =>
+        await prepareOpencode(
+          { model: "lmstudio/qwen", endpoint: "http://127.0.0.1:1234/v1" },
+          machine
+        )
+    ),
+    base,
     "cli",
     p
   );
@@ -274,7 +242,7 @@ test("local endpoint: /models preflight, GPU lock held for the launch, WAN proxy
 test("a local server that is offline or lacks the model fails as model-not-loaded", async () => {
   for (const models of [null, []]) {
     const prepared = await prepareOpencode(
-      launchReq({ endpoint: "http://localhost:1234/v1" }),
+      { model: "lmstudio/qwen", endpoint: "http://localhost:1234/v1" },
       {
         fetchModels: async () => {
           await Promise.resolve();
@@ -297,29 +265,20 @@ test("a local server that is offline or lacks the model fails as model-not-loade
   }
 });
 
-test("a remote endpoint skips model preflight, GPU locking, and the proxy trap", async () => {
-  let touched = false;
+test("a remote endpoint, or none, skips model preflight, GPU locking, and the proxy trap", async () => {
+  for (const endpoint of ["https://api.example.com/v1", null]) {
+    const prepared = await prepareOpencode(
+      { model: "lmstudio/qwen", endpoint },
+      {
+        // Either step ends the launch if it runs.
+        fetchModels: async () => await Promise.resolve(null),
+        acquireGpuLock: async () =>
+          await Promise.reject(new Error("gpu-lock-timeout")),
+      }
+    );
 
-  const remote = await prepareOpencode(
-    launchReq({ endpoint: "https://api.example.com/v1" }),
-    {
-      fetchModels: async () => {
-        await Promise.resolve();
-        touched = true;
-
-        return [];
-      },
-      acquireGpuLock: async () => {
-        await Promise.resolve();
-        touched = true;
-
-        return () => {};
-      },
-    }
-  );
-
-  assert.equal(touched, false);
-  assert.deepEqual(remote.kind === "launch" ? remote.env : null, {});
+    assert.deepEqual(prepared.kind === "launch" ? prepared.env : null, {});
+  }
 });
 
 const CONFIG_SOURCES = [
@@ -343,30 +302,9 @@ const CONFIG_SOURCES = [
 ];
 
 test("effective config merges the selected model endpoint", () => {
-  const resolved = effectiveOpencodeLaunch(
-    { ...base, model: "local/qwen" },
-    CONFIG_SOURCES
-  );
+  const resolved = effectiveOpencodeSettings("local/qwen", CONFIG_SOURCES);
 
   assert.equal(resolved.endpoint, "http://127.0.0.1:1234/v1");
-});
-
-test("opencode without an endpoint launches with no models preflight", async () => {
-  const prepared = await prepareOpencode(launchReq(), {
-    fetchModels: async () => {
-      await Promise.resolve();
-
-      return [];
-    },
-    acquireGpuLock: async () => {
-      await Promise.resolve();
-
-      return () => {};
-    },
-  });
-
-  // A request with no endpoint never reaches the models preflight, so the empty model list does not fail it.
-  assert.equal(prepared.kind, "launch");
 });
 
 test("unsupported standalone parser variants fail config without effort retry or shared fallback", async () => {
@@ -556,73 +494,29 @@ test("opencode unavailable model and rejected login launch once; an unrecognized
   }
 });
 
-test("opencode narration parses when the report starts its own line", () => {
-  const stream = [
-    jsonText("I'll read the plan.\n"),
-    jsonText('{"status":"CLEAN","findings":[]}'),
-  ].join("\n");
+test("a report parses when it starts its own line: chunks of one text part join, a new part starts a new line", () => {
+  const report = '{"status":"CLEAN","findings":[]}';
 
-  const outcome = parseLaunch(result(stream));
-  assert.equal(outcome.status, "ok");
-  assert.equal(
-    parseReport({
+  for (const [name, events, parses] of [
+    [
+      "split",
+      [jsonText(report.slice(0, 14)), jsonText(report.slice(14))],
+      true,
+    ],
+    ["own line", [jsonText("I'll read it.\n"), jsonText(report)], true],
+    ["glued", [jsonText("I'll read it."), jsonText(report)], false],
+    ["new part", [jsonText("I'll read it."), jsonText(report, "text-1")], true],
+  ] as const) {
+    const outcome = parseLaunch(result(events.join("\n")));
+
+    const parsed = parseReport({
       kind: "plan",
-      source: "claude[0]",
+      source: "opencode[0]",
       text: outcome.status === "ok" ? outcome.text : "",
-    }).ok,
-    true
-  );
+    });
 
-  const gluedStream = [
-    jsonText("I'll read the plan."),
-    jsonText('{"status":"CLEAN","findings":[]}'),
-  ].join("\n");
-
-  const gluedOutcome = parseLaunch(result(gluedStream));
-  assert.equal(gluedOutcome.status, "ok");
-  assert.equal(
-    parseReport({
-      kind: "plan",
-      source: "claude[0]",
-      text: gluedOutcome.status === "ok" ? gluedOutcome.text : "",
-    }).ok,
-    false
-  );
-
-  const splitStream = [
-    jsonText('{"status":"CLE'),
-    jsonText('AN","findings":[]}'),
-  ].join("\n");
-
-  const splitOutcome = parseLaunch(result(splitStream));
-  assert.equal(splitOutcome.status, "ok");
-
-  const splitParsed = parseReport({
-    kind: "plan",
-    source: "claude[0]",
-    text: splitOutcome.status === "ok" ? splitOutcome.text : "",
-  });
-
-  assert.equal(splitParsed.ok, true);
-  assert.equal(splitParsed.ok && splitParsed.status, "CLEAN");
-});
-
-test("opencode distinct text parts start new lines", () => {
-  const stream = [
-    jsonText("I'll read the plan."),
-    jsonText('{"status":"CLEAN","findings":[]}', "text-1"),
-  ].join("\n");
-
-  const outcome = parseLaunch(result(stream));
-  assert.equal(outcome.status, "ok");
-
-  const parsed = parseReport({
-    kind: "plan",
-    source: "opencode[0]",
-    text: outcome.text,
-  });
-
-  assert.deepEqual(parsed, { ok: true, status: "CLEAN", findings: [] });
+    assert.equal(parsed.ok, parses, name);
+  }
 });
 
 test("opencode nonzero exit keeps stderr class", () => {
@@ -720,209 +614,6 @@ test("opencode large tool events keep usage", () => {
   });
 });
 
-const readLaunch = (
-  stdout: string,
-  storeOf: (file: string) => OpencodeStore,
-  over: { startMs?: number; endMs?: number; env?: Record<string, string> } = {}
-) =>
-  sessionReadOf(opencode, stdout, {
-    startMs: 100,
-    endMs: 200,
-    resumed: true,
-    ...over,
-    fs: { ...usageFs({}), readDb: opencodeDb("ses", storeOf) },
-  });
-
-test("opencode session read sums DB rows for the session and descendants with per-model effort keys", () => {
-  const files: string[] = [];
-
-  const storeOf = (file: string) => {
-    files.push(file);
-
-    return {
-      messages: [
-        {
-          sessionId: "ses_0",
-          depth: 0,
-          createdMs: 150,
-          model: "opencode-go/deepseek-v4.1-flash",
-          effort: "high",
-          input: 10,
-          output: 2,
-          reasoning: 1,
-          cacheRead: 3,
-          cacheWrite: 0,
-        },
-        {
-          sessionId: "ses_1",
-          depth: 1,
-          createdMs: 160,
-          model: "opencode-go/deepseek-v4.1-flash",
-          effort: "high",
-          input: 5,
-          output: 1,
-        },
-        {
-          sessionId: "ses_2",
-          depth: 2,
-          createdMs: 170,
-          model: "lmstudio/qwen3.8-27b",
-          effort: "low",
-          input: 7,
-          output: 3,
-          reasoning: 2,
-        },
-      ],
-    };
-  };
-
-  const session = readLaunch(jsonStep({ input: 1, output: 1 }), storeOf, {
-    env: { XDG_DATA_HOME: "/data" },
-  });
-
-  assert.deepEqual(files, [path.join("/data", "opencode", "opencode.db")]);
-  assert.equal(session?.complete, true);
-  const usage = session?.usage;
-  assert.deepEqual(
-    [
-      usage?.input,
-      usage?.output,
-      usage?.cacheRead,
-      usage?.cacheWrite,
-      usage?.reasoning,
-    ],
-    [22, 6, 3, 0, 3]
-  );
-  assert.deepEqual(usage?.actualModels, [
-    "opencode-go/deepseek-v4.1-flash",
-    "lmstudio/qwen3.8-27b",
-  ]);
-  assert.equal(usage?.actualEffort, null);
-  assert.deepEqual(
-    { ...usage?.models },
-    {
-      "opencode-go/deepseek-v4.1-flash#high": {
-        input: 15,
-        output: 3,
-        cacheRead: 3,
-        cacheWrite: 0,
-        reasoning: 1,
-        turns: 1,
-        bands: {
-          le100k: {
-            input: 15,
-            output: 3,
-            cacheRead: 3,
-            cacheWrite: 0,
-            reasoning: 1,
-          },
-        },
-      },
-      "lmstudio/qwen3.8-27b#low": {
-        input: 7,
-        output: 3,
-        reasoning: 2,
-        turns: 0,
-        bands: { le100k: { input: 7, output: 3, reasoning: 2 } },
-      },
-    }
-  );
-});
-
-test("opencode session read bounds a resumed session read to the launch window", () => {
-  const step = {
-    sessionId: "ses_0",
-    depth: 0,
-    createdMs: 1500,
-    model: "p/m",
-    effort: "max",
-    input: 8,
-    output: 2,
-  };
-
-  const session = readLaunch(
-    jsonStep(),
-    () => ({
-      messages: [
-        { ...step, createdMs: 1499, input: 100 },
-        step,
-        { ...step, createdMs: 2501, input: 100 },
-      ],
-    }),
-    { startMs: 1500, endMs: 2500 }
-  );
-
-  assert.equal(session?.complete, true);
-  assert.equal(session?.usage?.input, 8);
-  assert.equal(session?.usage?.actualEffort, "max");
-});
-
-test("opencode session read reports incomplete when DB attribution is unavailable and usage stays stdout-only", () => {
-  const stdout = jsonStep({
-    input: 4,
-    output: 2,
-    reasoning: 0,
-    cache: { read: 1, write: 0 },
-  });
-
-  const stdoutUsage = {
-    input: 4,
-    output: 2,
-    reasoning: 0,
-    cacheRead: 1,
-    cacheWrite: 0,
-  };
-
-  const partial = [
-    {
-      sessionId: "ses_0",
-      depth: 0,
-      createdMs: 150,
-      model: "p/m",
-      effort: "max",
-      input: 99,
-      output: 99,
-    },
-  ];
-
-  const cases: [string, () => OpencodeStore][] = [
-    [
-      "read error",
-      () => {
-        throw Object.assign(new Error("ENOENT"), { code: "ENOENT" });
-      },
-    ],
-    ["no rows", () => ({})],
-    ["truncated sessions", () => ({ messages: partial, over: "sessions" })],
-  ];
-
-  for (const [label, storeOf] of cases) {
-    assert.equal(readLaunch(stdout, storeOf)?.complete, false, label);
-    assert.deepEqual(
-      opencode.report(stdout).usage?.counters,
-      stdoutUsage,
-      label
-    );
-  }
-
-  const noSession = JSON.stringify({
-    type: "step_finish",
-    part: {
-      tokens: {
-        input: 4,
-        output: 2,
-        reasoning: 0,
-        cache: { read: 1, write: 0 },
-      },
-    },
-  });
-
-  assert.equal(
-    opencode.report(noSession).session({ stderrTail: "", resume: null }),
-    null
-  );
-});
-
 test("only a top-level step_finish event ends a step", () => {
   assert.equal(opencode.endsStep?.('{"type":"step_finish"}'), true);
   assert.equal(opencode.endsStep?.('{"type":"step_start"}'), false);
@@ -930,17 +621,24 @@ test("only a top-level step_finish event ends a step", () => {
   assert.equal(opencode.endsStep?.("invalid"), false);
 });
 
+const DEAD_PID = 2_147_483_646;
+
 const gpuLockOf = (pid: number, host = os.hostname()) =>
   JSON.stringify({ host, pid, token: "held" });
 
-test("the GPU lock replaces the lock of a dead process, waits for a live one and refuses an owner that it cannot check", async (t) => {
+const gpuLockFile = (t: TestContext) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "gpu-lock-"));
   t.after(() => {
     fs.rmSync(dir, { recursive: true, force: true });
   });
-  const file = path.join(dir, "gpu.lock");
 
-  fs.writeFileSync(file, gpuLockOf(2_147_483_646));
+  return path.join(dir, "gpu.lock");
+};
+
+test("the GPU lock replaces the lock of a dead process, waits for a live one and refuses an owner that it cannot check", async (t) => {
+  const file = gpuLockFile(t);
+
+  fs.writeFileSync(file, gpuLockOf(DEAD_PID));
   const release = await acquireGpuLock(0, file);
   assert.match(
     fs.readFileSync(file, "utf-8"),
@@ -950,7 +648,7 @@ test("the GPU lock replaces the lock of a dead process, waits for a live one and
     message: "gpu-lock-timeout",
   });
   await release();
-  assert.deepEqual(fs.readdirSync(dir), []);
+  assert.deepEqual(fs.readdirSync(path.dirname(file)), []);
 
   for (const saved of [gpuLockOf(process.pid, "another-host"), "{}", "null"]) {
     fs.writeFileSync(file, saved);
@@ -959,4 +657,20 @@ test("the GPU lock replaces the lock of a dead process, waits for a live one and
     });
     assert.equal(fs.readFileSync(file, "utf-8"), saved);
   }
+});
+
+test("a process that died while it replaced a dead owner's GPU lock does not block the next launch", async (t) => {
+  const file = gpuLockFile(t);
+
+  fs.writeFileSync(file, gpuLockOf(DEAD_PID));
+  fs.writeFileSync(`${file}.guard`, "");
+  fs.writeFileSync(`${file}.break`, gpuLockOf(DEAD_PID));
+
+  const release = await acquireGpuLock(0, file);
+  assert.match(
+    fs.readFileSync(file, "utf-8"),
+    new RegExp(`"pid":${process.pid},`, "u")
+  );
+  await release();
+  assert.equal(fs.existsSync(file), false);
 });

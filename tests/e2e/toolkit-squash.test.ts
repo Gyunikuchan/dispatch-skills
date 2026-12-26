@@ -9,9 +9,15 @@ import { narrow, numeric, optional, withFields } from "../helpers/guards.ts";
 import { writeStory } from "../helpers/story.ts";
 import { caller } from "./helpers/deliver-fixture.ts";
 import type { Repo } from "./helpers/deliver-fixture.ts";
-import { head, refused, rows, tree } from "./helpers/delivery-run.ts";
 import {
+  head,
+  refused,
+  rows,
+  tree,
   callerCommit,
+  succeeds,
+} from "./helpers/delivery-run.ts";
+import {
   delivered,
   read,
   reopen,
@@ -19,7 +25,6 @@ import {
   settle,
   SQUASH,
   squash,
-  succeeds,
   tweak,
   twice,
 } from "./helpers/follow-up-fixture.ts";
@@ -34,7 +39,6 @@ const complete = async (r: Repo) =>
 
 const short = (commit: string) => commit.slice(0, 12);
 
-/** Opens a follow-up of the commits `named` and settles it; returns what the reopening included. */
 const nameCommits = async (r: Repo, named: readonly string[]) => {
   const { included } = await reopen(r, "--include", named.join(","));
 
@@ -126,8 +130,8 @@ describe("squash of a delivered work", { concurrency: true }, () => {
   it("takes in the newest commits that the user named, in Git order whatever the order of the names", async () => {
     const { r } = await delivered();
     const first = head(r);
-    const older = callerCommit(r, "by hand", { "src/file.ts": "by hand\n" });
-    const newer = callerCommit(r, "by hand too", { "other.txt": "other\n" });
+    const older = callerCommit(r, { "src/file.ts": "by hand\n" }, "by hand");
+    const newer = callerCommit(r, { "other.txt": "other\n" }, "by hand too");
 
     assert.deepEqual(await nameCommits(r, [newer, older]), [older, newer]);
     await succeeds(r, DELIVER);

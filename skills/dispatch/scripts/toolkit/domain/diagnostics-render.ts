@@ -1,10 +1,9 @@
 import { formatCost } from "../../lib/cost.ts";
-import type { Cost } from "../../lib/cost.ts";
 import { hasText } from "../../lib/json.ts";
 import type { Pricer } from "../../lib/pricing.ts";
-import { MAX_RESPONSE_AGENTS } from "../../lib/usage/rows.ts";
+import { MAX_RESPONSE_AGENTS } from "../../lib/usage/folds.ts";
 import { knownSourceNotes, rateNotes, basesOf } from "./cost-coverage.ts";
-import type { costDriversOf } from "./cost-drivers.ts";
+import type { costDriversOf, DriverRow } from "./cost-drivers.ts";
 import type { RunFacts } from "./diagnostics-facts.ts";
 import { compactedView, reportData, reportModel } from "./diagnostics-model.ts";
 import type { CompactedView, Shown } from "./diagnostics-model.ts";
@@ -14,14 +13,15 @@ import type {
   ReviewChoiceRowValues,
   ReviewYieldRowValues,
   ReviewYieldTotalValues,
-  CountValue,
   CostValue,
+  CountValue,
   Finding,
   FindingSources,
   RatioValue,
+  RebuildValues,
+  RecordKind,
   ReportModel,
   ReviewChurnValues,
-  RoleCoverageValues,
   Stake,
   SourceRef,
   TextValue,
@@ -50,18 +50,21 @@ import type {
 import {
   cappedText,
   omittedAtCap,
+  costValueText,
+  plainText,
   unique,
-  costValueOf,
-  shareValueOf,
 } from "./report-values.ts";
+import { DISPATCH_ROLES } from "./report-vocabulary.ts";
 import { collectionCountsText, warningLines } from "./report-warnings.ts";
-import { responseTableGroups } from "./response-rows.ts";
+import { responseTableRows } from "./response-rows.ts";
+import type { ResponseRow } from "./response-rows.ts";
 import { RETRO_REJECTIONS } from "./retro-notes.ts";
 import { plural } from "./sanitize.ts";
+import { RULING_STATES } from "./severity.ts";
 import type { SeverityCounts } from "./severity.ts";
 import { measured, sum, totals } from "./usage-math.ts";
 import type { Totals } from "./usage-math.ts";
-import type { Unit } from "./usage-units.ts";
+import type { sourceOfUsage, Unit } from "./usage-units.ts";
 
 // Only a `<` that could open a tag, comment, or declaration is escaped, so `<1s` stays readable.
 const md = (text: string) => text.replaceAll(/<(?=[A-Za-z/!?])/gu, "&lt;");
@@ -80,21 +83,27 @@ const tableHeader = (columns: readonly string[]) => [
   row(columns.map((column) => (column.startsWith(":") ? "---:" : "---"))),
 ];
 
-const tableOrEmpty = (
-  columns: readonly string[],
-  rows: readonly string[],
-  empty: string
-) => [
-  ...tableHeader(columns),
-  ...(rows.length > 0
-    ? rows
-    : [row(new Array<string>(columns.length).fill(empty))]),
-];
+/** A `:` before the head aligns the column right. */
+type Column<R> = readonly [head: string, cellOf: (value: R) => string];
 
-const tokenCells = (t: Totals | undefined) =>
-  [t?.input, t?.cacheRead, t?.cacheWrite, t?.output].map((n) =>
-    n === undefined ? DASH : num(n)
-  );
+/** A `false` column is left out; `empty` fills the one row of a table that has none. */
+const tableLines = <R>(
+  rows: readonly R[],
+  optionalColumns: readonly (Column<R> | false)[],
+  empty?: string
+) => {
+  const columns = optionalColumns.filter((column) => column !== false);
+
+  return [
+    ...tableHeader(columns.map(([head]) => head)),
+    ...(rows.length === 0 && empty !== undefined
+      ? [row(columns.map(() => empty))]
+      : rows.map((value) => row(columns.map(([, cellOf]) => cellOf(value))))),
+  ];
+};
+
+const optionalNumber = (n: number | undefined) =>
+  n === undefined ? DASH : num(n);
 
 const capMarkerLines = (prefix: string, omitted: number) =>
   omitted === 0 ? [] : [`${prefix} ${omittedAtCap(omitted)}`];
@@ -122,6 +131,9 @@ export const countText = (count: CountValue, limited = false) => {
 
   return NA;
 };
+
+const shareText = (share: CountValue) =>
+  share.state === "exact" ? `${share.value}%` : countText(share);
 
 const sourcesTextOf = (sources: FindingSources, multiRun: boolean) => {
   if (sources.state === "notRecorded") {
@@ -239,59 +251,6 @@ const foldShortPhases = (rows: readonly PhaseRow[]) =>
       : [];
   });
 
-export const costValueText = (cost: CostValue) =>
-  "low" in cost ? formatCost(cost) : DASH;
-
-const costText = (cost: Cost | undefined) => costValueText(costValueOf(cost));
-
-const sourceCountsText = (counts: Readonly<Record<string, number>>) =>
-  Object.entries(counts).flatMap(([source, n]) =>
-    n > 0 ? [`${num(n)} ${source}`] : []
-  );
-
-const roleCoverageNotesOf = (
-  runs: readonly RunFacts[],
-  {
-    value: { coverage: counts },
-    gaps,
-    reasons,
-  }: {
-    value: { coverage: RoleCoverageValues };
-    gaps: ReadonlySet<string>;
-    reasons: readonly string[];
-  },
-  role?: string
-) => {
-  const notes = [
-    ...("state" in counts.sources
-      ? []
-      : [...sourceCountsText(counts.sources), ...reasons]),
-    ...(role === "delegate" ? [] : [...gaps]),
-  ];
-
-  if (counts.unpricedUnits > 0) {
-    notes.push(`${plural(counts.unpricedUnits, "observed unit")} unpriced`);
-  }
-
-  if (counts.usageGroups.state === "exact" && counts.usageGroups.value > 0) {
-    notes.unshift(`${num(counts.usageGroups.value)} usage groups`);
-  }
-
-  if (role === "host") {
-    const unavailable = [
-      ...new Set(
-        runs.flatMap((run) =>
-          (run.hostUsages ?? []).flatMap((host) => host.unavailable ?? [])
-        )
-      ),
-    ].toSorted();
-
-    notes.push(...unavailable);
-  }
-
-  return notes;
-};
-
 const spanText = (span: CountValue) =>
   span.state === "exact" || span.state === "lowerBound"
     ? `${span.state === "lowerBound" ? "≥" : ""}${formatDuration(span.value)}`
@@ -315,24 +274,48 @@ const liftedRateNote = (units: readonly Unit[]) => {
     : undefined;
 };
 
-const shareText = (share: number | typeof NA | null) =>
-  typeof share === "number" ? `${share}%` : (share ?? DASH);
-
 const listText = (values: readonly string[]) => values.join(", ") || NA;
 
-const rebuildCellOf = (
-  rebuilds: NonNullable<
-    ReturnType<typeof costDriversOf>
-  >["display"][number]["rebuilds"]
-) => {
-  if (rebuilds === undefined) {
+const rebuildCellOf = ({ cost, count, longestWaitMs }: RebuildValues) => {
+  if (count.state !== "exact") {
     return DASH;
   }
 
-  return rebuilds.count === 0
+  return count.value === 0
     ? "0"
-    : `${costText(rebuilds.cost)} · ${num(rebuilds.count)} · ${formatDuration(rebuilds.longestWaitMs)}`;
+    : `${costValueText(cost)} · ${num(count.value)} · ${spanText(longestWaitMs)}`;
 };
+
+const driverColumns: readonly Column<DriverRow>[] = [
+  ["Agent", ({ value }) => value.agent],
+  ["Dispatch role", ({ value }) => listText(value.dispatchRoles)],
+  ["Tier", ({ value }) => listText(value.tiers)],
+  ["Platform", ({ value }) => value.platform],
+  [
+    "Model and effort",
+    ({ value: { models } }) =>
+      listText(
+        models.map(
+          (m) =>
+            `${configuredModelOf(m.model, m.configured, m.advisor)} ${m.effort}${models.length > 1 ? ` ${shareText(m.share)}` : ""}`
+        )
+      ),
+  ],
+  [
+    "Stages",
+    ({ value }) =>
+      listText(value.stages.map((s) => `${s.stage} ${shareText(s.share)}`)),
+  ],
+  [":Cost", ({ value }) => costValueText(value.cost)],
+  ["Share", ({ value }) => shareBar(value.share)],
+  [":Cumulative", ({ value }) => shareText(value.cumulativeShare)],
+  [":Uncached input", ({ value }) => costValueText(value.parts.input)],
+  [":Cache write", ({ value }) => costValueText(value.parts.cacheWrite)],
+  [":Cache read", ({ value }) => costValueText(value.parts.cacheRead)],
+  [":Output", ({ value }) => costValueText(value.parts.output)],
+  [":Cache rebuilds", ({ value }) => rebuildCellOf(value.rebuilds)],
+  ["Source and rate notes", ({ notes }) => notes.join(", ") || "none"],
+];
 
 const costDriverLines = (
   drivers: ReturnType<typeof costDriversOf>,
@@ -343,83 +326,17 @@ const costDriverLines = (
   }
 
   const note = liftedRateNote(units);
-  const { more } = drivers;
 
   return [
     "## Cost drivers",
     "",
-    ...tableHeader([
-      "Agent",
-      "Dispatch role",
-      "Tier",
-      "Platform",
-      "Model and effort",
-      "Stages",
-      ":Cost",
-      "Share",
-      ":Cumulative",
-      ":Uncached input",
-      ":Cache write",
-      ":Cache read",
-      ":Output",
-      ":Cache rebuilds",
-      "Source and rate notes",
-    ]),
-    ...drivers.display.map((g, idx) =>
-      row([
-        g.agent,
-        listText(g.dispatchRoles),
-        listText(g.tiers),
-        g.platform,
-        listText(
-          g.models.map(
-            (m) =>
-              `${configuredModelOf(m.model, m.configured, m.advisor)} ${m.effort}${g.models.length > 1 ? ` ${shareText(m.share)}` : ""}`
-          )
-        ),
-        listText(g.stages.map((s) => `${s.stage} ${shareText(s.share)}`)),
-        costText(g.cost),
-        shareBar(shareValueOf(g.share)),
-        shareText(g.cumulative),
-        ...(["input", "cacheWrite", "cacheRead", "output"] as const).map(
-          (key) => {
-            const part = g.cost.priced ? g.cost.parts?.[key] : undefined;
-
-            return part ? costValueText(part) : DASH;
-          }
-        ),
-        rebuildCellOf(g.rebuilds),
-        [
-          ...(more !== undefined && idx === drivers.display.length - 1
-            ? more.byTier.map((t) => `${t.tier} ${costText(t.cost)}`)
-            : []),
-          ...knownSourceNotes(g.units),
-          ...rateNotes(g.units),
-        ].join(", ") || "none",
-      ])
-    ),
+    ...tableLines(drivers.printed, driverColumns),
     "",
     "Cache rebuilds: cost (write price minus read price) · count · longest wait, for calls that wrote again prompt content cached on the agent's previous call.",
     ...(note === undefined || note === "" ? [] : ["", note]),
     "",
   ];
 };
-
-const observedNumber = (n: number | null) => (n === null ? DASH : num(n));
-
-const perTurnText = (value: number | null) =>
-  value === null ? DASH : value.toFixed(2);
-
-const responseCells = (
-  entry: ReturnType<typeof responseTableGroups>[number]
-) => [
-  countText(entry.observed),
-  entry.coverage === "unknown" ? "unavailable" : entry.coverage,
-  observedNumber(entry.matchedObserved),
-  observedNumber(entry.matchedUncachedInput),
-  perTurnText(entry.newInputPerResponse),
-  toolCellOf(entry.toolCalls, entry.toolTurns),
-];
 
 const failedText = (recovery: RecoveryValues) => {
   const { failedAttempts, failedDriverMs } = recovery;
@@ -458,120 +375,116 @@ const criticalMarkOf = (slot: { critical: boolean; lowerBound: boolean }) => {
 const roundTimingLines = (
   rounds: Sections["timing"],
   omitted: number,
-  singleRun: boolean
-) => {
-  const lines = [
-    "### Review round timing",
-    "",
-    ...tableHeader([
-      ...(singleRun ? [] : ["Run"]),
-      "Review",
-      ":Round",
-      "Slot",
-      ":Start",
-      ":Wall",
-      ":Slack",
+  multiRun: boolean
+) => [
+  "### Review round timing",
+  "",
+  ...tableLines(rounds.flat(), [
+    multiRun && ["Run", (slot) => String(slot.run)],
+    ["Review", (slot) => slot.review],
+    [":Round", (slot) => String(slot.round)],
+    ["Slot", (slot) => slot.slot],
+    [":Start", (slot) => spanText(slot.startOffsetMs)],
+    [":Wall", (slot) => spanText(slot.wallMs)],
+    [":Slack", (slot) => spanText(slot.slackMs)],
+    [
       "Critical path",
-    ]),
-  ];
+      (slot) =>
+        slot.unmeasured.state === "value"
+          ? slot.unmeasured.value
+          : criticalMarkOf(slot),
+    ],
+  ]),
+  ...(omitted > 0 ? ["", `${omitted} review timing rounds omitted`] : []),
+  "",
+];
 
-  for (const round of rounds) {
-    for (const slot of round) {
-      lines.push(
-        row([
-          ...(singleRun ? [] : [String(slot.run)]),
-          slot.review,
-          String(slot.round),
-          slot.slot,
-          spanText(slot.startOffsetMs),
-          spanText(slot.wallMs),
-          spanText(slot.slackMs),
-          slot.unmeasured.state === "value"
-            ? slot.unmeasured.value
-            : criticalMarkOf(slot),
-        ])
-      );
-    }
-  }
+export const yieldCostText = (value: CostValue, partial: boolean) =>
+  `${costValueText(value)}${"low" in value && partial ? " partial" : ""}`;
 
-  if (omitted > 0) {
-    lines.push("", `${omitted} review timing rounds omitted`);
-  }
-
-  lines.push("");
-
-  return lines;
-};
-
-export const yieldCostText = (
-  value: ReviewYieldRowValues["cost"],
-  partial: boolean
-) => {
-  if ("low" in value) {
-    return `${formatCost(value)}${partial ? " partial" : ""}`;
-  }
-
-  return value.state === "unavailable" ? DASH : NA;
-};
-
-export const costPerAcceptedText = (
-  yieldValue: Pick<
-    ReviewYieldRowValues,
-    "accepted" | "costPartial" | "costPerAccepted"
-  >
-) =>
-  yieldValue.accepted === 0 &&
-  "state" in yieldValue.costPerAccepted &&
-  yieldValue.costPerAccepted.state === "notApplicable"
+export const costPerAcceptedText = ({
+  costPerAccepted: cost,
+  costPartial,
+}: Pick<ReviewYieldRowValues, "costPartial" | "costPerAccepted">) =>
+  "state" in cost && cost.state === "notApplicable"
     ? "0 accepted"
-    : yieldCostText(yieldValue.costPerAccepted, yieldValue.costPartial);
+    : yieldCostText(cost, costPartial);
 
 const spanTextOf = (wallMs: CountValue, lowerBound: boolean) =>
   wallMs.state === "exact"
     ? `${formatDuration(wallMs.value)}${lowerBound ? " (lower bound)" : ""}`
     : DASH;
 
-const tokenColumns = [
-  ":Uncached input",
-  ":Cache read",
-  ":Cache write",
-  ":Output",
-  ":Reasoning",
-  "Coverage",
-  "Cost notes",
-  ":Cost",
+const tokenColumns: readonly Column<
+  TokenPlatformRowValues | TokenStageRowValues
+>[] = [
+  [":Uncached input", (r) => countText(r.input)],
+  [":Cache read", (r) => countText(r.cacheRead)],
+  [":Cache write", (r) => countText(r.cacheWrite)],
+  [":Output", (r) => countText(r.output)],
+  [":Reasoning", (r) => countText(r.reasoning)],
+  ["Coverage", (r) => r.coverage],
+  ["Cost notes", (r) => r.costNotes.join(", ") || DASH],
+  [":Cost", (r) => costValueText(r.cost)],
 ];
 
-const tokenRowCells = (r: TokenPlatformRowValues | TokenStageRowValues) => [
-  ...[r.input, r.cacheRead, r.cacheWrite, r.output, r.reasoning].map((n) =>
-    countText(n)
-  ),
-  r.coverage,
-  r.costNotes.join(", ") || DASH,
-  costValueText(r.cost),
+const responseColumns: readonly Column<ResponseRow>[] = [
+  ["Event basis", ({ value }) => value.basis],
+  [":Observed turns", ({ value }) => countText(value.observed)],
+  [
+    "Coverage",
+    ({ value }) =>
+      value.coverage === "unknown" ? "unavailable" : value.coverage,
+  ],
+  [":Matched turns", ({ value }) => countText(value.matchedObserved)],
+  [
+    ":Matched uncached input",
+    ({ value }) => countText(value.matchedUncachedInput),
+  ],
+  [
+    ":New input / turn",
+    ({ value: { newInputPerTurn } }) =>
+      newInputPerTurn.state === "exact"
+        ? newInputPerTurn.value.toFixed(2)
+        : DASH,
+  ],
+  [
+    ":Tool calls (tool turns)",
+    ({ value }) => toolCellOf(value.toolCalls, value.toolTurns),
+  ],
 ];
 
-const responseColumns = [
-  "Event basis",
-  ":Observed turns",
-  "Coverage",
-  ":Matched turns",
-  ":Matched uncached input",
-  ":New input / turn",
-  ":Tool calls (tool turns)",
+interface SpendLine {
+  label: string;
+  value: TurnRowValues;
+  coverage: string;
+  limited?: boolean;
+}
+
+const spendColumns: readonly Column<SpendLine>[] = [
+  ["Share", ({ value }) => shareBar(value.share)],
+  [":Cost", ({ value }) => costValueText(value.cost)],
+  [":Tokens (all classes)", ({ value }) => countText(value.tokens)],
+  [":Cache hit", ({ value }) => ratioText(value.cacheHit)],
+  [":User turns", ({ value }) => countText(value.userTurns)],
+  [":LLM turns", ({ value, limited }) => countText(value.llmTurns, limited)],
+  [
+    ":Tool calls (tool turns)",
+    ({ value, limited }) =>
+      toolCellOf(value.toolCalls, value.toolTurns, limited),
+  ],
+  ["Coverage", ({ coverage }) => coverage],
 ];
 
-const runtimeText = (value: CountValue) =>
-  value.state === "notApplicable" ? NA : spanText(value);
+const spendTable = (head: string, rows: readonly SpendLine[], empty?: string) =>
+  tableLines(rows, [[head, ({ label }) => label], ...spendColumns], empty);
 
 const raisedText = ({ MUST, SHOULD, CONSIDER }: SeverityCounts) =>
   `${MUST + SHOULD + CONSIDER} (${MUST}/${SHOULD}/${CONSIDER})`;
 
-const yieldLineOf = ({
-  units,
-  totalCost,
-  value,
-}: Sections["yieldEntries"][number]) => {
+type YieldEntry = Sections["yieldEntries"][number];
+
+const yieldNotesOf = ({ units, totalCost, value }: YieldEntry) => {
   const models = [
     ...new Set(
       units
@@ -582,7 +495,7 @@ const yieldLineOf = ({
     ),
   ];
 
-  const costNotes =
+  return (
     [
       ...totalCost.reasons,
       ...rateNotes(units),
@@ -590,25 +503,52 @@ const yieldLineOf = ({
       ...(models.length && models.some((m) => m !== value.model)
         ? [`reported: ${models.join(", ")}`]
         : []),
-    ].join(", ") || "none";
-
-  return row([
-    value.platform,
-    value.model,
-    value.effort,
-    "value" in value.rounds ? String(value.rounds.value) : NA,
-    "state" in value.raised ? NA : raisedText(value.raised),
-    String(value.unique),
-    String(value.exclusive),
-    String(value.shared),
-    String(value.accepted),
-    String(value.rejected),
-    runtimeText(value.runtimeMs),
-    yieldCostText(value.cost, value.costPartial),
-    costPerAcceptedText(value),
-    costNotes,
-  ]);
+    ].join(", ") || "none"
+  );
 };
+
+const noTotal = () => DASH;
+
+const yieldColumns: readonly (readonly [
+  column: Column<YieldEntry>,
+  totalOf: (total: ReviewYieldTotalValues) => string,
+])[] = [
+  [["Platform", ({ value }) => value.platform], () => "Total"],
+  [["Model", ({ value }) => value.model], noTotal],
+  [["Effort", ({ value }) => value.effort], noTotal],
+  [[":Rounds", ({ value }) => String(value.rounds.value)], noTotal],
+  [
+    ["Raised (M/S/C)", ({ value }) => raisedText(value.raised)],
+    (total) => raisedText(total.raised),
+  ],
+  [
+    [":Unique", ({ value }) => String(value.unique)],
+    (total) => String(total.unique),
+  ],
+  [[":Exclusive", ({ value }) => String(value.exclusive)], noTotal],
+  [[":Shared", ({ value }) => String(value.shared)], noTotal],
+  [
+    [":Accepted", ({ value }) => String(value.accepted)],
+    (total) => String(total.accepted),
+  ],
+  [
+    [":Rejected", ({ value }) => String(value.rejected)],
+    (total) => String(total.rejected),
+  ],
+  [[":Runtime", ({ value }) => spanText(value.runtimeMs)], noTotal],
+  [
+    [":Cost", ({ value }) => yieldCostText(value.cost, value.costPartial)],
+    noTotal,
+  ],
+  [[":Cost / accepted", ({ value }) => costPerAcceptedText(value)], noTotal],
+  [
+    ["Notes", yieldNotesOf],
+    ({ unresolvedDuplicates }) =>
+      unresolvedDuplicates > 0
+        ? plural(unresolvedDuplicates, "unresolved duplicate")
+        : "none",
+  ],
+];
 
 const raisedCellOf = (raised: ReviewRoundRowValues["raised"]) => {
   if ("state" in raised) {
@@ -625,9 +565,7 @@ const rulingsCellOf = (v: ReviewRoundRowValues) => {
     return DASH;
   }
 
-  const parts = (
-    ["accepted", "rejected", "duplicate", "deferred", "open"] as const
-  ).flatMap((ruling) => {
+  const parts = RULING_STATES.flatMap((ruling) => {
     const count = v[ruling];
 
     return "value" in count && count.value > 0
@@ -637,26 +575,6 @@ const rulingsCellOf = (v: ReviewRoundRowValues) => {
 
   return parts.join(" · ") || "none";
 };
-
-const yieldTotalLineOf = (total: ReviewYieldTotalValues) =>
-  row([
-    "Total",
-    DASH,
-    DASH,
-    DASH,
-    raisedText(total.raised),
-    String(total.unique),
-    DASH,
-    DASH,
-    String(total.accepted),
-    String(total.rejected),
-    DASH,
-    DASH,
-    DASH,
-    total.unresolvedDuplicates > 0
-      ? plural(total.unresolvedDuplicates, "unresolved duplicate")
-      : "none",
-  ]);
 
 const recoveryCount = (n: number | undefined) =>
   n === undefined ? "uncollected" : num(n);
@@ -708,17 +626,17 @@ const sectionText = (
   }: ReturnType<typeof reportData>,
   metadataLines: readonly string[]
 ) => {
-  const singleRun = runs.length === 1;
+  const multiRun = runs.length !== 1;
 
   const showWall = runs.some((run) =>
     run.phases.some((p) => p.wallMs !== undefined)
   );
 
   const pastCapLineOf = (line: PastCapRowValues) =>
-    `- Rounds past cap: ${singleRun ? "" : `run ${line.run} `}${line.review} (cap ${line.cap}): ${cappedText({ kept: line.rounds.map((r) => `R${r.round} ${r.cause}`), omitted: line.omittedEntries })}`;
+    `- Rounds past cap: ${multiRun ? `run ${line.run} ` : ""}${line.review} (cap ${line.cap}): ${cappedText({ kept: line.rounds.map((r) => `R${r.round} ${r.cause}`), omitted: line.omittedEntries })}`;
 
   const choiceLineOf = (choice: ReviewChoiceRowValues) => {
-    const label = `${singleRun ? "" : `run ${choice.run} `}${choice.review}`;
+    const label = `${multiRun ? `run ${choice.run} ` : ""}${choice.review}`;
 
     return choice.kind === "fix"
       ? `- Fix choices: ${label}: ${choice.proposed} proposed, ${choice.alternative} alternative`
@@ -730,17 +648,6 @@ const sectionText = (
     ...capMarkerLines("- Fix choices:", s.omitted.fixChoiceLines),
     ...capMarkerLines("- Step-backs:", s.omitted.stepBackLines),
   ];
-
-  const healthRowOf = (v: ReviewRoundRowValues) =>
-    row([
-      ...(singleRun ? [] : [String(v.run)]),
-      v.review,
-      v.cap === undefined ? String(v.round) : `${v.round} (past cap ${v.cap})`,
-      spanTextOf(v.wallMs, v.lowerBound),
-      raisedCellOf(v.raised),
-      "value" in v.fromFixes ? num(v.fromFixes.value) : DASH,
-      rulingsCellOf(v),
-    ]);
 
   const reviewHealth = ({ rows, omittedRows }: CompactedView) => {
     if (!s.hasReviewHealth) {
@@ -757,16 +664,25 @@ const sectionText = (
         ...capMarkerLines("- Rounds past cap:", s.omitted.roundsPastCapLines),
         ...choices,
         "",
-        ...tableHeader([
-          ...(singleRun ? [] : ["Run"]),
-          "Review",
-          ":Round",
-          ":Time",
-          ":Raised (M/S/C)",
-          ":From fixes",
-          "Rulings",
+        ...tableLines(rows.health, [
+          multiRun && ["Run", (v) => String(v.run)],
+          ["Review", (v) => v.review],
+          [
+            ":Round",
+            (v) =>
+              v.cap === undefined
+                ? String(v.round)
+                : `${v.round} (past cap ${v.cap})`,
+          ],
+          [":Time", (v) => spanTextOf(v.wallMs, v.lowerBound)],
+          [":Raised (M/S/C)", (v) => raisedCellOf(v.raised)],
+          [
+            ":From fixes",
+            ({ fromFixes }) =>
+              "value" in fromFixes ? num(fromFixes.value) : DASH,
+          ],
+          ["Rulings", rulingsCellOf],
         ]),
-        ...rows.health.map(healthRowOf),
         ...foldNote(omittedRows.health, "review round rows"),
         ""
       );
@@ -780,24 +696,11 @@ const sectionText = (
       out.push(
         "### Responder yield",
         "",
-        ...tableHeader([
-          "Platform",
-          "Model",
-          "Effort",
-          ":Rounds",
-          "Raised (M/S/C)",
-          ":Unique",
-          ":Exclusive",
-          ":Shared",
-          ":Accepted",
-          ":Rejected",
-          ":Runtime",
-          ":Cost",
-          ":Cost / accepted",
-          "Notes",
-        ]),
-        ...rows.yield.map(yieldLineOf),
-        yieldTotalLineOf(s.yieldTotal),
+        ...tableLines(
+          rows.yield,
+          yieldColumns.map(([column]) => column)
+        ),
+        row(yieldColumns.map(([, totalOf]) => totalOf(s.yieldTotal))),
         ...foldNote(omittedRows.yield, "yield rows"),
         ""
       );
@@ -814,22 +717,13 @@ const sectionText = (
     return [
       "### Grounding",
       "",
-      ...tableHeader([
-        ...(singleRun ? [] : ["Run"]),
-        "Phase",
-        "Evidence",
-        "Assessment",
-        "Proposed change",
+      ...tableLines(s.groundingValues, [
+        multiRun && ["Run", (g) => String(g.run)],
+        ["Phase", (g) => g.phase],
+        ["Evidence", (g) => g.evidence],
+        ["Assessment", (g) => g.assessment],
+        ["Proposed change", (g) => g.proposedChange],
       ]),
-      ...s.groundingValues.map((g) =>
-        row([
-          ...(singleRun ? [] : [String(g.run)]),
-          g.phase,
-          g.evidence,
-          g.assessment,
-          g.proposedChange,
-        ])
-      ),
       ...(s.omitted.groundingRows === 0
         ? []
         : ["", omittedAtCap(s.omitted.groundingRows)]),
@@ -843,9 +737,9 @@ const sectionText = (
       "",
       "### Tokens by platform",
       "",
-      ...tableOrEmpty(
-        ["Platform", ...tokenColumns],
-        rows.platform.map((r) => row([r.platform, ...tokenRowCells(r)])),
+      ...tableLines(
+        rows.platform,
+        [["Platform", (r) => r.platform], ...tokenColumns],
         DASH
       ),
       "",
@@ -853,18 +747,16 @@ const sectionText = (
       "",
       "Host/subagent stages are time-derived, except verifier-lead and walkthrough rows; delegates recorded.",
       "",
-      ...tableOrEmpty(
-        ["Stage", "Platform", "Role", "Model", "Effort", ...tokenColumns],
-        rows.stage.map((r) =>
-          row([
-            r.stage,
-            r.platform,
-            r.role,
-            r.model,
-            r.effort.state === "value" ? r.effort.value : DASH,
-            ...tokenRowCells(r),
-          ])
-        ),
+      ...tableLines(
+        rows.stage,
+        [
+          ["Stage", (r) => r.stage],
+          ["Platform", (r) => r.platform],
+          ["Role", (r) => r.role],
+          ["Model", (r) => r.model],
+          ["Effort", (r) => plainText(r.effort)],
+          ...tokenColumns,
+        ],
         DASH
       ),
     ]);
@@ -887,40 +779,30 @@ const sectionText = (
         : []),
       "### Context efficiency by stage and role",
       "",
-      ...tableHeader(["Stage", "Role", ...responseColumns]),
-      ...responseTableGroups(responses, false).map((entry) =>
-        row([entry.stage, entry.role, entry.basis, ...responseCells(entry)])
-      ),
+      ...tableLines(responseTableRows(responses, false), [
+        ["Stage", ({ value }) => value.stage],
+        ["Role", ({ value }) => value.role],
+        ...responseColumns,
+      ]),
       "",
       "### Turns & context efficiency by agent",
       "",
-      ...tableHeader([
-        "Stage",
-        "Role",
-        "Agent",
-        "Dispatch role",
-        "Model",
-        ":Cost",
+      ...tableLines(rows.responses, [
+        ["Stage", ({ value }) => value.stage],
+        ["Role", ({ value }) => value.role],
+        [
+          "Agent",
+          ({ value: { agent } }) =>
+            agent.state === "value" ? agent.value : "Unnamed or folded",
+        ],
+        ["Dispatch role", ({ value }) => value.dispatchRole],
+        ["Model", ({ value }) => plainText(value.model)],
+        [":Cost", ({ value }) => costValueText(value.cost)],
         ...responseColumns,
-        ":Tokens (all classes)",
-        ":Cache hit",
-        ":LLM turns",
+        [":Tokens (all classes)", ({ value }) => countText(value.tokens)],
+        [":Cache hit", ({ value }) => ratioText(value.cacheHit)],
+        [":LLM turns", ({ value }) => countText(value.llmTurns)],
       ]),
-      ...rows.responses.map((entry) =>
-        row([
-          entry.stage,
-          entry.role,
-          entry.agent ?? DASH,
-          entry.dispatchRole,
-          entry.model.state === "value" ? entry.model.value : DASH,
-          costText(entry.cost),
-          entry.basis,
-          ...responseCells(entry),
-          countText(entry.tokens),
-          ratioText(entry.cacheHit),
-          countText(entry.llmTurns),
-        ])
-      ),
       ...(omitted > 0
         ? [
             "",
@@ -942,34 +824,27 @@ const sectionText = (
       "",
       "Delegate and toolkit phases only: coverage and cost cover the delegates of each recorded phase. Host and subagent spend is in Spend & Turns by Stage.",
       "",
-      ...tableHeader([
-        ...(singleRun ? [] : ["Run"]),
-        "Phase",
-        "Outcome",
-        ...(showWall ? [":Wall"] : []),
-        ":Launches",
-        ":Coverage",
-        ":Cost",
-      ]),
-      ...foldShortPhases(rows.phase).map((r) => {
-        const value = phaseValuesOf(r);
-
-        return row([
-          ...(singleRun ? [] : [r.label]),
-          value.phase,
-          r.outcome ?? DASH,
-          ...(showWall ? [spanText(value.wallMs)] : []),
-          String(value.invocations),
-          value.coverage,
-          costValueText(value.cost),
-        ]);
-      }),
+      ...tableLines(
+        foldShortPhases(rows.phase).map((r) => ({
+          label: r.label,
+          value: phaseValuesOf(r),
+        })),
+        [
+          multiRun && ["Run", ({ label }) => label],
+          ["Phase", ({ value }) => value.phase],
+          ["Outcome", ({ value }) => plainText(value.outcome)],
+          showWall && [":Wall", ({ value }) => spanText(value.wallMs)],
+          [":Launches", ({ value }) => String(value.invocations)],
+          [":Coverage", ({ value }) => value.coverage],
+          [":Cost", ({ value }) => costValueText(value.cost)],
+        ]
+      ),
       "",
     ];
 
     if (s.timing.length) {
       out.push(
-        ...roundTimingLines(rows.timing, omittedRows.timing ?? 0, singleRun)
+        ...roundTimingLines(rows.timing, omittedRows.timing ?? 0, multiRun)
       );
     }
 
@@ -986,7 +861,7 @@ const sectionText = (
         overText = over
           .map(
             ({ value }) =>
-              `${singleRun ? "" : `run ${value.run} `}${value.review} round ${value.round}`
+              `${multiRun ? `run ${value.run} ` : ""}${value.review} round ${value.round}`
           )
           .join(", ");
       } else if (over.length > 0) {
@@ -996,26 +871,19 @@ const sectionText = (
       out.push(
         "### Review round workload",
         "",
-        ...tableHeader([
-          ...(singleRun ? [] : ["Run"]),
-          "Review",
-          ":Round",
-          "Toolkit calls",
-          ":Host tokens",
-          ":Host turns",
-          ":Reviewer turns",
+        ...tableLines(rows.workload, [
+          multiRun && ["Run", ({ value }) => String(value.run)],
+          ["Review", ({ value }) => value.review],
+          [":Round", ({ value }) => String(value.round)],
+          [
+            "Toolkit calls",
+            ({ value, callsByPhase }) =>
+              `${countText(value.callsTotal)}${callsByPhase.length ? `: ${callsByPhase.map((p) => `${p.key} ${num(p.count)}`).join(" · ")}` : ""}`,
+          ],
+          [":Host tokens", ({ value }) => countText(value.hostTokens)],
+          [":Host turns", ({ value }) => countText(value.hostTurns)],
+          [":Reviewer turns", ({ value }) => countText(value.reviewerTurns)],
         ]),
-        ...rows.workload.map(({ value, callsByPhase }) =>
-          row([
-            ...(singleRun ? [] : [String(value.run)]),
-            value.review,
-            String(value.round),
-            `${countText(value.callsTotal)}${callsByPhase.length ? `: ${callsByPhase.map((p) => `${p.key} ${num(p.count)}`).join(" · ")}` : ""}`,
-            countText(value.hostTokens),
-            countText(value.hostTurns),
-            countText(value.reviewerTurns),
-          ])
-        ),
         "",
         "Observed toolkit calls only (`report`, `diagnostics`, and outside-window work excluded).",
         ...((omittedRows.workload ?? 0) > 0
@@ -1052,82 +920,66 @@ const sectionText = (
   };
 };
 
-// oxlint-disable-next-line eslint/complexity -- appendix branches per invocation usage, reasoning presence, and provenance snapshot.
-const appendix = (runs: readonly RunFacts[]) => {
-  const singleRun = runs.length === 1;
+/** Reasoning tokens are part of the output on some platforms and billed apart on others. */
+const reasoningCellOf = (usage: Totals | undefined) => {
+  if (usage?.reasoning === undefined) {
+    return DASH;
+  }
 
+  const apart =
+    usage.all -
+    usage.input -
+    (usage.cacheRead ?? 0) -
+    (usage.cacheWrite ?? 0) -
+    usage.output;
+
+  return apart > 0 ? num(apart) : `${num(usage.reasoning)} (in output)`;
+};
+
+const appendix = (runs: readonly RunFacts[]) => {
   const configured = runs.some((run) =>
     run.invocations.some((i) => hasText(i.configuredEffort))
   );
 
+  const rows = invocationRowsOf(runs).map(({ invocation, value }) => {
+    const usage = measured(invocation);
+
+    return {
+      invocation,
+      value,
+      usage: usage && totals([{ usage, platform: invocation.platform }]),
+    };
+  });
+
   const lines = [
-    ...tableHeader([
-      ...(singleRun ? [] : ["Run"]),
-      "Phase",
-      "Attempt id",
-      "Platform",
-      "Model",
-      "Effort",
-      ...(configured ? ["Configured effort"] : []),
-      ":Duration",
-      ":Input",
-      ":Cache read",
-      ":Cache write",
-      ":Output",
-      ":Reasoning",
-      ":Total",
-      "Outcome",
+    ...tableLines(rows, [
+      runs.length !== 1 && ["Run", ({ value }) => String(value.run)],
+      ["Phase", ({ value }) => value.phase],
+      ["Attempt id", ({ value }) => value.id],
+      ["Platform", ({ value }) => value.platform],
+      ["Model", ({ value }) => value.model],
+      [
+        "Effort",
+        ({ value: { effort }, invocation }) =>
+          effort.state === "value"
+            ? `${effort.value}${invocation.surface === "native" ? " (configured)" : ""}`
+            : DASH,
+      ],
+      configured && [
+        "Configured effort",
+        ({ invocation }) => invocation.configuredEffort ?? DASH,
+      ],
+      [":Duration", ({ value }) => spanText(value.durationMs)],
+      [":Input", ({ usage }) => optionalNumber(usage?.input)],
+      [":Cache read", ({ usage }) => optionalNumber(usage?.cacheRead)],
+      [":Cache write", ({ usage }) => optionalNumber(usage?.cacheWrite)],
+      [":Output", ({ usage }) => optionalNumber(usage?.output)],
+      [":Reasoning", ({ usage }) => reasoningCellOf(usage)],
+      [":Total", ({ usage }) => optionalNumber(usage?.all)],
+      ["Outcome", ({ value }) => value.outcome],
     ]),
+    "",
   ];
-
-  for (const { invocation: i, value } of invocationRowsOf(runs)) {
-    const launched = measured(i);
-
-    const usage = launched
-      ? totals([
-          {
-            usage: launched,
-            platform: i.platform,
-          },
-        ])
-      : undefined;
-
-    const apart = usage
-      ? usage.all -
-        usage.input -
-        (usage.cacheRead ?? 0) -
-        (usage.cacheWrite ?? 0) -
-        usage.output
-      : 0;
-
-    let reasoningCell = DASH;
-
-    if (usage?.reasoning !== undefined) {
-      reasoningCell =
-        apart > 0 ? num(apart) : `${num(usage.reasoning)} (in output)`;
-    }
-
-    lines.push(
-      row([
-        ...(singleRun ? [] : [String(value.run)]),
-        value.phase,
-        value.id,
-        value.platform,
-        value.model,
-        value.effort.state === "value"
-          ? `${value.effort.value}${i.surface === "native" ? " (configured)" : ""}`
-          : DASH,
-        ...(configured ? [i.configuredEffort ?? DASH] : []),
-        spanText(value.durationMs),
-        ...tokenCells(usage),
-        reasoningCell,
-        usage ? num(usage.all) : DASH,
-        value.outcome,
-      ])
-    );
-  }
-
-  lines.push("");
 
   for (const [index, run] of runs.entries()) {
     lines.push(
@@ -1166,9 +1018,6 @@ const appendix = (runs: readonly RunFacts[]) => {
   return folded("Invocations, provenance, and configuration", lines);
 };
 
-// NOTE: The byte cut keeps 256 bytes for its closing line, so a smaller limit cannot hold a cut report.
-const MIN_REPORT_BYTES = 4096;
-
 const followUpLines = (
   { kept, omitted }: ReturnType<typeof reportData>["followUpCut"],
   multiRun: boolean
@@ -1180,39 +1029,31 @@ const followUpLines = (
   return [
     "### Follow-ups",
     "",
-    ...tableHeader([
-      ...(multiRun ? ["Run"] : []),
-      "Follow-up",
-      "State",
-      ":Cost",
-      "Share",
-      ":Tokens (all classes)",
-      ":LLM turns",
-      ":User turns",
-      ":Request to commit",
-      "Cost by stage",
+    ...tableLines(kept, [
+      multiRun && ["Run", (f) => String(f.run)],
+      ["Follow-up", (f) => String(f.followUp)],
+      ["State", (f) => f.state],
+      [":Cost", (f) => costValueText(f.cost)],
+      ["Share", (f) => shareBar(f.share)],
+      [":Tokens (all classes)", (f) => countText(f.tokens)],
+      [":LLM turns", (f) => countText(f.llmTurns)],
+      [":User turns", (f) => countText(f.userTurns)],
+      [
+        ":Request to commit",
+        ({ requestToCommitMs: span }) =>
+          span.state === "notApplicable" ? NA : spanText(span),
+      ],
+      [
+        "Cost by stage",
+        (f) =>
+          f.stages
+            .map(
+              ({ stage, cost: stageCost, tokens }) =>
+                `${stage} ${"low" in stageCost ? formatCost(stageCost) : `${countText(tokens)} tokens`}`
+            )
+            .join(" · ") || NA,
+      ],
     ]),
-    ...kept.map((f) =>
-      row([
-        ...(multiRun ? [String(f.run)] : []),
-        String(f.followUp),
-        f.state,
-        costValueText(f.cost),
-        shareBar(f.share),
-        countText(f.tokens),
-        countText(f.llmTurns),
-        countText(f.userTurns),
-        f.requestToCommitMs.state === "notApplicable"
-          ? NA
-          : spanText(f.requestToCommitMs),
-        f.stages
-          .map(
-            ({ stage, cost: stageCost, tokens }) =>
-              `${stage} ${"low" in stageCost ? formatCost(stageCost) : `${countText(tokens)} tokens`}`
-          )
-          .join(" · ") || NA,
-      ])
-    ),
     ...(omitted === 0 ? [] : ["", omittedAtCap(omitted)]),
     "",
   ];
@@ -1288,20 +1129,29 @@ const findingDetailLines = (
   ];
 };
 
-/** Compaction drops the Appendix, then lower-ranked findings, then folds Tier-2 details before Tier-1 yield. */
+const USAGE_SOURCE_TEXTS = {
+  session: "transcript",
+  stdout: "delegate output",
+  "stdout fallback":
+    "stdout used when the transcript was unavailable or held only unrecorded steps",
+  unmeasured: "no usage",
+} as const satisfies Record<ReturnType<typeof sourceOfUsage>, string>;
+
+const RECORD_KIND_TEXTS = {
+  "toolkit refusals": "H8 reads rejected toolkit operations",
+  "writer launches": "H9 reads writer relaunches",
+  "host usage": "H11 and H13 read recorded host-session usage",
+} as const satisfies Record<RecordKind, string>;
+
+/** Compaction drops the appendix, then the lowest-ranked findings, then folds the tables in `FOLD_ORDER`. */
 export const renderDiagnostics = (
   input: readonly RunFacts[],
   pricer?: Pricer,
   reportBytes: number = DIAGNOSTIC_LIMITS.reportBytes
 ) => {
-  if (reportBytes < MIN_REPORT_BYTES) {
-    throw new RangeError(`reportBytes must be at least ${MIN_REPORT_BYTES}`);
-  }
-
   const fits = (text: string) => Buffer.byteLength(text) <= reportBytes;
   const data = reportData(input, pricer);
-  const { runs, retro, cover, summaryValues } = data;
-  const { total, rateBasis } = cover;
+  const { runs, retro, summaryValues } = data;
   const recovery = data.recovery.values;
   const collected = retro.filter((r) => r !== undefined);
 
@@ -1311,12 +1161,9 @@ export const renderDiagnostics = (
     return count > 0 ? [`${reason} ${count}`] : [];
   });
 
-  const {
-    hostsText,
-    osText,
-    retroStates,
-    provenance: { collection },
-  } = data;
+  const { collection, rateBasis, retroState } = data.provenance;
+  const hostsText = cappedText(data.hostCut);
+  const osText = cappedText(data.osCut);
 
   const hasHostRows = runs.some((run) =>
     (run.hostUsages ?? []).some((host) => host.rows.length > 0)
@@ -1327,14 +1174,14 @@ export const renderDiagnostics = (
     `- Host: ${hostsText} · OS: ${osText}`,
     ...(pricer
       ? [
-          `- Rate basis: table ${rateBasis.tableAsOf} · UTC day ${data.dayText ?? DASH} · ${rateBasis.originCounts.shipped} shipped, ${rateBasis.originCounts.override} override · ${rateBasis.matchCounts.qualified} qualified, ${rateBasis.matchCounts.wildcard} wildcard, ${rateBasis.matchCounts.generic} generic`,
+          `- Rate basis: table ${plainText(rateBasis.tableAsOf)} · UTC day ${plainText(rateBasis.effectiveDay)} · ${rateBasis.originCounts.shipped} shipped, ${rateBasis.originCounts.override} override · ${rateBasis.matchCounts.qualified} qualified, ${rateBasis.matchCounts.wildcard} wildcard, ${rateBasis.matchCounts.generic} generic`,
         ]
       : []),
     `- Timing scope: summed tool-call durations (overlap possible); host reasoning, user wait, ${hasHostRows ? "native/writer timing" : "native/writer usage"}, pre-enablement work unavailable.`,
     hasHostRows
       ? "- Full conversation totals: host/subagent rows cover recorded host sessions in their windows; full collection and storage loss are unobservable."
       : "- Full conversation totals unavailable: CLI launches only; full collection and storage loss are unobservable.",
-    `- Host retro: ${retroStates} · ${sum(collected.map((r) => r.values.length)) ?? 0} accepted · ${sum(collected.map((r) => r.rejected)) ?? 0} rejected${retroRejections.length ? ` (${retroRejections.join(", ")})` : ""}`,
+    `- Host retro: ${plainText(retroState)} · ${sum(collected.map((r) => r.values.length)) ?? 0} accepted · ${sum(collected.map((r) => r.rejected)) ?? 0} rejected${retroRejections.length ? ` (${retroRejections.join(", ")})` : ""}`,
     `- Collection health: ${collection.state} · ${collectionCountsText(collection)}`,
   ];
 
@@ -1343,35 +1190,6 @@ export const renderDiagnostics = (
   const { waste } = summaryValues;
 
   const wasteText = `${costValueText(waste.cost)}${waste.costPartial ? " (partial)" : ""} · share ${ratioText(waste.share)}`;
-
-  const spendColumns = [
-    "Share",
-    ":Cost",
-    ":Tokens (all classes)",
-    ":Cache hit",
-    ":User turns",
-    ":LLM turns",
-    ":Tool calls (tool turns)",
-    "Coverage",
-  ];
-
-  const spendRow = (
-    label: string,
-    value: TurnRowValues,
-    coverage: string,
-    limited?: boolean
-  ) =>
-    row([
-      label,
-      shareBar(value.share),
-      costValueText(value.cost),
-      countText(value.tokens),
-      ratioText(value.cacheHit),
-      countText(value.userTurns),
-      countText(value.llmTurns, limited),
-      toolCellOf(value.toolCalls, value.toolTurns, limited),
-      coverage,
-    ]);
 
   const rebuildsText = () => {
     const { count, cost, longestWaitMs, share, partial } =
@@ -1410,7 +1228,7 @@ export const renderDiagnostics = (
       `Capture span: ${spanText(summaryValues.captureSpanMs)}`,
       `Toolkit time: ${spanText(summaryValues.toolkitMs)}`,
     ].join(" · ")}`,
-    `- Estimated cost ${pricer ? costText(total) : "not estimated (rate table unavailable)"}${summaryValues.costPartial ? " (partial)" : ""} · priced ${summaryValues.priced} · unpriced ${summaryValues.unpriced} · Cache hit: ${ratioText(summaryValues.cacheHit)}`,
+    `- Estimated cost ${pricer ? costValueText(summaryValues.cost) : "not estimated (rate table unavailable)"}${summaryValues.costPartial ? " (partial)" : ""} · priced ${summaryValues.priced} · unpriced ${summaryValues.unpriced} · Cache hit: ${ratioText(summaryValues.cacheHit)}`,
     "- Cost is a list-price equivalent: a subscription or free-tier launch shows a cost that was not billed.",
     `- Cache rebuilds (host and subagents): ${rebuildsText()}`,
     `- Turns: User ${countText(summaryValues.userTurns)} · LLM ${countText(summaryValues.llmTurns, summaryValues.limited)} · Tool calls ${toolCellOf(summaryValues.toolCalls, summaryValues.toolTurns, summaryValues.limited)} · ${toolkitCallsText}`,
@@ -1424,18 +1242,28 @@ export const renderDiagnostics = (
     "- Tokens (all classes): input, output, cache-read and cache-write tokens, plus reasoning tokens where the platform bills them apart. Cache hit: cache-read tokens ÷ (input + cache-read + cache-write) of the units that report cache counters.",
     "- Tool calls: tool invocations. Tool turns: LLM turns with at least one tool call.",
     "- Usage group: one folded host or subagent usage row for a stage, model and effort; not an agent or a message.",
-    "- Delegate usage sources: `session` (transcript), `stdout` (delegate output), `stdout fallback` (stdout used when the transcript was unavailable or held only unrecorded steps), `unmeasured` (no usage).",
+    `- Delegate usage sources: ${Object.entries(USAGE_SOURCE_TEXTS)
+      .map(([source, text]) => `\`${source}\` (${text})`)
+      .join(", ")}.`,
     "- At stake: what a finding's causes cost: an estimated cost, else driver time, else `—`. Retro notes print first, by category; the other findings follow, ranked by it.",
     "- Rule: the shipped Dispatch rule that a retro note names; `none` when no rule covers its case.",
     "- From fixes: the findings of a review round that an earlier fix caused.",
     "- `none`: a notes cell with no source or rate note, or a finding whose Source line cites no row.",
     "- Source: a finding's heuristic or retro id and run, then the rows it cites: `reviews` (review names), `attempts` (attempt ids), or a record kind. `omitted N`: cited rows not printed. `not recorded`: a retro finding (no recorded sources).",
-    "- `toolkit refusals`: H8 reads rejected toolkit operations; `writer launches`: H9 reads writer relaunches. Neither cites a row.",
+    `- ${Object.entries(RECORD_KIND_TEXTS)
+      .map(([kind, text]) => `\`${kind}\`: ${text}`)
+      .join("; ")}. A record kind names no row.`,
     "- Attempt id: the ordinal of an invocation row in the appendix, per run, in print order.",
     "- Launch: the attempt ordinal Dispatch stored for a launch; the appendix shows it as `launch`.",
     "- Review name: the kind of a review, numbered from the second review of that kind in a run (`code review 2`).",
     "- `partial`: the run has a measured gap. The Summary Coverage warning and the Role table Coverage column name each reason. A cost or share marked `partial` omits that gap. `limited`: a Codex turn count taken from token-count events. Unmeasured unit: a lower-bound count states the number of its unmeasured units; one missing host or subagent read, or one platform delegate launch with session usage and an unrecorded step, counts in each row it can lower; a lower-bound capture span states no count.",
-    "- Dispatch role: the role Dispatch launched the agent under (`explorer`, `utility`, `writer`, `reviewer`, `voice`, `child-orchestrator`, `verifier-lead`; `voice` marks an agent of `delegate run`); `unknown` when no launch record matches, or the records of one agent disagree.",
+    `- Dispatch role: the role Dispatch launched the agent under (${DISPATCH_ROLES.filter(
+      (role) => role !== "unknown"
+    )
+      .map((role) => `\`${role}\``)
+      .join(
+        ", "
+      )}; \`voice\` marks an agent of \`delegate run\`); \`unknown\` when no launch record matches, or the records of one agent disagree.`,
     "- Agents with no label: identities past the label cap of a run; `≥` marks records that may hold more.",
     "- `+N omitted at the list cap`: a list stopped at its cap; N values not printed.",
   ]);
@@ -1448,23 +1276,16 @@ export const renderDiagnostics = (
       : [
           "### Spend & Turns by Tier",
           "",
-          ...tableHeader(["Tier", ...spendColumns]),
-          ...rows.tiers.map((r) => {
-            const { value } = r;
-
-            const notes = [
-              ...roleCoverageNotesOf(runs, r, value.tier),
-              ...(value.limited ? ["limited"] : []),
-            ];
-
-            return spendRow(
-              value.label,
+          ...spendTable(
+            "Tier",
+            rows.tiers.map(({ value, notes }) => ({
+              label: value.label,
               value,
-              [value.roles.join(" / "), notes.join(", ")]
+              coverage: [value.roles.join(" / "), notes.join(", ")]
                 .filter((part) => part !== "")
-                .join(" · ")
-            );
-          }),
+                .join(" · "),
+            }))
+          ),
           ...foldNote(omittedRows.tiers, "tier rows"),
           "",
         ];
@@ -1478,27 +1299,20 @@ export const renderDiagnostics = (
 
     if (kept.length > 0) {
       lines.push(
-        ...tableHeader([
-          "#",
-          "Component",
-          "Finding",
-          "Proposed fix",
-          ":At stake",
-        ]),
-        ...kept.map(({ stake, causes }, i) => {
-          const more =
-            causes.length > 1
-              ? ` (+${plural(causes.length - 1, "more cause")})`
-              : "";
-
-          return row([
-            String(i + 1),
-            `\`${causes[0].component}\``,
-            `${causes[0].evidence}${more}`,
-            causes[0].proposedFix,
-            stakeText(stake),
-          ]);
-        }),
+        ...tableLines(
+          kept.map((finding, i) => ({ ...finding, number: i + 1 })),
+          [
+            ["#", ({ number }) => String(number)],
+            ["Component", ({ causes }) => `\`${causes[0].component}\``],
+            [
+              "Finding",
+              ({ causes }) =>
+                `${causes[0].evidence}${causes.length > 1 ? ` (+${plural(causes.length - 1, "more cause")})` : ""}`,
+            ],
+            ["Proposed fix", ({ causes }) => causes[0].proposedFix],
+            [":At stake", ({ stake }) => stakeText(stake)],
+          ]
+        ),
         "",
         ...folded(
           `Finding details (${kept.length})`,
@@ -1530,16 +1344,13 @@ export const renderDiagnostics = (
     ...findingLines(view),
     "### Spend & Turns by Role",
     "",
-    ...tableHeader(["Role", ...spendColumns]),
-    ...data.roleRows.map((r) =>
-      spendRow(
-        r.value.label,
-        r.value,
-        [
-          ...roleCoverageNotesOf(runs, r, r.value.role),
-          ...(r.value.limited ? ["limited"] : []),
-        ].join(", ") || "no recorded launches"
-      )
+    ...spendTable(
+      "Role",
+      data.roleRows.map(({ value, notes }) => ({
+        label: value.label,
+        value,
+        coverage: notes.join(", ") || "no recorded launches",
+      }))
     ),
     "",
     ...tierLines(view),
@@ -1551,16 +1362,14 @@ export const renderDiagnostics = (
           "Stage totals use measured usage groups. The Summary flags missing host or subagent data.",
           "",
         ]),
-    ...tableOrEmpty(
-      ["Stage", ...spendColumns],
-      data.stageRows.map((r) =>
-        spendRow(
-          r.value.stage,
-          r.value,
-          roleCoverageNotesOf(runs, r).join(", ") || "none",
-          r.value.limited
-        )
-      ),
+    ...spendTable(
+      "Stage",
+      data.stageRows.map(({ value, notes }) => ({
+        label: value.stage,
+        value,
+        coverage: notes.join(", ") || "none",
+        limited: value.limited,
+      })),
       NA
     ),
     "",
@@ -1691,34 +1500,35 @@ const accountingLines = (
   return folded("Accounting evidence", [
     "Supported local records only; unknown formats and unresolved nesting limit coverage. Reported nano-AI units and premium-request multipliers are not USD or final charges. Token-priced costs are USD estimates.",
     "",
-    ...tableHeader([
-      "Stage",
-      "Role",
-      "Actor",
-      "Model (observed)",
-      "Effort (observed)",
-      ":Depth",
-      "Tokens / lineage / actors",
-      ":Reported nano-AI units",
-      "Multiplier",
-      "Billing state / coverage",
+    ...tableLines(rows, [
+      ["Stage", (v) => v.stage],
+      ["Role", (v) => v.role],
+      ["Actor", (v) => v.agent ?? "Other or unknown actors"],
+      ["Model (observed)", (v) => v.model || DASH],
+      ["Effort (observed)", (v) => v.effort ?? DASH],
+      [":Depth", (v) => (v.depth === undefined ? DASH : String(v.depth))],
+      [
+        "Tokens / lineage / actors",
+        ({ evidence }) =>
+          `${evidence.tokens} / ${evidence.lineage} / ${evidence.actor}`,
+      ],
+      [
+        ":Reported nano-AI units",
+        ({ evidence: { billing } }) =>
+          billing.totalNanoAiu === undefined
+            ? DASH
+            : String(billing.totalNanoAiu),
+      ],
+      [
+        "Multiplier",
+        ({ evidence }) => evidence.billing.multipliers?.join(", ") ?? DASH,
+      ],
+      [
+        "Billing state / coverage",
+        ({ evidence: { billing } }) =>
+          `${billing.statuses?.join(", ") ?? DASH} / ${billing.coverage}`,
+      ],
     ]),
-    ...rows.map((v) =>
-      row([
-        v.stage,
-        v.role,
-        v.agent ?? "Other or unknown actors",
-        v.model || DASH,
-        v.effort ?? DASH,
-        v.depth === undefined ? DASH : String(v.depth),
-        `${v.evidence.tokens} / ${v.evidence.lineage} / ${v.evidence.actor}`,
-        v.evidence.billing.totalNanoAiu === undefined
-          ? DASH
-          : String(v.evidence.billing.totalNanoAiu),
-        v.evidence.billing.multipliers?.join(", ") ?? DASH,
-        `${v.evidence.billing.statuses?.join(", ") ?? DASH} / ${v.evidence.billing.coverage}`,
-      ])
-    ),
     ...(rows.length < total
       ? [
           "",

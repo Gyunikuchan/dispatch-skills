@@ -49,6 +49,23 @@ export const isEvidencePath = (value: unknown): value is string => {
   return value.includes("/") || /\.[^/.]+$/u.test(value);
 };
 
+const IMAGE_TYPES = new Map([
+  ["png", "png"],
+  ["jpg", "jpeg"],
+  ["jpeg", "jpeg"],
+  ["gif", "gif"],
+  ["webp", "webp"],
+  ["svg", "svg+xml"],
+]);
+
+/** The `image/` subtype that the extension of an evidence entry names. */
+export const imageType = (entry: string) =>
+  IMAGE_TYPES.get(entry.slice(entry.lastIndexOf(".") + 1).toLowerCase());
+
+/** Only a session file embeds; an HTTPS evidence address stays text or a link. */
+export const isScreenshot = (entry: string) =>
+  !HTTPS_LINK.test(entry) && imageType(entry) !== undefined;
+
 /** A plain repository path: relative, forward slashes, no `..` or empty segment, no scheme or drive. */
 export const isPlainPath = (file: string) =>
   !/[\\:\0]/u.test(file) &&

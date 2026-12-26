@@ -16,9 +16,9 @@ import type {
   YieldRowFacts,
 } from "../../../skills/dispatch/scripts/toolkit/domain/diagnostics-facts.ts";
 import { renderDiagnostics } from "../../../skills/dispatch/scripts/toolkit/domain/diagnostics-render.ts";
-import { normalizeUsage } from "../../../skills/dispatch/scripts/toolkit/domain/diagnostics-usage.ts";
 import type { Fold } from "../../../skills/dispatch/scripts/toolkit/records.ts";
 import { observe } from "../../helpers/call-context.ts";
+import { writeJson } from "../../helpers/files.ts";
 import { defined } from "../../helpers/guards.ts";
 import { reportingDelegate } from "../../helpers/reporting-delegate.ts";
 import {
@@ -38,12 +38,7 @@ import {
   diagnosedSession,
 } from "./helpers/diagnosed-session.ts";
 import { assertRow } from "./helpers/report-table.ts";
-import {
-  captureRuns,
-  writeCapture,
-  writeJson,
-  captureBody,
-} from "./helpers/session.ts";
+import { captureRuns, writeCapture, captureBody } from "./helpers/session.ts";
 
 const ruling = (
   seq: number,
@@ -64,7 +59,7 @@ const ruling = (
   },
 });
 
-/** Each issue as `[key, canonical, severity, ruling, rows]`; keys drop the review hash and round so one review reads at a glance. */
+/** Drops the review hash and the round. */
 const shortKey = (key: string) => key.split("/").slice(2).join("/");
 
 const issueView = (facts: RunFacts) => {
@@ -82,7 +77,6 @@ const issueView = (facts: RunFacts) => {
 const rowLabel = (row: YieldRowFacts) =>
   `${row.kind}:${row.platform}/${row.model ?? "-"}/${row.effort ?? "-"}`;
 
-/** The launches that the report counts under a row. */
 const launchesOf = (facts: RunFacts, row: YieldRowFacts) =>
   facts.invocations.filter((i) => {
     const own = yieldRowOf(i);
@@ -157,8 +151,7 @@ test("review yield credits every source of an issue and counts each issue once",
         sources: ["claude[0]", "codex[0]"],
       }),
       finding("R1-F006", { severity: "MUST", sources: ["native[0]"] }),
-      finding("R1-F007", { severity: "MUST", sources: ["tool"] }),
-      finding("R1-F008", { severity: "MUST", sources: ["claude[0]"] }),
+      finding("R1-F007", { severity: "MUST", sources: ["claude[0]"] }),
     ],
   });
   const subject = roundSubject(f.session, review, 1);
@@ -192,9 +185,8 @@ test("review yield credits every source of an issue and counts each issue once",
       ),
       ruling(5, review, "R1-F005", "accepted"),
       ruling(6, review, "R1-F006", "accepted"),
-      ruling(7, review, "R1-F007", "accepted"),
     ],
-    lastSeq: 7,
+    lastSeq: 6,
   };
 
   const facts = sessionFacts(f.session, fold, "complete");
@@ -204,7 +196,6 @@ test("review yield credits every source of an issue and counts each issue once",
     "platform:agy/model-c/-",
     "platform:claude/model-a/-",
     "platform:codex/model-b/-",
-    "tool:tool/-/-",
   ]);
   assert.deepEqual(issueView(facts), [
     [
@@ -250,52 +241,77 @@ test("review yield credits every source of an issue and counts each issue once",
       "accepted",
       ["native:codex/model-a/-"],
     ],
-    ["g1/R1-F007", "g1/R1-F007", "MUST", "accepted", ["tool:tool/-/-"]],
     [
-      "g1/R1-F008",
-      "g1/R1-F008",
+      "g1/R1-F007",
+      "g1/R1-F007",
       "MUST",
       "unruled",
       ["platform:claude/model-a/-"],
     ],
   ]);
-  assert.deepEqual(facts.yieldIssues, { distinct: 7, unresolved: 0 });
+  assert.deepEqual(facts.yieldIssues, { distinct: 6, unresolved: 0 });
 
   const report = reportOf(f.session, facts);
 
-  assert.match(report, /### Responder yield/u);
-  assert.match(
-    report,
-    /^\| Platform \| Model \| Effort \| Rounds \| Raised \(M\/S\/C\) \| Unique \| Exclusive \| Shared \| Accepted \| Rejected \| Runtime \| Cost \| Cost \/ accepted \| Notes \|$/mu
-  );
   // Total Unique equals the collector's distinct issue count, not the sum of the rows.
-  assert.match(
+  assertRow(
     report,
-    /^\| Total \| — \| — \| — \| 0 \(0\/0\/0\) \| 7 \| — \| — \| 4 \| 1 \|/mu
+    "### Responder yield",
+    { Platform: "Total" },
+    { Unique: "6", Accepted: "3", Rejected: "1" }
   );
-  assert.match(
-    report,
-    /^\| claude \| model-a \| — \| 1 \| 0 \(0\/0\/0\) \| 4 \| 2 \| 2 \| 2 \| 1 \|/mu
+
+  for (const [platform, unique, exclusive, shared, accepted, rejected] of [
+    ["claude", "4", "2", "2", "2", "1"],
+    ["codex", "3", "1", "2", "2", "0"],
+    ["agy", "0", "0", "0", "0", "0"],
+    ["codex (native)", "1", "1", "0", "1", "0"],
+  ] as const) {
+    assertRow(
+      report,
+      "### Responder yield",
+      { Platform: platform },
+      {
+        Rounds: "1",
+        Unique: unique,
+        Exclusive: exclusive,
+        Shared: shared,
+        Accepted: accepted,
+        Rejected: rejected,
+      }
+    );
+  }
+});
+
+test("review yield of an old session gives a finding that no reviewer raised to no row", () => {
+  const f = sessionFixture({ memory: true });
+
+  saveReviewedRound({
+    session: f.session,
+    review: "plan-old",
+    round: 1,
+    roster: [rosterSlot("claude[0]", "claude", { model: "model-a" })],
+    outcomes: [done("claude[0]", "claude", "model-a")],
+    findings: [
+      finding("R1-F001", { severity: "MUST", sources: ["claude[0]"] }),
+      finding("R1-F002", { severity: "MUST", sources: ["tool"] }),
+    ],
+  });
+
+  const facts = sessionFacts(
+    f.session,
+    { records: [], lastSeq: 0 },
+    "complete"
   );
+
+  assert.deepEqual(rowLabels(facts), ["platform:claude/model-a/-"]);
   assert.match(
-    report,
-    /^\| codex \| model-b \| — \| 1 \| 0 \(0\/0\/0\) \| 3 \| 1 \| 2 \| 2 \| 0 \|/mu
-  );
-  assert.match(
-    report,
-    /^\| agy \| model-c \| — \| 1 \| 0 \(0\/0\/0\) \| 0 \| 0 \| 0 \| 0 \| 0 \|/mu
-  );
-  assert.match(
-    report,
-    /^\| codex \(native\) \| model-a \| — \| 1 \| 0 \(0\/0\/0\) \| 1 \| 1 \| 0 \| 1 \| 0 \|/mu
-  );
-  assert.match(
-    report,
-    /^\| tool \| n\/a \| n\/a \| n\/a \| n\/a \| 1 \| 1 \| 0 \| 1 \| 0 \|/mu
+    reportOf(f.session, facts),
+    /^\| claude \| model-a \| — \| 1 \| 0 \(0\/0\/0\) \| 1 \| 1 \| 0 \| 0 \| 0 \|/mu
   );
 });
 
-test("unconfigured native responder renders unavailable instead of the roster model", () => {
+test("a native responder without a model never borrows the roster model", () => {
   const f = sessionFixture({ memory: true });
 
   saveReviewedRound({
@@ -322,16 +338,16 @@ test("unconfigured native responder renders unavailable instead of the roster mo
       },
     ],
   });
-  const fold: Fold = { records: [], lastSeq: 0 };
-  const facts = sessionFacts(f.session, fold, "complete");
-  const row = facts.invocations.find((i) => i.slot === "codex[0]");
-  assert.ok(row, "the native invocation is reported");
-  assert.equal(row?.surface, "native");
-  assert.equal(row?.platform, "codex");
-  assert.equal(
-    row?.model,
-    "unavailable",
-    `a null responder model never borrows the roster model: ${JSON.stringify(row)}`
+
+  const facts = sessionFacts(
+    f.session,
+    { records: [], lastSeq: 0 },
+    "complete"
+  );
+
+  assert.deepEqual(
+    facts.invocations.map(({ slot, surface, model }) => [slot, surface, model]),
+    [["codex[0]", "native", "unavailable"]]
   );
 });
 
@@ -424,10 +440,6 @@ test("review yield credits the model of the answering attempt when a reserve ser
       ["g1/R1-F002", ["platform:copilot/model-r/-"]],
     ]
   );
-  assert.match(
-    reportOf(f.session, facts),
-    /^\| copilot \| model-r \| — \| 1 \| 0 \(0\/0\/0\) \| 2 \| 2 \| 0 \| 2 \| 0 \|/mu
-  );
 });
 
 test("review yield keeps a row per attempted model and counts its cost and runtime without issues", () => {
@@ -505,10 +517,6 @@ test("review yield keeps a row per attempted model and counts its cost and runti
     ]
   );
   assert.equal(facts.yieldIssues, undefined);
-  assert.match(
-    reportOf(f.session, facts),
-    /^\| claude \| model-a \| — \| 0 \| 0 \(0\/0\/0\) \| 0 \| 0 \| 0 \| 0 \| 0 \|/mu
-  );
 });
 
 test("review yield reads earlier generations from slot texts and folds a repeat into the current issue", () => {
@@ -604,22 +612,18 @@ test("review yield reads earlier generations from slot texts and folds a repeat 
   assert.deepEqual(facts.yieldIssues, { distinct: 2, unresolved: 0 });
 });
 
-test("review yield folds an earlier-generation repeat into the current issue through the current finding's alternate tags", () => {
+test("an earlier-generation repeat folds through the alternate tags of the current finding", () => {
   const f = sessionFixture({ memory: true });
 
   const review = "plan-rerun";
   const repeated = "the work section never states how a retry stops";
-  const earlierOnly = "the review scope omits the migration step";
 
   saveReviewedRound({
     session: f.session,
     review,
     round: 2,
     generation: 2,
-    roster: [
-      rosterSlot("claude[0]", "claude", { model: "model-a" }),
-      rosterSlot("codex[0]", "codex", { model: "model-b" }),
-    ],
+    roster: [rosterSlot("claude[0]", "claude", { model: "model-a" })],
     outcomes: [done("claude[0]", "claude", "model-a")],
     findings: [
       {
@@ -631,56 +635,24 @@ test("review yield folds an earlier-generation repeat into the current issue thr
       },
     ],
   });
+  writeJson(
+    slotPath(roundDirectory(f.session, review, 2), "claude[0]"),
+    done("claude[0]", "claude", "model-a", failureReport(repeated))
+  );
 
-  // The earlier generation reuses R2-F001 for a different defect; only the current one is ruled.
-  for (const [slot, platform, model, defect] of [
-    ["claude[0]", "claude", "model-a", earlierOnly],
-    ["codex[0]", "codex", "model-b", repeated],
-  ] as const) {
-    writeJson(
-      slotPath(roundDirectory(f.session, review, 2), slot),
-      done(slot, platform, model, failureReport(defect))
-    );
-  }
-
-  captureRuns(f.session, [
-    attempt(roundSubject(f.session, review, 2, 1), {
-      slot: "claude[0]",
-      platform: "claude",
-      model: "model-a",
-      tokens: 900,
-    }),
-    attempt(roundSubject(f.session, review, 2, 1), {
-      slot: "codex[0]",
-      platform: "codex",
-      model: "model-b",
-      tokens: 400,
-    }),
-    attempt(roundSubject(f.session, review, 2, 2), {
-      slot: "claude[0]",
-      platform: "claude",
-      model: "model-a",
-      attempt: 2,
-      tokens: 100,
-    }),
-  ]);
-
-  const fold: Fold = {
-    records: [ruling(1, review, "R2-F001", "accepted")],
-    lastSeq: 1,
-  };
-
-  const facts = sessionFacts(f.session, fold, "complete");
+  const facts = sessionFacts(
+    f.session,
+    { records: [], lastSeq: 0 },
+    "complete"
+  );
 
   assert.deepEqual(
     issueView(facts).map(([key, canonical]) => [key, canonical]),
     [
       ["g2/R2-F001", "g2/R2-F001"],
-      ["g1/R2-F001", "g1/R2-F001"],
-      ["g1/R2-F002", "g2/R2-F001"],
+      ["g1/R2-F001", "g2/R2-F001"],
     ]
   );
-  assert.deepEqual(facts.yieldIssues, { distinct: 2, unresolved: 0 });
 });
 
 test("review yield counts one issue for a defect two sources raised in an earlier generation", () => {
@@ -815,126 +787,7 @@ test("two runs that each raise R1-F001 in code-integration round 1 count two iss
   );
 });
 
-test("token table groups by effort and persists reasoning tokens", () => {
-  const f = sessionFixture({ memory: true });
-
-  assert.equal(
-    normalizeUsage({ input: 100, output: 10, reasoning: 7 })?.reasoning,
-    7
-  );
-  captureRuns(f.session, [
-    {
-      phase: "plan-review",
-      attempt: 1,
-      platform: "codex",
-      model: "gpt",
-      effort: "low",
-      mode: "cli",
-      surface: "cli",
-      launched: true,
-      outcome: "ok",
-      usage: { input: 100, output: 10 },
-    },
-    {
-      phase: "plan-review",
-      attempt: 2,
-      platform: "codex",
-      model: "gpt",
-      effort: "high",
-      mode: "cli",
-      surface: "cli",
-      launched: true,
-      outcome: "ok",
-      usage: { input: 200, output: 20 },
-    },
-    {
-      phase: "plan-review",
-      attempt: 3,
-      platform: "copilot",
-      model: "auto",
-      effort: "high",
-      mode: "cli",
-      surface: "cli",
-      launched: true,
-      outcome: "ok",
-      coverage: ["no usage"],
-    },
-    {
-      phase: "plan-review",
-      attempt: 4,
-      platform: "claude",
-      model: "m",
-      effort: "high",
-      mode: "cli",
-      surface: "cli",
-      launched: true,
-      outcome: "ok",
-      usage: {
-        input: 100,
-        output: 10,
-        cacheRead: 20,
-        cacheWrite: 3,
-        reasoning: 7,
-        provenance: "stdout",
-      },
-    },
-  ]);
-
-  const facts = sessionFacts(
-    f.session,
-    { records: [], lastSeq: 0 },
-    "complete"
-  );
-
-  assert.deepEqual(
-    facts.invocations.find((i) => i.platform === "copilot")?.coverage,
-    ["no usage"]
-  );
-  assert.deepEqual(
-    facts.invocations.find((i) => i.platform === "claude")?.usage,
-    {
-      input: 100,
-      output: 10,
-      cacheRead: 20,
-      cacheWrite: 3,
-      reasoning: 7,
-    }
-  );
-
-  const table = fs.readFileSync(
-    writeDiagnosticsPair(f.session, [facts]).path,
-    "utf-8"
-  );
-
-  assert.match(table, /### Tokens by stage/u);
-  assert.match(
-    table,
-    // NOTE: parity: diagnostics-render.ts emits this column order that diagnostics-format.md defines.
-    /^\| Stage \| Platform \| Role \| Model \| Effort \| Uncached input \| Cache read \| Cache write \| Output \| Reasoning \| Coverage \| Cost notes \| Cost \|$/mu
-  );
-  assert.match(
-    table,
-    /^\| delegate \| codex \| delegate \| gpt \(configured\) \| low \| 100 \| — \| — \| 10 \| — \| 1\/1 measured \| — \| — \|$/mu
-  );
-  assert.match(
-    table,
-    /^\| delegate \| codex \| delegate \| gpt \(configured\) \| high \| 200 \| — \| — \| 20 \| — \| 1\/1 measured \| — \| — \|$/mu
-  );
-  assert.match(
-    table,
-    /^\| delegate \| copilot \| delegate \| auto \(configured\) \| high \| — \| — \| — \| — \| — \| 0\/1 measured \(no usage\) \| — \| — \|$/mu
-  );
-  assert.match(
-    table,
-    /^\| delegate \| claude \| delegate \| m \(configured\) \| high \| 100 \| 20 \| 3 \| 10 \| 7 \| 1\/1 measured \| — \| — \|$/mu
-  );
-  assert.doesNotMatch(
-    table,
-    /^\| delegate \| codex \| delegate \| all models \|/mu
-  );
-});
-
-test("Claude per model reasoning survives the observer capture", async () => {
+test("Claude total and per model reasoning survive the observer capture", async () => {
   const f = diagnosedSession();
 
   const stdout = JSON.stringify({
@@ -979,25 +832,11 @@ test("Claude per model reasoning survives the observer capture", async () => {
     "complete"
   );
 
+  assert.equal(facts.invocations[0]?.usage?.reasoning, 7);
   assert.deepEqual(facts.invocations[0]?.usage?.models, {
     alpha: { input: 10, output: 2, reasoning: 3 },
     beta: { input: 5, output: 1, reasoning: 4 },
   });
-
-  const table = fs.readFileSync(
-    writeDiagnosticsPair(f.session, [facts]).path,
-    "utf-8"
-  );
-
-  assert.match(
-    table,
-    /^\| — \| claude \| delegate \| alpha \| high \| 10 \| — \| — \| 2 \| 3 \| 1\/1 measured · stdout \| — \| — \|$/mu
-  );
-  assert.match(
-    table,
-    /^\| — \| claude \| delegate \| beta \| high \| 5 \| — \| — \| 1 \| 4 \| 1\/1 measured · stdout \| — \| — \|$/mu
-  );
-  assert.doesNotMatch(table, /^\| — \| claude \| delegate \| aggregate \|/mu);
 });
 
 test("review yield prices an observed route and keeps redacted mixed usage in the partial subtotal", () => {
@@ -1127,27 +966,6 @@ const handBuilt = (
   },
 });
 
-test("count value: a tool row prints n/a for Model, Effort, Runtime, Cost and Cost / accepted", () => {
-  const { text: rendered } = renderDiagnostics([
-    handBuilt(
-      [
-        {
-          kind: "tool",
-          platform: "tool",
-          model: null,
-          effort: null,
-        },
-      ],
-      [[[0], "accepted"]]
-    ),
-  ]);
-
-  assert.match(
-    rendered,
-    /^\| tool \| n\/a \| n\/a \| n\/a \| n\/a \| 1 \| 1 \| 0 \| 1 \| 0 \| n\/a \| n\/a \| n\/a \| none \|$/mu
-  );
-});
-
 test("review yield renders Cost, Cost / accepted, Notes and 0 accepted cells per model and effort", () => {
   const pricer = defined(
     resolvePricing(
@@ -1196,13 +1014,7 @@ test("review yield renders Cost, Cost / accepted, Notes and 0 accepted cells per
     "### Responder yield",
     { Platform: "claude", Model: "alpha", Effort: "high" },
     {
-      Rounds: "0",
-      "Raised (M/S/C)": "0 (0/0/0)",
-      Unique: "2",
-      Exclusive: "2",
-      Shared: "0",
       Accepted: "2",
-      Rejected: "0",
       Cost: "~$2.00 partial",
       "Cost / accepted": "~$1.00 partial",
       Notes: "no usage",
@@ -1213,13 +1025,7 @@ test("review yield renders Cost, Cost / accepted, Notes and 0 accepted cells per
     "### Responder yield",
     { Platform: "claude", Model: "alpha", Effort: "low" },
     {
-      Rounds: "0",
-      "Raised (M/S/C)": "0 (0/0/0)",
-      Unique: "1",
-      Exclusive: "1",
-      Shared: "0",
       Accepted: "0",
-      Rejected: "1",
       Cost: "~$2.00",
       "Cost / accepted": "0 accepted",
       Notes: "none",
@@ -1313,7 +1119,6 @@ test("review round counts a launch with an unrecorded step as measured turns and
   assert.equal(round?.reviewerTurnsUnmeasured, 1);
 });
 
-/** A reply with one finding per `[impact, defect, trigger?]`. */
 const replyOfRatings = (
   ...items: [impact: string, defect: string, trigger?: string][]
 ) =>

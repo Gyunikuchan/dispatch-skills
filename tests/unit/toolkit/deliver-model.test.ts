@@ -23,7 +23,6 @@ import { sessionFixture } from "../../helpers/session-world.ts";
 import { landed } from "./helpers/delivery-world.ts";
 import type { World } from "./helpers/delivery-world.ts";
 
-/** The caller checkout as a refusal must leave it. */
 const callerState = async (w: World) => {
   const read = (file: string) =>
     fs.existsSync(path.join(w.root, file)) &&
@@ -75,38 +74,6 @@ describe("worktree deliver gates on the Git model", () => {
     assert.equal(phases(w, "deliver-started").length, 0);
   });
 
-  it("names the unconfirmed MUST rejection that stops it", async () => {
-    const { w } = await landed({ bound: true });
-
-    await w.review(1, [
-      {
-        id: "R1-F001",
-        severity: "MUST",
-        category: "correctness",
-        locus: "src/file.ts:1",
-        defect: "Unbounded writes",
-        proposedFix: "Bound writes",
-        sources: ["reviewer"],
-        scope: "in",
-      },
-    ]);
-    await w.add(
-      "ruling",
-      {
-        subject: "review:code-integration:R1-F001",
-        ruling: "rejected",
-        rationale: "Writes have a bound",
-      },
-      "rejection",
-      "orchestrator"
-    );
-
-    const result = await w.deliverCli();
-
-    assert.equal(result.reason, "review-confirmation-required");
-    assert.match(result.summary, /code-integration\/R1-F001 is pending/u);
-  });
-
   it("refuses review-required for a commit after the reviewed head that no record names", async () => {
     const { w } = await landed({ bound: true });
 
@@ -129,7 +96,6 @@ describe("worktree deliver gates on the Git model", () => {
   });
 });
 
-/** One integration fix of `src/file.ts` with current check evidence; returns its commit. */
 const repair = async (w: World, content: string) => {
   await change(w, { "src/file.ts": content });
   await w.evidence();
@@ -159,7 +125,6 @@ const unaffected = async (w: World, commit: string) => {
   );
 };
 
-/** A `verification-recheck` of the head and the record that closes it by covering the fix. */
 const recheckCovering = async (w: World, commit: string) => {
   const dir = path.join(w.session, "verification");
 
@@ -397,7 +362,6 @@ describe("worktree deliver refusals on the Git model", () => {
 
 const SOURCE_REF = "refs/dispatch/test/delivered-source";
 
-/** The integration worktree and branch after a cleanup that found work it must keep. */
 const keepsIntegration = async (w: World) => {
   await w.cleanup();
   assert.ok(fs.existsSync(w.integration));

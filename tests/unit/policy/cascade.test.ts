@@ -4,7 +4,6 @@ import { test } from "node:test";
 import {
   FAILURE_RULES,
   isFailureClass,
-  retriesAfterResume,
 } from "../../../skills/dispatch/scripts/lib/failure-class.ts";
 import type { FailureClass } from "../../../skills/dispatch/scripts/lib/failure-class.ts";
 import { SPECS } from "../../../skills/dispatch/scripts/platforms/index.ts";
@@ -21,10 +20,9 @@ const lastModel = { model: 1, mode: 0 };
 
 const classes = Object.keys(FAILURE_RULES).filter(isFailureClass);
 
-test("delegates-model-array-cascade: every class but the sandbox gap, integrity and config advances to the next model", () => {
+test("delegates-model-array-cascade: every class but the sandbox gap and config advances to the next model", () => {
   const ending: ReadonlySet<FailureClass> = new Set([
     "sandbox-unsupported",
-    "integrity",
     "config",
   ]);
 
@@ -68,14 +66,4 @@ test("after the last model, agy also leaves its mode on auth and a missing binar
     codex: [],
     opencode: [],
   });
-});
-
-test("a resumed session that ends in one of its own failure classes is retried in a fresh one", () => {
-  assert.deepEqual(classes.filter(retriesAfterResume), [
-    "context-overflow",
-    "not-found",
-    "empty-output",
-    "refusal",
-    "launch-error",
-  ]);
 });

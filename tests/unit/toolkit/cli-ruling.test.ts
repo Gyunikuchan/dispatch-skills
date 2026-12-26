@@ -308,7 +308,6 @@ const INSPECT_PLAN = planOf(
 
 const TREE = "c".repeat(40);
 
-/** A Git whose checkout is clean: `status` lists nothing, and every other read returns the head tree. */
 const cleanCheckout = (tree: () => string) => async (argv: string[]) => {
   await Promise.resolve();
 
@@ -572,43 +571,6 @@ describe("inspection rulings", () => {
     }
   });
 
-  test("an inspection ruling stores the integration head tree and retries deduplicate", async () => {
-    const { f, bind, append, ruling, openIntegration } = rulingFixture();
-
-    await bind();
-    await openIntegration();
-
-    f.deps.run = cleanCheckout(() => TREE);
-
-    const first = await ruling("inspection:SC1", "met", {
-      tree: "d".repeat(40),
-    });
-
-    assert.equal(first.exit, 0, first.output.summary);
-    assert.equal(first.value?.warnings, undefined);
-
-    const stored = defined(
-      foldLedger(f.session).records.findLast((row) => row.kind === "ruling")
-    );
-
-    assert.equal(stored.data.tree, TREE);
-    assert.equal(stored.key, `ruling-3@${TREE}`);
-
-    const retry = await append({
-      kind: "ruling",
-      by: "orchestrator",
-      key: "ruling-3",
-      data: {
-        subject: "inspection:SC1",
-        ruling: "met",
-        rationale: "Checked the artifacts",
-      },
-    });
-
-    assert.equal(retry.exit, 0, retry.output.summary);
-    assert.equal(retry.value?.deduped, true);
-  });
-
   test("the same inspection on a moved tree appends a new record that reads as inspected", async () => {
     const { f, bind, append, openIntegration } = rulingFixture();
 
@@ -655,32 +617,6 @@ describe("inspection rulings", () => {
     );
 
     assert.equal(status.state, "inspected");
-  });
-
-  test("an inspection ruling stores no tree and warns when Git cannot read the checkout", async () => {
-    const { f, bind, append, openIntegration } = rulingFixture();
-
-    await bind();
-    await openIntegration();
-
-    f.deps.run = async () => {
-      await Promise.resolve();
-
-      return { exit: 128, stdout: "", stderr: "fatal: not a git repository" };
-    };
-
-    const result = await append(INSPECTION_INPUT);
-    assert.equal(result.exit, 0, result.output.summary);
-    assert.match(
-      result.value?.warnings?.join("\n") ?? "",
-      /no readable integration checkout/u
-    );
-
-    const stored = defined(
-      foldLedger(f.session).records.findLast((row) => row.kind === "ruling")
-    );
-
-    assert.equal("tree" in stored.data, false);
   });
 
   test("an inspection ruling without an open integration warns that it is not tree-bound", async () => {

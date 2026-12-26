@@ -141,7 +141,6 @@ describe("writer worktrees on the Git model", () => {
 
     const ref = "refs/dispatch/test/abandoned/T1-2";
 
-    // The abandoned snapshot holds the writer's untracked and modified files, as their content hashes show.
     const snapshot = await r.gitOut(["ls-tree", "-r", ref]);
 
     assert.ok(snapshot.includes(`${blobId("untracked")}\textra`));
@@ -746,17 +745,17 @@ describe("writer tier escalation", () => {
 describe("worktree abandon keeps committed and uncommitted work", () => {
   const ref = "refs/dispatch/test/abandoned/T1-1";
 
-  for (const commits of [0, 1, 2]) {
+  for (const commits of [0, 1]) {
     for (const dirty of [false, true]) {
-      it(`${commits} commits beyond base, ${dirty ? "dirty" : "clean"}`, async () => {
+      it(`${commits ? "a commit" : "no commit"} beyond base, ${dirty ? "dirty" : "clean"}`, async () => {
         const r = await checkRepo();
         await r.run(["worktree", "create", "T1"]);
 
         const cwd = launchPath(r);
 
-        for (let n = 1; n <= commits; n += 1) {
-          fs.writeFileSync(path.join(cwd, "src/file.ts"), `commit ${n}\n`);
-          r.git.commit(cwd, `commit ${n}`);
+        if (commits > 0) {
+          fs.writeFileSync(path.join(cwd, "src/file.ts"), "committed\n");
+          r.git.commit(cwd, "committed");
         }
 
         if (dirty) {

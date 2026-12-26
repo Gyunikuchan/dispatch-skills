@@ -1,4 +1,4 @@
-// Cost values: their shape, sums and text. Pure on purpose: a report adds and prints costs without loading a rate table.
+// Pure on purpose: a report adds and prints costs without loading a rate table.
 
 export type CostReason =
   | "unpriced model"

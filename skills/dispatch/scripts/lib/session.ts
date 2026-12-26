@@ -1,5 +1,3 @@
-// Sessions live under `<repo>/.scratch/dispatch-skills/<folder>/`. The repo root is found by upward `.git` traversal, never git.
-
 import fs from "node:fs";
 import path from "node:path";
 
@@ -98,6 +96,19 @@ const safeTitle = (value: string) => {
 export const folderName = (now: Date, title: string) =>
   `${now.toISOString().slice(0, 16).replaceAll(/[-:]/gu, "")}Z-${safeTitle(title)}`;
 
+const FOLDER_TIME =
+  /^(?<year>\d{4})(?<month>\d{2})(?<day>\d{2})T(?<hour>\d{2})(?<minute>\d{2})Z/u;
+
+/** The UTC minute that `folderName` writes first; `ms` is epoch time. */
+export const folderTime = (name: string) => {
+  const [text, year, month, day, hour, minute] = FOLDER_TIME.exec(name) ?? [];
+  const date = [Number(year), Number(month) - 1, Number(day)] as const;
+
+  return text === undefined
+    ? null
+    : { text, ms: Date.UTC(...date, Number(hour), Number(minute)) };
+};
+
 // SECTION: Roots and manifest
 
 const isRealDirectory = (dir: string) => {
@@ -154,7 +165,6 @@ const legacyError = (dir: string) =>
     `Session ${dir} predates ${SESSION_DB}; start a new session.`
   );
 
-/** File presence only, so it opens nothing. */
 const isLegacySession = (dir: string) =>
   !sessionDbExists(dir) &&
   [MANIFEST, LEDGER_FILE].some((file) => fs.existsSync(path.join(dir, file)));
@@ -308,7 +318,7 @@ export const recordHost = (sessionDir: string, host: string) => {
   }
 };
 
-/** The caller holds the claim, so one `sessionId` has one creator; a failed creation removes the reserved folder. */
+/** The caller holds the claim, so one `sessionId` has one creator. */
 const createSession = (
   root: string,
   baseName: string,
@@ -342,7 +352,6 @@ const createSession = (
   }
 };
 
-/** False while another creator holds the claim. */
 const takeClaim = (claim: string) => {
   try {
     fs.mkdirSync(claim, { mode: 0o700 });
@@ -371,7 +380,6 @@ interface SessionLocation {
   reused: boolean;
 }
 
-/** An exclusive claim directory serialises creators; a same-minute name of another identity takes a numeric title suffix. */
 export const initSession = ({
   repositoryRoot,
   sessionId,
@@ -443,7 +451,6 @@ export const initSession = ({
   }
 };
 
-/** Undefined when the session belongs to the repository. */
 export const sessionOwnershipFault = (
   sessionDir: string,
   repositoryRoot: string,

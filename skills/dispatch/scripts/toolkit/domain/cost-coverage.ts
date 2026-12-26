@@ -1,9 +1,10 @@
 import { sumCost } from "../../lib/cost.ts";
 import type { Pricer } from "../../lib/pricing.ts";
-import type { HostRole, HostUsageFacts } from "../../lib/usage/rows.ts";
+import type { HostRole } from "../../lib/usage/store.ts";
 import type { InvocationFacts, RunFacts } from "./diagnostics-facts.ts";
 import type { RoleCoverageValues } from "./diagnostics-types.ts";
 import { DASH } from "./format.ts";
+import type { HostUsageFacts } from "./host-usage.ts";
 import { NOT_APPLICABLE_COUNT } from "./report-values.ts";
 import { ROLE_KEYS } from "./report-vocabulary.ts";
 import { measured, sum, isLaunchedCli } from "./usage-math.ts";
@@ -15,7 +16,6 @@ import {
 } from "./usage-units.ts";
 import type { Unit, PricedRun } from "./usage-units.ts";
 
-/** Code-unit order with `null` compared as its text, as a bare `sort()` orders these values. */
 const byText = (a: string | null, b: string | null) => {
   const left = String(a);
   const right = String(b);
@@ -32,7 +32,6 @@ export const basesOf = (units: readonly Unit[]) =>
     cost.priced && cost.rateBasis ? [cost.rateBasis] : []
   );
 
-/** A host usage record, or `undefined` for the record a run lacks. */
 export type HostRecord = HostUsageFacts | undefined;
 
 /** A run with none counts as one absent record, so it shows the same gap as an unread one. */
@@ -100,7 +99,6 @@ export const coverageCountsOf = (
   };
 };
 
-// Inputs are sanitized by the report or by sessionFacts before comparison.
 export const costCoverage = (
   priced: readonly PricedRun[],
   pricer: Pricer | undefined

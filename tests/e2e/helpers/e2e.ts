@@ -10,7 +10,7 @@ import { skillCopyEnv } from "./repo-cli.ts";
 import { SPEC_SOURCE } from "./spec-fixture.ts";
 import { completedLaunch, recordedLaunches } from "./stub-provider.ts";
 import type { Scenario } from "./stub-provider.ts";
-import { initRepo } from "./toolkit-repo.ts";
+import { initRepo, templateDir } from "./toolkit-repo.ts";
 
 export const CLEAN = { status: "CLEAN", findings: [] };
 
@@ -34,109 +34,61 @@ subscribe("child_process", ({ process: child }) => {
 const ROOT = path.resolve(import.meta.dirname, "../../..");
 const STUB = path.resolve(ROOT, "tests/e2e/helpers/stub-provider.ts");
 
-let baseRepoTemplate: string | null = null;
-let baseOverlayTemplate: string | null = null;
+const baseRepo = templateDir("dispatch-e2e-base-repo-", (dir) => {
+  initRepo(
+    dir,
+    {
+      "src/a.ts": "export const value = 1;\n",
+      "governing.spec.md": SPEC_SOURCE,
+      ".gitignore": ".scratch/\n",
+    },
+    "fixture"
+  );
+});
 
-const getBaseRepoTemplate = () => {
-  if (
-    baseRepoTemplate === undefined ||
-    baseRepoTemplate === null ||
-    baseRepoTemplate === ""
-  ) {
-    const created = fs.mkdtempSync(
-      path.join(os.tmpdir(), "dispatch-e2e-base-repo-")
-    );
+const baseOverlay = templateDir("dispatch-e2e-base-overlay-", (dir) => {
+  const skill = path.join(dir, "skills/dispatch");
 
-    baseRepoTemplate = created;
-    process.on("exit", () => {
-      try {
-        fs.rmSync(created, { recursive: true, force: true });
-      } catch {
-        /* NOTE: a held Windows handle leaves it for the OS. */
-      }
-    });
+  fs.cpSync(path.join(ROOT, "skills/dispatch"), skill, { recursive: true });
 
-    initRepo(
-      created,
-      {
-        "src/a.ts": "export const value = 1;\n",
-        "governing.spec.md": SPEC_SOURCE,
-        ".gitignore": ".scratch/\n",
+  const config = {
+    reasoning: {
+      opencode: { sandbox: false, targets: [{ low: { model: "stub" } }] },
+    },
+    coding: {
+      claude: { low: { model: "native-stub", effort: "low" } },
+      codex: { low: { model: "native-stub", effort: "low" } },
+      opencode: { low: { model: "stub" } },
+      agy: { low: { model: "stub" } },
+      copilot: { low: { model: "stub" } },
+    },
+    utility: {
+      claude: {
+        model: "native-stub",
+        effort: "low",
+        "context-limit": 150_000,
       },
-      "fixture"
-    );
-  }
-
-  return baseRepoTemplate;
-};
-
-const getBaseOverlayTemplate = () => {
-  if (
-    baseOverlayTemplate === undefined ||
-    baseOverlayTemplate === null ||
-    baseOverlayTemplate === ""
-  ) {
-    const created = fs.mkdtempSync(
-      path.join(os.tmpdir(), "dispatch-e2e-base-overlay-")
-    );
-
-    baseOverlayTemplate = created;
-    process.on("exit", () => {
-      try {
-        fs.rmSync(created, { recursive: true, force: true });
-      } catch {
-        /* NOTE: a held Windows handle leaves it for the OS. */
-      }
-    });
-    fs.cpSync(
-      path.join(ROOT, "skills/dispatch"),
-      path.join(baseOverlayTemplate, "skills/dispatch"),
-      {
-        recursive: true,
-      }
-    );
-
-    const config = {
-      reasoning: {
-        opencode: { sandbox: false, targets: [{ low: { model: "stub" } }] },
+      codex: {
+        model: "native-stub",
+        effort: "low",
+        "context-limit": 300_000,
       },
-      coding: {
-        claude: { low: { model: "native-stub", effort: "low" } },
-        codex: { low: { model: "native-stub", effort: "low" } },
-        opencode: { low: { model: "stub" } },
-        agy: { low: { model: "stub" } },
-        copilot: { low: { model: "stub" } },
-      },
-      utility: {
-        claude: {
-          model: "native-stub",
-          effort: "low",
-          "context-limit": 150_000,
-        },
-        codex: {
-          model: "native-stub",
-          effort: "low",
-          "context-limit": 300_000,
-        },
-        opencode: { model: "stub", "context-limit": 300_000 },
-        agy: { model: "stub", "context-limit": 300_000 },
-        copilot: { model: "stub", "context-limit": 300_000 },
-      },
-      phases: {
-        "plan-review": { rounds: { low: 1 }, targets: { low: 1 } },
-        "code-review": { rounds: { low: 2 }, targets: { low: 1 } },
-      },
-    };
+      opencode: { model: "stub", "context-limit": 300_000 },
+      agy: { model: "stub", "context-limit": 300_000 },
+      copilot: { model: "stub", "context-limit": 300_000 },
+    },
+    phases: {
+      "plan-review": { rounds: { low: 1 }, targets: { low: 1 } },
+      "code-review": { rounds: { low: 2 }, targets: { low: 1 } },
+    },
+  };
 
-    fs.writeFileSync(
-      path.join(baseOverlayTemplate, "skills/dispatch/config.local.jsonc"),
-      JSON.stringify(config)
-    );
-    hashes(baseOverlayTemplate);
-  }
-
-  return baseOverlayTemplate;
-};
+  fs.writeFileSync(
+    path.join(skill, "config.local.jsonc"),
+    JSON.stringify(config)
+  );
+  hashes(dir);
+});
 
 // An empty flag set adds --host only where it is unconditional.
 const withHost = (args: readonly string[]) =>
@@ -153,7 +105,7 @@ export const fixture = (scenario: Scenario = EMPTY_SCENARIO) => {
   const overlay = path.join(dir, "overlay");
 
   fs.writeFileSync(path.join(dir, "package.json"), '{"type":"module"}');
-  fs.cpSync(getBaseOverlayTemplate(), overlay, { recursive: true });
+  fs.cpSync(baseOverlay(), overlay, { recursive: true });
 
   const skill = path.join(overlay, "skills/dispatch");
   const bin = path.join(dir, "bin");
@@ -172,7 +124,7 @@ export const fixture = (scenario: Scenario = EMPTY_SCENARIO) => {
     shim,
     { mode: 0o700 }
   );
-  fs.cpSync(getBaseRepoTemplate(), repo, { recursive: true });
+  fs.cpSync(baseRepo(), repo, { recursive: true });
 
   const git = (...args: string[]) =>
     execFileSync("git", args, {

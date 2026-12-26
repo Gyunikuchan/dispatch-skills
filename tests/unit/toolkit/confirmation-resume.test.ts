@@ -9,24 +9,24 @@ import {
 } from "../../../skills/dispatch/scripts/lib/json.ts";
 import type { JsonObject } from "../../../skills/dispatch/scripts/lib/json.ts";
 import type { RunResult } from "../../../skills/dispatch/scripts/platforms/types.ts";
-import { reportingDelegate } from "../../helpers/reporting-delegate.ts";
-import { CLEAN, fixture, report } from "../../helpers/review-fixture.ts";
+import { scriptDelegate, okReply } from "../../helpers/reporting-delegate.ts";
+import {
+  CLEAN,
+  fixture,
+  report,
+  requestIds,
+  confirmReply,
+  reviewConfig,
+} from "../../helpers/review-fixture.ts";
+import type { ReviewFixture } from "../../helpers/review-fixture.ts";
 
-type Fixture = Awaited<ReturnType<typeof fixture>>;
-
-type Request = Fixture["launches"][number]["request"];
+type Request = ReviewFixture["launches"][number]["request"];
 
 type Outcome = RunResult["outcome"];
 
 const PRIOR = "prior-session";
 
 const COUNTED = { input: 100, output: 10 };
-
-const ok = (text: string, sessionId: string | null = null): Outcome => ({
-  status: "ok",
-  text,
-  sessionId,
-});
 
 const fail = (cls: Extract<Outcome, { status: "fail" }>["cls"]): Outcome => ({
   status: "fail",
@@ -35,65 +35,31 @@ const fail = (cls: Extract<Outcome, { status: "fail" }>["cls"]): Outcome => ({
   sessionId: PRIOR,
 });
 
-const agreement = (request: Request) => {
-  // A continuation prompt holds no request IDs, so they come from the prompt it continues.
-  const prompt = fs.readFileSync(
-    request.promptPath.replace(/\.continue\.md$/u, ""),
-    "utf-8"
+/** A continuation prompt holds no request IDs, so they come from the prompt it continues. */
+const agreement = ({ promptPath }: Request) =>
+  confirmReply(
+    requestIds({ promptPath: promptPath.replace(/\.continue\.md$/u, "") })
   );
 
-  return JSON.stringify({
-    status: "CLEAN",
-    findings: [],
-    confirmations: [...prompt.matchAll(/Request ID: `(?<id>[^`]+)`/gu)].map(
-      (match) => ({
-        requestId: match.groups?.["id"],
-        decision: "agree",
-        rationale: "Writes have a bound",
-      })
-    ),
-  });
-};
-
 const script = (
-  f: Fixture,
-  reply: (platform: string, request: Request) => Outcome
+  f: ReviewFixture,
+  answer: Parameters<typeof scriptDelegate>[1]
 ) => {
   f.launches.length = 0;
-  f.deps.delegate = async (platform, request, mode) => {
-    f.launches.push({ platform, request, mode });
-
-    return { outcome: reply(platform, request), invocations: [] };
-  };
+  scriptDelegate(f, answer);
 };
 
-const exitOf = async (f: Fixture) => {
+const exitOf = async (f: ReviewFixture) => {
   const result = await f.call();
 
   return result.exit;
 };
 
-const launched = (f: Fixture) =>
+const launched = (f: ReviewFixture) =>
   f.launches.map(({ platform, request }) => [platform, request.resume]);
 
-const writeConfig = (f: Fixture, models: string[]) => {
-  fs.writeFileSync(
-    path.join(f.deps.skillRoot, "config.jsonc"),
-    JSON.stringify({
-      reasoning: {
-        claude: { targets: [{ low: { model: models } }] },
-        agy: { targets: [{ low: { model: "fake" } }] },
-        codex: { targets: [{ low: { model: "fake" } }] },
-      },
-      phases: {
-        "plan-review": { targets: { medium: 2 }, rounds: { medium: 2 } },
-      },
-    })
-  );
-};
-
 /** A clock that throws once `crash` runs, so the run dies where it next reads the time. */
-const crashable = (f: Fixture) => {
+const crashable = (f: ReviewFixture) => {
   let down = false;
 
   f.deps.clock = () => {
@@ -114,20 +80,22 @@ const crashable = (f: Fixture) => {
   };
 };
 
-/** Round 1 in which claude raises a MUST that is then rejected; `answers` names the platform that raises it. */
+/** `answers` names the platform that raises the rejected MUST; when it is not claude, claude fails on quota and that platform is its reserve. */
 const rejected = async (answers = "claude", models = ["fake"]) => {
   const f = await fixture();
-  writeConfig(f, models);
+  reviewConfig(f, {
+    platforms: { claude: [models], agy: ["fake"], codex: ["fake"] },
+  });
 
-  f.deps.delegate = reportingDelegate((platform, request) => {
+  scriptDelegate(f, (platform, request) => {
     if (platform === "claude" && answers !== "claude") {
-      return { outcome: fail("quota"), invocations: [] };
+      return fail("quota");
     }
 
     const raises = platform === answers;
 
     return {
-      outcome: ok(
+      outcome: okReply(
         raises ? report("§ Work", "Unbounded writes", "MUST") : CLEAN,
         raises ? PRIOR : null
       ),
@@ -156,7 +124,7 @@ const rejected = async (answers = "claude", models = ["fake"]) => {
   return f;
 };
 
-const logFile = (f: Fixture, round: number) =>
+const logFile = (f: ReviewFixture, round: number) =>
   path.join(
     f.directory,
     `round-${round}`,
@@ -174,7 +142,7 @@ const rewrite = (file: string, change: JsonObject) => {
 test("a confirmation-only round resumes the source session on its usage baseline", async () => {
   const f = await rejected();
 
-  script(f, (_, request) => ok(agreement(request), PRIOR));
+  script(f, (_, request) => okReply(agreement(request), PRIOR));
   assert.equal(await exitOf(f), 0);
   assert.deepEqual(launched(f), [["claude", PRIOR]]);
 
@@ -194,7 +162,7 @@ test("a resume without the prior total marks the baseline unknown", async () => 
   const f = await rejected();
 
   rewrite(logFile(f, 1), { baseline: null });
-  script(f, (_, request) => ok(agreement(request)));
+  script(f, (_, request) => agreement(request));
   assert.equal(await exitOf(f), 0);
 
   const [first] = f.launches;
@@ -217,7 +185,7 @@ test("each resume failure class gets one fresh launch of the same slot", async (
 
     script(f, (_, request) => {
       if (request.resume === null) {
-        return ok(agreement(request));
+        return agreement(request);
       }
 
       if (cls === "thrown") {
@@ -243,7 +211,7 @@ test("an unusable reply to the resumed prompt also gets the fresh launch", async
   const f = await rejected();
 
   script(f, (_, request) =>
-    ok(request.resume === null ? agreement(request) : "")
+    request.resume === null ? agreement(request) : ""
   );
   assert.equal(await exitOf(f), 0);
   assert.deepEqual(launched(f), [
@@ -256,7 +224,7 @@ test("a reserve starts only after the fresh launch also fails", async () => {
   const f = await rejected();
 
   script(f, (platform, request) =>
-    platform === "claude" ? fail("not-found") : ok(agreement(request))
+    platform === "claude" ? fail("not-found") : agreement(request)
   );
   assert.equal(await exitOf(f), 0);
   assert.deepEqual(launched(f), [
@@ -270,7 +238,7 @@ test("another failure class goes to the next model without the seeded session", 
   const f = await rejected("claude", ["fake", "second"]);
 
   script(f, (_, request) =>
-    request.resume === null ? ok(agreement(request)) : fail("timeout")
+    request.resume === null ? agreement(request) : fail("timeout")
   );
   assert.equal(await exitOf(f), 0);
   assert.deepEqual(
@@ -284,10 +252,10 @@ test("another failure class goes to the next model without the seeded session", 
 
 test("a session is not resumed when its model left the slot, or the slot did not answer on its own CLI", async () => {
   const changes = {
-    model: (f: Fixture) => {
+    model: (f: ReviewFixture) => {
       rewrite(logFile(f, 1), { model: "retired" });
     },
-    native: (f: Fixture) => {
+    native: (f: ReviewFixture) => {
       rewrite(
         path.join(f.directory, "round-1", "gen-1", "slots", "claude[0].json"),
         {
@@ -306,7 +274,7 @@ test("a session is not resumed when its model left the slot, or the slot did not
     const f = await rejected();
 
     change(f);
-    script(f, (_, request) => ok(agreement(request)));
+    script(f, (_, request) => agreement(request));
     assert.equal(await exitOf(f), 0, name);
     assert.deepEqual(launched(f), [["claude", null]], name);
   }
@@ -315,7 +283,7 @@ test("a session is not resumed when its model left the slot, or the slot did not
 
   // Past the quota cooldown of round 1, so the slot launches on its own CLI again.
   f.deps.clock = () => 86_400_000;
-  script(f, (_, request) => ok(agreement(request)));
+  script(f, (_, request) => agreement(request));
   assert.equal(await exitOf(f), 0);
   assert.deepEqual(launched(f), [["claude", null]]);
 });
@@ -332,7 +300,7 @@ test("re-entry after a crash before the retry resumes the seeded session on its 
   assert.notEqual(await exitOf(f), 0);
 
   power.recover();
-  script(f, (_, request) => ok(agreement(request)));
+  script(f, (_, request) => agreement(request));
   assert.equal(await exitOf(f), 0);
 
   const [first] = f.launches;
@@ -355,12 +323,12 @@ test("re-entry after a crash in the fresh launch does not repeat the seeded resu
 
     power.crash();
 
-    return ok(agreement(request), "fresh-session");
+    return okReply(agreement(request), "fresh-session");
   });
   assert.notEqual(await exitOf(f), 0);
 
   power.recover();
-  script(f, (_, request) => ok(agreement(request)));
+  script(f, (_, request) => agreement(request));
   assert.equal(await exitOf(f), 0);
   assert.deepEqual(launched(f), [["claude", "fresh-session"]]);
 });

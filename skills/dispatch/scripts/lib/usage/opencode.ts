@@ -1,11 +1,8 @@
-import {
-  opencodeDataDir,
-  opencodeDbPath,
-  readOpencodeMessages,
-} from "./opencode-db.ts";
+import { turnWith } from "./counters.ts";
+import { opencodeDbPath, readOpencodeMessages } from "./opencode-db.ts";
 import type { OpencodeMessage, OpencodeRead } from "./opencode-db.ts";
 import { note, readErrorReason } from "./read.ts";
-import type { HostNotes, HostUsageAdapter, ModelCall } from "./rows.ts";
+import type { HostNotes, HostUsageAdapter, ModelCall } from "./store.ts";
 
 const callOf = ({
   sessionId,
@@ -19,18 +16,12 @@ const callOf = ({
   role: counts.depth === 0 ? "host" : "subagent",
   responseActor: sessionId,
 
-  // Empty parts fail the report gates and render as `—` without another label.
+  // An empty model fails the report gates and renders as `—`.
   model: model ?? "",
   atMs: createdMs,
   ...(compaction
     ? { skip: "other-context" as const }
-    : {
-        turns: 1,
-        ...(toolCalls !== undefined && {
-          toolCalls,
-          toolTurns: toolCalls > 0 ? 1 : 0,
-        }),
-      }),
+    : { turns: 1, ...(toolCalls !== undefined && turnWith(toolCalls)) }),
 });
 
 const gapsOf = (read: OpencodeRead) => {
@@ -57,7 +48,6 @@ const gapsOf = (read: OpencodeRead) => {
 };
 
 export const opencode: HostUsageAdapter = {
-  storeRoot: opencodeDataDir,
   treeStore: true,
   read(query, fs) {
     if (query.budget.remaining <= 0) {

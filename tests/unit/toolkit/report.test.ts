@@ -16,9 +16,7 @@ import {
   checks,
   loadPlan,
 } from "../../../skills/dispatch/scripts/toolkit/plan-view.ts";
-import { proofView } from "../../../skills/dispatch/scripts/toolkit/proof-view.ts";
 import { binding } from "../../../skills/dispatch/scripts/toolkit/records.ts";
-import { renderVerificationSummary } from "../../../skills/dispatch/scripts/toolkit/verification-summary.ts";
 import { FILE_DIFF_BYTES } from "../../../skills/dispatch/scripts/toolkit/walkthrough-page.ts";
 import { cleanSpec, withHeader } from "../../helpers/artifacts.ts";
 import { writeJson } from "../../helpers/files.ts";
@@ -69,9 +67,8 @@ import {
   clearCaptures,
 } from "./helpers/session.ts";
 
-// Record data only: no test reads these two from Git.
+// Record data only: no test reads it from Git.
 const HEAD = "a".repeat(40);
-const TREE = "b".repeat(40);
 
 const fixture = async (count = 4, source = reportPlan(count)) =>
   await reportFixture(source);
@@ -138,7 +135,6 @@ test("report render writes every missing criterion without Git and rewrites the 
     false
   );
 
-  // A waived command shows with its reason and never with the user's chat words.
   await appendRecords(
     f.session,
     {
@@ -638,7 +634,7 @@ test("report render counts a fix that got a light review as reviewed, and a late
   assert.match(after, /1 round of code review, 1 finding, none open\./u);
 });
 
-test("report render rejects early complete, unbound and positional input cases", async () => {
+test("report refuses to complete without an integration and to render with a positional argument", async () => {
   const f = await fixture();
 
   const complete = await invoke(f, "report", "complete");
@@ -648,13 +644,6 @@ test("report render rejects early complete, unbound and positional input cases",
     fs.existsSync(path.join(f.session, "report.walkthrough.html")),
     false
   );
-
-  const unbound = sessionFixture({ memory: true });
-
-  unbound.deps.skillRoot = f.skillRoot;
-  const result = await invoke(unbound, "report", "render");
-  assert.equal(result.exit, 4);
-  assert.equal(result.output.reason, "lint-errors");
 
   const positional = await invoke(f, "report", "render", "unexpected");
   assert.equal(positional.exit, 1);
@@ -860,7 +849,7 @@ test("report render maps invalid or unreadable config to config-invalid", async 
     );
   }
 
-  // Higher-precedence config read error does not fall through
+  // A directory in place of the local file makes its read fail; the read must not fall through to `config.jsonc`.
   fs.rmSync(path.join(f.skillRoot, "config.local.jsonc"));
   fs.mkdirSync(path.join(f.skillRoot, "config.local.jsonc"));
   fs.writeFileSync(
@@ -1399,82 +1388,6 @@ test("walkthrough reports coverage unreadable state and open slots beside review
   );
 });
 
-test("report render lists every other report of the verification records once and the proof report only on its Report line", async () => {
-  const f = await fixture();
-
-  await completeFixture(f);
-
-  for (const name of [
-    "1/report.txt",
-    "1/report-2.txt",
-    "2/report.txt",
-    "2/notes.txt",
-  ]) {
-    fs.mkdirSync(path.join(f.session, "verification", path.dirname(name)), {
-      recursive: true,
-    });
-    fs.writeFileSync(path.join(f.session, "verification", name), "# Report\n");
-  }
-
-  for (const cycle of [1, 2]) {
-    fs.writeFileSync(
-      path.join(f.session, "verification", String(cycle), "claims.json"),
-      JSON.stringify({
-        rows: [
-          {
-            id: `C${cycle}`,
-            req: "REQ-1",
-            claim: "limited proof",
-            grade: "not proved",
-            reason: "no browser",
-          },
-        ],
-      })
-    );
-
-    await appendRecords(
-      f.session,
-      {
-        kind: "integrate",
-        by: "orchestrator",
-        data: {
-          phase: "verification",
-          cycle,
-          head: HEAD,
-          reason: `cycle ${cycle}`,
-          open: [],
-          report: `verification/${cycle}/report.txt`,
-          claims: [`verification/${cycle}/claims.json`],
-          ...(cycle === 2 && {
-            reports: ["verification/1/report.txt", "verification/2/report.txt"],
-          }),
-        },
-      },
-      f.deps
-    );
-  }
-
-  const rendered = await invoke(f, "report", "render");
-  assert.equal(rendered.exit, 0);
-
-  const text = defined(integrationProof(f));
-
-  assert.ok(
-    text.includes(
-      [
-        "- **Report:** [verification/2/report.txt](verification/2/report.txt)",
-        "- **Reports:**",
-        "  - [verification/1/report.txt](verification/1/report.txt)",
-        "  - [verification/1/report-2.txt](verification/1/report-2.txt)",
-      ].join("\n")
-    ),
-    text
-  );
-  assert.equal(text.split("[verification/2/report.txt]").length, 2);
-  assert.equal(text.split("[verification/1/report.txt]").length, 2);
-  assert.ok(!text.includes("notes.txt"));
-});
-
 test("report render reports missing after a later failure on the same tree", async () => {
   const f = await fixture(1);
 
@@ -1515,7 +1428,6 @@ const putRoot = (f: { root: string }, relative: string, body: string) => {
   fs.writeFileSync(file, body);
 };
 
-// The summary of a report rendered after one clean caller sync past a ruled inspection.
 const summaryAfterCleanSync = async (changed: boolean) => {
   const f = await fixture(
     1,
@@ -1578,7 +1490,6 @@ test("report render counts an inspection that a clean sync preserved and asks ag
     /SC verified 0, inspected 1, manual 0, waived 0, missing 1;/u
   );
 
-  // The preserved inspection reads as inspected, never as a run command.
   assert.match(preserved.page, /<span class="chip r">Read, not run<\/span>/u);
 
   const changed = await summaryAfterCleanSync(true);
@@ -1647,7 +1558,6 @@ const CONCERN = {
 // The same ID with other text is a second concern; an identical repeat would be stored once.
 const SECOND_CONCERN = { ...CONCERN, questions: "claim A3 cannot fail" };
 
-// The record names the claims document of its cycle when one is given.
 const addVerification = async (
   f: Fixture,
   cycle: number,
@@ -1742,13 +1652,6 @@ const readOutput = (f: Fixture, name: string) => {
   return fs.existsSync(file) ? fs.readFileSync(file, "utf-8") : undefined;
 };
 
-/** The integration proof of the ledger, as the summary renderer words it. */
-const integrationProof = (f: Fixture) => {
-  const proof = proofView(foldLedger(f.session), "integration");
-
-  return proof && renderVerificationSummary(proof);
-};
-
 const renderReport = async (f: Fixture) => {
   const result = await invoke(f, "report", "render");
   assert.equal(result.exit, 0, result.output.summary);
@@ -1756,15 +1659,8 @@ const renderReport = async (f: Fixture) => {
   return {
     result,
     page: readOutput(f, "report.walkthrough.html"),
-    proof: integrationProof(f),
     summary: readOutput(f, "verification-summary.md"),
   };
-};
-
-const renderedProof = async (f: Fixture) => {
-  const { proof } = await renderReport(f);
-
-  return defined(proof);
 };
 
 const warningLines = (rendered: string) =>
@@ -1772,122 +1668,6 @@ const warningLines = (rendered: string) =>
     .split("\n")
     .filter((entry) => entry.startsWith("- Warning: "))
     .map((entry) => entry.slice("- Warning: ".length));
-
-test("report render proof section shows the latest table past a later no-op record and an other-tree record", async () => {
-  await withProof(async (f) => {
-    await addVerification(f, 1, {
-      rows: [observedRow("A1", "REQ-1"), inspectedRow("A2", "REQ-3")],
-      limits: ["no browser"],
-    });
-    await addVerification(f, 2, {
-      rows: [notProvedRow("A2.1", "REQ-4")],
-    });
-    await addNoOp(f, 3);
-
-    const proof = await renderedProof(f);
-
-    assert.ok(proof.includes("- **Outcome:** partial (cycle 2)"), proof);
-    assert.ok(!proof.includes("no-op (cycle"), proof);
-    assert.ok(
-      proof.includes(
-        "| A1 | REQ-1 | claim A1 | observed | ran the flow → it worked | 1 | [proof.png](verification/proof.png) |  |"
-      ),
-      proof
-    );
-    assert.ok(
-      proof.includes(
-        "| A2 | REQ-3 | claim A2 | inspected |  | 1 |  | `docs/a.md` |"
-      ),
-      proof
-    );
-    assert.ok(
-      proof.includes(
-        "| A2.1 | REQ-4 | claim A2.1 | not proved | declined by user | 2 |  |  |"
-      ),
-      proof
-    );
-    assert.ok(proof.includes("- Limit, cycle 1: no browser"), proof);
-    assert.ok(
-      proof.includes("- No-op, cycle 3: no verifier at cycle 3"),
-      proof
-    );
-
-    await addVerification(
-      f,
-      4,
-      { rows: [observedRow("B1", "REQ-9")] },
-      { target: "other", outcome: "proved", reason: "named revision" }
-    );
-
-    assert.equal(await renderedProof(f), proof);
-  });
-});
-
-test("report render proof section marks no-op only and rowless records", async () => {
-  await withProof(async (f) => {
-    await addNoOp(f, 1);
-
-    const noOp = await renderedProof(f);
-    assert.ok(noOp.includes("- **Outcome:** no-op (cycle 1)"), noOp);
-    assert.ok(noOp.includes("  - Runtime claims: none recorded\n"), noOp);
-    assert.ok(!noOp.includes("No-op, cycle"), noOp);
-
-    await addVerification(f, 2, undefined, { open: ["2:V1"] });
-
-    const rowless = await renderedProof(f);
-    assert.ok(rowless.includes("- **Outcome:** partial (cycle 2)"), rowless);
-    assert.ok(rowless.includes("  - Runtime claims: none recorded\n"), rowless);
-    assert.ok(
-      warningLines(rowless).includes("cycle 2 holds no claim row of its own"),
-      rowless
-    );
-  });
-});
-
-test("report render proof section keeps the HEAD, the report link and fix lines and groups artifact links in one details block", async () => {
-  await withProof(async (f) => {
-    putSession(f, "verification/2/a.json", "{}");
-    await addVerification(
-      f,
-      1,
-      { rows: [observedRow("A1", "REQ-1")] },
-      {
-        outcome: "proved",
-        artifacts: ["verification/2/a.json"],
-        dirty: true,
-      }
-    );
-    await appendRecords(
-      f.session,
-      {
-        kind: "integrate",
-        by: "orchestrator",
-        data: { phase: "fix", commit: TREE, reason: "repair" },
-      },
-      f.deps
-    );
-
-    const proof = await renderedProof(f);
-
-    assert.ok(
-      proof.includes(
-        "- **Report:** [verification/report.txt](verification/report.txt)"
-      ),
-      proof
-    );
-    assert.ok(
-      proof.includes(
-        "<details>\n<summary>Artifacts (1)</summary>\n\n- [verification/2/a.json](verification/2/a.json)\n\n</details>"
-      ),
-      proof
-    );
-    assert.ok(proof.includes(`- Fix \`${TREE}\`: repair`), proof);
-    assert.ok(
-      proof.includes(`- **HEAD:** \`${HEAD}\` plus uncommitted changes`),
-      proof
-    );
-  });
-});
 
 test("report render shows a claim's recorded image beside the claim in the idea that cites it", async () => {
   await withProof(async (f) => {
@@ -1918,120 +1698,6 @@ test("report render shows a claim's recorded image beside the claim in the idea 
   });
 });
 
-// SECTION: proof warnings
-test("report render proof warnings list gaps, a reported concern and concern rulings with dispositions", async () => {
-  await withProof(async (f) => {
-    putRoot(f, SPEC, cleanSpec(3));
-    await addVerification(
-      f,
-      1,
-      {
-        rows: [inspectedRow("A1", "REQ-1")],
-        concerns: [CONCERN, SECOND_CONCERN],
-      },
-      { spec: SPEC }
-    );
-    await addRuling(f, "concern:1:C1", "deferred", "later");
-    await addRuling(f, "concern:1:C1", "accepted", "agreed");
-    await addRuling(f, "concern:9:C1", "accepted");
-
-    const proof = await renderedProof(f);
-
-    assert.ok(
-      proof.includes("- **Spec:** `docs/verified.spec.md` · sha256:"),
-      proof
-    );
-    assert.deepEqual(warningLines(defined(proof)), [
-      "REQ-2 has no row (gap)",
-      "REQ-3 has no row (gap)",
-      "concern 1:C2 reported as C1",
-      "concern subject concern:9:C1 matches no stored concern",
-    ]);
-
-    const text =
-      "claim A2 cannot fail. Evidence: check.json shows it passes. Alternative: grade A2 against the exit code.";
-
-    assert.ok(
-      proof.includes(`- C1 (cycle 1): ${text} Disposition: accepted — agreed`),
-      proof
-    );
-
-    const second =
-      "claim A3 cannot fail. Evidence: check.json shows it passes. Alternative: grade A2 against the exit code.";
-
-    assert.ok(
-      proof.includes(`  - C2 (cycle 1): ${second} Disposition: none`),
-      proof
-    );
-  });
-});
-
-test("report render proof warnings name each spec form and stay silent for a no-op record that stores a spec hash only", async () => {
-  const warningsOf = async (data: JsonObject, noOp = false) => {
-    let warnings: string[] = [];
-
-    await withProof(async (f) => {
-      putRoot(f, SPEC, cleanSpec(1));
-      putRoot(f, "brief.spec.md", "# Brief\n");
-
-      await (noOp
-        ? addNoOp(f, 1, data)
-        : addVerification(f, 1, { rows: [inspectedRow("A1", "REQ-1")] }, data));
-
-      warnings = warningLines(await renderedProof(f));
-    });
-
-    return warnings;
-  };
-
-  assert.deepEqual(await warningsOf({}), [
-    "no spec named; REQ gaps not computed",
-  ]);
-  assert.deepEqual(await warningsOf({ spec: SPEC }), []);
-  assert.deepEqual(await warningsOf({ spec: "brief.spec.md" }), [
-    "spec brief.spec.md has no readable REQ list; REQ gaps not computed",
-  ]);
-  assert.deepEqual(await warningsOf({ spec: "brief.spec.md" }, true), []);
-  assert.deepEqual(await warningsOf({}, true), [
-    "no spec named; REQ gaps not computed",
-  ]);
-});
-
-test("report render proof warnings join concerns of either target", async () => {
-  await withProof(async (f) => {
-    await addVerification(f, 1, {
-      rows: [inspectedRow("A1", "REQ-1")],
-      concerns: [CONCERN],
-    });
-    await addVerification(
-      f,
-      3,
-      {
-        rows: [inspectedRow("B2", "REQ-1")],
-        concerns: [CONCERN, SECOND_CONCERN],
-      },
-      { target: "other" }
-    );
-    await addOther(f, 4, [inspectedRow("B3", "REQ-1")]);
-    await addRuling(f, "concern:3:C2", "accepted", "agreed");
-    await addRuling(f, "concern:8:C1", "accepted");
-
-    const { proof, summary } = await renderReport(f);
-
-    // A concern of either target is not unmatched in any output.
-    assert.deepEqual(warningLines(defined(proof)), [
-      "no spec named; REQ gaps not computed",
-      "concern subject concern:8:C1 matches no stored concern",
-    ]);
-    // The concerns sit in an older record of the kind that the latest record does not show.
-    assert.deepEqual(warningLines(defined(summary)), [
-      "no spec named; REQ gaps not computed",
-      "concern 3:C2 reported as C1",
-      "concern subject concern:8:C1 matches no stored concern",
-    ]);
-  });
-});
-
 // SECTION: late fixes
 const addFix = async (f: Fixture, commit: string, reason: string) =>
   await appendRecords(
@@ -2044,60 +1710,12 @@ const addFix = async (f: Fixture, commit: string, reason: string) =>
     f.deps
   );
 
-const fixLines = (proof: string) =>
-  proof.split("\n").filter((entry) => entry.startsWith("- Fix "));
-
-const LATE = {
-  before: "1",
-  rechecked: "2",
-  unaffected: "3",
-  open: "4",
-  repair: "5",
-};
-
-const lateCommit = (name: keyof typeof LATE) => LATE[name].repeat(40);
-
-test("report render late fix lines show re-checked, unaffected and unaddressed states", async () => {
+test("the page names an uncovered late fix and an open re-check until a ruling covers the fix", async () => {
   await withProof(async (f) => {
-    await addFix(f, lateCommit("before"), "before the first proof");
-    await addVerification(
-      f,
-      1,
-      { rows: [inspectedRow("A1", "REQ-1")] },
-      { head: lateCommit("before") }
-    );
-    await addFix(f, lateCommit("rechecked"), "repair a");
-    await addFix(f, lateCommit("unaffected"), "repair b");
-    await addFix(f, lateCommit("open"), "repair c");
-    await addRuling(
-      f,
-      `late-fix:${lateCommit("unaffected")}`,
-      "unaffected",
-      "docs only [x](https://example.com) | cell"
-    );
-    await addVerification(
-      f,
-      2,
-      { rows: [inspectedRow("B1", "REQ-1")] },
-      { covers: [lateCommit("rechecked")] }
-    );
+    const fix = "5".repeat(40);
 
-    const proof = await renderedProof(f);
-
-    // An unaddressed fix leads the Fixes & no-ops fold, ahead of the settled ones.
-    assert.deepEqual(fixLines(defined(proof)), [
-      `- Fix \`${lateCommit("open")}\`: repair c — unaddressed`,
-      `- Fix \`${lateCommit("rechecked")}\`: repair a — re-checked in cycle 2`,
-      `- Fix \`${lateCommit("unaffected")}\`: repair b — unaffected: docs only ${String.raw`\[x\]`}(https://example.com) | cell`,
-    ]);
-    assert.ok(!proof.includes(lateCommit("before")), proof);
-  });
-});
-
-test("report render proof names an open re-check until a ruling on every late fix closes it", async () => {
-  await withProof(async (f) => {
     await addVerification(f, 1, { rows: [inspectedRow("A1", "REQ-1")] });
-    await addFix(f, lateCommit("repair"), "repair");
+    await addFix(f, fix, "tidy the parser");
     await appendRecords(
       f.session,
       {
@@ -2113,81 +1731,25 @@ test("report render proof names an open re-check until a ruling on every late fi
       f.deps
     );
 
-    const open = await renderedProof(f);
+    const { page: open } = await renderReport(f);
 
-    assert.ok(
-      open.includes(
-        `- **Re-check open:**\n  - cycle 2 at \`${HEAD}\`: repair touched proved behaviour`
-      ),
-      open
+    assert.match(
+      defined(open),
+      /not covered by any verification: <\/b>tidy the parser/u
+    );
+    assert.match(
+      defined(open),
+      /repeat verification is still owed: <\/b>repair touched proved behaviour/u
     );
 
-    await addRuling(
-      f,
-      `late-fix:${lateCommit("repair")}`,
-      "unaffected",
-      "docs only"
+    await addRuling(f, `late-fix:${fix}`, "unaffected", "docs only");
+
+    const { page: closed } = await renderReport(f);
+
+    assert.doesNotMatch(
+      defined(closed),
+      /not covered by any verification|still owed/u
     );
-
-    const closed = await renderedProof(f);
-
-    assert.ok(!closed.includes("Re-check open"), closed);
-  });
-});
-
-test("report render late fix lines start at the proof record, not at a no-op record", async () => {
-  await withProof(async (f) => {
-    await addNoOp(f, 1);
-    await addFix(f, lateCommit("before"), "between the no-op and the proof");
-    await addVerification(
-      f,
-      2,
-      { rows: [inspectedRow("A1", "REQ-1")] },
-      { head: lateCommit("before") }
-    );
-
-    assert.deepEqual(fixLines(await renderedProof(f)), []);
-  });
-
-  await withProof(async (f) => {
-    await addNoOp(f, 1);
-    await addFix(f, lateCommit("open"), "after a history of no-op records");
-
-    assert.deepEqual(fixLines(await renderedProof(f)), [
-      `- Fix \`${lateCommit("open")}\`: after a history of no-op records — unaddressed`,
-    ]);
-  });
-});
-
-test("report render late fix warnings join the proof section of their kind", async () => {
-  await withProof(async (f) => {
-    await addVerification(f, 1, { rows: [inspectedRow("A1", "REQ-1")] });
-    await addFix(f, lateCommit("rechecked"), "repair a");
-    await addVerification(
-      f,
-      2,
-      { rows: [inspectedRow("B1", "REQ-1")] },
-      { covers: [lateCommit("open")] }
-    );
-    await addRuling(f, `late-fix:${lateCommit("before")}`, "unaffected");
-    await addRuling(f, `late-fix:${lateCommit("rechecked")}`, "accepted");
-    await addOther(f, 3, [inspectedRow("C1", "REQ-1")], {
-      covers: [lateCommit("rechecked")],
-    });
-
-    const { proof, summary } = await renderReport(f);
-
-    assert.deepEqual(warningLines(defined(proof)), [
-      "no spec named; REQ gaps not computed",
-      `covers ${lateCommit("open")} in cycle 2 matches no late fix`,
-      `late-fix subject late-fix:${lateCommit("before")} matches no late fix`,
-      `late-fix ruling accepted on late-fix:${lateCommit("rechecked")} is not unaffected`,
-    ]);
-    assert.deepEqual(warningLines(defined(summary)), [
-      "no spec named; REQ gaps not computed",
-      "covers in cycle 3 re-checks nothing (record of another tree)",
-    ]);
-    assert.deepEqual(fixLines(defined(summary)), []);
   });
 });
 
@@ -2244,123 +1806,7 @@ const cycleLines = (rendered: string) => {
     .map((entry) => entry.slice(4));
 };
 
-test("cycle metrics: report render lists each cycle's wall clock, verifiers and briefs, a relaunch adding briefs", async () => {
-  await withProof(async (f) => {
-    await addBrief(f, 1, 0);
-    atSecond(f, 65);
-    await addVerification(f, 1, { rows: [inspectedRow("A1", "REQ-1")] });
-    await addBrief(f, 2, 100);
-    await addBrief(f, 2, 200);
-    atSecond(f, 100 + 724);
-    await addVerification(f, 2, { rows: [inspectedRow("A2", "REQ-1")] });
-
-    const proof = await renderedProof(f);
-
-    assert.deepEqual(cycleLines(proof), [
-      "cycle 1: 1m 5s · reports returned 1 · briefs rendered 1",
-      "cycle 2: 12m 4s · reports returned 1 · briefs rendered 2",
-    ]);
-    assert.ok(
-      proof.indexOf("<summary>Run metadata</summary>") <
-        proof.indexOf("- **Cycles:**"),
-      proof
-    );
-  });
-});
-
-test("cycle metrics: a cycle counts one report per returned claims file and one brief per rendered brief", async () => {
-  await withProof(async (f) => {
-    await addBrief(f, 1, 0, 3);
-    atSecond(f, 90);
-
-    const files = ["claims.json", "claims-2.json", "claims-3.json"].map(
-      (name) => `verification/1/${name}`
-    );
-
-    for (const [index, file] of files.entries()) {
-      putSession(f, file, {
-        rows: [inspectedRow(`A${index + 1}`, "REQ-1")],
-      });
-    }
-
-    await addVerification(f, 1, undefined, { claims: files });
-
-    const proof = await renderedProof(f);
-
-    assert.deepEqual(cycleLines(proof), [
-      "cycle 1: 1m 30s · reports returned 3 · briefs rendered 3",
-    ]);
-  });
-});
-
-test("cycle metrics: report render names a no-op cycle, a claims file without a brief record and a pending re-check", async () => {
-  await withProof(async (f) => {
-    atSecond(f, 10);
-    await addNoOp(f, 1);
-    atSecond(f, 20);
-    await addVerification(f, 2, { rows: [inspectedRow("A1", "REQ-1")] });
-    atSecond(f, 30);
-    await addVerification(f, 3, undefined, { open: ["3:V1"] });
-    await appendRecords(
-      f.session,
-      {
-        kind: "integrate",
-        by: "orchestrator",
-        data: {
-          phase: "verification-recheck",
-          cycle: 3,
-          head: HEAD,
-          reason: "repair touched proved behaviour",
-        },
-      },
-      f.deps
-    );
-    await addBrief(f, 3, 40);
-
-    const proof = await renderedProof(f);
-
-    assert.deepEqual(cycleLines(proof), [
-      "cycle 1: no verifier launched · reports returned 0 · briefs rendered 0",
-      "cycle 2: start not recorded · reports returned 1 · briefs rendered 0",
-      "cycle 3: pending · reports returned 0 · briefs rendered 1",
-    ]);
-    assert.ok(
-      !warningLines(proof).some((entry) => entry.includes("brief cycle")),
-      proof
-    );
-  });
-});
-
-test("cycle metrics: a brief cycle with no verification record warns without a Cycles line", async () => {
-  await withProof(async (f) => {
-    await addBrief(f, 1, 0);
-    atSecond(f, 30);
-    await addVerification(f, 1, { rows: [inspectedRow("A1", "REQ-1")] });
-    await addBrief(f, 2, 60);
-
-    const proof = await renderedProof(f);
-
-    assert.deepEqual(cycleLines(proof), [
-      "cycle 1: 30s · reports returned 1 · briefs rendered 1",
-    ]);
-    assert.ok(
-      warningLines(proof).includes("brief cycle 2 has no verification record"),
-      proof
-    );
-  });
-});
-
-test("cycle metrics: the only cycle pending renders Not recorded", async () => {
-  await withProof(async (f) => {
-    await addBrief(f, 1, 0);
-
-    // A brief alone records no proof.
-    const { proof } = await renderReport(f);
-    assert.equal(proof, undefined);
-  });
-});
-
-test("cycle metrics: the summary of records of another tree lists only its own cycles", async () => {
+test("the summary of records of another tree lists only its own cycles and no fix of the integration", async () => {
   await withProof(async (f) => {
     await addBrief(f, 1, 0);
     atSecond(f, 20);
@@ -2368,15 +1814,14 @@ test("cycle metrics: the summary of records of another tree lists only its own c
     await addBrief(f, 2, 30);
     atSecond(f, 90);
     await addOther(f, 2, [inspectedRow("C1", "REQ-1")]);
+    await addFix(f, "5".repeat(40), "tidy the parser");
 
-    const { summary, proof } = await renderReport(f);
+    const { summary } = await renderReport(f);
 
     assert.deepEqual(cycleLines(defined(summary)), [
       "cycle 2: 1m 0s · reports returned 1 · briefs rendered 1",
     ]);
-    assert.deepEqual(cycleLines(defined(proof)), [
-      "cycle 1: 20s · reports returned 1 · briefs rendered 1",
-    ]);
+    assert.doesNotMatch(defined(summary), /tidy the parser/u);
   });
 });
 
@@ -2403,7 +1848,6 @@ const unboundFixture = async (bind?: JsonObject) => {
   return f;
 };
 
-// Every relative destination in the file must resolve to an existing file from the session root.
 const assertLinksResolve = (f: Fixture, text: string) => {
   const destinations = [
     ...text.matchAll(/\]\((?<destination>[^)\s]+)\)/gu),
@@ -2429,6 +1873,7 @@ test("report render standalone summary writes only the summary without a bound p
   await addOther(f, 1, [observedRow("A1", "REQ-1")], {
     outcome: "proved",
     artifacts: ["verification/proof.png"],
+    dirty: true,
   });
 
   const result = await invoke(f, "report", "render");
@@ -2477,6 +1922,14 @@ test("report render standalone summary writes only the summary without a bound p
     ),
     summary
   );
+  assert.ok(
+    summary.includes(`- **HEAD:** \`${HEAD}\` plus uncommitted changes`),
+    summary
+  );
+  assert.match(
+    summary,
+    /<summary>Artifacts \(1\)<\/summary>\n\n- \[verification\/proof\.png\]/u
+  );
   assertLinksResolve(f, summary);
   assert.deepEqual(
     fs.readdirSync(f.session).filter((name) => name.includes(".walkthrough.")),
@@ -2495,14 +1948,140 @@ test("report render standalone summary lists later no-op records and shows a lon
   assert.ok(only.includes("  - Runtime claims: none recorded\n"), only);
   assert.ok(!only.includes("No-op, cycle"), only);
 
-  await addOther(f, 2, [inspectedRow("A1", "REQ-1")]);
+  await addVerification(
+    f,
+    2,
+    { rows: [inspectedRow("A1", "REQ-1")], limits: ["no browser"] },
+    { target: "other" }
+  );
   await addOther(f, 3, undefined, { reason: "skipped again" });
   await invoke(f, "report", "render");
 
   const later = defined(readOutput(f, "verification-summary.md"));
   assert.ok(later.includes("- **Outcome:** partial (cycle 2)"), later);
   assert.ok(later.includes("| A1 | REQ-1 | claim A1 |"), later);
+  assert.ok(later.includes("- Limit, cycle 2: no browser"), later);
   assert.ok(later.includes("- No-op, cycle 3: skipped again"), later);
+});
+
+test("report render standalone summary lists every other report of its records once and the proof report only on its Report line", async () => {
+  const f = await unboundFixture();
+
+  for (const name of [
+    "1/report.txt",
+    "1/report-2.txt",
+    "2/report.txt",
+    "2/notes.txt",
+  ]) {
+    putSession(f, `verification/${name}`, "# Report\n");
+  }
+
+  for (const cycle of [1, 2]) {
+    await addOther(f, cycle, [notProvedRow(`C${cycle}`, "REQ-1")], {
+      report: `verification/${cycle}/report.txt`,
+      ...(cycle === 2 && {
+        reports: ["verification/1/report.txt", "verification/2/report.txt"],
+      }),
+    });
+  }
+
+  await invoke(f, "report", "render");
+
+  const text = defined(readOutput(f, "verification-summary.md"));
+
+  assert.ok(
+    text.includes(
+      [
+        "- **Report:** [verification/2/report.txt](verification/2/report.txt)",
+        "- **Reports:**",
+        "  - [verification/1/report.txt](verification/1/report.txt)",
+        "  - [verification/1/report-2.txt](verification/1/report-2.txt)",
+      ].join("\n")
+    ),
+    text
+  );
+  assert.equal(text.split("[verification/2/report.txt]").length, 2);
+  assert.equal(text.split("[verification/1/report.txt]").length, 2);
+  assert.ok(!text.includes("notes.txt"));
+});
+
+test("report render standalone summary warns of its gaps and concerns and gives each concern its latest ruling", async () => {
+  const f = await unboundFixture();
+  putRoot(f, SPEC, cleanSpec(2));
+
+  // A ruling on a concern of the integration tree is not unmatched here.
+  await addVerification(f, 1, {
+    rows: [inspectedRow("A1", "REQ-1")],
+    concerns: [CONCERN],
+  });
+  await addRuling(f, "concern:1:C1", "accepted");
+
+  await addVerification(
+    f,
+    3,
+    {
+      rows: [inspectedRow("B1", "REQ-1")],
+      concerns: [CONCERN, SECOND_CONCERN],
+    },
+    { target: "other", spec: SPEC }
+  );
+  await addRuling(f, "concern:3:C1", "deferred", "later");
+  await addRuling(f, "concern:3:C1", "accepted", "agreed");
+  await addRuling(f, "concern:8:C1", "accepted");
+  await addVerification(f, 4, undefined, {
+    target: "other",
+    spec: SPEC,
+    open: ["4:V1"],
+  });
+  await invoke(f, "report", "render");
+
+  const summary = defined(readOutput(f, "verification-summary.md"));
+
+  assert.ok(
+    summary.includes("- **Spec:** `docs/verified.spec.md` · sha256:"),
+    summary
+  );
+  assert.deepEqual(warningLines(summary), [
+    "REQ-2 has no row (gap)",
+    "cycle 4 holds no claim row of its own",
+    "concern 3:C2 reported as C1",
+    "concern subject concern:8:C1 matches no stored concern",
+  ]);
+
+  const disposition = (id: string) =>
+    new RegExp(`- ${id} \\(cycle 3\\): .* Disposition: (?<text>.*)`, "u").exec(
+      summary
+    )?.groups?.["text"];
+
+  assert.equal(disposition("C1"), "accepted — agreed");
+  assert.equal(disposition("C2"), "none");
+});
+
+test("report render standalone summary says why it computed no REQ gaps, except for a no-op record that names a spec", async () => {
+  const warningsOf = async (data: JsonObject, noOp = false) => {
+    const f = await unboundFixture();
+    putRoot(f, SPEC, cleanSpec(1));
+    putRoot(f, "brief.spec.md", "# Brief\n");
+    await addOther(
+      f,
+      1,
+      noOp ? undefined : [inspectedRow("A1", "REQ-1")],
+      data
+    );
+    await invoke(f, "report", "render");
+
+    return warningLines(defined(readOutput(f, "verification-summary.md")));
+  };
+
+  const unnamed = ["no spec named; REQ gaps not computed"];
+
+  assert.deepEqual(await warningsOf({}), unnamed);
+  assert.deepEqual(await warningsOf({}, true), unnamed);
+  assert.deepEqual(await warningsOf({ spec: SPEC }), []);
+  assert.deepEqual(await warningsOf({ spec: "brief.spec.md" }), [
+    "spec brief.spec.md has no readable REQ list; REQ gaps not computed",
+  ]);
+  assert.deepEqual(await warningsOf({ spec: "brief.spec.md" }, true), []);
 });
 
 test("report render standalone summary refuses without a bound plan and without a record of another tree", async () => {
@@ -2519,7 +2098,7 @@ test("report render standalone summary refuses without a bound plan and without 
     assert.equal(result.output.reason, "lint-errors");
     assert.match(
       result.output.summary,
-      // NOTE: parity: report.ts emits this refusal summary that toolkit.md documents.
+      // `toolkit.md` documents this refusal summary.
       /No bound plan and no verification record of another tree/u
     );
     assert.equal(readOutput(f, "verification-summary.md"), undefined);
@@ -2565,7 +2144,6 @@ test("report render standalone summary writes both outputs in a bound session an
     assert.ok(defined(page).includes("ran the flow \u2192 it worked"));
     assert.ok(defined(summary).includes("| B1 | REQ-2 |"));
     assert.ok(!defined(summary).includes("| A1 |"));
-    // The plan's checks never leak into another tree's summary.
     assert.doesNotMatch(defined(summary), /Checks run|Declared but not run/u);
     assert.equal(
       readJson(

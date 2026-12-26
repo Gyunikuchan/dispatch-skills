@@ -1,11 +1,5 @@
-import { stageAt } from "../lib/usage/read.ts";
-import type {
-  HostStage,
-  Milestone,
-  PhaseMilestone,
-} from "../lib/usage/rows.ts";
 import type { StoredCapture } from "./capture-store.ts";
-import { callStageOf, callKeyOf } from "./capture-store.ts";
+import { callStageOf, callKeyOf, isCall } from "./capture-store.ts";
 import type { HostReads } from "./diagnostics-hosts.ts";
 import type {
   ReviewedRound,
@@ -14,20 +8,29 @@ import type {
 } from "./diagnostics-rounds.ts";
 import { opt } from "./domain/defined.ts";
 import { reviewSubjectOf } from "./domain/diagnostic-events.ts";
-import { completeDelegateResponses } from "./domain/diagnostics-facts.ts";
+import type { FollowUpState } from "./domain/diagnostic-events.ts";
 import type { RoundWorkload } from "./domain/diagnostics-facts.ts";
-import { isLiteNoteKey } from "./domain/fix-review-lite.ts";
+import { isLiteNoteKey, parseLiteNote } from "./domain/fix-review-lite.ts";
 import {
   liteNoteKeyPrefix,
+  REVIEW_KINDS,
   REVIEW_SUBJECT,
+  reviewStageOf,
   reviewSubjectPrefix,
 } from "./domain/ids.ts";
+import { stageAt, STAGE_ORDER } from "./domain/stages.ts";
+import type { HostStage, Milestone, PhaseMilestone } from "./domain/stages.ts";
 import { isLaunchedCli } from "./domain/usage-math.ts";
+import { launchActivityOf } from "./domain/usage-units.ts";
 import { followUpLandings } from "./integration-state.ts";
 import { droppedSpans } from "./ledger.ts";
 import type { Fold } from "./records.ts";
 import { allRows, rowsOf, isPhase } from "./records.ts";
 import { prefixFold, verificationCycles } from "./verification-state.ts";
+
+const REVIEW_STAGES = STAGE_ORDER.filter((stage) =>
+  REVIEW_KINDS.some((kind) => reviewStageOf(kind) === stage)
+);
 
 const baseMilestones = (
   fold: Fold,
@@ -46,7 +49,7 @@ const baseMilestones = (
       : []
   );
 
-  const callsOf = (name: string) =>
+  const callsOf = (name: HostStage) =>
     finished.filter(({ stage }) => stage === name);
 
   const [confirm] = rowsOf(fold, "confirm")
@@ -56,7 +59,7 @@ const baseMilestones = (
 
   if (confirm === undefined) {
     const first = finished.find(
-      ({ stage }) => stage === "delegate" || stage.endsWith(" review")
+      ({ stage }) => stage === "delegate" || REVIEW_STAGES.includes(stage)
     );
 
     return [{ stage: first?.stage ?? "spec", atMs: startMs }];
@@ -70,7 +73,7 @@ const baseMilestones = (
     { stage: designs.length ? "design" : "plan", atMs: confirm },
   ];
 
-  for (const name of ["design review", "plan review", "code review"] as const) {
+  for (const name of REVIEW_STAGES) {
     const [first] = callsOf(name);
 
     if (first) {
@@ -104,9 +107,9 @@ const baseMilestones = (
 
 // SECTION: follow-ups
 
-export interface FollowUp {
+interface FollowUp {
   reopenedMs: number;
-  state: "landed" | "dropped" | "open";
+  state: FollowUpState;
   landedMs?: number;
 }
 
@@ -156,9 +159,7 @@ const fullReviewIntervals = (
   captures: readonly StoredCapture[],
   fromMs: number
 ): StageInterval[] => {
-  const runs = captures.filter(
-    ({ tool, action }) => tool === "review" && action === "run"
-  );
+  const runs = captures.filter((capture) => isCall(capture, "review run"));
 
   const rulings = allRows(fold).flatMap((row) =>
     row.kind === "ruling" && REVIEW_SUBJECT.has(row.data.subject)
@@ -231,22 +232,19 @@ const liteReviewIntervals = (
   captures: readonly StoredCapture[]
 ): StageInterval[] => {
   // Only a call that rendered a brief holds a launch record.
-  const briefs = captures.flatMap(({ tool, action, start, launches }) =>
-    ((tool === "brief" && action === "fix-review-lite") ||
-      (tool === "lint" && action === "run")) &&
-    launches !== undefined &&
-    launches.length > 0
-      ? [start]
+  const briefs = captures.flatMap((capture) =>
+    (isCall(capture, "brief fix-review-lite") || isCall(capture, "lint run")) &&
+    capture.launches !== undefined &&
+    capture.launches.length > 0
+      ? [capture.start]
       : []
   );
 
   return allRows(fold).flatMap((row) => {
-    const text = row.kind === "note" ? row.data.text : undefined;
-
     if (
+      row.kind !== "note" ||
       !isLiteNoteKey(row.key) ||
-      typeof text !== "string" ||
-      text.startsWith("mode=skipped")
+      parseLiteNote(row.data.text)?.mode === "skipped"
     ) {
       return [];
     }
@@ -321,22 +319,25 @@ export const roundWindows = (
   places: ReturnType<typeof placesOf>,
   records: Fold["records"]
 ): RoundWindow[] => {
-  const runs = captures.flatMap(
-    ({ tool, action, start, result, invocations }) =>
-      tool === "review" && action === "run"
-        ? [
-            {
-              start,
-              end: result?.end ?? start,
-              launches: invocations.flatMap(({ subject, endMs }) => {
-                const round = places.get(subject ?? "")?.round;
+  const runs = captures.flatMap((capture) => {
+    if (!isCall(capture, "review run")) {
+      return [];
+    }
 
-                return round ? [{ round, end: endMs ?? start }] : [];
-              }),
-            },
-          ]
-        : []
-  );
+    const { start, result, invocations } = capture;
+
+    return [
+      {
+        start,
+        end: result?.end ?? start,
+        launches: invocations.flatMap(({ subject, endMs }) => {
+          const round = places.get(subject ?? "")?.round;
+
+          return round ? [{ round, end: endMs ?? start }] : [];
+        }),
+      },
+    ];
+  });
 
   const starts = new Map<ReviewedRound, number>();
 
@@ -419,12 +420,7 @@ const reviewerTurnsOf = (round: ReviewedRound, runOf: SlotRunOf) => {
         continue;
       }
 
-      const turns =
-        launch.usage?.turns ??
-        completeDelegateResponses(launch)?.reduce(
-          (sum, response) => sum + response.observed,
-          0
-        );
+      const { turns } = launchActivityOf(launch);
 
       if (turns !== undefined) {
         measured.push(turns);
@@ -452,7 +448,6 @@ const callsOf = (captures: readonly StoredCapture[]) => {
   const counts = new Map<string, number>();
 
   for (const capture of captures) {
-    // A killed call counts only when it launched something.
     if (capture.result || capture.invocations.length > 0) {
       const key = callKeyOf(capture);
       counts.set(key, (counts.get(key) ?? 0) + 1);

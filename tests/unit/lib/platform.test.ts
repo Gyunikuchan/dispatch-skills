@@ -3,7 +3,6 @@ import { test } from "node:test";
 
 import type { PlatformId } from "../../../skills/dispatch/scripts/lib/platform-registry.ts";
 import {
-  hostOsOf,
   hostModel,
   hostSandboxHelp,
   osFacts,
@@ -14,45 +13,45 @@ import { defined } from "../../helpers/guards.ts";
 const envOf = (values: Record<string, string>) => (name: string) =>
   values[name];
 
+// Windows caps a whole command line at 32,767 characters; Linux caps one argument at 131,072 bytes.
+const WINDOWS_COMMAND_LINE_MAX = 32_767;
+const LINUX_ARGUMENT_MAX = 131_072;
+
 test("os facts: os, bubblewrap, argv limit, PATH and PATHEXT", () => {
   const win: OsEnv = osFacts({
     os: "win32",
     home: String.raw`C:\u`,
     env: envOf({ Path: String.raw`C:\a;C:\b`, PATHEXT: ".EXE;.CMD" }),
-    bubblewrap: true,
+    hasBubblewrap: () => true,
   });
 
-  assert.deepEqual(win, {
-    os: "win32",
-    bubblewrap: false,
-    argvLimit: 24_000,
-    home: String.raw`C:\u`,
-    path: [String.raw`C:\a`, String.raw`C:\b`],
-    pathExt: [".exe", ".cmd"],
-  });
+  assert.deepEqual(
+    [win.os, win.bubblewrap, win.path, win.pathExt],
+    ["win32", false, [String.raw`C:\a`, String.raw`C:\b`], [".exe", ".cmd"]]
+  );
+  assert.ok(win.argvLimit < WINDOWS_COMMAND_LINE_MAX);
 
   const linux = osFacts({
     os: "linux",
     home: "/h",
     env: envOf({ PATH: "/a:/b" }),
-    bubblewrap: true,
+    hasBubblewrap: (dirs) => dirs.includes("/b"),
   });
 
   assert.deepEqual(
-    [linux.os, linux.bubblewrap, linux.argvLimit, linux.path, linux.pathExt],
-    ["linux", true, 100_000, ["/a", "/b"], []]
+    [linux.os, linux.bubblewrap, linux.path, linux.pathExt],
+    ["linux", true, ["/a", "/b"], []]
   );
+  assert.ok(linux.argvLimit < LINUX_ARGUMENT_MAX);
   assert.equal(
     osFacts({
       os: "darwin",
       home: "/h",
       env: envOf({}),
-      bubblewrap: true,
+      hasBubblewrap: () => true,
     }).bubblewrap,
     false
   );
-  assert.equal(hostOsOf({ hostOs: "win32" }), "win32");
-  assert.equal(hostOsOf({}), process.platform);
 });
 
 test("the host model comes from that platform's own markers, first name first", () => {

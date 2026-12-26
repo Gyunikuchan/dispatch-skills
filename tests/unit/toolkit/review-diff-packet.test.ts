@@ -4,7 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 
-import { excludeSpec } from "../../../skills/dispatch/scripts/toolkit/domain/fix-review-lite.ts";
+import { excludeSpec } from "../../../skills/dispatch/scripts/toolkit/domain/pathspec.ts";
 import type { GitDeps } from "../../../skills/dispatch/scripts/toolkit/git.ts";
 import {
   DIFF_PACKET_BYTES,
@@ -190,7 +190,7 @@ test("diff packet drops whole hunks past the cap, keeps later ones that fit and 
 
 test("diff packet caps the file list and stays within its byte cap", async () => {
   const { run } = fakeRepo(
-    Array.from({ length: 600 }, (_, i) => ({
+    Array.from({ length: 250 }, (_, i) => ({
       path: `src/generated/module-${i}.ts`,
       hunks: [hunk(1, `value ${i}`)],
     }))

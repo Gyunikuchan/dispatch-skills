@@ -4,12 +4,14 @@ import path from "node:path";
 import { test } from "node:test";
 import type { TestContext } from "node:test";
 
+import type { PlatformId } from "../../../skills/dispatch/scripts/lib/platform-registry.ts";
 import type { RosterSlot } from "../../../skills/dispatch/scripts/policy/roster.ts";
 import {
   readFanoutState,
   savedOutcome,
 } from "../../../skills/dispatch/scripts/toolkit/fanout/store.ts";
 import type { SlotOutcome } from "../../../skills/dispatch/scripts/toolkit/fanout/store.ts";
+import { scriptDelegate, failReply } from "../../helpers/reporting-delegate.ts";
 import { sessionFixture } from "../../helpers/session-world.ts";
 import { fanOutcomes, reviewLaunch } from "./helpers/session.ts";
 import type { FixtureFanOut } from "./helpers/session.ts";
@@ -20,10 +22,13 @@ const HOST = "claude";
 const REFUSED = "no verdict";
 const MAX_CALLS = 12;
 
-const slot = (platform: string, mode: Mode, reserve = false): RosterSlot => ({
+const slot = (
+  platform: PlatformId,
+  mode: Mode,
+  reserve = false
+): RosterSlot => ({
   slot: `${platform}[0]`,
   platform,
-  index: 0,
   model: "good",
   native: mode === "native-only",
   reserve,
@@ -136,22 +141,17 @@ const run = async (
   };
 
   f.caller.host = HOST;
-  f.deps.delegate = async (platform) => {
-    await Promise.resolve();
-
+  scriptDelegate(f, (platform) => {
     if (dead) {
       throw new Error("process ended");
     }
 
     launches.push(platform);
 
-    return {
-      outcome: cli.includes(platform)
-        ? { status: "ok", text: `${platform} cli answer`, sessionId: null }
-        : { status: "fail", cls: "auth", detail: `${platform} has no login` },
-      invocations: [],
-    };
-  };
+    return cli.includes(platform)
+      ? `${platform} cli answer`
+      : failReply("auth", `${platform} has no login`);
+  });
 
   const input: FixtureFanOut = {
     dir,

@@ -36,7 +36,6 @@ export const seedRows = (
   hashes: Hashes
 ) =>
   inputs.map((input, index) => {
-    // `stored` defaults to false, so the envelope refuses the `seq` and `at` this stamp sets.
     const record = validateRecord(input);
 
     const row = stampRecord(
@@ -140,7 +139,6 @@ const prepareRecord = (
 
 export type LedgerDeps = LockDeps & GitDeps;
 
-/** The one write path of the ledger. */
 const commitBatch = async (
   session: string,
   fold: Fold,
@@ -164,7 +162,6 @@ const commitBatch = async (
   const warnings: string[] = [];
 
   for (const item of items) {
-    // `stored` defaults to false, so the envelope refuses the stored-only `seq` and `at`.
     const validated = validateRecord(item);
 
     const decision = appendRule(validated.kind).judges?.(validated);

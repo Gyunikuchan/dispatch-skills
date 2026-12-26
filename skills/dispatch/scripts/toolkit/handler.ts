@@ -1,13 +1,14 @@
 // A type-only leaf, so handlers do not depend on the dispatch hub that imports them.
-import type { Phases } from "../lib/config-types.ts";
 import type { ConfigFile } from "../lib/config.ts";
 import type { PlatformId } from "../lib/platform-registry.ts";
 import type { Manifest } from "../lib/session.ts";
-import type { LaunchRole } from "../lib/usage/dispatch-role.ts";
-import type { HostUsageFs } from "../lib/usage/rows.ts";
+import type { ReplyReason, StepName } from "../lib/tool-error.ts";
+import type { HostUsageFs } from "../lib/usage/store.ts";
 import type { ProbeDeps } from "../platforms/probe.ts";
 import type { DelegateRequest, ModeId, RunResult } from "../platforms/types.ts";
 import type { DiagnosticEvent } from "./domain/diagnostic-events.ts";
+import type { LaunchRole } from "./domain/dispatch-role.ts";
+import type { ToolAction } from "./domain/tool-actions.ts";
 import type { RecoverySelection } from "./domain/types.ts";
 import type { GitDeps } from "./git.ts";
 import type { writeResult } from "./output.ts";
@@ -19,16 +20,45 @@ export interface NativeFailure {
   reasonHash: string;
 }
 
-export interface HandlerResult {
-  ok: boolean;
+interface Reply {
   summary: string;
   value: unknown;
-  exit: number;
-  reason?: string;
-  step?: string;
   postFold?: Fold;
   recoverySelection?: RecoverySelection;
 }
+
+export interface RefusedReply extends Reply {
+  ok: false;
+  /** `REPLY_REASONS` gives the exit of the call. */
+  reason: ReplyReason;
+  /** The doctor names a fault that it found, so its call succeeded whatever the reason. */
+  exit?: 0;
+  step?: StepName;
+}
+
+export type HandlerResult = (Reply & { ok: true }) | RefusedReply;
+
+export type SessionAction =
+  | "controller-capture"
+  | "init"
+  | "list"
+  | "quota-reprobe"
+  | "reactivate"
+  | "seed-increment";
+
+/** The steps that the host performs without a call of that name. */
+type HostStep =
+  | "adjudicate"
+  | "approval"
+  | "confirm"
+  | "increment"
+  | "plan"
+  | "re-check"
+  | "user manual-complete"
+  | "writer";
+
+/** Where a resume route or the `help` of a refusal sends the host. */
+export type ActionRef = ToolAction | `session ${SessionAction}` | HostStep;
 
 export interface CallObserver {
   event: (event: DiagnosticEvent) => void;
@@ -57,14 +87,12 @@ export interface HandlerContext {
   args: string[];
   values: Record<string, string | boolean | (string | boolean)[] | undefined>;
   deps: CliDeps;
-  /** The review policies of the validated config; an absent config or an omitted phase leaves its gates required. */
-  phases: Phases;
   observer?: CallObserver;
 }
 
 export type SessionScope = Pick<
   HandlerContext,
-  "session" | "manifest" | "config" | "deps" | "phases"
+  "session" | "manifest" | "config" | "deps"
 >;
 
 export type Handler = (context: HandlerContext) => Promise<HandlerResult>;
@@ -79,7 +107,7 @@ export interface SlotRequest extends DelegateRequest {
 export interface CliDeps {
   probe: ProbeDeps;
   readStdin?: () => string;
-  hostUsageFs?: HostUsageFs;
+  hostUsageFs: HostUsageFs;
   delegate: (
     platform: PlatformId,
     request: SlotRequest,

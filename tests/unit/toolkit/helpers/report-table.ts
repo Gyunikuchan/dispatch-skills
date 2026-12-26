@@ -29,7 +29,6 @@ export const reportTable = (text: string, heading: string) => {
   });
 };
 
-/** The one row of that table whose cells hold `match`. */
 export const reportRow = (
   text: string,
   heading: string,
@@ -44,7 +43,6 @@ export const reportRow = (
   return defined(rows[0]);
 };
 
-/** Asserts the `expected` cells of that one row. */
 export const assertRow = (
   text: string,
   heading: string,

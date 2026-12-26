@@ -125,19 +125,24 @@ describe("lease on a memory database", () => {
     assert.deepEqual(leaseRows(session), []);
   });
 
-  test("refuses lock-held for a live same-host owner after bounded waits", async () => {
-    const { deps, sleeps, alive } = rig();
+  test("refuses lock-held for a live same-host owner after waits that fill the bound", async () => {
+    for (const [waitMs, waits] of [
+      [300, [100, 100, 100]],
+      [0, []],
+    ] as const) {
+      const { deps, sleeps, alive } = rig();
 
-    alive.add(99);
-    seedLease(session, { pid: 99, host: HOST, at: "t" });
+      alive.add(99);
+      seedLease(session, { pid: 99, host: HOST, at: "t" });
 
-    await assert.rejects(withLease(session, NAME, deps, 300, held), {
-      exit: 3,
-      reason: "lock-held",
-      message: /pid 99 on host-a/u,
-    });
-    assert.deepEqual(sleeps, [100, 100, 100]);
-    assert.equal(leaseRows(session).length, 1);
+      await assert.rejects(withLease(session, NAME, deps, waitMs, held), {
+        exit: 3,
+        reason: "lock-held",
+        message: /pid 99 on host-a/u,
+      });
+      assert.deepEqual(sleeps, waits);
+      assert.equal(leaseRows(session).length, 1);
+    }
   });
 
   test("refuses lock-held for a dead owner on another host, which this host cannot probe", async () => {
@@ -151,18 +156,6 @@ describe("lease on a memory database", () => {
       message: /pid 99 on host-b/u,
     });
     assert.deepEqual(sleeps, [100, 100]);
-  });
-
-  test("refuses a wait-0 claim after one attempt without sleeping", async () => {
-    const { deps, sleeps, alive } = rig();
-
-    alive.add(99);
-    seedLease(session, { pid: 99, host: HOST, at: "t" });
-
-    await assert.rejects(withLease(session, NAME, deps, 0, held), {
-      reason: "lock-held",
-    });
-    assert.deepEqual(sleeps, []);
   });
 
   test("refuses on clock time alone when the wait count has not run out", async () => {

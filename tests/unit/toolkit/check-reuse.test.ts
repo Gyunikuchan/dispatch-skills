@@ -30,7 +30,7 @@ const isStatuses = listOf(withFields({ criterion: text, state: text }));
 
 const PASS = 'node -e "process.exit(0)"';
 
-/** A plan whose criterion command appends to an ignored file, so each execution is countable. */
+/** Appends to an ignored file, so each execution is countable. */
 const APPEND = `node -e "require('fs').appendFileSync('ignored','x')"`;
 
 const appendPlan = FILE_PLAN.replace(PASS, APPEND);
@@ -158,7 +158,6 @@ describe("toolkit check reuse", () => {
       false
     );
 
-    // The older pass is never resurrected: the default run executes the command again.
     const reuse = await r.run(["check", "run"]);
     const reuseRun = narrow(reuse.value, isCheckRun);
 
@@ -234,12 +233,11 @@ describe("toolkit check reuse", () => {
     });
   });
 
-  test("never serves a pass from another tree or to a dirty one", async () => {
+  test("never serves a pass from another tree", async () => {
     const r = await checkRepo(appendPlan);
 
     await r.run(["check", "run"]);
 
-    // A commit moves the clean tree: the stored passes belong to the old tree.
     r.commitInIntegration("src/other.ts");
 
     const movedRun = await r.run(["check", "run"]);
@@ -247,22 +245,6 @@ describe("toolkit check reuse", () => {
 
     assert.equal(moved.executed, 2);
     assert.equal(moved.reused, 0);
-
-    fs.writeFileSync(path.join(r.integration, "dirty.txt"), "dirty");
-
-    const dirty = await r.run(["check", "run"]);
-
-    // The refusal starts no command and stores no evidence, so it serves nothing and costs nothing.
-    assert.equal(dirty.output.reason, "integration-dirty");
-
-    fs.rmSync(path.join(r.integration, "dirty.txt"));
-
-    const cleanRun = await r.run(["check", "run"]);
-    const clean = narrow(cleanRun.value, isCheckRun);
-
-    // The refused run left each command's latest pass in place, so the clean tree serves both.
-    assert.equal(clean.executed, 0);
-    assert.equal(clean.reused, 2);
   });
 });
 

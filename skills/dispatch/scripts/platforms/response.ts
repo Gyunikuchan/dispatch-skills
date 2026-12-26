@@ -1,5 +1,10 @@
 import type { FailureClass } from "../lib/failure-class.ts";
-import type { RunOutcome } from "./types.ts";
+import { validSessionId } from "../lib/session-id.ts";
+import type { AttemptIds, RunOutcome, StdoutReport } from "./types.ts";
+
+/** The session that a launch's report names; null for none and for an id that is unsafe on argv. */
+export const reportedSession = (report: StdoutReport, ids: AttemptIds) =>
+  validSessionId(report.session(ids));
 
 export const exitDetail = (id: string, exit: number | null, text: string) =>
   `${id} exit ${String(exit)}: ${text.trim().slice(0, 300)}`;
@@ -27,7 +32,7 @@ export const classifyFailure = (text: string): FailureClass | null => {
   }
 
   if (
-    /(?<rg1>context (?<rg2>window|length)|prompt is too long|maximum context|token limit|context_length_exceeded|too many tokens|CONTEXT_BUDGET_EXCEEDED)/iu.test(
+    /(?<rg1>context (?<rg2>window|length)|prompt is too long|maximum context|token limit|context_length_exceeded|too many tokens)/iu.test(
       text
     )
   ) {
@@ -42,9 +47,7 @@ export const classifyFailure = (text: string): FailureClass | null => {
     return "auth";
   }
 
-  if (
-    /no models loaded|model (?<rg1>is )?not loaded|SERVER_OFFLINE/iu.test(text)
-  ) {
+  if (/no models loaded|model (?<rg1>is )?not loaded/iu.test(text)) {
     return "model-not-loaded";
   }
 
@@ -63,19 +66,29 @@ export const classifyFailure = (text: string): FailureClass | null => {
   return null;
 };
 
+const SANDBOX_FAILURES = [
+  "unknown",
+  "unrecognized",
+  "unsupported",
+  "invalid",
+  "ignored",
+  "unavailable",
+  "not available",
+  "not supported",
+  "disabled",
+  "cannot",
+  "can't",
+  "requires",
+];
+
+/** Whether `text` says that the sandbox failed: one of `reasons` near the word sandbox or near one of the CLI's `flags`. */
 export const isSandboxUnsupported = (
   text: string,
-  options: { includeSettings?: boolean; strict?: boolean } = {}
+  flags: readonly string[],
+  reasons: readonly string[] = SANDBOX_FAILURES
 ) => {
-  const flag =
-    options.includeSettings === true
-      ? String.raw`--(?:settings|sandbox)|\bsandbox(?:ing)?\b`
-      : String.raw`--sandbox|\bsandbox(?:ing)?\b`;
-
-  const reason =
-    options.strict === true
-      ? "unknown|unrecognized|unsupported|invalid"
-      : "unknown|unrecognized|unsupported|invalid|ignored|unavailable|not available|not supported|disabled|cannot|can't|requires";
+  const flag = String.raw`--(?:${flags.join("|")})|\bsandbox(?:ing)?\b`;
+  const reason = reasons.join("|");
 
   return new RegExp(
     `(?:(?:${flag}).{0,80}(?:${reason})|(?:${reason}).{0,80}(?:${flag}))`,

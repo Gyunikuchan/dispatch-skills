@@ -60,8 +60,7 @@ export const cleanSpec = (count = 1) =>
 
 // SECTION: Plan sections, as the lines that a plan joins
 
-/** One plan criterion line, `- [<id>] <title> (<satisfies> · <evidence>)`, with the `Review:` lines that an `inspect` or `review` criterion takes. */
-export interface PlanCriterion {
+interface PlanCriterion {
   id: string;
   title: string;
   evidence: "check" | "inspect" | "review";
@@ -111,7 +110,6 @@ export const taskMap = (tasks: readonly Omit<PlanTask, "files">[]) => [
   "",
 ];
 
-/** The file entries of one task, each `[ACTION] path`. */
 export const fileEntries = (
   files: readonly string[],
   purpose = "implements behavior."
@@ -135,7 +133,6 @@ export const successCriteria = (criteria: readonly PlanCriterion[]) => [
   "",
 ];
 
-/** Agent Details with one check per command of `checks`; `sections` are the lines after them. */
 export const agentDetails = (
   checks: readonly string[],
   sections: readonly string[] = []
@@ -211,7 +208,6 @@ export const planOf = (
     ...agentDetails(checks),
   ].join("\n");
 
-/** The plan of one task that modifies `src/file.ts`. */
 export const FILE_PLAN = planOf([
   {
     id: "T1",
@@ -227,7 +223,6 @@ export const withHeader = (plan: string, header: PlanHeader) =>
 
 const AFTER_CRITERIA = "\n\n## Agent Details";
 
-/** Appends `criterion` after the last criterion of a plan whose criteria end at `## Agent Details`. */
 export const addCriterion = (plan: string, criterion: PlanCriterion) => {
   assert.ok(plan.includes(AFTER_CRITERIA), "plan has no Agent Details anchor");
 
@@ -237,7 +232,6 @@ export const addCriterion = (plan: string, criterion: PlanCriterion) => {
   );
 };
 
-/** Replaces the criteria of a plan whose `## Success Criteria` section ends at `## Agent Details` with `criteria`. */
 export const withCriteria = (
   plan: string,
   criteria: readonly PlanCriterion[]

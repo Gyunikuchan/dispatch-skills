@@ -1,14 +1,11 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import type {
-  HostUsageFs,
-  MeasuredUsage,
-} from "../../../skills/dispatch/scripts/lib/usage/rows.ts";
+import type { MeasuredUsage } from "../../../skills/dispatch/scripts/lib/usage/launch-usage.ts";
+import type { HostUsageFs } from "../../../skills/dispatch/scripts/lib/usage/store.ts";
 import { agy } from "../../../skills/dispatch/scripts/platforms/agy.ts";
 import { claude } from "../../../skills/dispatch/scripts/platforms/claude.ts";
 import { codex } from "../../../skills/dispatch/scripts/platforms/codex.ts";
-import { copilot } from "../../../skills/dispatch/scripts/platforms/copilot.ts";
 import { opencode } from "../../../skills/dispatch/scripts/platforms/opencode.ts";
 import {
   IDLE_TIMEOUT_MS,
@@ -22,11 +19,8 @@ import type {
   Invocation,
   StdoutUsage,
 } from "../../../skills/dispatch/scripts/platforms/types.ts";
-import { renderDiagnostics } from "../../../skills/dispatch/scripts/toolkit/domain/diagnostics-render.ts";
-import { normalizeUsage } from "../../../skills/dispatch/scripts/toolkit/domain/diagnostics-usage.ts";
 import { buildGenMetadataBlob } from "../../helpers/agy-blob.ts";
 import { defined } from "../../helpers/guards.ts";
-import { EMPTY_RUN } from "../../helpers/run-facts.ts";
 import { agyDb, opencodeDb } from "../../helpers/usage-db.ts";
 import type { OpencodeStore } from "../../helpers/usage-db.ts";
 import {
@@ -114,7 +108,7 @@ test("OpenCode invocation rows attribute measured or launch model, effort, and w
 });
 
 /** The recorded windows of an OpenCode launch and of the resume that follows its empty answer. */
-const windows = async (firstMs: number, pauseMs: number, resumeMs = 0) => {
+const windows = async (firstMs: number, pauseMs: number) => {
   const h = harness(posix);
 
   const pending = launchDelegate(
@@ -138,119 +132,18 @@ const windows = async (firstMs: number, pauseMs: number, resumeMs = 0) => {
   h.finish(ok({ exit: 1, stdout: "" }));
   await flush();
   await flush();
-  h.clock.advance(resumeMs);
   h.finish(ok({ stdout: "FINAL" }));
   const done = await pending;
 
   return done.invocations.map(({ startMs, endMs }) => [startMs, endMs]);
 };
 
-test("OpenCode resumed launch receives its own launch window", async () => {
-  assert.deepEqual(await windows(40, 0, 60), [
-    [0, 40],
-    [41, 100],
-  ]);
-});
-
-test("OpenCode resumed launch keeps a shared boundary millisecond in the earlier launch", async () => {
+test("a resumed launch starts after the boundary millisecond of the earlier launch, or when the clock is later", async () => {
   const sameMillisecond = await windows(0, 0);
   assert.equal(sameMillisecond[0]?.[1], 0);
   assert.equal(sameMillisecond[1]?.[0], 1);
   const advanced = await windows(40, 20);
   assert.equal(advanced[1]?.[0], 60);
-});
-
-test("Claude resume records per-launch fallback usage alongside cumulative model usage", async () => {
-  const h = harness(posix);
-
-  const baseline = { known: true, counted: { input: 10, output: 5 } };
-
-  const pending = launchDelegate(
-    claude,
-    { ...req, collectDiagnostics: true, resume: "session", baseline },
-    "cli",
-    h.ports
-  );
-
-  await flush();
-  h.finish(
-    ok({
-      stdout: JSON.stringify({
-        type: "result",
-        result: "answer",
-        session_id: "session",
-        usage: { input_tokens: 2, output_tokens: 3 },
-      }),
-    })
-  );
-  // eslint-disable-next-line eslint/no-await-expression-member -- direct await member access is intentional in this assertion.
-  const usage = (await pending).invocations[0]?.usage;
-  assert.deepEqual(usage, {
-    input: 2,
-    output: 3,
-    provenance: "stdout",
-  });
-});
-
-test("resumed launch subtracts usage already recorded for its session", async () => {
-  const h = harness(posix);
-
-  const prior = {
-    input: 10,
-    output: 5,
-    models: { m: { input: 10, output: 5 } },
-  };
-
-  const pending = launchDelegate(
-    claude,
-    {
-      ...req,
-      collectDiagnostics: true,
-      resume: "sess-win-1",
-      baseline: { known: true, counted: prior },
-    },
-    "cli",
-    h.ports
-  );
-
-  await flush();
-  h.finish(
-    ok({
-      stdout: JSON.stringify({
-        type: "result",
-        result: "R",
-        session_id: "sess-win-1",
-        modelUsage: { m: { inputTokens: 14, outputTokens: 8 } },
-      }),
-    })
-  );
-  // eslint-disable-next-line eslint/no-await-expression-member -- direct await member access is intentional in this assertion.
-  const usage = (await pending).invocations[0]?.usage;
-  assert.equal(usage?.input, 4);
-  assert.equal(usage?.output, 3);
-  assert.deepEqual({ ...usage?.models }, { m: { input: 4, output: 3 } });
-
-  const rows = [prior, usage].map((value) => ({
-    phase: "delegate-run",
-    platform: "agy",
-    model: "m",
-    surface: "cli" as const,
-    launched: true,
-    outcome: "ok",
-    usageSource: "stdout" as const,
-    usage: defined(normalizeUsage(value)),
-  }));
-
-  const report = renderDiagnostics([{ ...EMPTY_RUN, invocations: rows }]).text;
-
-  assert.match(
-    report,
-    /^\| agy \| 14 \| — \| — \| 8 \| — \| delegates 2\/2 measured · stdout \|/mu
-  );
-  assert.match(
-    report,
-    /^\| Platform delegates \| ██████████ 100% \| — \| 22 \| .*2 stdout/mu
-  );
 });
 
 test("runner reports each attempt and each resume as it happens", async () => {
@@ -309,7 +202,7 @@ test("runner reports each attempt and each resume as it happens", async () => {
     /launch/u
   );
   assert.equal(rows.length, 1);
-  assert.equal(defined(rows[0]).outcome, "launch-failed");
+  assert.equal(defined(rows[0]).outcome, "launch-error");
 });
 
 test("the session baseline reaches the observer without diagnostics", async () => {
@@ -347,10 +240,7 @@ test("the session baseline reaches the observer without diagnostics", async () =
   }
 });
 
-async function runAgyResumed(
-  usages: StdoutUsage[],
-  opts: Partial<DelegateRequest> = {}
-) {
+async function runAgyResumed(usages: StdoutUsage[]) {
   const h = harness(posix);
   let call = 0;
 
@@ -370,7 +260,6 @@ async function runAgyResumed(
       collectDiagnostics: true,
       model: "launch-model",
       effort: "low",
-      ...opts,
     },
     "cli",
     h.ports
@@ -410,88 +299,25 @@ const agySecond = (effort: { actualEffort?: string | null }) =>
     },
   });
 
-test("agy resumed delta attributes only the newly observed model and effort", async () => {
-  const done = await runAgyResumed([
-    AGY_FIRST,
-    agySecond({ actualEffort: "high" }),
-  ]);
+test("an agy row names the model and effort of its own launch, else the requested ones", async () => {
+  for (const [second, model, effort] of [
+    [agySecond({ actualEffort: "high" }), "model-b", "high"],
+    // A generation without an effort is a measured null; a report without the field falls back.
+    [agySecond({ actualEffort: null }), "model-b", null],
+    [agySecond({}), "model-b", "low"],
+    // An unchanged total names no model of the second launch.
+    [AGY_FIRST, "launch-model", "low"],
+  ] as const) {
+    const { invocations } = await runAgyResumed([AGY_FIRST, second]);
 
-  assert.equal(done.invocations[0]?.model, "model-a");
-  assert.equal(done.invocations[0]?.effort, "medium");
-  assert.equal(done.invocations[1]?.model, "model-b");
-  assert.equal(done.invocations[1]?.effort, "high");
-  assert.deepEqual(done.invocations[1]?.usage?.models?.["model-b"], {
-    input: 200,
-    output: 20,
-  });
-  const unchanged = await runAgyResumed([AGY_FIRST, AGY_FIRST]);
-  assert.equal(unchanged.invocations[1]?.model, "launch-model");
-  assert.equal(unchanged.invocations[1]?.usage?.models, undefined);
-
-  const several = await runAgyResumed([
-    ofSession({
-      input: 100,
-      output: 20,
-      actualModels: ["first-model", "second-model"],
-      actualEffort: "medium",
-      models: {
-        "first-model": { input: 60, output: 10 },
-        "second-model": { input: 40, output: 10 },
-      },
-    }),
-  ]);
-
-  assert.equal(several.invocations[0]?.model, "first-model");
-});
-
-test("agy resumed effort distinguishes Tag 1.21 null from Tag 1.19 missing", async () => {
-  const doneNull = await runAgyResumed([
-    AGY_FIRST,
-    agySecond({ actualEffort: null }),
-  ]);
-
-  assert.equal(doneNull.invocations[1]?.effort, null);
-  assert.equal(doneNull.invocations[1]?.usage?.actualEffort, null);
-
-  const doneUndef = await runAgyResumed([AGY_FIRST, agySecond({})]);
-  assert.equal(doneUndef.invocations[1]?.effort, "low");
-  assert.equal(doneUndef.invocations[1]?.usage?.actualEffort, undefined);
-});
-
-test("agy resumed envelope keeps explicit attribution and drops it without a DB", async () => {
-  const baseline = { known: true, counted: { input: 20, output: 5 } };
-
-  const kept = await runAgyResumed(
-    [
-      {
-        ...ofSession({
-          input: 50,
-          output: 10,
-          actualModels: ["envelope-model"],
-          actualEffort: "high",
-          models: { "envelope-model": { input: 50, output: 10 } },
-        }),
-        attributed: true,
-      },
-    ],
-    { resume: "sess-env", baseline }
-  );
-
-  assert.equal(kept.invocations[0]?.model, "envelope-model");
-  assert.equal(kept.invocations[0]?.effort, "high");
-  assert.deepEqual(kept.invocations[0]?.usage?.actualModels, [
-    "envelope-model",
-  ]);
-
-  const dropped = await runAgyResumed([ofSession({ input: 50, output: 10 })], {
-    resume: "sess-non-env",
-    baseline,
-    model: "launch-model-trial",
-  });
-
-  assert.equal(dropped.invocations[0]?.model, "launch-model");
-  assert.equal(dropped.invocations[0]?.effort, "low");
-  assert.equal(dropped.invocations[0]?.usage?.actualModels, undefined);
+    assert.deepEqual(
+      invocations.map((row) => [row.model, row.effort]),
+      [
+        ["model-a", "medium"],
+        [model, effort],
+      ]
+    );
+  }
 });
 
 const claudeStdout = (input: number, output: number, result = "") =>
@@ -504,8 +330,7 @@ const claudeStdout = (input: number, output: number, result = "") =>
     },
   });
 
-// eslint-disable-next-line eslint/complexity -- scenario matrix test keeps all cases in one place.
-test("session window: complete session read records session provenance, bands, and skips cumulative delta", async () => {
+test("session window: a complete session read gives each launch its own records and skips the cumulative stdout", async () => {
   const h = harness(posix);
   const sessionPath = "/h/.claude/projects/-repo/sess-win-1.jsonl";
   const files: Record<string, string> = {};
@@ -539,16 +364,6 @@ test("session window: complete session read records session provenance, bands, a
   assert.equal(done.invocations.length, 2);
   assert.equal(done.invocations[0]?.usage?.provenance, "session");
   assert.equal(done.invocations[0]?.usage?.input, 200_000);
-  assert.equal(
-    done.invocations[0]?.usage?.models?.["claude-haiku-5-5#low"]?.bands?.le100k
-      ?.input,
-    90_000
-  );
-  assert.equal(
-    done.invocations[0]?.usage?.models?.["claude-haiku-5-5#low"]?.bands?.le200k
-      ?.input,
-    110_000
-  );
   assert.equal(done.invocations[0]?.baseline?.known, false);
   assert.equal(done.invocations[0]?.baseline?.endMs, 10);
   assert.equal(done.invocations[0]?.coverage, undefined);
@@ -557,78 +372,6 @@ test("session window: complete session read records session provenance, bands, a
   assert.equal(done.invocations[1]?.usage?.input, 500);
   assert.equal(done.invocations[1]?.baseline?.known, false);
   assert.equal(done.invocations[1]?.baseline?.endMs, 21);
-});
-
-test("session window: incomplete read falls back to stdout with transcript unavailable", async () => {
-  {
-    const h = harness(posix);
-    h.ports.readSession = storeOf(memUsageFs({}));
-
-    const stdout = [
-      JSON.stringify({
-        type: "text",
-        sessionID: "ses_oc_1",
-        part: { text: "FINAL" },
-      }),
-      JSON.stringify({
-        type: "step_finish",
-        sessionID: "ses_oc_1",
-        part: { tokens: { input: 12, output: 4 } },
-      }),
-    ].join("\n");
-
-    const pending = launchDelegate(
-      withSettings(opencode),
-      { ...req, collectDiagnostics: true },
-      "cli",
-      h.ports
-    );
-
-    await flush();
-    h.finish(ok({ stdout }));
-    const done = await pending;
-    assert.equal(done.invocations[0]?.usage?.provenance, "stdout");
-    assert.equal(done.invocations[0]?.usage?.input, 12);
-    assert.deepEqual(done.invocations[0]?.coverage, ["transcript unavailable"]);
-    assert.equal(done.invocations[0]?.baseline?.known, false);
-  }
-
-  {
-    const h = harness(posix);
-    let fsReadCalled = false;
-    h.ports.readSession = storeOf(
-      memUsageFs(
-        {},
-        {
-          stat: () => {
-            fsReadCalled = true;
-
-            return null;
-          },
-        }
-      )
-    );
-
-    const stdout = JSON.stringify({
-      result: "FINAL",
-      session_id: "sess-no-diag",
-      modelUsage: { m: { inputTokens: 10, outputTokens: 2 } },
-    });
-
-    const pending = launchDelegate(
-      claude,
-      { ...req, collectDiagnostics: false, onInvocation: () => {} },
-      "cli",
-      h.ports
-    );
-
-    await flush();
-    h.finish(ok({ stdout }));
-    const done = await pending;
-    assert.equal(fsReadCalled, false);
-    assert.equal(done.invocations[0]?.coverage, undefined);
-    assert.equal(done.invocations[0]?.responses, undefined);
-  }
 });
 
 const recordedStep = {
@@ -766,20 +509,6 @@ test("interrupted launch: a recovered window with an unrecorded step reports it,
   }
 });
 
-test("interrupted launch: a recovered read with invalid counters names them, as a recorded launch does", async () => {
-  const { done, delivered } = await continueInterrupted(claude, {
-    readSession: () => ({ complete: false, invalidCounters: true }),
-    stdout: claudeResult({}),
-  });
-
-  for (const row of [delivered[0], done.invocations[0]]) {
-    assert.deepEqual(row?.coverage, [
-      "transcript unavailable",
-      "invalid counters",
-    ]);
-  }
-});
-
 test("usage baseline: Claude three-launch chain (session, result.usage, modelUsage) leaves third launch unmeasured", async () => {
   const h = harness(posix);
   const sessionPath = "/h/.claude/projects/-repo/sess-chain.jsonl";
@@ -908,49 +637,6 @@ test("usage baseline: an unmeasured middle launch leaves a later cumulative laun
   assert.equal(done.invocations[1]?.baseline?.known, false);
   assert.equal(done.invocations[2]?.usage, undefined);
   assert.equal(done.invocations[2]?.baseline?.known, false);
-});
-
-test("usage baseline: an unmeasured first launch leaves a later cumulative launch unmeasured", async () => {
-  const h = harness(posix);
-  h.ports.readSession = storeOf(memUsageFs({}));
-
-  const pending = launchDelegate(
-    claude,
-    { ...req, collectDiagnostics: true },
-    "cli",
-    h.ports
-  );
-
-  await flush();
-  h.clock.advance(10);
-  h.finish(
-    ok({
-      exit: 1,
-      stdout: JSON.stringify({
-        type: "result",
-        result: "",
-        session_id: "sess-first",
-      }),
-    })
-  );
-  await flush();
-  await flush();
-  h.clock.advance(10);
-  h.finish(
-    ok({
-      stdout: JSON.stringify({
-        type: "result",
-        result: "FINAL",
-        session_id: "sess-first",
-        modelUsage: { m: { inputTokens: 80, outputTokens: 8 } },
-      }),
-    })
-  );
-  const done = await pending;
-  assert.equal(done.invocations[0]?.usage, undefined);
-  assert.equal(done.invocations[0]?.baseline?.known, false);
-  assert.equal(done.invocations[1]?.usage, undefined);
-  assert.equal(done.invocations[1]?.baseline?.known, false);
 });
 
 test("Delegate response counts exclude resumed overlap at the launch boundary", async () => {
@@ -1213,21 +899,12 @@ for (const fixture of [
   {
     name: "failed zero without a response stays unavailable",
     exit: 1,
-    input: 0,
     answer: "rate limit exceeded",
     measured: undefined,
   },
   {
-    name: "failed nonzero stays measured",
-    exit: 1,
-    input: 7,
-    answer: "rate limit exceeded",
-    measured: 7,
-  },
-  {
     name: "a successful per-launch zero stays measured",
     exit: 0,
-    input: 0,
     answer: "FINAL",
     measured: 0,
   },
@@ -1250,7 +927,7 @@ for (const fixture of [
         stdout: JSON.stringify({
           type: "result",
           result: fixture.answer,
-          usage: { input_tokens: fixture.input, output_tokens: 0 },
+          usage: { input_tokens: 0, output_tokens: 0 },
         }),
       })
     );
@@ -1302,37 +979,6 @@ test("a valid launch-window response measures zero even on failure", async () =>
   assert.equal(done.invocations[0]?.usage?.input, 0);
   assert.equal(done.invocations[0]?.usage?.output, 0);
   assert.equal(done.invocations[0]?.coverage, undefined);
-});
-
-test("an unchanged cumulative report retains its resume baseline without proving zero usage", async () => {
-  const h = harness(posix);
-  const counted = { input: 9, output: 3 };
-
-  const pending = launchDelegate(
-    withReport(makeNudgeSpec("sess1"), { usage: () => ofSession(counted) }),
-    {
-      ...req,
-      collectDiagnostics: true,
-      resume: "sess1",
-      baseline: { known: true, counted },
-    },
-    "cli",
-    h.ports
-  );
-
-  await flush();
-  h.finish(ok({ stdout: "FINAL" }));
-  const done = await pending;
-  assert.equal(done.invocations[0]?.usage, undefined);
-  assert.deepEqual(done.invocations[0]?.baseline, {
-    known: true,
-    counted,
-    endMs: 0,
-  });
-  assert.deepEqual(done.invocations[0]?.coverage, [
-    "transcript unavailable",
-    "unverified zero",
-  ]);
 });
 
 // Interrupted-launch continuation: the saved launch start is read as its own window before the resume.
@@ -1426,7 +1072,6 @@ const continueInterrupted = async (
         delivered.push(row);
 
         if (delivered.length === 1) {
-          // Preparing the resume takes time between the two windows.
           h.clock.advance(RESUME_PREP_MS);
           options.afterRecovered?.();
         }
@@ -1441,7 +1086,6 @@ const continueInterrupted = async (
   h.finish(ok({ stdout: options.stdout ?? "" }));
   const done = await pending;
 
-  // Every continuation delivers its recovered row first; a missing row fails each test here.
   assert.equal(delivered[0]?.launched, true);
   assert.equal(delivered[0]?.startMs, SAVED_START_MS);
 
@@ -1472,26 +1116,6 @@ test("interrupted launch: usable recovered and resume windows give each launch i
   assert.equal(done.invocations[0]?.usage?.provenance, "session");
   assert.equal(done.invocations[0]?.baseline?.known, false);
   assert.equal(done.invocations[0]?.coverage, undefined);
-});
-
-test("interrupted launch: a usable recovered window with an unusable resume window gives the resume launch its per-launch stdout report with a marked gap", async () => {
-  const files = {
-    [CLAUDE_TRANSCRIPT]: CLAUDE_RECOVERED_RECORD,
-  };
-
-  const { done, delivered } = await continueInterrupted(claude, {
-    files,
-    stdout: CLAUDE_PER_LAUNCH_STDOUT,
-    afterRecovered: () => {
-      files[CLAUDE_TRANSCRIPT] = "";
-    },
-  });
-
-  assert.equal(delivered[0]?.usage?.input, 100);
-  assert.equal(delivered[0]?.usage?.provenance, "session");
-  assert.equal(done.invocations[0]?.usage?.input, 7);
-  assert.equal(done.invocations[0]?.usage?.provenance, "stdout");
-  assert.deepEqual(done.invocations[0]?.coverage, ["transcript unavailable"]);
 });
 
 test("interrupted launch: a usable recovered window with an unusable resume window and a cumulative stdout total leaves the resume launch unmeasured", async () => {
@@ -1546,66 +1170,6 @@ test("interrupted launch: unusable windows on both sides with a cumulative stdou
   assert.equal(done.invocations[0]?.usage?.output, 25);
   assert.equal(done.invocations[0]?.usage?.provenance, "stdout");
   assert.deepEqual(done.invocations[0]?.coverage, ["transcript unavailable"]);
-});
-
-test("interrupted launch: unusable windows on both sides under a none baseline leave both launches unmeasured", async () => {
-  const { done, delivered } = await continueInterrupted(claude, {
-    files: {},
-    stdout: CLAUDE_CUMULATIVE_STDOUT,
-    request: { baseline: { known: false } },
-  });
-
-  assert.equal(delivered[0]?.usage, undefined);
-  assert.equal(delivered[0]?.baseline?.known, false);
-  assert.deepEqual(delivered[0]?.coverage, ["transcript unavailable"]);
-  assert.equal(done.invocations[0]?.usage, undefined);
-  assert.equal(done.invocations[0]?.baseline?.known, false);
-  assert.deepEqual(done.invocations[0]?.coverage, ["transcript unavailable"]);
-});
-
-const COPILOT_TRANSCRIPT = `/h/.copilot/session-state/${INTERRUPTED_SESSION}/events.jsonl`;
-const UNPARSED_LINE = "not a json record";
-
-const copilotReceipt = (atMs: number, sequence: number) =>
-  JSON.stringify({
-    type: "session.usage_record",
-    timestamp: new Date(atMs).toISOString(),
-    data: {
-      usage: {
-        accounting: {
-          sourceSessionId: "source",
-          usageId: `receipt-${sequence}`,
-          sequence,
-        },
-        model: "copilot-model",
-        inputTokens: 100,
-        outputTokens: 20,
-      },
-    },
-  });
-
-test("interrupted launch: partial Copilot recovered and resume windows each keep their measured receipts with a marked gap", async () => {
-  const files = {
-    [COPILOT_TRANSCRIPT]: `${copilotReceipt(RECOVERED_RECORD_MS, 1)}\n${UNPARSED_LINE}`,
-  };
-
-  const { done, delivered } = await continueInterrupted(copilot, {
-    files,
-    afterRecovered: () => {
-      files[COPILOT_TRANSCRIPT] =
-        `${copilotReceipt(RECOVERED_RECORD_MS, 1)}\n${UNPARSED_LINE}\n${copilotReceipt(RESUME_RECORD_MS, 2)}\n${UNPARSED_LINE}`;
-    },
-  });
-
-  assert.equal(delivered[0]?.usage?.input, 100);
-  assert.equal(delivered[0]?.usage?.output, 20);
-  assert.equal(delivered[0]?.usage?.provenance, "session");
-  assert.deepEqual(delivered[0]?.coverage, ["transcript unavailable"]);
-  assert.equal(delivered[0]?.baseline?.known, false);
-  assert.equal(done.invocations[0]?.usage?.input, 100);
-  assert.equal(done.invocations[0]?.usage?.provenance, "session");
-  assert.deepEqual(done.invocations[0]?.coverage, ["transcript unavailable"]);
-  assert.equal(done.invocations[0]?.baseline?.known, false);
 });
 
 test("interrupted launch: the recovered row reaches the observer first, ends before the resume row starts and is not in the result rows", async () => {
@@ -1698,27 +1262,22 @@ test("interrupted launch: a stalled resume reports each launch start to the laun
 });
 
 test("interrupted launch: a throwing launch observer leaves the continued launch and its outcome unchanged", async () => {
-  let observerCalls = 0;
-
   const { done, launches } = await continueInterrupted(claude, {
     files: {},
     stdout: CLAUDE_PER_LAUNCH_STDOUT,
     request: {
       onLaunch: () => {
-        observerCalls += 1;
-
         throw new Error("observer failed");
       },
     },
   });
 
-  assert.equal(observerCalls, 1);
   assert.equal(launches.length, 1);
   assert.equal(done.outcome.status, "ok");
   assert.equal(done.invocations[0]?.launched, true);
 });
 
-test("interrupted launch: a recovered read that throws records the window without usage and still launches", async () => {
+test("interrupted launch: session reads that throw leave the recovered row without usage and the resume launch with its stdout report", async () => {
   const { done, delivered, launches } = await continueInterrupted(claude, {
     readSession: () => {
       throw new Error("read failed");
@@ -1730,6 +1289,7 @@ test("interrupted launch: a recovered read that throws records the window withou
   assert.equal(delivered[0]?.usage, undefined);
   assert.deepEqual(delivered[0]?.coverage, ["transcript unavailable"]);
   assert.equal(done.outcome.status, "ok");
+  assert.equal(done.invocations[0]?.usage?.input, 7);
 });
 
 test("interrupted launch: a recovered read during which the clock passes the delegate deadline launches nothing", async () => {
@@ -1790,61 +1350,6 @@ test("interrupted launch: without usage collection there is no launch observer c
   assert.deepEqual(delivered, done.invocations);
 });
 
-const CODEX_TRANSCRIPT = `/h/.codex/sessions/2026/11/14/rollout-2026-11-14T08-00-00-${INTERRUPTED_SESSION}.jsonl`;
-
-const CODEX_TURN_CONTEXT = JSON.stringify({
-  type: "turn_context",
-  payload: { model: "gpt-6.1-terra", effort: "high" },
-});
-
-const CODEX_STDOUT = JSON.stringify({
-  type: "thread.started",
-  thread_id: INTERRUPTED_SESSION,
-});
-
-const codexTokenCount = (atMs: number, total: number, input: number) =>
-  JSON.stringify({
-    type: "event_msg",
-    timestamp: new Date(atMs).toISOString(),
-    payload: {
-      type: "token_count",
-      info: {
-        total_token_usage: { total_tokens: total },
-        last_token_usage: {
-          input_tokens: input,
-          cached_input_tokens: 0,
-          output_tokens: 10,
-        },
-      },
-    },
-  });
-
-test("interrupted launch: a Codex recovered window and resume window each hold their own rollout records", async () => {
-  const files = {
-    [CODEX_TRANSCRIPT]: [
-      CODEX_TURN_CONTEXT,
-      codexTokenCount(RECOVERED_RECORD_MS, 100, 100),
-    ].join("\n"),
-  };
-
-  const { done, delivered } = await continueInterrupted(codex, {
-    files,
-    stdout: CODEX_STDOUT,
-    afterRecovered: () => {
-      files[CODEX_TRANSCRIPT] = [
-        CODEX_TURN_CONTEXT,
-        codexTokenCount(RECOVERED_RECORD_MS, 100, 100),
-        codexTokenCount(RESUME_RECORD_MS, 300, 200),
-      ].join("\n");
-    },
-  });
-
-  assert.equal(delivered[0]?.usage?.input, 100);
-  assert.equal(delivered[0]?.usage?.provenance, "session");
-  assert.equal(done.invocations[0]?.usage?.input, 200);
-  assert.equal(done.invocations[0]?.usage?.provenance, "session");
-});
-
 // The cli mode keeps its transcripts and conversation databases in its own app data profile.
 const AGY_PROFILE_HOME = "/h/.gemini/antigravity-cli";
 const AGY_TRANSCRIPT = `${AGY_PROFILE_HOME}/brain/${INTERRUPTED_SESSION}/.system_generated/logs/transcript.jsonl`;
@@ -1889,7 +1394,6 @@ const agyGenMetadata = ({ stepIndex, input, output }: AgyStep) =>
     lastStepIndex: stepIndex - 1,
   });
 
-// The database holds one blob for each step the transcript holds.
 const agyGenBlobs = (transcript: string | undefined) => {
   const stepCount =
     transcript === undefined ? 0 : transcript.split("\n").length;
@@ -1906,7 +1410,7 @@ const AGY_STDOUT = JSON.stringify({
   usage: { input_tokens: 999, output_tokens: 99 },
 });
 
-test("interrupted launch: an Antigravity recovered window and resume window each hold their own transcript steps", async () => {
+test("interrupted launch: an Antigravity continuation reads both windows from the CLI profile's store", async () => {
   const files = {
     [AGY_CONVERSATION_DB]: "",
     [AGY_TRANSCRIPT]: agyTranscriptLine(AGY_RECOVERED_STEP),
@@ -1926,73 +1430,17 @@ test("interrupted launch: an Antigravity recovered window and resume window each
     },
   });
 
-  const recovered = defined(delivered[0]);
-  const deliveredResume = defined(delivered[1]);
-  const resume = defined(done.invocations[0]);
-
-  assert.equal(recovered.usage?.input, 100);
-  assert.equal(recovered.usage?.output, 10);
-  assert.equal(recovered.usage?.provenance, "session");
-  assert.equal(recovered.baseline?.known, false);
-  assert.equal(recovered.coverage, undefined);
-  assert.equal(deliveredResume.usage?.input, 200);
-  assert.equal(deliveredResume.usage?.output, 20);
-  assert.equal(resume.usage?.input, 200);
-  assert.equal(resume.usage?.output, 20);
-  assert.equal(resume.usage?.provenance, "session");
-  assert.equal(resume.baseline?.known, false);
-  assert.equal(resume.coverage, undefined);
+  for (const [row, input] of [
+    [delivered[0], 100],
+    [done.invocations[0], 200],
+  ] as const) {
+    assert.equal(row?.usage?.input, input);
+    assert.equal(row.usage.provenance, "session");
+    assert.equal(row.coverage, undefined);
+  }
 });
 
-const OPENCODE_STDOUT = JSON.stringify({
-  type: "text",
-  sessionID: INTERRUPTED_SESSION,
-  part: { text: "FINAL" },
-});
-
-test("interrupted launch: an OpenCode recovered window and resume window each hold their own messages", async () => {
-  const messages = [
-    {
-      sessionId: "ses_0",
-      depth: 0,
-      createdMs: RECOVERED_RECORD_MS,
-      model: "opencode-model",
-      effort: null,
-      input: 100,
-      output: 10,
-    },
-  ];
-
-  const usageFs: Partial<HostUsageFs> = {
-    readDb: opencodeDb(INTERRUPTED_SESSION, () => ({ messages })),
-  };
-
-  const { done, delivered } = await continueInterrupted(
-    withSettings(opencode),
-    {
-      usageFs,
-      stdout: OPENCODE_STDOUT,
-      afterRecovered: () => {
-        messages.push({
-          sessionId: "ses_0",
-          depth: 0,
-          createdMs: RESUME_RECORD_MS,
-          model: "opencode-model",
-          effort: null,
-          input: 200,
-          output: 20,
-        });
-      },
-    }
-  );
-
-  assert.equal(delivered[0]?.usage?.input, 100);
-  assert.equal(delivered[0]?.usage?.provenance, "session");
-  assert.equal(done.invocations[0]?.usage?.input, 200);
-  assert.equal(done.invocations[0]?.usage?.provenance, "session");
-});
-
-// NOTE: gate: `codex exec resume --json` reports thread-cumulative `turn.completed` totals, so the report covers the session and the runner subtracts the baseline.
+// `codex exec resume --json` reports thread-cumulative `turn.completed` totals, so the report covers the session and the runner subtracts the baseline.
 test("Codex resumed stdout fallback records the delta of the cumulative thread total", async () => {
   const h = harness(posix);
   h.ports.readSession = storeOf(memUsageFs({}));

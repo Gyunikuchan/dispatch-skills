@@ -9,6 +9,7 @@ import type {
   RunOutcome,
 } from "../../../skills/dispatch/scripts/platforms/types.ts";
 import { wrapUpsOf } from "../../../skills/dispatch/scripts/toolkit/fanout/store.ts";
+import { scriptDelegate } from "../../helpers/reporting-delegate.ts";
 import { sessionFixture } from "../../helpers/session-world.ts";
 import { fanOutcomes, reviewLaunch, slot } from "./helpers/session.ts";
 import type { FixtureFanOut } from "./helpers/session.ts";
@@ -55,7 +56,7 @@ const harness = () => {
   const calls: Call[] = [];
   f.deps.clock = () => clock.now;
 
-  f.deps.delegate = (platform, request) => {
+  scriptDelegate(f, async (platform, request) => {
     const arms: (number | null)[] = [];
 
     const unsubscribe = request.softWrapUp?.subscribe((at) => {
@@ -63,7 +64,7 @@ const harness = () => {
     });
 
     // oxlint-disable-next-line promise/avoid-new -- externally resolved launch
-    return new Promise((resolve) => {
+    return await new Promise<RunOutcome>((resolve) => {
       calls.push({
         platform,
         model: request.model,
@@ -71,12 +72,12 @@ const harness = () => {
         arms,
         finish: async (outcome) => {
           unsubscribe?.();
-          resolve({ outcome, invocations: [] });
+          resolve(outcome);
           await settle();
         },
       });
     });
-  };
+  });
 
   const dir = path.join(f.session, "round");
 
@@ -160,11 +161,10 @@ test("a native voice counts toward the settled share once its reply on disk is v
       slot("copilot"),
     ],
     {
-      validate: (text) => ({
-        ok: text === "answer",
-        cls: "refusal",
-        reason: "partial",
-      }),
+      validate: (text) =>
+        text === "answer"
+          ? { ok: true, text }
+          : { ok: false, cls: "refusal", reason: "partial" },
     }
   );
 
@@ -201,7 +201,7 @@ test("a failed native voice that a later call relaunches on another host counts 
 
   const input = h.input([
     slot("codex", "native", false, true),
-    { ...slot("codex"), slot: "codex[1]", index: 1 },
+    { ...slot("codex"), slot: "codex[1]" },
     slot("agy"),
     slot("copilot"),
   ]);
@@ -236,7 +236,6 @@ test("the share arms every straggler once, from the moment it was reached", asyn
       models.map((model, index) => ({
         ...slot("codex", model),
         slot: `codex[${index}]`,
-        index,
       })),
       {
         review: reviewLaunch(h.f, { wrapUp: UNCAPPED }),

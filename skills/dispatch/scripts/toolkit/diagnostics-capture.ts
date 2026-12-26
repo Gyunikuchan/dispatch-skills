@@ -1,7 +1,3 @@
-import crypto from "node:crypto";
-import path from "node:path";
-
-import { toPosixPath } from "../lib/fs-ext.ts";
 import { sha256 } from "../lib/hash.ts";
 import {
   generateSkillHashes,
@@ -9,26 +5,25 @@ import {
   skillFingerprint,
 } from "../lib/integrity.ts";
 import { isRecord } from "../lib/json.ts";
-import type { PlatformId } from "../lib/platform-registry.ts";
 import { getDoc, putDoc, readDb, writeDb } from "../lib/session-db.ts";
 import { hostSessionId } from "../lib/session-id.ts";
 import { STATE_DIR } from "../lib/session-paths.ts";
-import type { DispatchRole, LaunchRole } from "../lib/usage/dispatch-role.ts";
-import { launchDigest } from "../lib/usage/dispatch-role.ts";
-import type { HostStage } from "../lib/usage/rows.ts";
 import { SPECS } from "../platforms/index.ts";
 import { launchMarksOf } from "../platforms/types.ts";
 import type { Invocation } from "../platforms/types.ts";
-import type { CaptureRecord, ToolAction } from "./capture-store.ts";
+import type { CaptureRecord } from "./capture-store.ts";
 import {
-  CALL_STAGES,
   callStageOf,
   captureWriter,
+  hiddenId,
+  hostThreadOf,
   readCapture,
 } from "./capture-store.ts";
 import { opt } from "./domain/defined.ts";
 import {
   delegateAgentId,
+  diagnosticSubject,
+  nativeOutcomeOf,
   REFUSED_REQUESTS,
   UNRECORDED_NAME,
 } from "./domain/diagnostic-events.ts";
@@ -36,6 +31,11 @@ import type { DiagnosticEvent } from "./domain/diagnostic-events.ts";
 import type { CapturedInvocation } from "./domain/diagnostics-facts.ts";
 import { recoveryRef, refusalMessage } from "./domain/diagnostics-gates.ts";
 import { normalizeUsage } from "./domain/diagnostics-usage.ts";
+import type { DispatchRole, LaunchRole } from "./domain/dispatch-role.ts";
+import { promptFileDigest } from "./domain/dispatch-role.ts";
+import type { HostStage } from "./domain/stages.ts";
+import type { ToolAction } from "./domain/tool-actions.ts";
+import { CALL_STAGES } from "./domain/tool-actions.ts";
 import type {
   CallObserver,
   CliDeps,
@@ -56,23 +56,6 @@ const contained = <T>(body: () => T | undefined): T | undefined => {
     return undefined;
   }
 };
-
-export const diagnosticSubject = (directory: string) =>
-  sha256(directory).slice(0, 16);
-
-/** Keyed hash of a platform id: stable per session path, and it reveals nothing of the id. */
-const hiddenId = (sessionPath: string, parts: readonly string[]) =>
-  crypto
-    .createHmac("sha256", path.resolve(sessionPath))
-    .update(JSON.stringify(parts))
-    .digest("hex")
-    .slice(0, 16);
-
-export const hostThreadOf = (
-  platform: PlatformId,
-  id: string,
-  sessionPath: string
-) => hiddenId(sessionPath, [platform, id]);
 
 const computeBuild = (skillRoot: string) =>
   sha256(JSON.stringify(Object.entries(generateSkillHashes(skillRoot))));
@@ -251,10 +234,7 @@ const applyEvent = (rows: CapturedInvocation[], event: DiagnosticEvent) => {
 
   if (event.kind === "native") {
     const row: CapturedInvocation = {
-      ...unlaunched(
-        "native",
-        event.state === "completed" ? "ok" : `native-${event.state}`
-      ),
+      ...unlaunched("native", nativeOutcomeOf(event.state)),
       ...opt("effort", named(event.effort)),
       nativeState: event.state,
     };
@@ -296,7 +276,6 @@ const applyEvent = (rows: CapturedInvocation[], event: DiagnosticEvent) => {
 
 // SECTION: Recovery
 
-/** Follows the review generation that a call resumes from an earlier capture: which slots it reused and which it launched again. */
 const recoveryTracker = () => {
   let resumed:
     | { directory: string; ref: string; unresolved?: number }
@@ -454,7 +433,7 @@ export const observeCall = (
         ...(record.launches ?? []),
         {
           role,
-          file: launchDigest(toPosixPath(path.relative(session, file))),
+          file: promptFileDigest(session, file),
         },
       ];
       save();
@@ -522,7 +501,7 @@ export const observeCall = (
       },
       finish(reply) {
         return contained(() => {
-          const outcome = reply.ok ? "ok" : (reply.reason ?? "fault");
+          const outcome = reply.ok ? "ok" : reply.reason;
 
           record.result = {
             end: deps.clock(),

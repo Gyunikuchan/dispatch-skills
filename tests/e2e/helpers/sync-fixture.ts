@@ -5,7 +5,7 @@ import path from "node:path";
 import { isRecord } from "../../../skills/dispatch/scripts/lib/json.ts";
 import { appendRecords } from "../../../skills/dispatch/scripts/toolkit/ledger-append.ts";
 import { FILE_PLAN } from "../../helpers/artifacts.ts";
-import { writeFile, writeFiles } from "../../helpers/files.ts";
+import { writeFile } from "../../helpers/files.ts";
 import { narrow, text, withFields } from "../../helpers/guards.ts";
 import { head, landTask } from "./delivery-run.ts";
 import { snapshot } from "./repo-snapshot.ts";
@@ -43,19 +43,6 @@ export const prepared = async (
 export const integrationHead = (r: Repo) =>
   r.git(["rev-parse", "HEAD"], r.integration);
 
-// A commit by another session or the user, made on the caller branch.
-export const callerCommit = (
-  r: Pick<Repo, "git" | "root">,
-  files: Record<string, string>,
-  message = "caller change"
-) => {
-  writeFiles(r.root, files);
-  r.git(["add", "--", ...Object.keys(files)]);
-  r.git(["commit", "-q", "-m", message]);
-
-  return head(r);
-};
-
 export const callerState = (r: Pick<Repo, "git">) => ({
   head: head(r),
   ref: r.git(["rev-parse", "--abbrev-ref", "HEAD"]),
@@ -83,26 +70,12 @@ export const unmerged = (r: Repo) =>
 export const parentsOf = (r: Repo, commit: string) =>
   r.git(["rev-list", "--parents", "-n", "1", commit], r.integration).split(" ");
 
-export const resumeOf = async (r: Repo) => {
-  const status = await r.run(["status", "show", "--resume"]);
-
-  assert.equal(status.exit, 0, JSON.stringify(status.output));
-
-  const { next, reason, action, guide } = narrow(
-    status.value,
-    withFields({ next: text, reason: text, action: text, guide: text })
-  );
-
-  return { next, reason, action, guide };
-};
-
 export const checked = async (r: Pick<Repo, "run">) => {
   const run = await r.run(["check", "run"]);
 
   assert.equal(run.exit, 0, JSON.stringify(run));
 };
 
-// The orchestrator's lite review note for the merge of one sync.
 export const noteSyncReview = async (
   r: Pick<Repo, "deps">,
   session: string,
@@ -122,7 +95,6 @@ export const noteSyncReview = async (
   );
 };
 
-// Commits a change in the integration worktree as a repair; a null content removes the file.
 export const repair = async (r: Repo, files: Record<string, string | null>) => {
   for (const [name, content] of Object.entries(files)) {
     const file = path.join(r.integration, name);

@@ -12,12 +12,13 @@ import {
 import {
   isDetailOpen,
   outline,
+  sectionBodies,
   sectionsNamed,
   structuralLines,
 } from "./markdown-structure.ts";
 import type { StructuralLine } from "./markdown-structure.ts";
 
-const SPEC_HEADINGS = {
+export const SPEC_HEADINGS = {
   glance: GLANCE_HEADING,
   intent: "## Intent & Problem",
   background: "## Background",
@@ -28,6 +29,10 @@ const SPEC_HEADINGS = {
   constraints: "## Constraints",
   discussion: "## Discussion Record",
 } as const;
+
+/** The authored text of the intent section; undefined without one. */
+export const specIntent = (source: string) =>
+  sectionBodies(source).get(SPEC_HEADINGS.intent.slice(3));
 
 const SPEC_SEVERITIES = {
   "missing-section": "warning",

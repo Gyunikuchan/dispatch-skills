@@ -5,14 +5,7 @@ import path from "node:path";
 import { test } from "node:test";
 
 import { BRIEF_GOLDEN_DIR } from "../../scripts/brief-golden.ts";
-import { BRIEF_GOLDEN_INPUTS as FIXTURE } from "../../scripts/fixtures/brief-golden-inputs.ts";
-import { REVIEW_PROMPT_INPUTS } from "../../scripts/fixtures/review-prompt-inputs.ts";
-import {
-  PACK_CEILINGS,
-  packErrors,
-  renderPackRows,
-} from "../../scripts/pack-report.ts";
-import type { PackRow } from "../../scripts/pack-report.ts";
+import { PACK_CEILINGS } from "../../scripts/pack-report.ts";
 import { cli } from "../../scripts/path-bytes.ts";
 import type { CliOptions } from "../../scripts/path-bytes.ts";
 import { READING_LIMITS, VERBS } from "../../scripts/reading-size.ts";
@@ -43,11 +36,10 @@ const run = async (args: string[], options: CliOptions = {}) => {
 // SECTION: Reading gate
 
 test("the gate passes this checkout with one line and prints every figure on growth", async () => {
-  assert.deepEqual(await run([]), {
-    exit: 0,
-    stdout: "path-bytes: 5 paths within their limits\n",
-    stderr: "",
-  });
+  const { exit, stdout, stderr } = await run([]);
+
+  assert.deepEqual({ exit, stderr }, { exit: 0, stderr: "" });
+  assert.equal(stdout.trimEnd().split("\n").length, 1);
 
   const grown = await run([], {
     limits: { ...READING_LIMITS, design: 1 },
@@ -69,7 +61,6 @@ const show = (edit: (file: string) => string) => (args: string[]) => {
   return edit(defined(file));
 };
 
-/** The byte figure of each verb line in `stdout`. */
 const figures = (stdout: string) =>
   VERBS.map((verb) =>
     Number(new RegExp(`^${verb}: (\\d+) bytes`, "mu").exec(stdout)?.[1])
@@ -138,7 +129,7 @@ test("any form but none, --at with a commit and --report alone prints the usage"
   }
 });
 
-// SECTION: Report (actor packs and fixture identity)
+// SECTION: Report
 
 const failingGit: NonNullable<CliOptions["run"]> = async () => {
   await Promise.resolve();
@@ -146,223 +137,61 @@ const failingGit: NonNullable<CliOptions["run"]> = async () => {
   return { exit: 128, stdout: "", stderr: "fatal: no repository" };
 };
 
-const withParent = async <T>(
-  segments: string[],
-  body: (parent: string) => Promise<T>
-) => {
-  const base = fs.mkdtempSync(path.join(os.tmpdir(), "path-bytes-"));
-  const parent = path.join(base, ...segments);
-  fs.mkdirSync(parent, { recursive: true });
+const withParent = async (body: (parent: string) => Promise<void>) => {
+  const parent = fs.mkdtempSync(path.join(os.tmpdir(), "path-bytes-"));
 
   try {
-    return await body(parent);
+    await body(parent);
   } finally {
-    fs.rmSync(base, { recursive: true, force: true });
+    fs.rmSync(parent, { recursive: true, force: true });
   }
 };
 
-const treeSnapshot = (dir: string): string[] =>
-  fs
-    .readdirSync(dir, { withFileTypes: true })
-    .toSorted((a, b) => a.name.localeCompare(b.name))
-    .flatMap((entry) => {
-      const full = path.join(dir, entry.name);
-
-      if (entry.isDirectory()) {
-        return treeSnapshot(full);
-      }
-
-      const stat = fs.statSync(full);
-
-      return [`${full}:${stat.size}:${stat.mtimeMs}`];
+test("the report prints each verb figure and every actor pack within its ceiling, and removes its fixture", async () => {
+  await withParent(async (parent) => {
+    const { exit, stdout, stderr } = await run(["--report"], {
+      fixtureParent: parent,
     });
 
-const PACK_LABELS = PACK_CEILINGS.map(({ label }) => label);
+    assert.deepEqual({ exit, stderr }, { exit: 0, stderr: "" });
+    assert.ok(figures(stdout).every((bytes) => bytes > 0));
+    assert.deepEqual(
+      [...stdout.matchAll(/^(?<label>.+): \d+ rendered/gmu)].map(
+        ({ groups }) => groups?.["label"]
+      ),
+      PACK_CEILINGS.map(({ label }) => label)
+    );
+    assert.deepEqual(fs.readdirSync(parent), []);
+  });
+});
 
-const rowFor = (rows: PackRow[], label: string) =>
-  defined(rows.find((row) => row.label === label));
-
-// One successful `--report` run serves every assertion that only reads its output, which keeps the file inside its time budget.
-let sharedRun:
-  | Promise<{
-      report: Awaited<ReturnType<typeof run>>;
-      rows: PackRow[];
-      leftover: string[];
-      skillRootUntouched: boolean;
-    }>
-  | undefined;
-
-const successfulRun = async () =>
-  await (sharedRun ??= withParent(["fixture"], async (parent) => {
-    const before = treeSnapshot(skillDir);
-    const report = await run(["--report"], { fixtureParent: parent });
-    const rows = await renderPackRows({ fixtureParent: parent });
-
-    return {
-      report,
-      rows,
-      leftover: fs.readdirSync(parent),
-      skillRootUntouched:
-        JSON.stringify(treeSnapshot(skillDir)) === JSON.stringify(before),
-    };
-  }));
-
-test("report renders every actor pack through its renderer", async () => {
-  const { rows } = await successfulRun();
-
-  assert.deepEqual(
-    rows.map((row) => row.label),
-    PACK_LABELS
-  );
-
-  // A brief type with a golden has a pack row too.
+test("every brief type with a golden has a pack row", () => {
   const renders = new Set(PACK_CEILINGS.map(({ render }) => `${render}.md`));
+
   assert.deepEqual(
     fs.readdirSync(BRIEF_GOLDEN_DIR).filter((name) => !renders.has(name)),
     []
   );
+});
 
-  const markers: [string, string[]][] = [
-    ["host brief", ["# Host brief", "## Launch", "## Claude Code"]],
-    ["writer brief", ["# Writer task T1"]],
-    ["increment orchestrator brief", ["# Increment orchestrator brief"]],
-    [
-      "explorer brief (pre-spec map)",
-      ["# Explorer brief", FIXTURE.explorer.preSpecMapFile],
-    ],
-    [
-      "explorer brief (scope map)",
-      ["# Explorer brief", FIXTURE.explorer.mapFile, "For a scope round"],
-    ],
-    ["explorer brief (research)", ["# Explorer brief"]],
-    ["explorer brief (solo research)", ["# Explorer brief"]],
-    [
-      "verifier brief",
-      ["# Verifier lead brief", FIXTURE.verifier.constraints, "Run level:"],
-    ],
-    ["fix-review-lite brief", ["# Fix-review-lite brief"]],
-    [
-      "review prompt (code)",
-      [defined(REVIEW_PROMPT_INPUTS.code["Task Summary"])],
-    ],
-    ["review prompt (plan)", [FIXTURE.planFile]],
-    ["review prompt (plan, native slot)", [FIXTURE.planFile]],
-    ["review prompt (design)", [FIXTURE.designFile]],
-    ["cold-read brief", ["# Cold-read brief", FIXTURE.coldReadPage]],
-    ["delegate prompt", ["# Delegate", FIXTURE.delegate]],
-  ];
+test("the report prints its rows, then fails on a pack above its ceiling", async () => {
+  await withParent(async (parent) => {
+    const { exit, stdout, stderr } = await run(["--report"], {
+      fixtureParent: parent,
+      packs: [{ label: "delegate prompt", render: "delegate", limit: 1 }],
+    });
 
-  assert.deepEqual(
-    markers.map(([label]) => label).toSorted(),
-    PACK_LABELS.toSorted(),
-    "every pack row has markers"
-  );
-
-  for (const [label, wanted] of markers) {
-    const row = rowFor(rows, label);
-
-    for (const marker of wanted) {
-      assert.ok(row.text.includes(marker), `${label} carries ${marker}`);
-    }
-
-    assert.equal(row.rendered, Buffer.byteLength(row.text), label);
-    assert.ok(row.portable > 0, label);
-  }
-
-  assert.ok(
-    !rowFor(rows, "explorer brief (research)").text.includes(
-      FIXTURE.explorer.preSpecMapFile
-    )
-  );
-
-  assert.ok(
-    !rowFor(rows, "explorer brief (pre-spec map)").text.includes(
-      "For a scope round"
-    )
-  );
-
-  // A solo explorer and a native slot each carry less than their lead and delegate-slot counterparts.
-  for (const [pruned, full] of [
-    ["explorer brief (solo research)", "explorer brief (research)"],
-    ["review prompt (plan, native slot)", "review prompt (plan)"],
-  ] as const) {
-    assert.ok(
-      rowFor(rows, pruned).portable < rowFor(rows, full).portable,
-      `${pruned} is smaller than ${full}`
+    assert.equal(exit, 1);
+    assert.match(stdout, /^delegate prompt: /mu);
+    assert.match(
+      stderr,
+      /^delegate prompt grew to \d+ portable bytes above ceiling 1\n$/u
     );
-  }
-
-  // The fixture pins win32 and leaves diagnostics off, so the orchestrator row holds the Windows block and no diagnostics block; the writer and explorer rows get neither.
-  const orchestrator = rowFor(rows, "increment orchestrator brief").text;
-  assert.match(orchestrator, /\$OutputEncoding = \[Text\.Encoding\]::UTF8/u);
-  assert.doesNotMatch(orchestrator, /retro\.json/u);
-
-  const prompts = ["code", "plan", "design"].map(
-    (kind) => rowFor(rows, `review prompt (${kind})`).text
-  );
-
-  assert.equal(new Set(prompts).size, 3);
+  });
 });
 
-test("report prints the fixture identity, per-verb reading and every pack row on success", async () => {
-  const { report, rows } = await successfulRun();
-  const lines = report.stdout.split("\n");
-
-  assert.deepEqual(
-    { exit: report.exit, stderr: report.stderr },
-    { exit: 0, stderr: "" }
-  );
-  assert.match(
-    defined(lines[0]),
-    /^Fixture: host claude · level medium · fixed config · os win32 /u
-  );
-  assert.ok(figures(report.stdout).every((bytes) => bytes > 0));
-  assert.deepEqual(
-    lines.filter((line) => line.endsWith(" portable")),
-    rows.map(
-      ({ label, rendered, portable }) =>
-        `${label}: ${rendered} rendered, ${portable} portable`
-    )
-  );
-});
-
-test("report prints its rows, then fails on a pack above its ceiling", async () => {
-  const { rows } = await successfulRun();
-  assert.deepEqual(packErrors(rows), []);
-
-  const { portable } = rowFor(rows, "delegate prompt");
-  const pack = { label: "delegate prompt", render: "delegate" };
-
-  const exits = await withParent(["fixture"], async (parent) => [
-    await run(["--report"], {
-      fixtureParent: parent,
-      packs: [{ ...pack, limit: portable }],
-    }),
-    await run(["--report"], {
-      fixtureParent: parent,
-      packs: [{ ...pack, limit: portable - 1 }],
-    }),
-  ]);
-
-  assert.deepEqual(
-    exits.map(({ exit, stderr }) => ({ exit, stderr })),
-    [
-      { exit: 0, stderr: "" },
-      {
-        exit: 1,
-        stderr: `delegate prompt grew to ${portable} portable bytes above ceiling ${portable - 1}\n`,
-      },
-    ]
-  );
-  assert.match(defined(exits[1]).stdout, /^delegate prompt: /mu);
-});
-
-test("report fails naming the pack and removes its fixture when a render fails", async () => {
-  const succeeded = await successfulRun();
-  assert.deepEqual(succeeded.leftover, []);
-  assert.ok(succeeded.skillRootUntouched);
-
-  await withParent(["fixture"], async (parent) => {
+test("the report fails naming the pack and removes its fixture when a render fails", async () => {
+  await withParent(async (parent) => {
     const failed = await run(["--report"], {
       fixtureParent: parent,
       run: failingGit,

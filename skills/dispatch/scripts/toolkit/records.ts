@@ -194,6 +194,8 @@ const listOf = <T>(
   },
 });
 
+const commits = listOf(git, "an array of full Git object ids");
+
 const array = listOf(text, "an array of non-blank strings");
 
 const reviewFindings = listOf(
@@ -253,7 +255,7 @@ const assertFields: <F extends Fields>(
     if (Object.hasOwn(value, key)) {
       rule.parse(value[key], `${prefix}.${key}`);
     } else if (!isOptional(rule)) {
-      // Fields before `key` passed or threw already, so every other absent field follows it; one message lets one retry fix them all.
+      // One message names every absent field, so one retry fixes them all.
       const others = Object.entries(fields)
         .filter(
           ([name, other]) =>
@@ -327,7 +329,7 @@ const evidencePath = check(
   isEvidencePath
 );
 
-// SECTION: Coverage decisions
+const evidencePaths = listOf(evidencePath, "an array of evidence paths");
 
 export const coverageDecision = (
   summary: unknown
@@ -431,7 +433,6 @@ const assertEnvelope: (
 export const isAlternativeFix = (fix: unknown): fix is string =>
   typeof fix === "string" && fix.startsWith("alternative:");
 
-/** A grant adds rounds; close and defer grant none. */
 const CEILING_DECISIONS: ReadonlyMap<string, "grant" | "close" | "defer"> =
   new Map([
     ["re-author", "grant"],
@@ -703,10 +704,12 @@ interface PhaseContract extends DataContract {
   readonly appended?: Fields;
 }
 
-/** The required fact makes a new phase fail the type check until classed. */
+/** The required facts make a new phase fail the type check until classed. */
 interface IntegratePhase extends PhaseContract {
   /** A user decision on a tree lapses after a phase that moves it. */
   readonly movesTree: boolean;
+  /** The phase can follow a landed delivery and leave the integration as it landed. */
+  readonly followsLanding: boolean;
   /** The field that holds the commit the phase moved the integration head to. */
   readonly head?: string;
 }
@@ -757,35 +760,51 @@ const droppedFields = { reason: text, head: git, ref: text };
 
 const squashedFields = {
   commit: git,
-  replaced: listOf(git, "an array of full Git object ids"),
+  replaced: commits,
   ref: text,
 };
 
-const MOVE_ENDS = {
-  reopened: nested({ phase: choice("reopened"), ...reopenedFields }),
-  dropped: nested({ phase: choice("dropped"), ...droppedFields }),
-  squashed: nested({ phase: choice("squashed"), ...squashedFields }),
+const endedBy = <const P extends string, F extends Fields>(
+  phase: P,
+  fields: F
+) => ({ phase, end: nested({ phase: choice(phase), ...fields }) });
+
+const MOVES = {
+  reopen: endedBy("reopened", reopenedFields),
+  drop: endedBy("dropped", droppedFields),
+  squash: endedBy("squashed", squashedFields),
 };
 
-type MoveEnd = Parsed<(typeof MOVE_ENDS)[keyof typeof MOVE_ENDS]>;
+type MoveAction = keyof typeof MOVES;
 
-const MOVE_END_SHAPE =
-  "the complete data of a reopened, dropped or squashed row";
+type MovePair = {
+  [A in MoveAction]: { action: A; end: Parsed<(typeof MOVES)[A]["end"]> };
+}[MoveAction];
 
-const moveEnd: Rule<MoveEnd> = {
-  shape: MOVE_END_SHAPE,
-  parse: (value, field) => {
-    const phase = isRecord(value) ? value["phase"] : undefined;
+const moveAction = check(
+  `one of ${Object.keys(MOVES).join(", ")}`,
+  (value): value is MoveAction => isString(value) && Object.hasOwn(MOVES, value)
+);
 
-    if (phase !== "reopened" && phase !== "dropped" && phase !== "squashed") {
-      invalid(field, MOVE_END_SHAPE);
-    }
+const endPhases = Object.values(MOVES).map(({ phase }) => phase);
 
-    return MOVE_ENDS[phase].parse(value, field);
-  },
+const moveEnd = check(
+  `the complete data of a ${endPhases.slice(0, -1).join(", ")} or ${endPhases.at(-1)} row`,
+  (value): value is object => isRecord(value)
+);
+
+const checkMovePair: (data: JsonObject) => asserts data is MovePair = ({
+  action,
+  end,
+}) => {
+  const { phase, end: rule } = MOVES[moveAction.parse(action, "data.action")];
+
+  if (!isRecord(end) || end["phase"] !== phase) {
+    invalid("data.end", moveEnd.shape);
+  }
+
+  rule.parse(end, "data.end");
 };
-
-const moveAction = choice("reopen", "drop", "squash");
 
 const incrementIdentity = {
   increment: incrementId,
@@ -921,10 +940,12 @@ const LEDGER_KINDS = {
     phases: {
       opened: {
         movesTree: false,
+        followsLanding: false,
         fields: { path: text, branch: text, base: git, dest },
       },
       verification: {
         movesTree: false,
+        followsLanding: false,
         fields: {
           cycle: positive,
           outcome: optional(choice("proved", "partial", "no-op")),
@@ -932,16 +953,14 @@ const LEDGER_KINDS = {
           reason: text,
           open: array,
           report: optional(evidencePath),
-          reports: optional(listOf(evidencePath, "an array of evidence paths")),
-          artifacts: optional(
-            listOf(evidencePath, "an array of evidence paths")
-          ),
+          reports: optional(evidencePaths),
+          artifacts: optional(evidencePaths),
           dirty: optional(bool),
           target: optional(choice("integration", "other")),
           spec: optional(specPath),
           claims: optional(array),
           corrections: optional(text),
-          covers: optional(listOf(git, "an array of full Git object ids")),
+          covers: optional(commits),
         },
         check: checkVerification,
         author: "agent",
@@ -949,6 +968,7 @@ const LEDGER_KINDS = {
       },
       "verification-brief": {
         movesTree: false,
+        followsLanding: false,
         fields: {
           cycle: positive,
           briefs: listOf(text, "an array of brief paths"),
@@ -956,11 +976,13 @@ const LEDGER_KINDS = {
       },
       "verification-recheck": {
         movesTree: false,
+        followsLanding: false,
         fields: { cycle: positive, head: git, reason: text },
         author: "agent",
       },
       "final-integration": {
         movesTree: false,
+        followsLanding: false,
         fields: {
           head: git,
           checks: commandList,
@@ -970,36 +992,44 @@ const LEDGER_KINDS = {
       },
       started: {
         movesTree: true,
+        followsLanding: false,
         fields: { task: text, candidate: git },
       },
       conflict: {
         movesTree: true,
+        followsLanding: false,
         fields: { task: text, paths: array },
       },
       done: {
         movesTree: true,
+        followsLanding: false,
         head: "commit",
         fields: { task: text, commit: git },
       },
       abandoned: {
         movesTree: false,
+        followsLanding: false,
         fields: { task: text, candidate: git, reason: text },
       },
       fix: {
         movesTree: true,
+        followsLanding: false,
         head: "commit",
         fields: { commit: git, reason: text, reviewFix: optional(reviewFix) },
       },
       "sync-started": {
         movesTree: true,
+        followsLanding: false,
         fields: { from: git, to: git, head: git },
       },
       "sync-conflict": {
         movesTree: true,
+        followsLanding: false,
         fields: { to: git, paths: array },
       },
       synced: {
         movesTree: true,
+        followsLanding: false,
         head: "merge",
         fields: {
           from: git,
@@ -1007,43 +1037,64 @@ const LEDGER_KINDS = {
           head: git,
           merge: git,
           resolved: optional(array),
-          own: optional(listOf(git, "an array of full Git object ids")),
+          own: optional(commits),
         },
       },
       "deliver-started": {
         movesTree: true,
+        followsLanding: false,
         fields: { dest, from: git, source: git },
       },
       delivered: {
         movesTree: true,
+        followsLanding: false,
         fields: { dest, from: git, source: git, noop: optional(bool) },
       },
       withdrawn: {
         movesTree: true,
+        followsLanding: false,
         fields: { dest, from: git, source: git },
       },
       "commit-differs": {
         movesTree: false,
-        fields: { commits: listOf(git, "an array of full Git object ids") },
+        followsLanding: false,
+        fields: { commits },
       },
       committed: {
         movesTree: true,
+        followsLanding: true,
         fields: { commit: git, source: git, differing: optional(array) },
       },
       reopened: {
         movesTree: true,
+        followsLanding: false,
         head: "merge",
         fields: reopenedFields,
       },
-      dropped: { movesTree: false, fields: droppedFields },
-      squashed: { movesTree: false, fields: squashedFields },
+      dropped: {
+        movesTree: false,
+        followsLanding: false,
+        fields: droppedFields,
+      },
+      squashed: {
+        movesTree: false,
+        followsLanding: true,
+        fields: squashedFields,
+      },
       "move-started": {
         movesTree: false,
+        followsLanding: true,
         fields: { action: moveAction, from: git, to: git, end: moveEnd },
+        check: checkMovePair,
       },
-      "move-cancelled": { movesTree: false, fields: { action: moveAction } },
+      "move-cancelled": {
+        movesTree: false,
+        followsLanding: false,
+        fields: { action: moveAction },
+      },
       closed: {
         movesTree: false,
+        followsLanding: true,
         fields: { reason: text },
       },
     },
@@ -1094,7 +1145,12 @@ type PhaseEntry<
 
 type PhaseData<K extends PhasedKind, P extends PhaseOf<K>> = {
   phase: P;
-} & (PhaseEntry<K, P> extends { fields: infer F } ? FieldData<F> : never);
+} & (PhaseEntry<K, P> extends { fields: infer F } ? FieldData<F> : never) &
+  (PhaseEntry<K, P> extends {
+    check: (data: JsonObject) => asserts data is infer C extends JsonObject;
+  }
+    ? C
+    : unknown);
 
 type StoredPhaseData<K extends PhasedKind, P extends PhaseOf<K>> = PhaseData<
   K,
@@ -1123,6 +1179,9 @@ const INTEGRATE_PHASES: Readonly<Record<PhaseOf<"integrate">, IntegratePhase>> =
 
 export const movesTree = ({ data }: LedgerRecord<"integrate">) =>
   INTEGRATE_PHASES[data.phase].movesTree;
+
+export const followsLanding = ({ data }: LedgerRecord<"integrate">) =>
+  INTEGRATE_PHASES[data.phase].followsLanding;
 
 export const recordedHead = ({ data }: LedgerRecord<"integrate">) => {
   const { head } = INTEGRATE_PHASES[data.phase];
@@ -1154,7 +1213,6 @@ export function rowsOf(
   );
 }
 
-/** Every stored row in order, the dropped ones too. */
 export const allRows = ({ records, dropped = [] }: Fold) =>
   [...records, ...dropped].toSorted((a, b) => a.seq - b.seq);
 

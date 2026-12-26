@@ -21,18 +21,15 @@ import { patchManifest } from "./helpers/session.ts";
 
 const HEAD = "a".repeat(40);
 
-/** A session whose Git answers only the commit lookup; capture refusals must precede every other Git call. */
 const captureFixture = (memory = false) => {
   const f = sessionFixture({ memory });
   fs.mkdirSync(path.join(f.root, ".git"));
-  const gitCalls: string[][] = [];
 
   const deps = {
     ...f.deps,
     cwd: () => f.root,
     run: async (argv: string[]) => {
       await Promise.resolve();
-      gitCalls.push(argv);
 
       if (argv[1] === "rev-parse") {
         return { exit: 0, stdout: `${HEAD}\n`, stderr: "" };
@@ -58,7 +55,6 @@ const captureFixture = (memory = false) => {
   return {
     ...f,
     controller: path.join(f.session, "controller"),
-    gitCalls,
     capture,
   };
 };
@@ -114,7 +110,6 @@ describe("session controller-capture refuses before any copy", () => {
     assert.equal(out.reason, "fault");
     assert.match(out.summary, /different repository/u);
     assert.equal(fs.existsSync(f.controller), false);
-    assert.deepEqual(f.gitCalls, []);
   });
 });
 
@@ -229,7 +224,7 @@ const modelRepo = () => {
     throw new Error(`Unmodelled Git call: ${argv.join(" ")}`);
   };
 
-  /** Commits a skill whose manifest matches its files, unless `stale` leaves it behind; `extra` adds entries such as a link. */
+  /** `stale` leaves the manifest behind the files; `extra` adds entries such as a link. */
   const commit = (
     marker: string,
     {

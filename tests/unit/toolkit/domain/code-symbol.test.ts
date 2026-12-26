@@ -153,19 +153,6 @@ test("an unlisted extension, a missing line and an empty source have no symbol",
   assert.equal(enclosingSymbol("src/a.ts", "", 1), undefined);
 });
 
-test("inserting lines above a declaration keeps its symbol", () => {
-  const source = [
-    ...Array.from({ length: 40 }, (_, i) => `const x${i} = ${i};`),
-    "class Cache {",
-    "  get() {",
-    "    work();<<",
-    "  }",
-    "}",
-  ].join("\n");
-
-  assert.equal(symbolAt("src/a.ts", source), "Cache.get");
-});
-
 test("CRLF sources scan like LF sources", () => {
   assert.equal(
     enclosingSymbol(

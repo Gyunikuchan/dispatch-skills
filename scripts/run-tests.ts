@@ -12,7 +12,6 @@ import { directGitFolder } from "./direct-git.ts";
 import reporter from "./test-reporter.ts";
 import { E2E_TIER, isE2eFile, TIERS } from "./test-tiers.ts";
 
-/** Preloads of every test process: per-run temp isolation and the spawn block outside the e2e tier. */
 const TEST_IMPORTS = [
   "--import=./tests/helpers/isolated-temp.ts",
   "--import=./tests/helpers/block-spawn.ts",
@@ -21,7 +20,7 @@ const TEST_IMPORTS = [
 
 const REPORTER = "--test-reporter=./scripts/test-reporter.ts";
 
-/** Default-suite workers: 3/4 of the cores (fastest measured on 16), floored at the former 8 for smaller hosts. */
+/** 3/4 of the cores was the fastest on 16 cores; the floor serves smaller hosts. */
 const DEFAULT_CONCURRENCY = Math.max(
   8,
   Math.floor(availableParallelism() * 0.75)

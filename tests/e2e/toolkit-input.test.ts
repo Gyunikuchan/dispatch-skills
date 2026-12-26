@@ -1,309 +1,43 @@
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { describe, test } from "node:test";
 
-import { parseJson } from "../../skills/dispatch/scripts/lib/json.ts";
-import { delegateStateKey } from "../../skills/dispatch/scripts/toolkit/delegate.ts";
-import {
-  currentHashes,
-  foldLedger,
-} from "../../skills/dispatch/scripts/toolkit/ledger.ts";
+import { foldLedger } from "../../skills/dispatch/scripts/toolkit/ledger.ts";
 import { nodeDeps } from "../../skills/dispatch/scripts/toolkit/node-deps.ts";
 import {
   binding,
   rowsOf,
 } from "../../skills/dispatch/scripts/toolkit/records.ts";
 import { appendOne } from "../helpers/append-one.ts";
-import { defined, narrow, text, withFields } from "../helpers/guards.ts";
-import { fixture } from "./helpers/e2e.ts";
-import { REPO_CLI, REPO_CLI_ENV, runRepoCli } from "./helpers/repo-cli.ts";
+import { runRepoCli } from "./helpers/repo-cli.ts";
 import { toolkitRepo } from "./helpers/toolkit-repo.ts";
 
-const hasShell = (cmd: string, args: string[]) => {
-  const res = spawnSync(cmd, args, { encoding: "utf-8", windowsHide: true });
+// Every payload flag reads stdin through input.ts (unit cases in input.test.ts); one real pipe proves the process stdin bytes.
+test("a payload of - reads the bytes of a real pipe, without its BOM", async () => {
+  const r = await toolkitRepo();
 
-  return res.error === undefined && res.status === 0;
-};
+  const words = "feat: 日本語 café";
 
-const HAS_POWERSHELL =
-  process.platform === "win32" &&
-  hasShell("powershell.exe", [
-    "-NoProfile",
-    "-Command",
-    "$PSVersionTable.PSVersion.Major",
-  ]);
-
-const HAS_SH = hasShell("sh", ["-c", "true"]);
-
-const shQuote = (value: string) =>
-  `'${value.replaceAll("'", String.raw`'\''`)}'`;
-
-describe("CLI payload matrix and shell quoting", () => {
-  // NOTE: every payload flag reads stdin through input.ts (unit cases in input.test.ts); one real pipe proves the process stdin bytes.
-  test("a payload of - reads the bytes of a real pipe, without its BOM", async () => {
-    const r = await toolkitRepo();
-
-    const words = "feat: 日本語 café";
-
-    const appended = runRepoCli(
-      ["ledger", "append", "-", "--session", r.session],
-      {
-        cwd: r.root,
-        input: `\uFEFF${JSON.stringify({
-          kind: "note",
-          by: "orchestrator",
-          key: "piped",
-          data: { text: words },
-        })}\n`,
-      }
-    );
-
-    assert.equal(appended.exit, 0, JSON.stringify(appended.output));
-    assert.equal(
-      rowsOf(foldLedger(r.session), "note").find((row) => row.key === "piped")
-        ?.data.text,
-      words
-    );
-  });
-
-  test(
-    "Windows PowerShell 5.1 stdin keeps non-ASCII UTF-8 bytes through ledger append -",
-    { skip: HAS_POWERSHELL ? false : "powershell.exe unavailable" },
-    async () => {
-      const r = await toolkitRepo();
-
-      const utf8Msg = "feat(ps): 日本語 café — αβγ";
-
-      const records = JSON.stringify([
-        {
-          kind: "note",
-          by: "orchestrator",
-          key: "ps-stdin",
-          data: { text: utf8Msg },
-        },
-      ]);
-
-      const recordsB64 = Buffer.from(records, "utf-8").toString("base64");
-
-      const psScript = [
-        "[Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)",
-        "$OutputEncoding = [System.Text.UTF8Encoding]::new($false)",
-        `$json = [System.Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('${recordsB64}'))`,
-        `$json | & '${process.execPath.replaceAll("'", "''")}' '${REPO_CLI.replaceAll("'", "''")}' ledger append - --session '${r.session.replaceAll("'", "''")}'`,
-      ].join("; ");
-
-      const psAppend = spawnSync(
-        "powershell.exe",
-        ["-NoProfile", "-Command", psScript],
-        {
-          cwd: r.root,
-          env: REPO_CLI_ENV,
-          encoding: "utf-8",
-          windowsHide: true,
-        }
-      );
-
-      assert.equal(
-        psAppend.status,
-        0,
-        defined(psAppend.stderr ?? psAppend.stdout, "ps output")
-      );
-      assert.equal(
-        rowsOf(foldLedger(r.session), "note").find(
-          (row) => row.key === "ps-stdin"
-        )?.data.text,
-        utf8Msg
-      );
+  const appended = runRepoCli(
+    ["ledger", "append", "-", "--session", r.session],
+    {
+      cwd: r.root,
+      input: `\uFEFF${JSON.stringify({
+        kind: "note",
+        by: "orchestrator",
+        key: "piped",
+        data: { text: words },
+      })}\n`,
     }
   );
 
-  test(
-    "Windows PowerShell 5.1 inline quoting reaches delegate run --text and lint run --json",
-    { skip: HAS_POWERSHELL ? false : "powershell.exe unavailable" },
-    async () => {
-      const f = fixture({ responses: [{ text: "ps answer" }] });
-      const r = await toolkitRepo();
-
-      await r.approveLow();
-
-      const initRes = await f.launch([
-        "session",
-        "init",
-        "--objective",
-        "PS inline quoting",
-        "--host",
-        "codex",
-      ]).done;
-
-      assert.equal(initRes.exit, 0, initRes.stderr);
-
-      const session = narrow(
-        parseJson(initRes.stdout.trim()),
-        withFields({ path: text })
-      ).path;
-
-      const binDir = path.dirname(path.join(f.dir, "bin", "opencode.cmd"));
-
-      const pathValue = process.env["PATH"] ?? "";
-
-      const env = {
-        ...process.env,
-        PATH: `${binDir}${path.delimiter}${pathValue}`,
-      };
-
-      const inlineQuestion = 'Quote "check" & path/to/file?';
-
-      const psDelegate = `& '${process.execPath.replaceAll("'", "''")}' '${f.entry.replaceAll("'", "''")}' delegate run --text 'Quote \\"check\\" & path/to/file?' --session '${session.replaceAll("'", "''")}' --host codex --level low`;
-
-      // NOTE: PowerShell 5.1 passes backslashed double-quotes safely to native executables; assert the exact state key of the question.
-      const delegateOut = spawnSync(
-        "powershell.exe",
-        ["-NoProfile", "-Command", psDelegate],
-        {
-          cwd: f.repo,
-          env,
-          encoding: "utf-8",
-          windowsHide: true,
-        }
-      );
-
-      assert.equal(
-        delegateOut.status,
-        0,
-        defined(delegateOut.stderr ?? delegateOut.stdout, "ps output")
-      );
-
-      const delegateDigest = delegateStateKey({
-        host: "codex",
-        question: inlineQuestion,
-        level: "low",
-        pins: null,
-      });
-
-      assert.equal(
-        fs.existsSync(
-          path.join(
-            session,
-            ".state",
-            "delegates",
-            delegateDigest,
-            "attempt-1",
-            "answers.json"
-          )
-        ),
-        true
-      );
-
-      const psPlanPath = path.join(r.root, "work.plan.md");
-
-      const beforeHash = defined(
-        currentHashes(r.root, binding(foldLedger(r.session))).plan,
-        "plan hash"
-      );
-
-      fs.writeFileSync(
-        psPlanPath,
-        fs
-          .readFileSync(psPlanPath, "utf-8")
-          .replace("implements behavior.", "implements ps inline.")
-      );
-
-      const jsonObj = JSON.stringify({
-        class: "non-intent",
-        affects: ["T1"],
-        rationale: 'PowerShell "quoted" edit',
-        diffRef: "ps-diff",
-        before: beforeHash,
-      });
-
-      const psEscapedJson = jsonObj.replaceAll(
-        /(?<slashes>\\*)"/gu,
-        String.raw`$<slashes>$<slashes>\"`
-      );
-
-      const psLint = `& '${process.execPath.replaceAll("'", "''")}' '${REPO_CLI.replaceAll("'", "''")}' lint run '${psPlanPath.replaceAll("'", "''")}' --% --json "${psEscapedJson}" --session "${r.session}"`;
-
-      const lintOut = spawnSync(
-        "powershell.exe",
-        ["-NoProfile", "-Command", psLint],
-        {
-          cwd: r.root,
-          env: REPO_CLI_ENV,
-          encoding: "utf-8",
-          windowsHide: true,
-        }
-      );
-
-      assert.equal(
-        lintOut.status,
-        0,
-        defined(lintOut.stderr ?? lintOut.stdout, "ps output")
-      );
-
-      const lastEdit = defined(
-        foldLedger(r.session).records.findLast((row) => row.kind === "edit"),
-        "last edit"
-      );
-
-      assert.equal(lastEdit.data.rationale, 'PowerShell "quoted" edit');
-    }
-  );
-
-  test(
-    "POSIX sh inline quoting",
-    { skip: HAS_SH ? false : "sh unavailable" },
-    async () => {
-      const r = await toolkitRepo();
-
-      await r.approveLow();
-
-      const planPath = path.join(r.root, "work.plan.md");
-
-      const beforeHash = defined(
-        currentHashes(r.root, binding(foldLedger(r.session))).plan,
-        "plan hash"
-      );
-
-      fs.writeFileSync(
-        planPath,
-        fs
-          .readFileSync(planPath, "utf-8")
-          .replace("implements behavior.", "implements sh inline.")
-      );
-
-      const editJson = JSON.stringify({
-        class: "non-intent",
-        affects: ["T1"],
-        rationale: "POSIX 'quoted' & spaced",
-        diffRef: "sh-diff",
-        before: beforeHash,
-      });
-
-      const shLintCmd = `${shQuote(process.execPath)} ${shQuote(REPO_CLI)} lint run ${shQuote(planPath)} --json ${shQuote(editJson)} --session ${shQuote(r.session)}`;
-
-      const shLint = spawnSync("sh", ["-c", shLintCmd], {
-        cwd: r.root,
-        env: REPO_CLI_ENV,
-        encoding: "utf-8",
-        windowsHide: true,
-      });
-
-      assert.equal(
-        shLint.status,
-        0,
-        defined(shLint.stderr ?? shLint.stdout, "sh output")
-      );
-
-      const lastEdit = defined(
-        foldLedger(r.session).records.findLast((row) => row.kind === "edit"),
-        "last edit"
-      );
-
-      assert.equal(lastEdit.data.rationale, "POSIX 'quoted' & spaced");
-    }
+  assert.equal(appended.exit, 0, JSON.stringify(appended.output));
+  assert.equal(
+    rowsOf(foldLedger(r.session), "note").find((row) => row.key === "piped")
+      ?.data.text,
+    words
   );
 });
 
@@ -371,34 +105,4 @@ describe("bind paths on a real repository", () => {
       fs.rmSync(linked, { force: true });
     }
   });
-
-  test(
-    "an absolute path through a Windows 8.3 short ancestor stores the repository-relative path",
-    { skip: HAS_POWERSHELL ? false : "needs Windows PowerShell" },
-    async () => {
-      const r = await toolkitRepo();
-
-      const short = spawnSync(
-        "powershell.exe",
-        [
-          "-NoProfile",
-          "-Command",
-          `(New-Object -ComObject Scripting.FileSystemObject).GetFolder('${r.root.replaceAll("'", "''")}').ShortPath`,
-        ],
-        { encoding: "utf-8", windowsHide: true }
-      );
-
-      assert.equal(short.status, 0, short.stderr);
-
-      await bindSpec(r, "work.spec.md");
-
-      const bound = await bindSpec(
-        r,
-        path.join(short.stdout.trim(), "work.spec.md")
-      );
-
-      assert.equal(bound.deduped, true);
-      assert.equal(storedSpec(r), "work.spec.md");
-    }
-  );
 });

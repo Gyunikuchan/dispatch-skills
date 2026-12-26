@@ -1,32 +1,25 @@
 import { ToolError } from "../lib/tool-error.ts";
 import { checkRun } from "./check.ts";
-import type { HandlerContext, HandlerResult } from "./handler.ts";
+import type { HandlerContext, RefusedReply } from "./handler.ts";
 import { integrate } from "./integrate.ts";
 import { foldLedger } from "./ledger.ts";
 import { present } from "./narrow.ts";
-import { inStep, stepPrefix, summaryWithItems } from "./output.ts";
+import { inStep, steppedSummary } from "./output.ts";
 import { loadPlan, ownedPaths } from "./plan-view.ts";
 import { launches } from "./writer-state.ts";
 import { submit } from "./writers.ts";
 
-type LandFailure = HandlerResult & { ok: false };
-
 const landFailure = (
   step: "integrate" | "check",
-  outcome: { exit: number; reason: string; value: unknown },
+  outcome: Pick<RefusedReply, "reason" | "value">,
   counts: string,
   items: readonly string[]
-): LandFailure => ({
+): RefusedReply => ({
   ok: false,
-  exit: outcome.exit,
   reason: outcome.reason,
   step,
   value: outcome.value,
-  summary: summaryWithItems(
-    `${outcome.reason}; ${counts}`,
-    items,
-    Buffer.byteLength(stepPrefix(step))
-  ),
+  summary: steppedSummary(step, `${outcome.reason}; ${counts}`, items),
 });
 
 // The CLI prefixes a step's refusal with its name, so a fault outside a ToolError needs the same step.
@@ -53,7 +46,7 @@ const landTask = async (
   ctx: HandlerContext,
   id: string,
   label: string | undefined
-): Promise<{ failure: LandFailure } | { landed: LandedTask }> => {
+): Promise<{ failure: RefusedReply } | { landed: LandedTask }> => {
   const latest = () => launches(foldLedger(ctx.session), id).at(-1);
   const before = latest();
   const needsSubmit = before === undefined || !("finished" in before);
@@ -70,7 +63,6 @@ const landTask = async (
     return {
       failure: {
         ok: false,
-        exit: 0,
         reason: "integration-abandoned",
         step: "integrate",
         value: { task: id, launch: launch.launch, candidate },
@@ -174,13 +166,13 @@ export const land = async (ctx: HandlerContext) => {
       ? null
       : await runInStep("check", async () => await checkRun(ctx));
 
-  if (checked && checked.reason !== undefined) {
+  if (checked && !checked.ok) {
     const { checks, failed, mutated, dirty } = checked.value;
     const evidence = new Map(checks.map((row) => [row.command, row.path]));
 
     return landFailure(
       "check",
-      { ...checked, reason: checked.reason },
+      checked,
       `${checks.length} checks, ${failed.length} failed, ${mutated.length} mutated, ${dirty.length} dirty`,
       [...new Set([...failed, ...mutated, ...dirty])].map(
         (command) => `${command} (${evidence.get(command)})`
@@ -197,8 +189,7 @@ export const land = async (ctx: HandlerContext) => {
   }
 
   return {
-    ok: true,
-    exit: 0,
+    ok: true as const,
     summary: JSON.stringify({
       tasks: landed,
       check: checkLabel,

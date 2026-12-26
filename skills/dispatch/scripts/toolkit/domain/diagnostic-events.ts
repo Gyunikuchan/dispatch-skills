@@ -1,13 +1,16 @@
 import type { FailureClass } from "../../lib/failure-class.ts";
+import { sha256 } from "../../lib/hash.ts";
 import { REFUSALS } from "../../lib/tool-error.ts";
-import { MAX_RESPONSE_AGENTS } from "../../lib/usage/rows.ts";
+import { MAX_RESPONSE_AGENTS } from "../../lib/usage/folds.ts";
 
-/** Diagnostic id grammar: the capture and diagnostics modules mint these ids, and the sanitizer accepts exactly these shapes. */
 export const SUBJECT_ID = /^[a-f0-9]{16}$/u;
+
+export const diagnosticSubject = (directory: string) =>
+  sha256(directory).slice(0, 16);
+
 const REVIEW_KEY_FORM = "review-[a-f0-9]{16}";
 export const REVIEW_KEY = new RegExp(`^${REVIEW_KEY_FORM}$`, "u");
 
-/** An issue of one review generation: `<review key>/<round>/g<generation>/<issue id>`. */
 export const YIELD_ISSUE_KEY = new RegExp(
   `^${REVIEW_KEY_FORM}/[0-9]{1,6}/g[0-9]{1,6}/[A-Za-z0-9._-]{1,40}$`,
   "u"
@@ -21,7 +24,8 @@ export const yieldIssueKeyOf = (
 ) => `${review}/${round}/g${generation}/${issue}`;
 
 export const DELEGATE_AGENT = /^delegate-(?:child-)?[a-f0-9]{16}$/u;
-export const DELEGATE_CHILD_PREFIX = "delegate-child-";
+export const DELEGATE_PREFIX = "delegate-";
+export const DELEGATE_CHILD_PREFIX = `${DELEGATE_PREFIX}child-`;
 
 const REVIEW_PREFIX = "review-";
 
@@ -32,7 +36,7 @@ export const reviewSubjectOf = (key: string) => key.slice(REVIEW_PREFIX.length);
 export const UNRECORDED_NAME = "unavailable";
 
 export const delegateAgentId = (child: boolean, hash: string) =>
-  `${child ? DELEGATE_CHILD_PREFIX : "delegate-"}${hash}`;
+  `${child ? DELEGATE_CHILD_PREFIX : DELEGATE_PREFIX}${hash}`;
 
 export const isActorAgent = (value: string) => {
   const serial = /^actor-(?<n>[1-9]\d*)$/u.exec(value)?.groups?.["n"];
@@ -40,7 +44,6 @@ export const isActorAgent = (value: string) => {
   return serial !== undefined && Number(serial) <= MAX_RESPONSE_AGENTS;
 };
 
-/** Event state vocabularies: the event types derive from them and the sanitizer accepts exactly them. */
 export const ROUTING_STATES = [
   "next-model",
   "next-mode",
@@ -55,9 +58,16 @@ export const NATIVE_STATES = [
   "failed",
 ] as const;
 
+export const nativeOutcomeOf = (state: (typeof NATIVE_STATES)[number]) =>
+  state === "completed" ? "ok" : `native-${state}`;
+
 export const SLOT_STATES = ["done", "native", "failed"] as const;
 
-/** One launch attempt; `outcome` is `ok` or a failure class. */
+export const FOLLOW_UP_STATES = ["landed", "dropped", "open"] as const;
+
+export type FollowUpState = (typeof FOLLOW_UP_STATES)[number];
+
+/** `outcome` is `ok` or a failure class. */
 export type DiagnosticEvent = {
   subject: string;
   slot: string;
@@ -86,7 +96,6 @@ export type DiagnosticEvent = {
     }
 );
 
-/** The avoidable refusals: the refusal-reason set for capture and H8. */
 export const REFUSED_REQUESTS: ReadonlySet<string> = new Set(
   Object.entries(REFUSALS).flatMap(([reason, { avoidable }]) =>
     avoidable ? [reason] : []

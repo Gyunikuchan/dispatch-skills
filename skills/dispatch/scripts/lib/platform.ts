@@ -52,7 +52,8 @@ interface OsInput {
   os: string;
   home: string;
   env: EnvGet;
-  bubblewrap: boolean;
+  /** Asked only on Linux, with the parsed PATH. */
+  hasBubblewrap: (dirs: readonly string[]) => boolean;
 }
 
 const toOs: (os: string) => OsId = (os) => {
@@ -75,14 +76,15 @@ export const osFacts = (input: OsInput) => {
 
   const sep = osId === "win32" ? ";" : ":";
   const rawPath = input.env("PATH") ?? input.env("Path") ?? "";
+  const dirs = rawPath.split(sep).filter(Boolean);
 
   return {
     os: osId,
-    bubblewrap: osId === "linux" && input.bubblewrap,
+    bubblewrap: osId === "linux" && input.hasBubblewrap(dirs),
     argvLimit: argvLimitFor(osId),
     home: input.home,
     ...xdgOverrides(input.env),
-    path: rawPath.split(sep).filter(Boolean),
+    path: dirs,
     pathExt:
       osId === "win32"
         ? (input.env("PATHEXT") ?? ".COM;.EXE;.BAT;.CMD")
@@ -95,22 +97,14 @@ export const osFacts = (input: OsInput) => {
 
 const processEnv: EnvGet = (name) => process.env[name];
 
-export const currentOs: () => OsEnv = () => {
-  const dirs = (process.env["PATH"] ?? "")
-    .split(path.delimiter)
-    .filter(Boolean);
-
-  const bubblewrap =
-    process.platform === "linux" &&
-    dirs.some((dir) => fs.existsSync(path.join(dir, "bwrap")));
-
-  return osFacts({
+export const currentOs: () => OsEnv = () =>
+  osFacts({
     os: process.platform,
     home: nodeOs.homedir(),
     env: processEnv,
-    bubblewrap,
+    hasBubblewrap: (dirs) =>
+      dirs.some((dir) => fs.existsSync(path.join(dir, "bwrap"))),
   });
-};
 
 // SECTION: Host
 

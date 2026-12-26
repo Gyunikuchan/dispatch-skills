@@ -4,7 +4,6 @@ import { test } from "node:test";
 
 import type { ProbeSpawnPort } from "../../skills/dispatch/scripts/platforms/probe.ts";
 
-/** What a probed program does: write to both streams, then exit with `exit`, or hang until the timeout. */
 export interface ProbeProgram {
   stdout?: string;
   stderr?: string;
@@ -78,7 +77,6 @@ const PROBE_SCENARIOS: readonly ProbeScenario[] = [
   },
 ];
 
-/** The port for one program, with the binary and arguments that launch it. */
 export interface ProbeSubject {
   open: (program: ProbeProgram) => {
     spawn: ProbeSpawnPort;
@@ -87,7 +85,6 @@ export interface ProbeSubject {
   };
 }
 
-/** Registers one test per scenario against `subject`; `cwd` is a directory the probe may run in. */
 export const defineProbeSpawnContract = (
   subject: ProbeSubject,
   cwd: () => string

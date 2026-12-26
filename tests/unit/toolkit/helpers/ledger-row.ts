@@ -24,7 +24,7 @@ interface Row extends LedgerInput {
   at: string;
 }
 
-/** The kind is a ledger kind and a phased kind's data names one of its phases; field rules stay unchecked. */
+/** Field rules stay unchecked, so a fixture may hold data that `validateRecord` refuses. */
 const knownPhase = ({ kind, data }: LedgerInput) => {
   const schema = recordSchemas().find((entry) => entry.kind === kind);
 
@@ -41,7 +41,6 @@ const isRecordInput = (
   input: LedgerInput
 ): input is LedgerInput & RecordInput => knownPhase(input);
 
-/** An in-memory fixture row as a `LedgerRecord`, so a fixture may hold data that `validateRecord` refuses. */
 export const ledgerRow = (row: Row): LedgerRecord => {
   assert.ok(
     isLedgerRow(row),
@@ -51,7 +50,6 @@ export const ledgerRow = (row: Row): LedgerRecord => {
   return row;
 };
 
-/** A fixture append input as a `RecordInput`, so a fixture may hold data that `validateRecord` refuses. */
 export const recordInput = (input: LedgerInput): RecordInput => {
   assert.ok(
     isRecordInput(input),
@@ -69,7 +67,7 @@ const isSeedRow = (value: unknown): value is SeedRow =>
   typeof value["by"] === "string" &&
   typeof value["at"] === "string";
 
-/** Fixture records as `SeedRow`s for `insertLedgerRows`, so a fixture may hold data that `validateRecord` refuses. */
+/** Checks only the seed fields, so a fixture may hold data that `validateRecord` refuses. */
 export const seedRows = (rows: readonly unknown[]) =>
   rows.map((row): SeedRow => {
     const copy: unknown = structuredClone(row);

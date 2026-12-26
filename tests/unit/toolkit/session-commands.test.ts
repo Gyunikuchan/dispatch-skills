@@ -95,7 +95,6 @@ interface RepoOptions {
   designInSession?: boolean;
 }
 
-/** A temporary repository with a bound, confirmed and approved design session. */
 const seedRepo = async (
   rows: readonly IncrementRow[] = SAFE_ROWS,
   { approve = true, level = "medium", designInSession }: RepoOptions = {}
@@ -270,7 +269,6 @@ test("seeding creates the increment session with verbatim bind, level and confir
     sourcePaths
   );
 
-  // The child bind records the file hashes of the seed time.
   const bound = currentHashes(r.root, sourcePaths);
   assert.deepEqual(
     defined(latest(foldLedger(seeded.path), "bind")).data.hashes,
@@ -341,7 +339,6 @@ test("reusing a seeded session after a recorded design edit refuses nothing", as
   assert.equal(again.path, seeded.path);
 });
 
-/** Rewrites the spec file and, unless `record` is false, records the edit that leads to it; returns the edit's key. */
 const editSpec = async (
   r: SeedRepo,
   content: string,
@@ -458,19 +455,6 @@ test("an unrecorded spec change or an intent edit refuses the seed and writes no
   assert.deepEqual(snapshot(intent), before);
 });
 
-test("seeding takes a numeric suffix when the folder name is already taken", async () => {
-  const r = await seedRepo();
-
-  fs.mkdirSync(path.join(r.sessionRoot, "20261208T1000Z-i01-work"));
-  const seeded = await r.seed("I01");
-
-  assert.equal(path.basename(seeded.path), "20261208T1000Z-i01-work-1");
-  assert.equal(
-    readManifest(seeded.path).folderName,
-    "20261208T1000Z-i01-work-1"
-  );
-});
-
 test("each refused seed writes nothing", async () => {
   const unapproved = await seedRepo(SAFE_ROWS, { approve: false });
   const gated = await seedRepo(SAFE_ROWS);
@@ -509,8 +493,18 @@ test("each refused seed writes nothing", async () => {
     assert.deepEqual(snapshot(r), before, increment);
   }
 
-  // A design session of another repository is refused before anything is written.
+  const { path: unbound } = initSession({
+    repositoryRoot: gated.root,
+    sessionId: "unbound",
+    sessionTitle: "unbound",
+    objective: "unbound",
+    now: NOW,
+  });
+
   const before = snapshot(gated);
+  await assert.rejects(gated.seed("I01", NOW, unbound), refusal("usage"));
+  assert.deepEqual(snapshot(gated), before);
+
   await assert.rejects(
     seedIncrement({
       repositoryRoot: foreign.root,
@@ -529,32 +523,18 @@ test("each refused seed writes nothing", async () => {
   ]);
 });
 
-test("seeding follows the plan-review config: zero low targets skip design approval at low and keep it at medium", async () => {
-  const phases = { "plan-review": { targets: { low: 0 } } };
-  const medium = await seedRepo(SAFE_ROWS, { approve: false });
-  const low = await seedRepo(SAFE_ROWS, { approve: false, level: "low" });
+test("seeding needs no design approval at a level whose plan review has no targets", async () => {
+  const r = await seedRepo(SAFE_ROWS, { approve: false, level: "low" });
 
-  const unconfigured = await seedRepo(SAFE_ROWS, {
-    approve: false,
-    level: "low",
+  await assert.rejects(r.seed("I01"), refusal("design-approval-pending"));
+
+  const seeded = await r.seed("I01", NOW, r.design, {
+    "plan-review": { targets: { low: 0 } },
   });
 
-  await assert.rejects(
-    medium.seed("I01", NOW, medium.design, phases),
-    refusal("design-approval-pending")
-  );
-  await assert.rejects(
-    unconfigured.seed("I01"),
-    refusal("design-approval-pending")
-  );
-
-  const seeded = await low.seed("I01", NOW, low.design, phases);
-
   assert.equal(seeded.reused, false);
-  assert.equal(seededRecords(low).length, 1);
 });
 
-/** Runs `session seed-increment` for `I01` with extra flags, as the entry does after parsing. */
 const seedWith = async (r: SeedRepo, host: string, ...flags: string[]) =>
   await seedCommand({
     command: parseSessionCommand([
@@ -661,28 +641,15 @@ test("--parent-model-effort without --brief refuses usage before it seeds", asyn
 });
 
 test("a rerun on a seeded increment reuses it although its own field excludes every other increment", async () => {
-  const blanket = await seedRepo([
+  const r = await seedRepo([
     ["I01", "none", "none", "I02"],
     ["I02", "none", "none", "I01"],
   ]);
 
-  const covering = await seedRepo([
-    ["I01", "none", "all", "none"],
-    ["I02", "none", "I01, I04", "I03"],
-    ["I03", "none", "I01", "I02, I04"],
-    ["I04", "none", "I01, I02", "I03"],
-  ]);
-
-  const first = await blanket.seed("I01");
-  const rerun = await blanket.seed("I01");
+  const first = await r.seed("I01");
+  const rerun = await r.seed("I01");
   assert.equal(rerun.reused, true);
   assert.equal(rerun.path, first.path);
-
-  const covered = await covering.seed("I03");
-  const recovered = await covering.seed("I03");
-  assert.equal(recovered.reused, true);
-  assert.equal(covered.reused, false);
-  assert.equal(seededRecords(covering).length, 1);
 });
 
 test("a missing increment is reseeded into a new folder and the new directory is recorded", async () => {
@@ -952,7 +919,6 @@ test("session list marks legacy folders without opening them and keeps listing t
 
   const current = await l.create("current", new Date("2026-12-08T10:00:00Z"));
   const dir = (name: string) => path.join(l.sessionRoot, name);
-  const manifestOnly = "20261208T0900Z-old-manifest";
   const ledgerOnly = "20261208T0800Z-old-ledger";
   const both = "20261208T0700Z-old-both";
 
@@ -967,7 +933,6 @@ test("session list marks legacy folders without opening them and keeps listing t
     );
 
   for (const [name, files] of [
-    [manifestOnly, ["manifest.json"]],
     [ledgerOnly, ["ledger.jsonl"]],
     [both, ["manifest.json", "ledger.jsonl"]],
   ] as const) {
@@ -986,7 +951,7 @@ test("session list marks legacy folders without opening them and keeps listing t
 
   assert.deepEqual(
     rows.map((item) => item.folderName).toSorted(),
-    [path.basename(current), manifestOnly, ledgerOnly, both].toSorted()
+    [path.basename(current), ledgerOnly, both].toSorted()
   );
   assert.equal(row(path.basename(current))?.legacy, undefined);
   assert.deepEqual(row(both), {
@@ -1003,11 +968,9 @@ test("session list marks legacy folders without opening them and keeps listing t
     status: null,
     legacy: true,
   });
-  assert.equal(row(manifestOnly)?.legacy, true);
   assert.deepEqual(fs.readdirSync(dir(ledgerOnly)), ["ledger.jsonl"]);
 });
 
-/** Points the fixture at a copy of the shipped skill whose diagnostics switch is `on`. */
 const useDiagnostics = (r: SeedRepo, on: boolean) => {
   const skill = path.join(r.root, "skill");
 

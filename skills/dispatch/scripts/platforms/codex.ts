@@ -1,15 +1,11 @@
-// Codex: `exec --json` with approvals disabled; `sandbox: true` limits writes to the workspace
-// (`workspace-write`); sandbox rejection → `sandbox-unsupported`; only `sandbox: false` selects `danger-full-access`.
-
 import { hasText, isRecord } from "../lib/json.ts";
 import type { JsonObject } from "../lib/json.ts";
 import type { OsEnv } from "../lib/platform.ts";
-import { validSessionId } from "../lib/session-id.ts";
 import { CODEX_FIELDS, uncachedInput } from "../lib/usage/codex.ts";
+import { addCounters } from "../lib/usage/counters.ts";
+import type { Counters } from "../lib/usage/counters.ts";
 import { mapCounters, transcriptRows } from "../lib/usage/read.ts";
 import type { FieldMap } from "../lib/usage/read.ts";
-import { addCounters } from "../lib/usage/rows.ts";
-import type { Counters } from "../lib/usage/rows.ts";
 import { flag } from "./flags.ts";
 import { inEditorExtensions, osJoin } from "./os-path.ts";
 import { classifyFailure, exitDetail, failOutcome } from "./response.ts";
@@ -93,7 +89,6 @@ const parseCodexEvents = (raw: string) => {
   let threadId: string | null = null;
   let error: string | null = null;
   let counters: Counters | undefined;
-  // A malformed line or completion leaves the total unknown.
   let measurable = true;
   let started = false;
 
@@ -216,7 +211,7 @@ export const codex: SpecOf<"codex"> = {
     // NOTE: the unsandboxed path uses config because an older CLI may reject --sandbox itself.
     const mode = req.sandbox ? "workspace-write" : "danger-full-access";
 
-    const argv = [
+    return [
       req.binary,
       "exec",
       ...flag("resume", req.resume),
@@ -235,8 +230,6 @@ export const codex: SpecOf<"codex"> = {
         : []),
       req.prompt,
     ];
-
-    return { argv, env: {}, cwd: req.cwd };
   },
   report(stdout) {
     const events = parseCodexEvents(stdout);
@@ -247,7 +240,7 @@ export const codex: SpecOf<"codex"> = {
         covers: "session",
         observed: true,
       },
-      session: () => validSessionId(events.threadId),
+      session: () => events.threadId,
       outcome: (out) => codexOutcome(out, events),
     };
   },

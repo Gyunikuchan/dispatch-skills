@@ -2,6 +2,7 @@ import type { PlatformId } from "../../lib/platform-registry.ts";
 import { hostOwns, slotRoute } from "../../policy/roster.ts";
 import type { RosterSlot } from "../../policy/roster.ts";
 import {
+  blockedText,
   failureReasonDisplay,
   isBlockedReply,
   parseBlockedReply,
@@ -24,11 +25,7 @@ import type {
  */
 export type Phase = "direct" | "launch" | "cli" | "consume";
 
-export type NativeReply =
-  | { ok: true; text: string }
-  | Extract<Validation, { ok: false }>;
-
-type RejectedReply = Extract<NativeReply, { ok: false }>;
+type RejectedReply = Extract<Validation, { ok: false }>;
 
 export type Step =
   | { do: "keep"; outcome: SlotOutcome }
@@ -65,7 +62,7 @@ const reportEnd = (native: NativeOutcome, report: NativeFailure) => {
   const reason = failureReasonDisplay(parseBlockedReply(report.reason).raw);
 
   return {
-    end: { cls: "blocked" as const, reason: `blocked: ${reason}` },
+    end: { cls: "blocked" as const, reason: blockedText(reason) },
     evidence: [
       {
         platform: native.platform,
@@ -87,9 +84,7 @@ export const replyEvidence = (
 
 const replyEnd = (reply: RejectedReply): VoiceEnd => ({
   cls: reply.cls,
-  reason: reply.blocked
-    ? `blocked: ${reply.blocked.reason}`
-    : failureReasonDisplay(reply.reason),
+  reason: reply.blocked ? reply.reason : failureReasonDisplay(reply.reason),
 });
 
 export const physicalIn =
@@ -103,7 +98,7 @@ interface StepContext {
   physicalOf: ReturnType<typeof physicalIn>;
   report: NativeFailure | undefined;
   /** Absent also in the phases that leave replies unread. */
-  reply: NativeReply | undefined;
+  reply: Validation | undefined;
 }
 
 /** How a saved attempt is answered now, or undefined once its voice left the roster or its platform left the host. */

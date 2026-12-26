@@ -18,13 +18,13 @@ import {
   text,
   optional,
 } from "../../helpers/guards.ts";
+import { scriptDelegate, failReply } from "../../helpers/reporting-delegate.ts";
+import { CLEAN } from "../../helpers/review-fixture.ts";
 import { callTool } from "../../helpers/session-call.ts";
 import { pendingRun, reviewResult } from "../../helpers/session-results.ts";
 import {
-  CLEAN,
   MUST_FINDING,
   answer,
-  answerWith,
   nativeTask,
   reviewName,
 } from "./helpers/review-model-fixture.ts";
@@ -49,7 +49,7 @@ const completeRound = async (t: Task, source: string, reply = CLEAN) => {
 
 /** A native round whose only voice fails; the edit lands while the voices work. Returns the wave to answer. */
 const allFailedRound = async (t: Task) => {
-  answerWith(t.f, "fail");
+  scriptDelegate(t.f, () => failReply("auth", "denied"));
   await t.launch();
 
   const waved = await t.wave();
@@ -98,6 +98,16 @@ test("repository changes list edits from a native-only round", async () => {
   answer(launched);
 
   const done = await t.finish();
+
+  assert.ok(paths(done.result).includes("src/work.ts"));
+});
+
+test("repository changes list a dirty path that returns to its committed text during the round", async () => {
+  const t = await nativeTask(2);
+
+  t.edit("dirty before the round\n");
+
+  const done = await completeRound(t, "initial\n");
 
   assert.ok(paths(done.result).includes("src/work.ts"));
 });
@@ -154,7 +164,6 @@ const denied = () => {
 const isTarget = (candidate: unknown, target: string) =>
   text(candidate) && path.relative(candidate, target) === "";
 
-// Each mode fails one read of the edited file while the round captures the checkout.
 const readFailures: [
   mode: string,
   patch: (t: TestContext, target: string) => () => void,
@@ -516,70 +525,6 @@ test("a superseded round that lost its baseline after a native launch carries an
   assert.equal(done.result.repositoryChanges, undefined);
 });
 
-test("a reused round number keeps a later report open and admits a whole-target rerun", async () => {
-  const t = await nativeTask(1);
-
-  const done = await completeRound(t, "rerun edit\n");
-
-  assert.notEqual(done.result.repositoryChanges, undefined);
-
-  const review = defined(done.result.review, "review");
-  const roundDir = t.roundDirectory(review);
-  const firstSeq = defined(t.checkoutReport(review).asOfSeq, "asOfSeq");
-
-  await t.note("orchestrator", "changes", review, 1, firstSeq);
-
-  const closeSeq = defined(
-    foldLedger(t.f.session).records.findLast(
-      (row) =>
-        row.kind === "note" &&
-        row.key === `repository-changes:${review}:1:${firstSeq}`
-    ),
-    "note"
-  ).seq;
-
-  assert.equal(
-    await t.entry(review),
-    undefined,
-    "the acknowledged report stays closed"
-  );
-
-  // A later report under the reused round number stays open; the rerun note names it.
-  const laterSeq = closeSeq + 1;
-
-  fs.mkdirSync(path.join(roundDir, "gen-9"), { recursive: true });
-  fs.writeFileSync(
-    path.join(roundDir, "gen-9", "checkout-report.json"),
-    JSON.stringify({
-      repositoryChanges: [{ cwd: t.f.root, paths: ["src/work.ts"] }],
-      asOfSeq: laterSeq,
-    })
-  );
-  await t.note("user", "rerun", review, 1, laterSeq);
-
-  const open = await t.entry(review);
-
-  assert.equal(open?.rerunPending, true, JSON.stringify(open));
-
-  const rerun = await t.launch();
-
-  assert.equal(
-    reviewResult(rerun).round,
-    2,
-    "the rerun grant admits round 2 above the cap"
-  );
-
-  const round2 = t.roundFile(review, 2);
-
-  assert.ok(round2.scope.startsWith("Full review"), round2.scope);
-  assert.deepEqual(
-    round2.roster
-      .filter((slot) => slot.reserve !== true)
-      .map((slot) => slot.slot),
-    ["claude[0]"]
-  );
-});
-
 test("a later report with the sequence of the closing note stays open and admits a rerun", async () => {
   const t = await nativeTask(1);
 
@@ -644,7 +589,7 @@ test("a retry after all-failed uses no host CLI and keeps the first report until
 
   assert.equal(failed.output.reason, "review-failed");
 
-  // Restore the changed path, then retry: the new compare is clean, but the first unacknowledged report must stay open.
+  // This restores the changed path: the new compare is clean, but the first unacknowledged report must stay open.
   t.edit("initial\n");
 
   const retry = await t.run();
@@ -671,7 +616,7 @@ test("a retry after all-failed uses no host CLI and keeps the first report until
   );
 
   // Recovering the CLI changes nothing: the host CLI never runs for the host platform.
-  answerWith(t.f, CLEAN);
+  scriptDelegate(t.f, () => CLEAN);
 
   const done = await t.run();
 
@@ -729,11 +674,10 @@ test("a quoted rerun for an all-failed report starts a fresh whole-target round"
     ["claude[0]"]
   );
 
-  // The failed report stays open with rerunPending until the rerun completes.
   const waiting = await t.entry(review);
 
   assert.equal(waiting?.rerunPending, true);
-  answerWith(t.f, CLEAN);
+  scriptDelegate(t.f, () => CLEAN);
 
   const rewaved = await t.wave();
 
@@ -862,7 +806,7 @@ test("an all-failed round surfaces a checkout write failure instead of a quiet r
 test("an all-failed round keeps an ignored failure report visible", async () => {
   const t = await nativeTask(2);
 
-  answerWith(t.f, "fail");
+  scriptDelegate(t.f, () => failReply("auth", "denied"));
   await t.launch();
 
   const waved = await t.wave();

@@ -10,6 +10,7 @@ import { storedPath } from "./contained-path.ts";
 import type { StoredPath } from "./contained-path.ts";
 import { deliveryReadiness, followUpEmpty } from "./delivery-gates.ts";
 import type { DeliveryBlock } from "./delivery-gates.ts";
+import { lintLine } from "./domain/document-lint.ts";
 import type { LintDefect } from "./domain/document-lint.ts";
 import { isGitObjectId } from "./domain/ids.ts";
 import { specApproval, splitSpecStatus } from "./domain/spec.ts";
@@ -25,16 +26,27 @@ import {
   skipsCheckEvidence,
 } from "./evidence.ts";
 import type { CurrentTree } from "./evidence.ts";
-import { codeReviewOwed, confirmGate, gate, recordedLevel } from "./gates.ts";
+import {
+  codeReviewOwed,
+  confirmGate,
+  gate,
+  planGate,
+  recordedLevel,
+} from "./gates.ts";
 import { headCommit, isClean, treeOf, unmergedPaths } from "./git.ts";
-import type { CliDeps, HandlerContext, SessionScope } from "./handler.ts";
-import { diagnosticsOn } from "./host-config.ts";
+import type {
+  ActionRef,
+  CliDeps,
+  HandlerContext,
+  SessionScope,
+} from "./handler.ts";
+import { diagnosticsOn, phasesOf } from "./host-config.ts";
 import { designGates, incrementBoard } from "./increments.ts";
 import type { IncrementState } from "./increments.ts";
 import { preservedInspections } from "./inspection-sync.ts";
 import {
   baseMoves,
-  completionNote,
+  completionRecorded,
   currentBase,
   integrationCheckout,
   integrationClosed,
@@ -47,8 +59,7 @@ import {
   unlandedWrite,
 } from "./integration-state.ts";
 import { checkoutLag } from "./integration.ts";
-import { currentHashes, currentSnapshot, foldLedger } from "./ledger.ts";
-import { lintLine } from "./lint.ts";
+import { currentSnapshot, foldLedger } from "./ledger.ts";
 import { owedLite, owedLiteRound } from "./lite-debt.ts";
 import type { OwedRound } from "./lite-debt.ts";
 import { present } from "./narrow.ts";
@@ -322,7 +333,6 @@ const statusReport = async (
   const { hashes: current, bytes } = currentSnapshot(repositoryRoot, bound);
   const late = integrationRecord(fold) && lateFixView(fold);
 
-  // Advisory and recomputed from the latest ledger by the launch admission policy; it opens and grants nothing.
   const reviews: Record<string, ReviewBudget> = {};
 
   const names = entriesOrEmpty(reviewRoot(session))
@@ -534,14 +544,14 @@ export const RESUME_ROUTES = {
   string,
   {
     next: ResumeView["next"];
-    action?: string;
+    action?: ActionRef;
     guide: keyof typeof RESUME_GUIDES | null;
   }
 >;
 
 type ResumeReason = keyof typeof RESUME_ROUTES;
 
-export const resumeGuide = (
+const resumeGuide = (
   reason: ResumeReason,
   { increment }: Pick<Manifest, "increment">,
   fold: Fold | undefined,
@@ -593,7 +603,7 @@ interface IncrementEntry {
 
 interface DesignView {
   reason: ResumeReason;
-  action?: string;
+  action?: ActionRef;
   evidence?: string;
   round?: string;
   increments: IncrementEntry[];
@@ -669,7 +679,7 @@ const designResume = (ctx: SessionScope, fold: Fold): DesignView => {
   const { hashes, parsed, confirmed, approved } = designGates(
     fold,
     manifest.repositoryRoot,
-    ctx.phases["plan-review"]
+    phasesOf(ctx.config)["plan-review"]
   );
 
   if (parsed === null) {
@@ -942,7 +952,7 @@ export const resumeStatus = async (ctx: SessionScope) => {
       "round" | "evidence" | "increments" | "owedLite" | "untouched"
     > & {
       task?: string;
-      action?: string;
+      action?: ActionRef;
       recoverySelection?: RecoverySelection | undefined;
       planReview?: boolean;
     } = {}
@@ -989,13 +999,6 @@ export const resumeStatus = async (ctx: SessionScope) => {
     planReview = false
   ) => result(reason, { ...rest, planReview });
 
-  const gateOpen = (fold: Fold) =>
-    gate(
-      fold,
-      currentHashes(manifest.repositoryRoot, binding(fold)),
-      ctx.phases["plan-review"]
-    ).allowed;
-
   const planPhase = async (fold: Fold, cwd: string | null) => {
     const review = openPlanReview(ctx, fold);
 
@@ -1003,7 +1006,7 @@ export const resumeStatus = async (ctx: SessionScope) => {
       return reviewResult(review, true);
     }
 
-    if (!gateOpen(fold)) {
+    if (!planGate(ctx, fold).allowed) {
       return result("approval-pending");
     }
 
@@ -1015,7 +1018,7 @@ export const resumeStatus = async (ctx: SessionScope) => {
   const routed = (block: DeliveryBlock) =>
     block.route === "review"
       ? result("delivery-blocked", {
-          evidence: `${block.reason}: ${block.message ?? block.evidence}`,
+          evidence: `${block.reason}: ${block.message}`,
         })
       : result(block.route, {
           ...(block.evidence !== undefined && { evidence: block.evidence }),
@@ -1042,7 +1045,6 @@ export const resumeStatus = async (ctx: SessionScope) => {
             designResume(ctx, fold)
           );
 
-          // The gates that hold the spec or the design come first; the owed check and the review of an accepted batch precede design approval and the increments.
           if (
             reason === "spec-confirm-pending" ||
             reason === "state-unreadable"
@@ -1100,11 +1102,7 @@ export const resumeStatus = async (ctx: SessionScope) => {
     }
 
     if (landedDelivery(fold)) {
-      const { key } = completionNote(fold);
-
-      return result(
-        fold.records.some((row) => row.key === key) ? "complete" : "delivered"
-      );
+      return result(completionRecorded(fold) ? "complete" : "delivered");
     }
 
     const write = unlandedWrite(fold);
@@ -1158,7 +1156,7 @@ export const resumeStatus = async (ctx: SessionScope) => {
     });
 
     if (review === null) {
-      if (!gateOpen(fold)) {
+      if (!planGate(ctx, fold).allowed) {
         return result("gate-blocked", { evidence: "approval" });
       }
 
@@ -1200,7 +1198,7 @@ export const resumeStatus = async (ctx: SessionScope) => {
       }
 
       // A level that staffs no code round owes none, so the delivery gates name the next step.
-      if (codeReviewOwed(fold, ctx.phases["code-review"])) {
+      if (codeReviewOwed(fold, phasesOf(ctx.config)["code-review"])) {
         return result("review-pending");
       }
     }
@@ -1244,10 +1242,9 @@ export const statusShow = async (ctx: HandlerContext) => {
     const result = await resumeStatus(ctx);
 
     return {
-      ok: true,
+      ok: true as const,
       ...result,
       summary: JSON.stringify(result.value),
-      exit: 0,
     };
   }
 
@@ -1257,15 +1254,14 @@ export const statusShow = async (ctx: HandlerContext) => {
     session,
     manifest.repositoryRoot,
     deps,
-    ctx.phases["plan-review"],
+    phasesOf(ctx.config)["plan-review"],
     fold
   );
 
   return {
-    ok: true,
+    ok: true as const,
     value,
     summary: JSON.stringify(value),
-    exit: 0,
     postFold: fold,
   };
 };

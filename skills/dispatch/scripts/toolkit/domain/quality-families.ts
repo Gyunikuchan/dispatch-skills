@@ -1,5 +1,3 @@
-/** The quality-bar families that each reader applies, and the finding tags that they give. */
-
 export type QualityConsumer =
   | "code"
   | "plan"
@@ -53,7 +51,6 @@ export const REQUIRED_RULES_BY_CONSUMER = {
   explorer: [],
 } as const satisfies Record<QualityConsumer, readonly string[]>;
 
-/** Finding tags that name no quality family. */
 export const TAGS_WITHOUT_FAMILY = ["standards", "adjacent"] as const;
 
 export type ReviewTag =

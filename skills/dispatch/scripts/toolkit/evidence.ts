@@ -53,15 +53,57 @@ export const isProved = ({ state }: Pick<CriterionStatus, "state">) =>
 export const skipsCheckEvidence = (check: Pick<Check, "evidenceClass">) =>
   check.evidenceClass !== "contract" && skipsToolEvidence(check.evidenceClass);
 
-export const inspectionSubjects = (
+interface OwedProof {
+  /** The subjects that the orchestrator rules on. */
+  inspections: string[];
+  /** The criteria that the user decides. */
+  reviews: string[];
+  /** The criteria that a plan command proves. */
+  checks: string[];
+}
+
+const proofOf = (check: Check): keyof OwedProof => {
+  switch (check.evidenceClass) {
+    case "inspect": {
+      return "inspections";
+    }
+
+    case "review": {
+      return "reviews";
+    }
+
+    case "check":
+    case "contract":
+    case null: {
+      return "checks";
+    }
+
+    default: {
+      return check.evidenceClass satisfies never;
+    }
+  }
+};
+
+export const owedProof = (
   all: readonly Check[],
-  pending: readonly string[]
-) =>
-  all.flatMap((check) =>
-    check.evidenceClass === "inspect" && pending.includes(check.criterion)
-      ? [inspectionSubject(check.criterion)]
-      : []
-  );
+  missing: readonly string[]
+) => {
+  const owed: OwedProof = { inspections: [], reviews: [], checks: [] };
+
+  for (const check of all) {
+    if (missing.includes(check.criterion)) {
+      const proof = proofOf(check);
+
+      owed[proof].push(
+        proof === "inspections"
+          ? inspectionSubject(check.criterion)
+          : check.criterion
+      );
+    }
+  }
+
+  return owed;
+};
 
 export const strictEvidence = (fold: Fold, command: string) => {
   const row = rowsOf(fold, "evidence").findLast(
@@ -75,7 +117,7 @@ export const strictEvidence = (fold: Fold, command: string) => {
     : undefined;
 };
 
-/** The latest user waiver of exactly this plan command; it binds no tree, and a changed command text is another command. */
+/** A waiver binds no tree, and a changed command text is another command. */
 const commandWaiver = (fold: Fold, command: string) =>
   rowsOf(fold, "waiver").findLast(({ data }) => data.command === command);
 

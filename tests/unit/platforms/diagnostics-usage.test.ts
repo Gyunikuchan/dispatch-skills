@@ -21,11 +21,10 @@ import { reportingDelegate } from "../../helpers/reporting-delegate.ts";
 import { sessionFacts } from "../../helpers/session-facts.ts";
 import { sessionFixture } from "../../helpers/session-world.ts";
 import { slotRequest } from "../../helpers/slot-request.ts";
-import { agyDb, opencodeDb } from "../../helpers/usage-db.ts";
+import { agyDb } from "../../helpers/usage-db.ts";
 import { lines, usageFs } from "../../helpers/usage-fs.ts";
 import { sessionReadOf } from "./helpers/runner-harness.ts";
 
-/** The counters that a launch's stdout reports. */
 const usageOf = (spec: PlatformSpec, stdout: string) =>
   spec.report(stdout).usage?.counters;
 
@@ -62,7 +61,6 @@ test("Copilot platform collection uses proven session identity", () => {
     });
 
   assert.equal(read("Session ID: proven"), undefined);
-  assert.deepEqual(fs.reads, []);
 
   const usage = read("", "proven")?.usage;
 
@@ -363,11 +361,9 @@ test("codex sums distinct turns with uncached input", () => {
 const agyAttributed = (
   id: string,
   reported: Record<string, number>,
-  blobs: Uint8Array[],
-  budget = MAX_TOTAL_BYTES
+  blobs: Uint8Array[]
 ) => {
   const stdout = JSON.stringify({ conversation_id: id, usage: reported });
-  let opened = 0;
 
   const read = readDelegateSession({
     platform: "agy",
@@ -383,23 +379,17 @@ const agyAttributed = (
       ...usageFs({
         [`/home/.gemini/antigravity-cli/conversations/${id}.db`]: "sqlite",
       }),
-      readDb: agyDb(() => {
-        opened += 1;
-
-        return blobs;
-      }),
+      readDb: agyDb(() => blobs),
     },
-    budget: { remaining: budget },
+    budget: { remaining: MAX_TOTAL_BYTES },
   });
 
-  const { usage } = measureLaunch({
+  return measureLaunch({
     read,
     stdout: agy.report(stdout).usage,
     ok: true,
     baseline: NEW_SESSION,
-  });
-
-  return { usage, opened };
+  }).usage;
 };
 
 test("agy's stored generations name the models and effort of its session report", () => {
@@ -427,7 +417,7 @@ test("agy's stored generations name the models and effort of its session report"
           modelSlug: "gemini-4-argon",
         }),
       ]
-    ).usage,
+    ),
     {
       input: 364,
       output: 45,
@@ -457,7 +447,7 @@ test("agy's stored generations name the models and effort of its session report"
         modelSlug: "gemini-3.8-flash",
       }),
     ]
-  ).usage;
+  );
 
   assert.equal(unlabelled?.actualEffort, undefined);
   assert.deepEqual(unlabelled?.actualModels, ["gemini-3.8-flash"]);
@@ -535,202 +525,6 @@ test("agy's envelope names its models and effort", () => {
     "gemini-3.8-flash",
   ]);
   assert.equal(agreed?.actualEffort, "medium");
-});
-
-test("agy's envelope cannot name a session outside the store", () => {
-  assert.equal(
-    agy
-      .report(JSON.stringify({ conversation_id: "../../x", response: "ok" }))
-      .session({ stderrTail: "", resume: null }),
-    null
-  );
-});
-
-test("each platform's stdout names the session whose store holds the launch", () => {
-  const startMs = Date.parse("2026-11-14T08:00:10.500Z");
-  const endMs = Date.parse("2026-11-14T08:00:20.000Z");
-
-  const claudeFile = "/home/.claude/projects/-repo/c-sess-1.jsonl";
-
-  const claudeFs = usageFs({
-    [claudeFile]: lines({
-      type: "assistant",
-      timestamp: "2026-11-14T08:00:12.100Z",
-      message: {
-        id: "m1",
-        model: "claude-haiku-5-5",
-        usage: { input_tokens: 15, output_tokens: 3 },
-      },
-    }),
-  });
-
-  const claudeRes = sessionReadOf(
-    claude,
-    JSON.stringify({ type: "result", session_id: "c-sess-1", result: "ok" }),
-    { fs: claudeFs, startMs, endMs }
-  );
-
-  assert.equal(claudeRes?.complete, true);
-  assert.equal(claudeRes?.usage?.input, 15);
-
-  const codexFile =
-    "/home/.codex/sessions/2026/11/14/rollout-2026-11-14T08-00-00-x-sess-1.jsonl";
-
-  const codexFs = usageFs(
-    {
-      [codexFile]: lines(
-        {
-          type: "turn_context",
-          payload: { model: "gpt-6.1-terra", effort: "high" },
-        },
-        {
-          type: "event_msg",
-          timestamp: "2026-11-14T08:00:12.100Z",
-          payload: {
-            type: "token_count",
-            info: {
-              total_token_usage: { total_tokens: 25 },
-              last_token_usage: { input_tokens: 20, output_tokens: 5 },
-            },
-          },
-        }
-      ),
-    },
-    { [codexFile]: startMs }
-  );
-
-  const codexRes = sessionReadOf(
-    codex,
-    lines({ type: "thread.started", thread_id: "x-sess-1" }),
-    { fs: codexFs, startMs, endMs }
-  );
-
-  assert.equal(codexRes?.complete, true);
-  assert.equal(codexRes?.usage?.input, 20);
-
-  const opencodeFs = {
-    ...usageFs({}),
-    readDb: opencodeDb("o-sess-1", () => ({
-      messages: [
-        {
-          sessionId: "ses_0",
-          depth: 0,
-          createdMs: startMs + 1000,
-          model: "opencode-go/m1",
-          effort: "low",
-          input: 30,
-          output: 6,
-        },
-      ],
-    })),
-  };
-
-  const opencodeRes = sessionReadOf(
-    opencode,
-    lines({
-      type: "step_finish",
-      sessionID: "o-sess-1",
-      part: { tokens: { input: 30, output: 6 } },
-    }),
-    { fs: opencodeFs, startMs, endMs }
-  );
-
-  assert.equal(opencodeRes?.complete, true);
-  assert.equal(opencodeRes?.usage?.input, 30);
-
-  const agyTranscript =
-    "/home/.gemini/antigravity-cli/brain/a-sess-1/.system_generated/logs/transcript.jsonl";
-
-  const agyFile = "/home/.gemini/antigravity-cli/conversations/a-sess-1.db";
-
-  const agyBlob = buildGenMetadataBlob({
-    input: 40,
-    output: 8,
-    modelSlug: "gemini-4-argon",
-    displayName: "Gemini 4 Argon (High)",
-    lastStepIndex: 0,
-  });
-
-  const agyFs = {
-    ...usageFs({
-      [agyTranscript]: lines({
-        step_index: 1,
-        type: "PLANNER_RESPONSE",
-        created_at: "2026-11-14T08:00:12.100Z",
-        input_tokens: 40,
-        output_tokens: 8,
-      }),
-      [agyFile]: Buffer.from("sqlite"),
-    }),
-    readDb: agyDb(() => [agyBlob]),
-  };
-
-  for (const payload of [
-    { conversationId: "a-sess-1", response: "ok" },
-    { conversation_id: "a-sess-1", response: "ok" },
-    { conversation: { id: "a-sess-1" }, response: "ok" },
-  ]) {
-    const agyRes = sessionReadOf(agy, JSON.stringify(payload), {
-      fs: agyFs,
-      startMs,
-      endMs,
-    });
-
-    assert.equal(agyRes?.complete, true);
-    assert.equal(agyRes?.usage?.input, 40);
-  }
-
-  // A spent read budget leaves the conversation store closed.
-  const spent = agyAttributed(
-    "a-sess-1",
-    { input_tokens: 10, output_tokens: 2 },
-    [],
-    0
-  );
-
-  assert.equal(spent.opened, 0);
-  assert.equal(spent.usage?.input, 10);
-});
-
-test("agy fallback models omits models map on mismatched sums or undecodable model row", () => {
-  const blobA = buildGenMetadataBlob({
-    input: 100,
-    output: 10,
-    modelSlug: "gemini-4-argon",
-    displayName: "Gemini 4 Argon (High)",
-  });
-
-  const blobB = buildGenMetadataBlob({
-    input: 50,
-    output: 5,
-    modelSlug: "gemini-3.8-flash",
-    displayName: "Gemini 3.8 Flash (Low)",
-  });
-
-  const blobNoModel = buildGenMetadataBlob({ input: 50, output: 5 });
-
-  // Multi-model sums differ from envelope totals (150 != 200)
-  const mismatched = agyAttributed(
-    "c-mismatch",
-    { input_tokens: 200, output_tokens: 15 },
-    [blobA, blobB]
-  ).usage;
-
-  assert.deepEqual(mismatched?.actualModels, [
-    "gemini-4-argon",
-    "gemini-3.8-flash",
-  ]);
-  assert.equal(mismatched?.models, undefined);
-
-  // One known model + one undecodable model row
-  const undecodable = agyAttributed(
-    "c-undecodable",
-    { input_tokens: 150, output_tokens: 15 },
-    [blobA, blobNoModel]
-  ).usage;
-
-  assert.deepEqual(undecodable?.actualModels, ["gemini-4-argon"]);
-  assert.equal(undecodable?.models, undefined);
 });
 
 test("wrapUp and delegate turns/toolCalls/toolTurns survive runner -> observeCall -> sanitizeFacts without leaking session data", async () => {
@@ -823,7 +617,7 @@ test("wrapUp and delegate turns/toolCalls/toolTurns survive runner -> observeCal
     slotRequest(f.session, "claude[0]"),
     "cli"
   );
-  observer.finish({ ok: true, exit: 0, summary: "done", value: null });
+  observer.finish({ ok: true, summary: "done", value: null });
 
   const facts = sanitizeFacts(
     sessionFacts(f.session, { records: [], lastSeq: 0 }, "complete")

@@ -136,33 +136,6 @@ test("agents dropped: the allowlist keeps the host usage flag", () => {
   assert.equal(facts.hostUsages?.[0]?.agentsDropped, true);
 });
 
-test("model counters: the allowlist keeps per-model counters on host response records", () => {
-  const facts = sanitizeFacts({
-    ...EMPTY_RUN,
-    hostUsages: [
-      {
-        platform: "claude",
-        rows: [],
-        responses: [
-          {
-            stage: "implementation",
-            role: "subagent",
-            agent: "subagent-1",
-            basis: "claude-assistant-message",
-            coverage: "complete",
-            observed: 5,
-            models: { "model-a": { input: 2, output: 3, turns: 1 } },
-          },
-        ],
-      },
-    ],
-  });
-
-  assert.deepEqual(facts.hostUsages?.[0]?.responses?.[0]?.models, {
-    "model-a": { input: 2, output: 3, turns: 1 },
-  });
-});
-
 const responseModels = (models: unknown) =>
   sanitizeFacts({
     ...EMPTY_RUN,
@@ -185,23 +158,32 @@ const responseModels = (models: unknown) =>
     ],
   }).hostUsages?.[0]?.responses?.[0]?.models;
 
-test("model counters: a host response model key passes the model-name gate", () => {
-  const counters = { input: 2, output: 3 };
+test("model counters: a host response keeps the counters of each model whose name passes the gate", () => {
+  const counters = { input: 2, output: 3, turns: 1 };
 
+  assert.deepEqual(responseModels({ "model-a": counters }), {
+    "model-a": counters,
+  });
   assert.equal(responseModels({ "C:/Users/me/model": counters }), undefined);
   assert.deepEqual(responseModels({ "C:/Users/me/model#high": counters }), {
     "#high": counters,
   });
 });
 
-test("the allowlist keeps the new counters and verbs and drops invalid ones", () => {
-  const clean = sanitizeFacts({
+const verbOf = (verb: string) => sanitizeFacts({ ...EMPTY_RUN, verb }).verb;
+
+test("the allowlist keeps a known verb and drops an unknown one", () => {
+  assert.equal(verbOf("verify"), "verify");
+  assert.equal(verbOf("ship"), undefined);
+});
+
+test("the allowlist keeps fix-induced counts and review rounds only as positive integers", () => {
+  const facts = sanitizeFacts({
     ...EMPTY_RUN,
-    verb: "verify",
-    reviews: [2, 0, -1].map((fixInduced, i) =>
+    reviews: [2, 0, -1].map((fixInduced, index) =>
       reviewRow({
         phase: "review",
-        round: i + 1,
+        round: index + 1,
         accepted: 0,
         rejected: 0,
         fixInduced,
@@ -212,46 +194,63 @@ test("the allowlist keeps the new counters and verbs and drops invalid ones", ()
       surface: "cli",
       reviewRound,
     })),
+  });
+
+  assert.deepEqual(
+    facts.reviews.map((review) => review.fixInduced),
+    [2, undefined, undefined]
+  );
+  assert.deepEqual(
+    facts.invocations.map((invocation) => invocation.reviewRound),
+    [1, undefined, undefined, undefined]
+  );
+});
+
+test("the allowlist drops the cache writes of a response that reports no observed turns", () => {
+  const response = {
+    stage: "implementation",
+    role: "host",
+    basis: "claude-assistant-message",
+    cacheWrite: 9,
+  };
+
+  const facts = sanitizeFacts({
+    ...EMPTY_RUN,
     hostUsages: [
       {
         platform: "claude",
         rows: [],
         responses: [
-          {
-            stage: "implementation",
-            role: "subagent",
-            agent: "subagent-1",
-            basis: "claude-assistant-message",
-            coverage: "complete",
-            observed: 2,
-            uncachedInput: 5,
-            cacheWrite: 9,
-          },
-          {
-            stage: "implementation",
-            role: "host",
-            basis: "claude-assistant-message",
-            coverage: "unknown",
-            cacheWrite: 9,
-          },
+          { ...response, agent: "host-1", coverage: "complete", observed: 2 },
+          { ...response, coverage: "unknown" },
         ],
       },
     ],
+  });
+
+  assert.deepEqual(
+    facts.hostUsages?.[0]?.responses?.map((row) => row.cacheWrite),
+    [9, undefined]
+  );
+});
+
+test("the allowlist keeps the host tokens and platform of a round and drops malformed ones", () => {
+  const review = `review-${"a".repeat(16)}`;
+
+  const hostModels = {
+    "m#high": {
+      input: 4,
+      output: 1,
+      bands: { le100k: { input: 4, output: 1 } },
+    },
+  };
+
+  const facts = sanitizeFacts({
+    ...EMPTY_RUN,
     roundWorkload: [
+      { review, round: 1, hostModels, hostPlatform: "opencode" },
       {
-        review: `review-${"a".repeat(16)}`,
-        round: 1,
-        hostModels: {
-          "m#high": {
-            input: 4,
-            output: 1,
-            bands: { le100k: { input: 4, output: 1 } },
-          },
-        },
-        hostPlatform: "opencode",
-      },
-      {
-        review: `review-${"a".repeat(16)}`,
+        review,
         round: 2,
         hostModels: { "m#": { input: -1, output: 1 } },
         hostPlatform: 1,
@@ -259,31 +258,11 @@ test("the allowlist keeps the new counters and verbs and drops invalid ones", ()
     ],
   });
 
-  assert.equal(clean.verb, "verify");
   assert.deepEqual(
-    clean.reviews.map((r) => r.fixInduced),
-    [2, undefined, undefined]
-  );
-  assert.deepEqual(
-    clean.invocations.map((i) => i.reviewRound),
-    [1, undefined, undefined, undefined]
-  );
-  assert.deepEqual(
-    clean.hostUsages?.[0]?.responses?.map((r) => r.cacheWrite),
-    [9, undefined]
-  );
-  assert.deepEqual(clean.roundWorkload?.[0]?.hostModels, {
-    "m#high": {
-      input: 4,
-      output: 1,
-      bands: { le100k: { input: 4, output: 1 } },
-    },
-  });
-  assert.equal(clean.roundWorkload?.[0]?.hostPlatform, "opencode");
-  assert.equal(clean.roundWorkload?.[1]?.hostModels, undefined);
-  assert.equal(clean.roundWorkload?.[1]?.hostPlatform, undefined);
-  assert.equal(
-    sanitizeFacts({ ...EMPTY_RUN, verb: "ship", reviews: [] }).verb,
-    undefined
+    facts.roundWorkload?.map((row) => [row.hostModels, row.hostPlatform]),
+    [
+      [hostModels, "opencode"],
+      [undefined, undefined],
+    ]
   );
 });

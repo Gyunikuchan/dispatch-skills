@@ -10,6 +10,7 @@ import {
   liteNoteKey,
   liteNoteKeyPrefix,
 } from "./domain/ids.ts";
+import type { ArtifactReviewKind } from "./domain/ids.ts";
 import { acceptedFindings } from "./domain/severity.ts";
 import {
   integrationClosed,
@@ -40,8 +41,15 @@ import {
 export const NO_CHANGE = "No change since the reviewed round input";
 
 /** 1 means none yet. */
-export const nextLiteOrdinal = (fold: Fold, review: string, round: number) =>
+const nextLiteOrdinal = (fold: Fold, review: string, round: number) =>
   nextNoteOrdinal(fold.records, liteNoteKeyPrefix(review, round));
+
+export const nextLiteNoteKey = (fold: Fold, review: string, round: number) =>
+  liteNoteKey(review, round, nextLiteOrdinal(fold, review, round));
+
+/** The bound plan, else the bound design: the one document that can owe a lite review. */
+export const boundDocument = (session: string, fold: Fold) =>
+  boundReviews(binding(fold), readManifest(session).repositoryRoot).at(0);
 
 export const briefSources = (
   round: NonNullable<ReturnType<typeof latestArtifactRound>>,
@@ -84,7 +92,7 @@ export interface OwedRoundResult {
 /** `commits` are oldest first. */
 export type OwedLite =
   | (OwedRound & { kind: "code"; commits: string[] })
-  | (OwedRound & { kind: "plan" | "design" });
+  | (OwedRound & { kind: ArtifactReviewKind });
 
 interface OwedLiteResult {
   owed?: OwedLite;
@@ -176,10 +184,7 @@ const owedArtifactRound = (
 };
 
 export const owedLiteRound = (session: string, fold: Fold): OwedRoundResult => {
-  const [bound] = boundReviews(
-    binding(fold),
-    readManifest(session).repositoryRoot
-  );
+  const bound = boundDocument(session, fold);
 
   return bound ? owedArtifactRound(session, fold, bound) : {};
 };
@@ -187,10 +192,10 @@ export const owedLiteRound = (session: string, fold: Fold): OwedRoundResult => {
 // SECTION: code lite debt
 
 export const fixOf = ({
-  data: { commit, reason, reviewFix },
-}: {
-  data: Pick<OpeningFix, "commit" | "reason" | "reviewFix">;
-}) => ({
+  commit,
+  reason,
+  reviewFix,
+}: Pick<OpeningFix, "commit" | "reason" | "reviewFix">) => ({
   commit,
   reason,
   plain: reviewFix === undefined,
@@ -206,9 +211,8 @@ export const codeFixes = (fold: Fold, reviewedSeq: number) =>
       (fix) =>
         (fix.included || fix.seq > reviewedSeq) && !isSyncRepair(fold, fix)
     )
-    .map((fix) => fixOf({ data: fix }));
+    .map((fix) => fixOf(fix));
 
-/** The last round of a review that reviewed the bound target. */
 export const reviewedRoundOf = (session: string, fold: Fold, review: string) =>
   reviewedRound(
     completedReviewRounds(session, {
@@ -287,10 +291,7 @@ const owedCodeRound = (session: string, fold: Fold): OwedLiteResult => {
 export const owedLite = (session: string, fold: Fold): OwedLiteResult => {
   const code = owedCodeRound(session, fold);
 
-  const [bound] = boundReviews(
-    binding(fold),
-    readManifest(session).repositoryRoot
-  );
+  const bound = boundDocument(session, fold);
 
   if (code.owed || !bound) {
     return code;

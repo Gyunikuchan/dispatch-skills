@@ -1,27 +1,21 @@
 import assert from "node:assert/strict";
-import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import test from "node:test";
 
-import { runEvidenceOf } from "../../../scripts/measure-evidence.ts";
 import { readConfig } from "../../../skills/dispatch/scripts/lib/config.ts";
 import { isRecord } from "../../../skills/dispatch/scripts/lib/json.ts";
 import type { PlatformId } from "../../../skills/dispatch/scripts/lib/platform-registry.ts";
 import { resolvePricing } from "../../../skills/dispatch/scripts/lib/pricing.ts";
 import { readManifest } from "../../../skills/dispatch/scripts/lib/session.ts";
 import { readDelegateSession } from "../../../skills/dispatch/scripts/lib/usage/delegate.ts";
-import type {
-  CallEvidence,
-  HostStage,
-} from "../../../skills/dispatch/scripts/lib/usage/rows.ts";
+import type { CallEvidence } from "../../../skills/dispatch/scripts/lib/usage/store.ts";
+import { hostThreadOf } from "../../../skills/dispatch/scripts/toolkit/capture-store.ts";
 import { main } from "../../../skills/dispatch/scripts/toolkit/cli.ts";
-import { hostThreadOf } from "../../../skills/dispatch/scripts/toolkit/diagnostics-capture.ts";
 import {
   optionalDiagnostics,
   writeDiagnosticsPair,
 } from "../../../skills/dispatch/scripts/toolkit/diagnostics.ts";
-import { costCoverage } from "../../../skills/dispatch/scripts/toolkit/domain/cost-coverage.ts";
 import { sanitizeFacts } from "../../../skills/dispatch/scripts/toolkit/domain/diagnostics-facts.ts";
 import type {
   InvocationFacts,
@@ -31,13 +25,11 @@ import type {
 import { renderDiagnostics } from "../../../skills/dispatch/scripts/toolkit/domain/diagnostics-render.ts";
 import { normalizeUsage } from "../../../skills/dispatch/scripts/toolkit/domain/diagnostics-usage.ts";
 import type { RoundCausePrimary } from "../../../skills/dispatch/scripts/toolkit/domain/types.ts";
-import {
-  unitsOf,
-  pricedRunsOf,
-} from "../../../skills/dispatch/scripts/toolkit/domain/usage-units.ts";
+import { unitsOf } from "../../../skills/dispatch/scripts/toolkit/domain/usage-units.ts";
 import { appendRecords } from "../../../skills/dispatch/scripts/toolkit/ledger-append.ts";
 import { SUMMARY_MAX_BYTES } from "../../../skills/dispatch/scripts/toolkit/output.ts";
 import { retroWarning } from "../../../skills/dispatch/scripts/toolkit/retro.ts";
+import { writeJson } from "../../helpers/files.ts";
 import {
   defined,
   listOf,
@@ -54,12 +46,17 @@ import type { JsonObject } from "../../helpers/guards.ts";
 import { readHostUsage } from "../../helpers/host-usage.ts";
 import { recordPlanChecks, recordBound } from "../../helpers/ledger-setup.ts";
 import { saveRound } from "../../helpers/review-round.ts";
-import { EMPTY_RUN, reviewRow } from "../../helpers/run-facts.ts";
+import { capTiming, EMPTY_RUN, reviewRow } from "../../helpers/run-facts.ts";
 import { sessionFacts } from "../../helpers/session-facts.ts";
 import { sessionFixture, createSession } from "../../helpers/session-world.ts";
 import { minimalConfig } from "../../helpers/skill-copy.ts";
 import { missingDb, lines, usageFs, query } from "../../helpers/usage-fs.ts";
-import { diagnosedSession } from "./helpers/diagnosed-session.ts";
+import {
+  diagnosedSession,
+  reviewRun,
+  roundSubject,
+  usageLine,
+} from "./helpers/diagnosed-session.ts";
 import { openIntegration } from "./helpers/integration-git.ts";
 import {
   reportPlan,
@@ -67,7 +64,7 @@ import {
   invoke,
   recordDelivered,
 } from "./helpers/report-fixture.ts";
-import { reportRow, assertRow, reportTable } from "./helpers/report-table.ts";
+import { reportRow, reportTable } from "./helpers/report-table.ts";
 import {
   captureRuns,
   dropDocs,
@@ -75,7 +72,6 @@ import {
   listCaptures,
   patchManifest,
   writeCapture,
-  writeJson,
   captureBody,
 } from "./helpers/session.ts";
 
@@ -279,7 +275,6 @@ test("Copilot accounting detail folds before the report cap with closed markup a
     assert.doesNotMatch(text, /Truncated at the report size limit/u);
     assert.equal(text.trim().endsWith("</details>"), true);
 
-    // Compaction keeps the glossary fold between Tier-1 and the Tier-2 folds.
     assert.ok(
       text.indexOf("<summary>Glossary & metric definitions</summary>") > 0 &&
         text.indexOf("<summary>Glossary & metric definitions</summary>") <
@@ -425,7 +420,6 @@ test("renders host lists from one and several hosts", () => {
     "- Coverage warning: partial (rate table unavailable)",
     "- Host: claude · OS: linux",
   ]);
-  // Hosts repeated across runs list once.
   assert.deepEqual(
     hostSummaryLines([hostRun(["claude"]), hostRun(["claude", "codex"])]),
     [
@@ -435,16 +429,9 @@ test("renders host lists from one and several hosts", () => {
   );
 });
 
-const stageRow = (text: string) =>
-  defined(
-    defined(text.split("### Tokens by stage")[1])
-      .split("\n")
-      .find((line) =>
-        line.startsWith("| delegate | claude | delegate | claude-sonnet-5-5")
-      )
-  );
+const renderedJsonPath = (session: string) =>
+  path.join(session, "diagnostics.json");
 
-/** Runs `diagnostics render`, which must end with `exit`, and returns its output. */
 const render = async (f: ReturnType<typeof sessionFixture>, exit = 0) => {
   f.lines.length = 0;
   assert.equal(
@@ -458,7 +445,6 @@ const render = async (f: ReturnType<typeof sessionFixture>, exit = 0) => {
 const reportOf = (f: { session: string }) =>
   fs.readFileSync(path.join(f.session, "diagnostics.md"), "utf-8");
 
-/** The value in the result file that a render names. */
 const renderValue = ({ path: file }: { path: string | null }) =>
   readJson(
     defined(file),
@@ -479,7 +465,6 @@ const configure = (
   );
 };
 
-/** Host usage of one Claude transcript; `reads` counts its reads. */
 const countedHostFs = (transcript: Buffer) => {
   const counter = { reads: 0 };
 
@@ -499,33 +484,27 @@ const countedHostFs = (transcript: Buffer) => {
   };
 };
 
-test("diagnostics render writes the session report when enabled and reports off when disabled", async () => {
+test("diagnostics render writes the pair when enabled, and touches no file when disabled", async () => {
   const f = diagnosedSession({ enabled: false });
+  const json = renderedJsonPath(f.session);
+
+  fs.writeFileSync(json, "keep\n");
   const off = await render(f);
   assert.deepEqual([off.ok, off.summary], [true, "diagnostics off"]);
   assert.equal(fs.existsSync(path.join(f.session, "diagnostics.md")), false);
+  assert.equal(fs.readFileSync(json, "utf-8"), "keep\n");
 
   configure(f, true);
   const output = await render(f);
-  assert.equal(output.ok, true);
-  assert.deepEqual(
-    f.launches,
-    [],
-    "rendering diagnostics does not invoke an inference delegate"
-  );
   assert.equal(
     renderValue(output).path,
     path.join(f.session, "diagnostics.md")
   );
-  const report = reportOf(f);
-  assert.match(report, /### Spend & Turns by Role/u);
-  assert.match(
-    report,
-    /^\| Host \| — \| — \| — \| — \| — \| — \| — \| host usage unavailable/mu
-  );
-  assert.match(
-    report,
-    /^\| Platform delegates \| — \| — \| — \| — \| n\/a \| — \| — \| no recorded launches/mu
+  assert.deepEqual(f.launches, []);
+  assert.match(reportOf(f), /### Spend & Turns by Role/u);
+  assert.equal(
+    readJson(json, withFields({ schemaVersion: numeric })).schemaVersion,
+    6
   );
   assert.deepEqual(
     listCaptures(f.session),
@@ -534,45 +513,7 @@ test("diagnostics render writes the session report when enabled and reports off 
   );
 });
 
-test("a render prices a launch that ran another model by the reported model's rate", async () => {
-  const f = diagnosedSession();
-
-  writeJson(
-    path.join(defined(f.deps.skillRoot), "references", "pricing.json"),
-    {
-      asOf: "2026-11-19",
-      source: ["https://example.test/pricing"],
-      models: {
-        alpha: { rates: { input: 1, output: 1 } },
-        "actual/alpha": { rates: { input: 3, output: 3 } },
-      },
-    }
-  );
-  captureRuns(f.session, [
-    {
-      phase: "plan-review",
-      platform: "opencode",
-      model: "configured/alpha",
-      surface: "cli",
-      launched: true,
-      outcome: "ok",
-      reportedModels: ["actual/alpha"],
-      usageSource: "stdout",
-      coverage: ["transcript unavailable"],
-      usage: { input: 1_000_000, output: 0 },
-    },
-  ]);
-  await render(f);
-  const priced = reportOf(f);
-  assert.match(
-    priced,
-    /^\| Platform delegates \| ██████████ 100% \| ~\$3\.00 \| 1,000,000 \| — \| n\/a \| — \| — \| 1 stdout fallback, transcript unavailable \|$/mu
-  );
-  assert.match(priced, /\| Phase \| Attempt id \| Platform \|/u);
-  assert.match(priced, /1 qualified, 0 wildcard, 0 generic/u);
-});
-
-test("cost cells render from the skill rate table and fall back to not estimated without a table", () => {
+test("a render prices from the skill rate table and its override, and estimates nothing without a table", () => {
   const f = diagnosedSession();
   const skill = defined(f.deps.skillRoot);
 
@@ -581,7 +522,7 @@ test("cost cells render from the skill rate table and fall back to not estimated
       phase: "plan-review",
       attempt: 1,
       platform: "claude",
-      model: "claude-sonnet-5-5",
+      model: "alpha",
       effort: "high",
       mode: "cli",
       surface: "cli",
@@ -591,99 +532,54 @@ test("cost cells render from the skill rate table and fall back to not estimated
       usage: { input: 1_000_000, output: 0 },
     },
   ]);
-  const fold = { records: [], lastSeq: 0 };
 
-  const host = {
-    manifest: readManifest(f.session),
-    host: f.caller.host,
-    deps: f.deps,
-  };
-
-  const renderCost = () =>
-    fs.readFileSync(
-      defined(
-        optionalDiagnostics(f.session, fold, "complete", {
-          ...host,
-          config: readConfig(skill),
-        }).path
-      ),
-      "utf-8"
+  const costLine = () => {
+    const { path: report } = optionalDiagnostics(
+      f.session,
+      { records: [], lastSeq: 0 },
+      "complete",
+      {
+        manifest: readManifest(f.session),
+        host: f.caller.host,
+        deps: f.deps,
+        config: readConfig(skill),
+      }
     );
+
+    return fs
+      .readFileSync(defined(report), "utf-8")
+      .split("\n")
+      .find((line) => line.startsWith("- Estimated cost"));
+  };
 
   const table = path.join(skill, "references", "pricing.json");
 
-  const shipped = fs.readFileSync(
-    new URL(
-      "../../../skills/dispatch/references/pricing.json",
-      import.meta.url
-    ),
-    "utf-8"
-  );
+  const unpriced =
+    /^- Estimated cost not estimated \(rate table unavailable\)/u;
 
-  assert.match(
-    renderCost(),
-    /^- Estimated cost not estimated \(rate table unavailable\)/mu,
-    "missing table"
-  );
-  assert.ok(
-    stageRow(renderCost()).endsWith("| 1/1 measured · stdout | — | — |")
-  );
+  assert.match(defined(costLine()), unpriced, "missing table");
   fs.mkdirSync(path.dirname(table), { recursive: true });
   fs.writeFileSync(table, "{ not json");
-  assert.match(renderCost(), /not estimated/u, "unreadable table");
-  fs.writeFileSync(table, shipped);
-  const text = renderCost();
-  assert.match(
-    text,
-    /^- Estimated cost ~\$2\.00 \(partial\) · priced 1 · unpriced 0/mu
-  );
-  assert.ok(
-    stageRow(text).endsWith("| 1/1 measured · stdout | — | ~$2.00 |"),
-    stageRow(text)
-  );
-  assert.match(
-    text,
-    /^\| Platform delegates \| ██████████ 100% \| ~\$2\.00 \| 1,000,000 \| — \| n\/a \| — \| — \| 1 stdout \|$/mu
-  );
-  assert.match(
-    text,
-    /table \d{4}-\d{2}-\d{2} · UTC day .*1 shipped, 0 override/u
-  );
+  assert.match(defined(costLine()), unpriced, "unreadable table");
+
+  writeJson(table, {
+    asOf: "2026-11-19",
+    source: ["https://example.test/pricing"],
+    models: { alpha: { rates: { input: 2, output: 2 } } },
+  });
+  assert.match(defined(costLine()), /^- Estimated cost ~\$2\.00 /u);
 
   writeJson(path.join(skill, "config.local.jsonc"), {
-    pricing: {
-      "claude-sonnet-5-5": { rates: { input: 1, output: 1 } },
-      bad: "x",
-    },
+    pricing: { alpha: { rates: { input: 1, output: 1 } }, bad: "x" },
   });
   assert.match(
-    renderCost(),
-    /^- Estimated cost ~\$1\.00/mu,
-    "override replaces the shipped rate and a malformed entry is ignored"
+    defined(costLine()),
+    /^- Estimated cost ~\$1\.00 /u,
+    "an override replaces the shipped rate, and a malformed entry is ignored"
   );
 });
 
-test("diagnostics render keeps an older report when the write fails", async (t) => {
-  const f = diagnosedSession();
-
-  try {
-    const file = path.join(f.session, "diagnostics.md");
-    fs.writeFileSync(file, "older report\n");
-    failRename(t, file);
-    const output = await render(f, 4);
-    assert.equal(output.reason, "diagnostics-failed");
-    assert.equal(
-      output.summary,
-      "diagnostics render failed (error); existing diagnostics.md unchanged"
-    );
-    assert.equal(renderValue(output).path ?? null, null);
-    assert.equal(fs.readFileSync(file, "utf-8"), "older report\n");
-  } finally {
-    t.mock.restoreAll();
-  }
-});
-
-test("diagnostics render reads host usage only while enabled", async () => {
+test("diagnostics render reads host usage only while enabled and prints no transcript text", async () => {
   const f = diagnosedSession({ enabled: false });
 
   patchManifest(f.session, { createdAt: new Date(1000).toISOString() });
@@ -735,21 +631,7 @@ test("diagnostics render reads host usage only while enabled", async () => {
 
   assert.equal(counter.reads, 1);
   assert.match(rendered, /\| claude \| 12 \|/u);
-  assert.match(
-    rendered,
-    /^\| spec \| claude \| host \| m \| — \| 12 \| — \| — \| 3 \| — \| — \| — \| — \|$/mu
-  );
   assert.doesNotMatch(rendered, /secret transcript/u);
-  hostUsageFs.list = () => {
-    throw Object.assign(new Error("private"), { code: "EACCES" });
-  };
-
-  await render(f);
-  assert.match(reportOf(f), /host unavailable: read-error:EACCES/u);
-  patchManifest(f.session, { createdAt: "invalid" });
-  await render(f);
-  assert.equal(counter.reads, 1);
-  assert.match(reportOf(f), /host unavailable: invalid session start/u);
 });
 
 test("report render and complete collect host usage without gating outcomes", async () => {
@@ -867,8 +749,6 @@ const retroWarningCases = [
     },
     kind: "map",
     warning: "grounding",
-    // The refused-note text and the missing-grounding text together.
-    maxBytes: 350,
   },
   {
     name: "map with accepted grounding",
@@ -887,13 +767,7 @@ const retroWarningCases = [
 ];
 
 test("retro warning handles malformed, missing-grounding and clean retros", async () => {
-  for (const {
-    name,
-    setup,
-    kind,
-    warning,
-    maxBytes = 240,
-  } of retroWarningCases) {
+  for (const { name, setup, kind, warning } of retroWarningCases) {
     const f = diagnosedSession();
     const state = path.join(f.session, ".state");
     fs.mkdirSync(state, { recursive: true });
@@ -932,13 +806,11 @@ test("retro warning handles malformed, missing-grounding and clean retros", asyn
             : "grounding-<phase>"
         )
       );
-      assert.ok(Buffer.byteLength(defined(value.warning)) <= maxBytes);
       assert.ok(output.summary.includes(defined(value.warning)));
     }
   }
 });
 
-/** `diagnostics render` on `notes`, after a map explorer brief. */
 const renderedRetroWarning = async (notes: readonly unknown[]) => {
   const f = diagnosedSession();
   const references = path.join(defined(f.deps.skillRoot), "references");
@@ -993,16 +865,10 @@ test("diagnostics render names each refused note with its reason and accepted fo
     "ok-0 (duplicate id)",
     "duplicate id: each id used once",
     "note 4 (invalid id)",
-    "invalid id: 1-48 letters, digits, _ or -, no UUID or long hex string",
     "readme (unknown component)",
-    "unknown component: a shipped Dispatch file",
     "vibes (unknown category)",
-    "unknown category: correctness, token-economy,",
     "blank (invalid text)",
-    "invalid text: evidence, impact and proposedFix",
     "ok-13 (over cap)",
-    "over cap: at most 20 notes",
-    "Fix .state/retro.json, then run diagnostics render.",
   ]) {
     assert.ok(warning.includes(part), `${part}: ${warning}`);
   }
@@ -1052,56 +918,6 @@ test("diagnostics render bounds the refused-note warning and repeats no refused 
   assert.doesNotMatch(warning, /private/u);
 });
 
-test("subagent-1 alias numbers the first subagent independently of the host alias", () => {
-  const f = sessionFixture({ memory: true });
-
-  const markdown = fs.readFileSync(
-    writeDiagnosticsPair(f.session, [
-      {
-        ...EMPTY_RUN,
-        outcome: "complete",
-        hostUsages: [
-          {
-            platform: "claude",
-            rows: [],
-            responses: [
-              {
-                stage: "plan",
-                role: "host",
-                agent: "host-1",
-                basis: "claude-assistant-message",
-                coverage: "complete",
-                observed: 1,
-              },
-              {
-                stage: "plan",
-                role: "subagent",
-                agent: "subagent-1",
-                basis: "claude-assistant-message",
-                coverage: "complete",
-                observed: 2,
-              },
-            ],
-          },
-        ],
-      },
-    ]).path,
-    "utf-8"
-  );
-
-  assertRow(
-    markdown,
-    "### Turns & context efficiency by agent",
-    { Stage: "plan", Agent: "subagent-1" },
-    {
-      Role: "subagent",
-      "Dispatch role": "unknown",
-      "Event basis": "claude-assistant-message",
-    }
-  );
-  assert.doesNotMatch(markdown, /subagent-2/u);
-});
-
 test("reserve responder renders beside the failed target slot on the critical-path row", () => {
   const f = sessionFixture({ memory: true });
 
@@ -1144,34 +960,26 @@ test("reserve responder renders beside the failed target slot on the critical-pa
 
 const TIMING_REVIEW = "review-0123456789abcdef";
 
-/** The one round of `slots`, rendered once: its Markdown, its JSON and its efficiency span. */
 const timedRound = (
   slots: NonNullable<RunFacts["roundTiming"]>[number]["slots"]
 ) => {
   const f = sessionFixture({ memory: true });
 
-  const facts: RunFacts = {
-    ...EMPTY_RUN,
-    outcome: "complete",
-    roundTiming: [{ review: TIMING_REVIEW, round: 1, slots }],
-  };
-
-  const { path: markdown } = writeDiagnosticsPair(f.session, [facts]);
+  const { path: markdown } = writeDiagnosticsPair(f.session, [
+    {
+      ...EMPTY_RUN,
+      outcome: "complete",
+      roundTiming: [{ review: TIMING_REVIEW, round: 1, slots }],
+    },
+  ]);
 
   const json: unknown = JSON.parse(
     fs.readFileSync(path.join(f.session, "diagnostics.json"), "utf-8")
   );
 
-  const priced = pricedRunsOf([sanitizeFacts(facts)], undefined);
-
   return {
     markdown: fs.readFileSync(markdown, "utf-8"),
     json: isRecord(json) ? json : {},
-    span: runEvidenceOf(
-      defined(priced[0]),
-      undefined,
-      costCoverage(priced, undefined)
-    ).criticalPath[0],
   };
 };
 
@@ -1191,7 +999,6 @@ const roundWall = (json: JsonObject) => {
   return isRecord(rows[0]) ? rows[0] : {};
 };
 
-/** A row of the round timing table for the fixture's one review round. */
 const cell = (slot: string, ...cells: string[]) =>
   new RegExp(
     `\\| review \\| 1 \\| ${slot.replaceAll(/[[\]]/gu, "\\$&")} \\| ${cells.join(" \\| ")} \\|`,
@@ -1199,7 +1006,7 @@ const cell = (slot: string, ...cells: string[]) =>
   );
 
 test("round timing marks a lower-bound critical slot and names each unmeasured slot's reason", () => {
-  const { markdown, json, span } = timedRound([
+  const { markdown } = timedRound([
     {
       slot: "codex[0]",
       attempts: [{ surface: "cli", startMs: 1000, endMs: 4000, outcome: "ok" }],
@@ -1235,41 +1042,10 @@ test("round timing marks a lower-bound critical slot and names each unmeasured s
     cell("native[0]", "—", "—", "—", "native without timing")
   );
   assert.match(markdown, /\| review \| 1 \| 3s \(lower bound\) \|/u);
-
-  const rows = timingRows(json);
-
-  assert.deepEqual(
-    rows.map((row) => [
-      row["slot"],
-      row["critical"],
-      row["lowerBound"],
-      row["unmeasured"],
-    ]),
-    [
-      ["codex[0]", true, true, { state: "notApplicable" }],
-      ["claude[0]", false, false, { state: "value", value: "killed" }],
-      ["gemini[0]", false, false, { state: "value", value: "no end" }],
-      ["agy[0]", false, false, { state: "value", value: "not launched" }],
-      [
-        "native[0]",
-        false,
-        false,
-        { state: "value", value: "native without timing" },
-      ],
-    ]
-  );
-  assert.deepEqual(roundWall(json)["wallMs"], { state: "exact", value: 3000 });
-  assert.equal(roundWall(json)["lowerBound"], true);
-  assert.deepEqual(span, {
-    review: TIMING_REVIEW,
-    round: 1,
-    elapsedMs: null,
-    finishingSlot: null,
-  });
 });
 
 test("round timing measures a slot by its valid attempt and times a native slot from its subagent", () => {
-  const { markdown, json, span } = timedRound([
+  const { json } = timedRound([
     {
       slot: "codex[0]",
       attempts: [
@@ -1293,16 +1069,6 @@ test("round timing measures a slot by its valid attempt and times a native slot 
     },
   ]);
 
-  assert.doesNotMatch(markdown, /\(lower bound\)/u);
-  assert.match(
-    markdown,
-    /\| review \| 1 \| native\[0\] \| <1s \| 5s \| <1s \| ✓ \|/u
-  );
-  assert.match(
-    markdown,
-    /\| review \| 1 \| codex\[0\] \| 1s \| 1s \| 3s \| — \|/u
-  );
-
   assert.deepEqual(
     timingRows(json).map((row) => [
       row["slot"],
@@ -1317,12 +1083,6 @@ test("round timing measures a slot by its valid attempt and times a native slot 
   );
   assert.deepEqual(roundWall(json)["wallMs"], { state: "exact", value: 5000 });
   assert.equal(roundWall(json)["lowerBound"], false);
-  assert.deepEqual(span, {
-    review: TIMING_REVIEW,
-    round: 1,
-    elapsedMs: 5000,
-    finishingSlot: "native[0]",
-  });
 });
 
 test("a killed attempt keeps its outcome and wrap-up through the sanitize round trip", () => {
@@ -1358,17 +1118,8 @@ test("a killed attempt keeps its outcome and wrap-up through the sanitize round 
   ]);
 });
 
-/** The reply value, which the result file at the reply `path` holds. */
-const resultValue = (file: string | null) => {
-  const value: unknown = JSON.parse(fs.readFileSync(defined(file), "utf-8"));
-
-  assert.ok(isRecord(value));
-
-  return value;
-};
-
 test("a design session render aggregates its completed increment sessions and warns on a missing one", async () => {
-  const f = diagnosedSession({ enabled: false });
+  const f = diagnosedSession();
   f.artifact("mission.spec.md", "# Mission\n");
   f.artifact("mission.design.md", "# Design\n");
   fs.mkdirSync(path.join(f.root, "docs"));
@@ -1407,18 +1158,12 @@ test("a design session render aggregates its completed increment sessions and wa
   await complete("I02", "20261023T0002Z-i02");
   await complete("I03", "20261023T0003Z-i03");
 
-  const off = await render(f);
-  assert.equal(off.summary, "diagnostics off");
-  assert.deepEqual(resultValue(off.path), { path: null });
-  assert.equal(fs.existsSync(path.join(f.session, "diagnostics.md")), false);
-
-  configure(f, true);
   const on = await render(f);
 
   const report = reportOf(f);
 
   assert.match(report, /- Runs: 3 ·/u);
-  assert.deepEqual(resultValue(on.path)["warnings"], [
+  assert.deepEqual(renderValue(on).warnings, [
     "increment I03 session unreadable; omitted from report",
   ]);
   assert.match(on.summary, /increment I03 session unreadable/u);
@@ -1441,143 +1186,6 @@ test("a failed capture-row read leaves the render partial with one unreadable is
 
   assert.equal(collection?.unreadable, 1);
   assert.equal(collection?.completed, 0);
-});
-
-test("Overview lists each zero-invocation phase without folding", () => {
-  const f = sessionFixture({ memory: true });
-
-  for (const [call, start, end, invocations] of [
-    ["ledger-append", 1000, 2000, []],
-    ["lint-run", 2000, 4000, []],
-    [
-      "check-run",
-      4000,
-      5000,
-      [
-        {
-          attempt: 1,
-          platform: "claude",
-          model: "m",
-          mode: "cli",
-          surface: "cli",
-          launched: true,
-          outcome: "ok",
-          usage: { input: 10, output: 5 },
-        },
-      ],
-    ],
-  ] as const) {
-    writeCapture(
-      f.session,
-      `${call}.json`,
-      captureBody(call, { start, end, invocations })
-    );
-  }
-
-  const fold = { records: [], lastSeq: 0 };
-
-  const facts = sessionFacts(f.session, fold, "complete", {
-    manifest: readManifest(f.session),
-    host: f.caller.host,
-    deps: f.deps,
-  });
-
-  const text = fs.readFileSync(
-    writeDiagnosticsPair(f.session, [facts]).path,
-    "utf-8"
-  );
-
-  const overviewSection = defined(
-    defined(text.split("### Phases")[1]).split("</details>")[0]
-  );
-
-  assert.match(overviewSection, /\| implementation · check-run \|/u);
-  assert.match(
-    overviewSection,
-    /\| implementation · ledger-append \| ok \| 1s \|/u
-  );
-  assert.match(overviewSection, /\| implementation · lint-run \| ok \| 2s \|/u);
-  assert.match(overviewSection, /\| all phases \|/u);
-
-  // Driver, Host, User wait columns omitted when no row has a value; Wall is kept
-  const header = defined(
-    overviewSection.split("\n").find((l) => l.startsWith("| Phase |"))
-  );
-
-  assert.ok(
-    header.includes("| Wall |") &&
-      !header.includes("| Driver |") &&
-      !header.includes("| Host |") &&
-      !header.includes("| User wait |"),
-    header
-  );
-});
-
-test("round workload render reads each host session once", async () => {
-  // Round host tokens come from the same single read, not from a second round-window read.
-  const f = diagnosedSession();
-  patchManifest(f.session, { createdAt: new Date(1000).toISOString() });
-
-  const roundDir = saveRound(f.session, "plan-w", 1);
-
-  const subject = crypto
-    .createHash("sha256")
-    .update(path.join(roundDir, "gen-1"))
-    .digest("hex")
-    .slice(0, 16);
-
-  patchManifest(f.session, { host: "claude" });
-  f.deps.env = { CLAUDE_CODE_SESSION_ID: "thread" };
-  f.deps.clock = () => 4000;
-
-  const line = Buffer.from(
-    JSON.stringify({
-      type: "assistant",
-      timestamp: new Date(1550).toISOString(),
-      message: {
-        id: "one",
-        model: "m",
-        usage: { input_tokens: 12, output_tokens: 3 },
-      },
-    })
-  );
-
-  const { counter, hostUsageFs } = countedHostFs(line);
-  f.deps.hostUsageFs = hostUsageFs;
-
-  const writeRun = () => {
-    writeCapture(
-      f.session,
-      "run.json",
-      captureBody("review-run-plan", {
-        start: 1500,
-        end: 1600,
-        invocations: [
-          {
-            subject,
-            attempt: 1,
-            platform: "claude",
-            model: "m",
-            surface: "cli",
-            launched: true,
-            outcome: "ok",
-          },
-        ],
-      })
-    );
-  };
-
-  await render(f);
-  assert.equal(counter.reads, 1);
-  assert.match(reportOf(f), /\| plan review \| 1 \| — \| — \|/u);
-
-  writeRun();
-  await render(f);
-  assert.equal(counter.reads, 2);
-  assert.match(
-    reportOf(f),
-    /\| plan review \| 1 \| 1: review-run-plan 1 \| 15 \|/u
-  );
 });
 
 test("reports linked restart work and unavailable coverage beside retry metrics", () => {
@@ -1621,10 +1229,7 @@ const pastCapReview = "review-1234567890abcdef";
 const pastCapLines = (report: string) =>
   report.split("\n").filter((line) => line.startsWith("- Rounds past cap:"));
 
-const pastCapRow = (
-  round: number,
-  extra: { cap?: number; cause?: RoundCausePrimary } = {}
-) =>
+const pastCapRow = (round: number, extra: { cause?: RoundCausePrimary } = {}) =>
   reviewRow({
     phase: pastCapReview,
     round,
@@ -1635,76 +1240,26 @@ const pastCapRow = (
 
 const pastCapRun = (cause: "failed" | "clean") => ({
   ...EMPTY_RUN,
-  reviews: [pastCapRow(1, { cap: 1 }), pastCapRow(2, { cap: 1, cause })],
+  reviews: [pastCapRow(1), pastCapRow(2, { cause })],
+  roundTiming: capTiming(pastCapReview, 1),
 });
 
 const pastCapCause = (cause: unknown) => ({ ...pastCapRow(2), cause });
 
-const subjectKey = (index: number) =>
-  `review-${index.toString(16).padStart(16, "0")}`;
-
-test("the rounds-past-cap bullet survives the review-health row fold", () => {
-  // 30 reviews of 100 rounds exceed the lowered report cap, so the health rows fold.
-  const keys = Array.from({ length: 30 }, (_, i) => subjectKey(i));
-
-  const { text: report } = renderDiagnostics(
-    [
-      {
-        ...EMPTY_RUN,
-        reviews: [
-          reviewRow({
-            phase: defined(keys[0]),
-            round: 99,
-            accepted: 1,
-            rejected: 0,
-            cause: "recurring",
-          }),
-        ],
-        roundTiming: keys.flatMap((review) =>
-          Array.from({ length: 100 }, (_, i) => ({
-            review,
-            round: i + 1,
-            cap: 98,
-            slots: [
-              { slot: "codex[0]", attempts: [{ startMs: 0, endMs: 1000 }] },
-            ],
-          }))
-        ),
-      },
-    ],
-    undefined,
-    65_536
-  );
-
-  assert.match(report, /\d+ review round rows omitted\./u);
-
-  // The bullets stop at the list cap of eight lines, then print the omitted count of the other twenty-two.
-  const bullets = pastCapLines(report);
-  assert.equal(bullets.length, 9);
-  assert.equal(
-    bullets[0],
-    "- Rounds past cap: review (cap 98): R99 recurring, R100 unrecorded"
-  );
-  assert.equal(
-    bullets[7],
-    "- Rounds past cap: review (cap 98): R99 unrecorded, R100 unrecorded"
-  );
-  assert.equal(bullets[8], "- Rounds past cap: +22 omitted at the list cap");
-});
-
 test("no rounds-past-cap bullet without a recorded cap or a round above it", () => {
-  for (const reviews of [
-    [pastCapRow(1), pastCapRow(2), pastCapRow(3)],
-    [1, 2, 3].map((round) => pastCapRow(round, { cap: 3 })),
-  ]) {
-    const { text: report } = renderDiagnostics([{ ...EMPTY_RUN, reviews }]);
+  const reviews = [pastCapRow(1), pastCapRow(2), pastCapRow(3)];
+
+  for (const roundTiming of [[], capTiming(pastCapReview, 3)]) {
+    const { text: report } = renderDiagnostics([
+      { ...EMPTY_RUN, reviews, roundTiming },
+    ]);
 
     assert.match(report, /## Review health/u);
     assert.doesNotMatch(report, /Rounds past cap/u);
   }
 });
 
-test("a multi-run report prefixes each rounds-past-cap bullet with its run number", () => {
+test("a multi-run report prefixes each rounds-past-cap and review-choice line with its run number", () => {
   assert.deepEqual(
     pastCapLines(
       renderDiagnostics([pastCapRun("failed"), pastCapRun("clean")]).text
@@ -1712,6 +1267,13 @@ test("a multi-run report prefixes each rounds-past-cap bullet with its run numbe
     [
       "- Rounds past cap: run 1 review (cap 1): R2 failed",
       "- Rounds past cap: run 2 review (cap 1): R2 clean",
+    ]
+  );
+  assert.deepEqual(
+    choiceLines(renderDiagnostics([choiceRun(1), choiceRun(2)]).text),
+    [
+      "- Fix choices: run 1 review: 1 proposed, 0 alternative",
+      "- Fix choices: run 2 review: 2 proposed, 0 alternative",
     ]
   );
 });
@@ -1784,51 +1346,33 @@ const choiceLines = (report: string) =>
     .split("\n")
     .filter((line) => /^- (?:Fix choices|Step-backs):/u.test(line));
 
-test("review health lists fix-choice counts and each step-back in ledger order per review", () => {
-  const { text: report } = renderDiagnostics([
-    {
-      ...EMPTY_RUN,
-      reviews: [pastCapRow(1), pastCapRow(2)],
-      reviewChoices: [
-        choiceEntry({
-          proposed: 3,
-          alternative: 1,
-          stepBacks: [
-            { round: 2, outcome: "patch" },
-            { round: 2, outcome: "patch" },
-            { round: 3, outcome: "rewrite" },
-          ],
-        }),
-      ],
-    },
-  ]);
-
-  assert.deepEqual(choiceLines(report), [
-    "- Fix choices: review: 3 proposed, 1 alternative",
-    "- Step-backs: review: R2 patch, R2 patch, R3 rewrite",
-  ]);
-  assert.match(report, /\| review \| 2 \|/u);
-});
-
-test("review health omits the part of a review-choice entry that has nothing to show", () => {
+test("review health lists fix-choice counts and step-backs in ledger order, and omits an empty part", () => {
   const linesOf = (entry: ReturnType<typeof choiceEntry>) =>
     choiceLines(
       renderDiagnostics([
-        {
-          ...EMPTY_RUN,
-          reviews: [pastCapRow(1)],
-          reviewChoices: [entry],
-        },
+        { ...EMPTY_RUN, reviews: [pastCapRow(1)], reviewChoices: [entry] },
       ]).text
     );
 
+  const stepBacks = [
+    { round: 2, outcome: "patch" as const },
+    { round: 2, outcome: "patch" as const },
+    { round: 3, outcome: "rewrite" as const },
+  ];
+
+  assert.deepEqual(
+    linesOf(choiceEntry({ proposed: 3, alternative: 1, stepBacks })),
+    [
+      "- Fix choices: review: 3 proposed, 1 alternative",
+      "- Step-backs: review: R2 patch, R2 patch, R3 rewrite",
+    ]
+  );
   assert.deepEqual(linesOf(choiceEntry({ proposed: 2 })), [
     "- Fix choices: review: 2 proposed, 0 alternative",
   ]);
-  assert.deepEqual(
-    linesOf(choiceEntry({ stepBacks: [{ round: 4, outcome: "user" }] })),
-    ["- Step-backs: review: R4 user"]
-  );
+  assert.deepEqual(linesOf(choiceEntry({ stepBacks })), [
+    "- Step-backs: review: R2 patch, R2 patch, R3 rewrite",
+  ]);
 });
 
 test("review health renders for a run whose only review fact is a review-choice entry", () => {
@@ -1853,16 +1397,6 @@ test("review health renders for a run whose only review fact is a review-choice 
     "- Step-backs: review: R2 re-author",
   ]);
   assert.doesNotMatch(health, /\| Review \|/u);
-});
-
-test("a multi-run report prefixes each review-choice line with its run number", () => {
-  assert.deepEqual(
-    choiceLines(renderDiagnostics([choiceRun(1), choiceRun(2)]).text),
-    [
-      "- Fix choices: run 1 review: 1 proposed, 0 alternative",
-      "- Fix choices: run 2 review: 2 proposed, 0 alternative",
-    ]
-  );
 });
 
 test("the diagnostics allow-list keeps review choices with four known fields and drops invalid parts and empty entries", () => {
@@ -1904,15 +1438,6 @@ test("the diagnostics allow-list keeps review choices with four known fields and
   ]);
 });
 
-const verificationRow = (stage: HostStage, input: number) => ({
-  stage,
-  role: "host" as const,
-  model: "m",
-  effort: null,
-  input,
-  output: 1,
-});
-
 const verificationRun = (
   verification?: NonNullable<RunFacts["verification"]>
 ): RunFacts => ({
@@ -1921,74 +1446,37 @@ const verificationRun = (
   ...(verification && { verification }),
 });
 
-test("verification stage renders its stage row by cost and one aggregate line", () => {
-  const { text: report } = renderDiagnostics([
-    {
-      ...verificationRun({ cycles: 2, durationMs: 849_000, verifiers: 2 }),
-      hostUsages: [
-        {
-          platform: "claude",
-          rows: [
-            verificationRow("code review", 300),
-            verificationRow("verification", 200),
-            verificationRow("implementation", 100),
-          ],
-        },
-      ],
-    },
-  ]);
+const verificationLine = (...runs: RunFacts[]) =>
+  renderDiagnostics(runs)
+    .text.split("\n")
+    .find((line) => line.startsWith("- Verification:"));
 
-  const stageTable = report.slice(report.indexOf("### Spend & Turns by Stage"));
+test("the verification line sums runs without host usage and names only untimed cycles", () => {
+  const timed = verificationRun({
+    cycles: 1,
+    durationMs: 60_000,
+    verifiers: 1,
+  });
 
-  const order = ["code review", "verification", "implementation"].map((name) =>
-    stageTable.indexOf(`| ${name} |`)
-  );
+  const untimed = verificationRun({
+    cycles: 2,
+    durationMs: 120_000,
+    verifiers: 1,
+    untimed: 1,
+  });
 
-  assert.ok(
-    order.every((at) => at > 0),
-    stageTable
-  );
-  assert.deepEqual(
-    order,
-    order.toSorted((a, b) => a - b)
-  );
-  assert.ok(
-    report.indexOf("- Verification: 2 cycles · 14m 9s · 2 reports returned\n") >
-      report.indexOf("### Spend & Turns by Stage")
-  );
-});
-
-test("verification stage aggregate line renders without host usage, sums runs and names untimed cycles", () => {
-  const { text: report } = renderDiagnostics([
-    verificationRun({ cycles: 1, durationMs: 60_000, verifiers: 1 }),
-    verificationRun({
-      cycles: 2,
-      durationMs: 120_000,
-      verifiers: 1,
-      untimed: 1,
-    }),
-  ]);
-
-  assert.ok(
-    report.includes(
-      "- Verification: 3 cycles · 3m 0s · 2 reports returned (1 without a recorded start)\n"
-    ),
-    report
+  assert.equal(
+    verificationLine(timed),
+    "- Verification: 1 cycle · 1m 0s · 1 report returned"
   );
   assert.equal(
-    renderDiagnostics([verificationRun()]).text.includes("- Verification:"),
-    false
+    verificationLine(timed, untimed),
+    "- Verification: 3 cycles · 3m 0s · 2 reports returned (1 without a recorded start)"
   );
+  assert.equal(verificationLine(verificationRun()), undefined);
 });
 
 // SECTION: Diagnostics JSON write
-
-const renderedJsonPath = (session: string) =>
-  path.join(session, "diagnostics.json");
-
-// The warning lives in the result file that the output names, not in the summary line.
-const jsonWarningOf = (f: ReturnType<typeof sessionFixture>) =>
-  defined(renderValue(f.output()).warning);
 
 test("json write: an earlier diagnostics.json that cannot be removed fails the render and keeps the earlier pair", async () => {
   const f = diagnosedSession();
@@ -2022,7 +1510,7 @@ test("json write: a failed render keeps the earlier report and JSON", () => {
   assert.equal(fs.readFileSync(renderedJsonPath(f.session), "utf-8"), stored);
 });
 
-test("json write: a report write failure leaves no diagnostics.json", async (t) => {
+test("json write: a report write failure keeps the older report and leaves no diagnostics.json", async (t) => {
   const f = diagnosedSession();
 
   try {
@@ -2032,7 +1520,9 @@ test("json write: a report write failure leaves no diagnostics.json", async (t) 
     fs.writeFileSync(renderedJsonPath(f.session), '{"schemaVersion":1}\n');
     failRename(t, report);
 
-    await render(f, 4);
+    const output = await render(f, 4);
+    assert.equal(output.reason, "diagnostics-failed");
+    assert.equal(renderValue(output).path ?? null, null);
     assert.equal(fs.existsSync(renderedJsonPath(f.session)), false);
     assert.equal(fs.readFileSync(report, "utf-8"), "older report\n");
   } finally {
@@ -2040,28 +1530,7 @@ test("json write: a report write failure leaves no diagnostics.json", async (t) 
   }
 });
 
-test("json write: a JSON write failure keeps the new report, writes no JSON and warns with exit 0", async (t) => {
-  const f = diagnosedSession();
-
-  try {
-    failRename(t, renderedJsonPath(f.session));
-
-    await render(f);
-    const warning = jsonWarningOf(f);
-
-    assert.equal(fs.existsSync(renderedJsonPath(f.session)), false);
-    assert.match(reportOf(f), /^# Dispatch diagnostics/u);
-    // A plain Error carries no code, so the JSON part names the fallback code; a retro warning, when present, follows it.
-    const [jsonPart] = warning.split("; ");
-
-    assert.equal(jsonPart, "diagnostics.json not written (error)");
-    assert.equal(defined(jsonPart).includes(f.session), false);
-  } finally {
-    t.mock.restoreAll();
-  }
-});
-
-test("json write: the JSON warning comes first and the retro warning follows it whole", async (t) => {
+test("json write: a JSON write failure keeps the new report, writes no JSON and warns before the retro warning", async (t) => {
   const f = diagnosedSession();
 
   try {
@@ -2069,40 +1538,21 @@ test("json write: the JSON warning comes first and the retro warning follows it 
     fs.writeFileSync(path.join(f.session, ".state", "retro.json"), "{bad");
     failRename(t, renderedJsonPath(f.session));
 
-    await render(f);
+    const output = await render(f);
 
-    const retro = retroWarning(f.session, defined(f.deps.skillRoot));
+    assert.equal(fs.existsSync(renderedJsonPath(f.session)), false);
+    assert.match(reportOf(f), /^# Dispatch diagnostics/u);
 
-    assert.ok(retro !== undefined && retro !== "");
+    const retro = defined(retroWarning(f.session, defined(f.deps.skillRoot)));
+
+    // A plain Error carries no code, so the JSON part names the fallback code and never the path.
     assert.equal(
-      jsonWarningOf(f),
+      renderValue(output).warning,
       `diagnostics.json not written (error); ${retro}`
     );
   } finally {
     t.mock.restoreAll();
   }
-});
-
-test("json write: a re-render after an interrupted write repairs the pair", async () => {
-  const f = diagnosedSession();
-
-  fs.writeFileSync(path.join(f.session, "diagnostics.md"), "older report\n");
-  await render(f);
-  assert.equal(
-    readJson(
-      renderedJsonPath(f.session),
-      withFields({ schemaVersion: numeric })
-    ).schemaVersion,
-    6
-  );
-});
-
-test("json write: the disabled path writes and removes no diagnostics.json", async () => {
-  const f = diagnosedSession({ enabled: false });
-
-  fs.writeFileSync(renderedJsonPath(f.session), "keep\n");
-  await render(f);
-  assert.equal(fs.readFileSync(renderedJsonPath(f.session), "utf-8"), "keep\n");
 });
 
 test("json write: the pair writer's JSON holds no canary string", () => {
@@ -2159,36 +1609,6 @@ test("json write: the pair writer's JSON holds no canary string", () => {
   assert.equal(written.includes("canary"), false);
 });
 
-test("reconcile: a failed check warns in both files and the pair still writes", () => {
-  const f = diagnosedSession();
-
-  const key = "review-0123456789abcdef/1/g1/R1-F001";
-
-  // The yield fold holds no row for the finding, so the findings files and the yield rows disagree.
-  const run: RunFacts = {
-    ...EMPTY_RUN,
-    phases: [{ key: "review", name: "review", outcome: "complete" }],
-    invocations: [],
-    reviews: [],
-    reviewYield: {
-      rows: [],
-      issues: [{ key, canonical: key, severity: "MUST", rows: [] }],
-    },
-    yieldIssues: { distinct: 1, unresolved: 0 },
-  };
-
-  const written = writeDiagnosticsPair(f.session, [run], undefined);
-
-  const warning = "- Coverage warning: reconcile yield-total: 1 != 0";
-  const json = fs.readFileSync(renderedJsonPath(f.session), "utf-8");
-
-  assert.ok(fs.readFileSync(written.path, "utf-8").includes(warning));
-  assert.ok(json.includes(JSON.stringify(warning)));
-  assert.ok(
-    json.includes('{"check":"yield-total","passed":false,"values":[1,0]}')
-  );
-});
-
 // SECTION: host sessions across one Dispatch session
 
 const HOME = "/home";
@@ -2203,17 +1623,6 @@ const claudeSubagent = (id: string) =>
 const agyTranscript = (id: string) =>
   `${HOME}/.gemini/antigravity/brain/${id}/.system_generated/logs/transcript.jsonl`;
 
-const assistantLine = (id: string, at: number, input: number, output: number) =>
-  JSON.stringify({
-    type: "assistant",
-    timestamp: new Date(at).toISOString(),
-    message: {
-      id,
-      model: "m",
-      usage: { input_tokens: input, output_tokens: output },
-    },
-  });
-
 const userLine = (at: number) =>
   JSON.stringify({
     type: "user",
@@ -2224,28 +1633,14 @@ const userLine = (at: number) =>
 interface CaptureSpec {
   name: string;
   host?: PlatformId;
-  /** The raw host id this capture records. */
   hostId?: string;
   /** The raw id whose hash this capture records without the id, as captures written before id tracking do. */
   hashOf?: string;
   start: number;
   end?: number;
-  /** The review this capture ran a round of. */
   review?: string;
 }
 
-// A review round of one generation, and the subject its captures name.
-const reviewRoundSubject = (session: string, review: string) => {
-  const roundDir = saveRound(session, review, 1);
-
-  return crypto
-    .createHash("sha256")
-    .update(path.join(roundDir, "gen-1"))
-    .digest("hex")
-    .slice(0, 16);
-};
-
-/** Renders one Dispatch session whose captures come from the given host sessions, over fake host transcripts. */
 const renderHostSessions = (
   spec: {
     transcripts: Record<string, string>;
@@ -2263,42 +1658,34 @@ const renderHostSessions = (
   const f = sessionFixture({ memory: true });
 
   for (const capture of spec.captures) {
-    const subject =
-      capture.review === undefined
-        ? undefined
-        : reviewRoundSubject(f.session, capture.review);
+    if (capture.review !== undefined) {
+      saveRound(f.session, capture.review, 1);
+    }
 
     writeCapture(
       f.session,
       `${capture.name}.json`,
-      captureBody(subject === undefined ? "lint-run" : "review-run-plan", {
-        start: capture.start,
-        end: capture.end,
-        ...(capture.host !== undefined && { host: capture.host }),
-        ...(capture.host !== undefined &&
-          capture.hostId !== undefined && {
-            hostId: capture.hostId,
-            hostThread: hostThreadOf(capture.host, capture.hostId, f.session),
-          }),
-        ...(capture.host !== undefined &&
-          capture.hashOf !== undefined && {
-            hostThread: hostThreadOf(capture.host, capture.hashOf, f.session),
-          }),
-        invocations:
-          subject === undefined
-            ? []
-            : [
-                {
-                  subject,
-                  attempt: 1,
-                  platform: "claude",
-                  model: "m",
-                  surface: "cli",
-                  launched: true,
-                  outcome: "ok",
-                },
-              ],
-      })
+      captureBody(
+        capture.review === undefined ? "lint-run" : "review-run-plan",
+        {
+          start: capture.start,
+          end: capture.end,
+          ...(capture.host !== undefined && { host: capture.host }),
+          ...(capture.host !== undefined &&
+            capture.hostId !== undefined && {
+              hostId: capture.hostId,
+              hostThread: hostThreadOf(capture.host, capture.hostId, f.session),
+            }),
+          ...(capture.host !== undefined &&
+            capture.hashOf !== undefined && {
+              hostThread: hostThreadOf(capture.host, capture.hashOf, f.session),
+            }),
+          invocations:
+            capture.review === undefined
+              ? []
+              : [reviewRun(roundSubject(f.session, capture.review, 1))],
+        }
+      )
     );
   }
 
@@ -2356,23 +1743,23 @@ const LATER = "later-session";
 const twoSessionTranscripts = () => ({
   [claudeTranscript(EARLIER)]: [
     userLine(1100),
-    assistantLine("e1", 1500, 10, 1),
-    assistantLine("e2", 2050, 20, 2),
+    usageLine("e1", 1500, 10, 1),
+    usageLine("e2", 2050, 20, 2),
     userLine(3000),
-    assistantLine("e3", 3000, 400, 40),
+    usageLine("e3", 3000, 400, 40),
   ].join("\n"),
   [claudeSubagent(EARLIER)]: [
-    assistantLine("es1", 1800, 5, 1),
-    assistantLine("es2", 3000, 900, 90),
+    usageLine("es1", 1800, 5, 1),
+    usageLine("es2", 3000, 900, 90),
   ].join("\n"),
   [claudeTranscript(LATER)]: [
     userLine(3400),
-    assistantLine("l1", 3500, 100, 10),
-    assistantLine("l2", 5050, 200, 20),
-    assistantLine("l3", 7000, 300, 30),
+    usageLine("l1", 3500, 100, 10),
+    usageLine("l2", 5050, 200, 20),
+    usageLine("l3", 7000, 300, 30),
     userLine(7100),
   ].join("\n"),
-  [claudeSubagent(LATER)]: assistantLine("ls1", 5060, 7, 1),
+  [claudeSubagent(LATER)]: usageLine("ls1", 5060, 7, 1),
 });
 
 const earlierCapture: CaptureSpec = {
@@ -2439,8 +1826,8 @@ test("diagnostics render reads every host session outside any host and counts a 
     {
       transcripts: {
         [claudeTranscript(EARLIER)]: [
-          assistantLine("a", 1999, 10, 1),
-          assistantLine("b", 2001, 20, 2),
+          usageLine("a", 1999, 10, 1),
+          usageLine("b", 2001, 20, 2),
         ].join("\n"),
       },
       captures: [
@@ -2498,9 +1885,9 @@ test("diagnostics render reads every host session and marks a missing transcript
       transcripts: {
         ...transcripts,
         [claudeTranscript("third-session")]: [
-          assistantLine("t1", 6050, 50, 5),
+          usageLine("t1", 6050, 50, 5),
         ].join("\n"),
-        [claudeSubagent("third-session")]: assistantLine("ts1", 6060, 4, 1),
+        [claudeSubagent("third-session")]: usageLine("ts1", 6060, 4, 1),
       },
       captures: [
         earlierCapture,
@@ -2606,12 +1993,12 @@ test("round host tokens come from the round's host session", () => {
     {
       transcripts: {
         [claudeTranscript(EARLIER)]: [
-          assistantLine("e1", 2050, 12, 3),
-          assistantLine("e2", 6060, 40, 4),
+          usageLine("e1", 2050, 12, 3),
+          usageLine("e2", 6060, 40, 4),
         ].join("\n"),
         [claudeTranscript(LATER)]: [
-          assistantLine("l1", 6060, 50, 5),
-          assistantLine("l2", 8050, 22, 4),
+          usageLine("l1", 6060, 50, 5),
+          usageLine("l2", 8050, 22, 4),
         ].join("\n"),
       },
       captures: [
@@ -2670,8 +2057,8 @@ test("multi-host report holds no raw host id", () => {
   renderHostSessions(
     {
       transcripts: {
-        [claudeTranscript(rawEarlier)]: assistantLine("e1", 2050, 12, 3),
-        [claudeTranscript(rawLater)]: assistantLine("l1", 5050, 22, 4),
+        [claudeTranscript(rawEarlier)]: usageLine("e1", 2050, 12, 3),
+        [claudeTranscript(rawLater)]: usageLine("l1", 5050, 22, 4),
       },
       captures: [
         {

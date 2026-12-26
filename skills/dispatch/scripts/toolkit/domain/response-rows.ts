@@ -1,11 +1,9 @@
 import { sumCostIfAll } from "../../lib/cost.ts";
 import { hasText } from "../../lib/json.ts";
 import type { Pricer } from "../../lib/pricing.ts";
-import { splitUsageKey } from "../../lib/usage/rows.ts";
-import type {
-  DiagnosticModelUsage,
-  ResponseCoverage,
-} from "../../lib/usage/rows.ts";
+import { splitUsageKey } from "../../lib/usage/counters.ts";
+import type { DiagnosticModelUsage } from "../../lib/usage/counters.ts";
+import type { ResponseCoverage } from "../../lib/usage/store.ts";
 import { hostRecordsOf, hostCoverageOf } from "./cost-coverage.ts";
 import type { HostRecord } from "./cost-coverage.ts";
 import { defined, opt } from "./defined.ts";
@@ -21,13 +19,14 @@ import type {
 import type { DelegateResponseFacts } from "./diagnostics-usage.ts";
 import { DASH } from "./format.ts";
 import {
+  NOT_APPLICABLE_TEXT,
   costValueOf,
   countOf,
   exactOf,
   midOrNone,
   perTurnRatio,
 } from "./report-values.ts";
-import { isUnattributed } from "./report-vocabulary.ts";
+import { isUnattributed, namedStage } from "./stages.ts";
 import { billedTokens, sum, isLaunchedCli } from "./usage-math.ts";
 import {
   cacheHitOf,
@@ -42,7 +41,6 @@ import {
 } from "./usage-units.ts";
 import type { Unit } from "./usage-units.ts";
 
-// NOTE: An agent row holds a cost only when its cost is priced; an unpriced agent has no cost key.
 export const agentValuesOf = (agentRow: AgentRow): AgentRowValues => ({
   run: agentRow.run,
   id: agentRow.id,
@@ -62,7 +60,7 @@ export type ResponseEvidence = Omit<DelegateResponseFacts, "role"> & {
   startedAt?: string;
 };
 
-/** The entry with the agent label its run gives it; an identity past the label cap has none, so its row is partial. */
+/** An identity past the label cap has no label, so its row is partial. */
 const labelledEntry = (
   { agent, ...entry }: ResponseEvidence,
   labels: ReadonlyMap<string, string>,
@@ -117,7 +115,6 @@ export const responseEvidence = (runs: readonly RunFacts[]) => {
       unknown("host");
     }
 
-    // NOTE: A record whose host read succeeded with no subagent usage has no subagent gap, so it gets no unknown row.
     if (subagent.gap || (subagent.measured && !responded("subagent"))) {
       unknown("subagent");
     }
@@ -179,7 +176,7 @@ export const responseEvidence = (runs: readonly RunFacts[]) => {
   return { rows, noLabel };
 };
 
-export const responseTotals = (rows: readonly ResponseEvidence[]) => {
+const responseTotals = (rows: readonly ResponseEvidence[]) => {
   const observed = sum(rows.map((entry) => entry.observed)) ?? null;
 
   const matched = rows.filter(
@@ -231,12 +228,12 @@ export const responseTotals = (rows: readonly ResponseEvidence[]) => {
   };
 };
 
-export const groupResponseRows = (
+const groupResponseRows = (
   rows: readonly ResponseEvidence[],
   agentDetail: boolean
 ) => {
   const agentOf = (entry: ResponseEvidence) =>
-    agentDetail ? (entry.agent ?? UNNAMED_AGENT) : undefined;
+    agentDetail ? entry.agent : undefined;
 
   const groups = Map.groupBy(rows, (entry) =>
     [entry.stage, entry.role, entry.basis, agentOf(entry)].join("|")
@@ -255,7 +252,6 @@ export const groupResponseRows = (
   });
 };
 
-/** `undefined` unless each entry has complete counters and every model priced. */
 const entriesCostOf = (
   entries: readonly ResponseEvidence[],
   pricer: Pricer | undefined
@@ -344,7 +340,8 @@ const launchUsageOf = (units: readonly Unit[]) => ({
   llmTurns: unitTurnsOf(units),
 });
 
-export const responseTableGroups = (
+/** `entries` are the evidence of a row; `agent` is `notApplicable` in every row without `agentDetail`. */
+export const responseTableRows = (
   rows: readonly ResponseEvidence[],
   agentDetail: boolean,
   pricer?: Pricer,
@@ -352,7 +349,6 @@ export const responseTableGroups = (
 ) => {
   const rowGroups = groupResponseRows(rows, agentDetail);
 
-  // A label with one delegate group takes all its units; a label with several splits them by stage.
   const delegateUnitsOf = (agent: string | undefined, stage: string) => {
     const split =
       rowGroups.filter((g) => g.role === "delegate" && g.agent === agent)
@@ -363,34 +359,67 @@ export const responseTableGroups = (
         u.launch !== undefined &&
         u.agent !== undefined &&
         u.agent === agent &&
-        (!split || (u.stage === DASH ? "unattributed" : u.stage) === stage)
+        (!split || namedStage(u.stage) === stage)
     );
   };
 
-  const groups = rowGroups.map(({ entries, ...group }) => ({
-    ...group,
-    ...responseTotals(entries),
-    observed: countOf(entries.map((entry) => entry.observed)),
-    toolCalls: countOf(entries.map((entry) => entry.toolCalls)),
-    toolTurns: countOf(entries.map((entry) => entry.toolTurns)),
-    dispatchRole: groupDispatchRole(entries),
-    model: modelOfEntries(entries),
-    ...(group.role === "delegate"
-      ? launchUsageOf(delegateUnitsOf(group.agent, group.stage))
-      : entriesUsageOf(entries, pricer)),
+  const valueOf = ({
+    stage,
+    role,
+    basis,
+    agent,
     entries,
-  }));
+  }: (typeof rowGroups)[number]): AgentResponseRowValues => {
+    const matched = responseTotals(entries);
 
-  return groups.toSorted(
-    agentDetail
-      ? (a, b) =>
-          (midOrNone(b.cost) ?? -1) - (midOrNone(a.cost) ?? -1) ||
-          turnsOf(b.observed) - turnsOf(a.observed)
-      : (a, b) =>
-          Number(isUnattributed(a.stage)) - Number(isUnattributed(b.stage)) ||
-          turnsOf(b.observed, -1) - turnsOf(a.observed, -1)
-  );
+    const usage =
+      role === "delegate"
+        ? launchUsageOf(delegateUnitsOf(agent, stage))
+        : entriesUsageOf(entries, pricer);
+
+    return {
+      stage,
+      role,
+      basis,
+      agent:
+        agent === undefined
+          ? NOT_APPLICABLE_TEXT
+          : { state: "value", value: agent },
+      dispatchRole: groupDispatchRole(entries),
+      observed: countOf(entries.map((entry) => entry.observed)),
+      coverage: matched.coverage,
+      matchedObserved: countOf([matched.matchedObserved ?? undefined]),
+      matchedUncachedInput: countOf([
+        matched.matchedUncachedInput ?? undefined,
+      ]),
+      newInputPerTurn: perTurnRatio(
+        matched.newInputPerResponse,
+        matched.coverage
+      ),
+      model: modelOfEntries(entries),
+      cost: costValueOf(usage.cost),
+      tokens: usage.tokens,
+      cacheHit: usage.cacheHit,
+      llmTurns: usage.llmTurns,
+      toolCalls: countOf(entries.map((entry) => entry.toolCalls)),
+      toolTurns: countOf(entries.map((entry) => entry.toolTurns)),
+    };
+  };
+
+  return rowGroups
+    .map((group) => ({ value: valueOf(group), entries: group.entries }))
+    .toSorted(
+      agentDetail
+        ? ({ value: a }, { value: b }) =>
+            (midOrNone(b.cost) ?? -1) - (midOrNone(a.cost) ?? -1) ||
+            turnsOf(b.observed) - turnsOf(a.observed)
+        : ({ value: a }, { value: b }) =>
+            Number(isUnattributed(a.stage)) - Number(isUnattributed(b.stage)) ||
+            turnsOf(b.observed, -1) - turnsOf(a.observed, -1)
+    );
 };
+
+export type ResponseRow = ReturnType<typeof responseTableRows>[number];
 
 const identityGroupsOf = (rows: readonly ResponseEvidence[]) => {
   const identities = new Map<
@@ -438,30 +467,3 @@ export const agentRowsOf = (
       costPartial: cost === undefined || counted.length < entries.length,
     };
   });
-
-const UNNAMED_AGENT = "Unnamed or folded";
-
-export const agentResponseValuesOf = (
-  g: ReturnType<typeof responseTableGroups>[number]
-): AgentResponseRowValues => ({
-  stage: g.stage,
-  role: g.role,
-  basis: g.basis,
-  agent:
-    g.agent === undefined || g.agent === UNNAMED_AGENT
-      ? { state: "notApplicable" }
-      : { state: "value", value: g.agent },
-  dispatchRole: g.dispatchRole,
-  observed: g.observed,
-  coverage: g.coverage,
-  matchedObserved: countOf([g.matchedObserved ?? undefined]),
-  matchedUncachedInput: countOf([g.matchedUncachedInput ?? undefined]),
-  newInputPerTurn: perTurnRatio(g.newInputPerResponse, g.coverage),
-  model: g.model,
-  cost: costValueOf(g.cost),
-  tokens: g.tokens,
-  cacheHit: g.cacheHit,
-  llmTurns: g.llmTurns,
-  toolCalls: g.toolCalls,
-  toolTurns: g.toolTurns,
-});

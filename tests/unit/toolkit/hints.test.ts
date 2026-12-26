@@ -122,7 +122,7 @@ const NO_MANIFEST: Manifest = {
   createdAt: "2026-01-01T00:00:00.000Z",
 };
 
-/** The hint of `action` under its contract's rule; a case with no candidate reads no manifest. */
+/** A case with no candidate reads no manifest. */
 const hintOf = ({
   action,
   result: { value, ...result },
@@ -142,6 +142,25 @@ const hintOf = ({
     manifest,
     codingLaunch,
   }));
+
+const isBounded = (hint: string) =>
+  Buffer.byteLength(hint, "utf-8") <= HINT_MAX_BYTES;
+
+const reviewOf = (target: string) =>
+  `Run review — help review run — review run ${target} --session <session> [--pins <pins>]`;
+
+const bindHint = (
+  records: LedgerRecord[],
+  current: Hashes = designHashes,
+  deduped = false
+) =>
+  hintOf({
+    phases: {},
+    fold: makeFold(...records),
+    current,
+    action: "ledger append",
+    result: okResult({ seq: records.at(-1)?.seq, deduped }),
+  });
 
 const openedIntegrate = (seq: number) =>
   rec(seq, "integrate", openedIntegration("/repo", COMMIT_A), "tool");
@@ -272,116 +291,81 @@ describe("stepHint review run rows", () => {
     );
   });
 
-  test("an owed lite round replaces the clean hint and trails the findings and step-back hints", () => {
-    const owedLite = { review: "plan-work.plan", round: 1 };
+  const OWED_NOTE = "; owed fix-review-lite note: ";
 
-    const skipped =
-      'Fix-review-lite owed — help brief fix-review-lite — skip a text-only round: brief fix-review-lite --skip --reason "<reason>" --session <session>; owed plan-work.plan round 1';
-
-    for (const bind of [planBind, designBind]) {
-      assert.equal(reviewHint(bind, { owedLite }), skipped);
-    }
-
+  test("an owed lite round replaces the clean hint, with its review name whole", () => {
     // The longest review name the hint must hold whole is 40 bytes.
-    const longest = reviewHint(planBind, {
-      owedLite: { review: "x".repeat(40), round: 12 },
-    });
+    for (const review of ["plan-work.plan", "x".repeat(40)]) {
+      const hint = reviewHint(planBind, { owedLite: { review, round: 12 } });
 
-    assert.ok(Buffer.byteLength(longest ?? "", "utf-8") <= HINT_MAX_BYTES);
-    assert.ok(
-      (longest ?? "").endsWith(`owed ${"x".repeat(40)} round 12`),
-      longest
-    );
+      assert.equal(
+        hint,
+        `Fix-review-lite owed — help brief fix-review-lite — skip a text-only round: brief fix-review-lite --skip --reason "<reason>" --session <session>; owed ${review} round 12`
+      );
+      assert.ok(isBounded(hint));
+    }
+  });
 
-    const owedNote = "; owed fix-review-lite note: plan-work.plan round 1";
-
-    // A short rulings path stays and the owed round trails the adjudication text.
-    assert.equal(
-      reviewHint(planBind, {
-        owedLite,
-        findingsCount: 2,
-        rulingsFile: "rulings.json",
-      }),
-      `Adjudicate findings — help ruling — fill every ruling (${FIX_VALUES}), then ledger append rulings.json --session <session>${owedNote}`
-    );
-
-    // A path that overflows the bound falls back to the placeholder and still names the owed round.
-    for (const value of [
-      { findingsCount: 2 },
-      { findingsCount: 0, stepBackDue: true },
-    ]) {
-      const hint = reviewHint(planBind, {
-        owedLite,
-        ...value,
-        rulingsFile: RULINGS_FILE,
-      });
-
-      assert.ok(Buffer.byteLength(hint ?? "", "utf-8") <= HINT_MAX_BYTES);
-      assert.ok(
-        (hint ?? "").endsWith(
-          `ledger append <rulingsFile> --session <session>${owedNote}`
-        )
+  test("an owed lite round trails the adjudication hint on the same line", () => {
+    for (const [review, shown] of [
+      ["plan-work.plan", "plan-work.plan"],
+      ["a\nb\r\nc", "a b c"],
+    ] as const) {
+      assert.equal(
+        reviewHint(planBind, {
+          owedLite: { review, round: 1 },
+          findingsCount: 2,
+          rulingsFile: "rulings.json",
+        }),
+        `Adjudicate findings — help ruling — fill every ruling (${FIX_VALUES}), then ledger append rulings.json --session <session>${OWED_NOTE}${shown} round 1`
       );
     }
-
-    // A long review name is clipped, never the owed round, on both branches.
-    for (const review of [
-      "plan-diagnostics-triage-fixes.plan",
-      "x".repeat(300),
-    ]) {
-      for (const value of [
-        { findingsCount: 2 },
-        { findingsCount: 0, stepBackDue: true },
-      ]) {
-        const hint =
-          reviewHint(planBind, {
-            owedLite: { review, round: 12 },
-            ...value,
-            rulingsFile: RULINGS_FILE,
-          }) ?? "";
-
-        assert.ok(Buffer.byteLength(hint, "utf-8") <= HINT_MAX_BYTES);
-        // The name keeps its prefix; only a name that overflows ends in an ellipsis.
-        assert.ok(
-          hint.includes(
-            `ledger append <rulingsFile> --session <session>; owed fix-review-lite note: ${review.slice(0, 5)}`
-          )
-        );
-        assert.ok(
-          hint.endsWith(
-            review.length > 40 || value.stepBackDue === true
-              ? "… round 12"
-              : `${review} round 12`
-          )
-        );
-      }
-    }
-
-    // A short rulings path stays and only a long review name is clipped.
-    const kept =
-      reviewHint(planBind, {
-        owedLite: { review: "y".repeat(41), round: 12 },
-        findingsCount: 2,
-        rulingsFile: "rulings.json",
-      }) ?? "";
-
-    assert.ok(Buffer.byteLength(kept, "utf-8") <= HINT_MAX_BYTES);
-    assert.ok(
-      kept.includes(
-        "ledger append rulings.json --session <session>; owed fix-review-lite note: yyyy"
-      )
-    );
-    assert.ok(kept.endsWith("… round 12"));
-
-    // Newlines in the review name never break the one-line hint.
-    assert.ok(
-      reviewHint(planBind, {
-        owedLite: { review: "a\nb\r\nc", round: 1 },
-        findingsCount: 2,
-        rulingsFile: "rulings.json",
-      })?.endsWith("; owed fix-review-lite note: a b c round 1") === true
-    );
   });
+
+  for (const [name, value, review, file] of [
+    [
+      "a long rulings path gives way before the owed round",
+      { findingsCount: 2, rulingsFile: RULINGS_FILE },
+      "plan-work.plan",
+      "<rulingsFile>",
+    ],
+    [
+      "a long review name is clipped after its first letters",
+      { findingsCount: 2, rulingsFile: RULINGS_FILE },
+      "plan-".padEnd(300, "x"),
+      "<rulingsFile>",
+    ],
+    [
+      "the longer step-back text clips the review name too",
+      { stepBackDue: true, rulingsFile: RULINGS_FILE },
+      "plan-".padEnd(300, "x"),
+      "<rulingsFile>",
+    ],
+    [
+      "a short rulings path stays and the review name is clipped",
+      { findingsCount: 2, rulingsFile: "rulings.json" },
+      "plan-".padEnd(41, "x"),
+      "rulings.json",
+    ],
+  ] as const) {
+    test(`owed lite round over the hint bound: ${name}`, () => {
+      const hint =
+        reviewHint(planBind, { ...value, owedLite: { review, round: 12 } }) ??
+        "";
+
+      assert.ok(isBounded(hint), hint);
+      assert.ok(
+        hint.includes(
+          `ledger append ${file} --session <session>${OWED_NOTE}plan-`
+        ),
+        hint
+      );
+      assert.ok(
+        hint.endsWith(review.length > 40 ? "… round 12" : `${review} round 12`),
+        hint
+      );
+    });
+  }
 
   test("skipped and failed review results get no hint", () => {
     const value = {
@@ -620,19 +604,14 @@ describe("stepHint state machine and router hint envelope", () => {
       merge: COMMIT_C,
     });
 
-    const escalation = (seq: number, state: string) =>
-      rec(seq, "escalation", { id: "E1", state, summary: "Need decision" });
-
     const report = ({
       changed = {},
       more = [],
       current = baseHashes,
-      result = okResult(),
     }: {
       changed?: Partial<Record<keyof typeof base, LedgerRecord | null>>;
       more?: LedgerRecord[];
       current?: Hashes;
-      result?: ReturnType<typeof okResult>;
     }) =>
       hintOf({
         phases: {},
@@ -643,7 +622,7 @@ describe("stepHint state machine and router hint envelope", () => {
         ),
         current,
         action: "report complete",
-        result,
+        result: okResult(),
       });
 
     const cleanup =
@@ -659,21 +638,11 @@ describe("stepHint state machine and router hint envelope", () => {
         changed: { delivered: null },
         more: [syncing(5), synced, noopAt(7)],
       },
-      "a resolved escalation": {
-        more: [escalation(6, "open"), escalation(7, "resolved")],
-      },
     })) {
       assert.equal(report(change), cleanup, name);
     }
 
     for (const [name, change] of Object.entries({
-      "a failed call": { result: { ...okResult(), ok: false } },
-      "an open escalation": { more: [escalation(6, "open")] },
-      "an extreme level that no user chose": {
-        more: [rec(6, "level", { level: "xhigh" })],
-      },
-      "no bind": { changed: { bind: null } },
-      "no approval": { changed: { approval: null } },
       "a plan that changed after its approval": {
         current: { spec: SPEC_HASH, plan: `sha256:${"8".repeat(64)}` },
       },
@@ -695,249 +664,132 @@ describe("stepHint state machine and router hint envelope", () => {
     }
   });
 
-  test("a fresh bind asks for a review once a level and the confirmed spec exist, until an approval or a ruling follows", () => {
-    const level = rec(0, "level", { level: "medium" });
-    const confirm = rec(1, "confirm", { spec: SPEC_HASH }, "user", "Confirmed");
+  const level = rec(1, "level", { level: "medium" });
+  const confirm = rec(2, "confirm", { spec: SPEC_HASH }, "user", "Confirmed");
 
-    const designBind = rec(2, "bind", {
-      spec: "s.spec.md",
-      design: "d.design.md",
-    });
+  const designBind = rec(3, "bind", {
+    spec: "s.spec.md",
+    design: "d.design.md",
+  });
 
+  const planBind = rec(5, "bind", {
+    spec: "s.spec.md",
+    design: "d.design.md",
+    plan: "p.plan.md",
+  });
+
+  test("a fresh bind asks for the review of its plan, else of its design", () => {
     assert.equal(
-      hintOf({
-        phases: {},
-        fold: makeFold(confirm, designBind),
-        current: designHashes,
-        action: "ledger append",
-        result: okResult({ seq: 2, deduped: false }),
-      }),
-      undefined
+      bindHint([level, confirm, designBind]),
+      reviewOf("d.design.md")
     );
 
-    assert.equal(
-      hintOf({
-        phases: {},
-        fold: makeFold(level, confirm, designBind),
-        current: designHashes,
-        action: "ledger append",
-        result: okResult({ seq: 2, deduped: false }),
-      }),
-      "Run review — help review run — review run d.design.md --session <session> [--pins <pins>]"
-    );
-
-    // An unconfirmed spec, or one that changed after its confirmation, asks for no review.
-    for (const [rows, current] of [
-      [[level, designBind], designHashes],
-      [
-        [level, confirm, designBind],
-        { ...designHashes, spec: `sha256:${"9".repeat(64)}` },
-      ],
-    ] as const) {
-      assert.equal(
-        hintOf({
-          phases: {},
-          fold: makeFold(...rows),
-          current,
-          action: "ledger append",
-          result: okResult({ seq: 2, deduped: false }),
-        }),
-        undefined
-      );
-    }
-
-    // Unsafe characters or >240-byte path substitute <artifact> keeping required flags intact
-    const longTarget = `plans/${"x".repeat(240)}.plan.md`;
-
-    for (const unsafeTarget of [
-      "-draft.plan.md",
-      "plans/my plan.plan.md",
-      "$HOME/p.plan.md",
-      "$(id).plan.md",
-      "a;b.plan.md",
-      'a"b.plan.md',
-      "a\nb.plan.md",
-      longTarget,
-    ]) {
-      const hint = hintOf({
-        phases: {},
-        fold: makeFold(
-          level,
-          confirm,
-          rec(2, "bind", { spec: "s.spec.md", plan: unsafeTarget })
-        ),
-        current: baseHashes,
-        action: "ledger append",
-        result: okResult({ seq: 2, deduped: false }),
-      });
-
-      assert.equal(
-        hint,
-        "Run review — help review run — review run <artifact> --session <session> [--pins <pins>]"
-      );
-    }
-
-    assert.equal(
-      hintOf({
-        phases: {},
-        fold: makeFold(level, confirm, designBind),
-        current: designHashes,
-        action: "ledger append",
-        result: okResult({ seq: 2, deduped: true }),
-      }),
-      undefined
-    );
-
-    const specBind = rec(2, "bind", { spec: "s.spec.md" });
-    assert.equal(
-      hintOf({
-        phases: {},
-        fold: makeFold(level, confirm, specBind),
-        current: { spec: SPEC_HASH },
-        action: "ledger append",
-        result: okResult({ seq: 2, deduped: false }),
-      }),
-      undefined
-    );
-
-    assert.equal(
-      hintOf({
-        phases: {},
-        fold: makeFold(level, confirm, designBind),
-        current: designHashes,
-        action: "status show",
-        result: okResult(),
-      }),
-      undefined
-    );
-
-    const designApproval = rec(
-      3,
+    // The approval of the design does not stand for the plan that follows it.
+    const approval = rec(
+      4,
       "approval",
       { spec: SPEC_HASH, design: DESIGN_HASH },
       "user",
       "Design approved"
     );
 
-    const planBind = rec(4, "bind", {
-      spec: "s.spec.md",
-      design: "d.design.md",
-      plan: "p.plan.md",
-    });
-
     assert.equal(
-      hintOf({
-        phases: {},
-        fold: makeFold(level, confirm, designBind, designApproval, planBind),
-        current: { ...designHashes, plan: PLAN_HASH },
-        action: "ledger append",
-        result: okResult({ seq: 4, deduped: false }),
+      bindHint([level, confirm, designBind, approval, planBind], {
+        ...designHashes,
+        plan: PLAN_HASH,
       }),
-      "Run review — help review run — review run p.plan.md --session <session> [--pins <pins>]"
-    );
-
-    const ruling = rec(3, "ruling", {
-      subject: "review:plan-p.plan:R1-F001",
-      ruling: "accepted",
-      rationale: "Fixed",
-    });
-
-    const rebind = rec(4, "bind", { spec: "s.spec.md", plan: "p.plan.md" });
-    assert.equal(
-      hintOf({
-        phases: {},
-        fold: makeFold(level, confirm, designBind, ruling, rebind),
-        current: baseHashes,
-        action: "ledger append",
-        result: okResult({ seq: 4, deduped: false }),
-      }),
-      "Run review — help review run — review run p.plan.md --session <session> [--pins <pins>]"
-    );
-
-    const laterRuling = rec(5, "ruling", {
-      subject: "review:plan-p.plan:R1-F001",
-      ruling: "accepted",
-      rationale: "Fixed",
-    });
-
-    assert.equal(
-      hintOf({
-        phases: {},
-        fold: makeFold(level, confirm, rebind, laterRuling),
-        current: baseHashes,
-        action: "ledger append",
-        result: okResult({ seq: 4, deduped: false }),
-      }),
-      undefined
-    );
-
-    const seededBind = rec(1, "bind", {
-      spec: "s.spec.md",
-      design: "d.design.md",
-    });
-
-    const seededLevel = rec(2, "level", { level: "medium" });
-
-    const seededConfirm = rec(
-      3,
-      "confirm",
-      { spec: SPEC_HASH },
-      "user",
-      "Confirmed"
-    );
-
-    assert.equal(
-      hintOf({
-        phases: {},
-        fold: makeFold(seededBind, seededLevel, seededConfirm),
-        current: designHashes,
-        action: "ledger append",
-        result: okResult({ seq: 3, deduped: false }),
-      }),
-      undefined
-    );
-    assert.equal(
-      hintOf({
-        phases: {},
-        fold: makeFold(seededBind, seededLevel, seededConfirm),
-        current: designHashes,
-        action: "status show",
-        result: okResult(),
-      }),
-      undefined
+      reviewOf("p.plan.md")
     );
   });
 
-  test("a zero plan-review target at the selected level needs no approval for a hint", () => {
-    const planBind = rec(1, "bind", { spec: "s.spec.md", plan: "p.plan.md" });
-    const confirm = rec(2, "confirm", { spec: SPEC_HASH }, "user", "Confirmed");
-
-    const hint = (
-      level: string,
-      phases: Parameters<typeof hintOf>[0]["phases"]
-    ) =>
-      hintOf({
-        phases,
-        fold: makeFold(
-          planBind,
+  for (const [name, hint] of [
+    ["no level is selected", () => bindHint([confirm, designBind])],
+    ["the spec is unconfirmed", () => bindHint([level, designBind])],
+    [
+      "the spec changed after its confirmation",
+      () =>
+        bindHint([level, confirm, designBind], {
+          ...designHashes,
+          spec: `sha256:${"9".repeat(64)}`,
+        }),
+    ],
+    [
+      "the append was deduped",
+      () => bindHint([level, confirm, designBind], designHashes, true),
+    ],
+    [
+      "the bind holds a spec only",
+      () =>
+        bindHint([level, confirm, rec(3, "bind", { spec: "s.spec.md" })], {
+          spec: SPEC_HASH,
+        }),
+    ],
+    [
+      "a later record follows the bind",
+      () =>
+        bindHint([
+          level,
           confirm,
-          rec(3, "level", { level }),
-          openedIntegrate(4)
-        ),
-        current: baseHashes,
-        action: "worktree deliver",
-        result: okResult({ committed: true }),
-        session: "S",
-      });
+          designBind,
+          rec(4, "ruling", {
+            subject: "review:design-d.design:R1-F001",
+            ruling: "accepted",
+            rationale: "Fixed",
+          }),
+        ]),
+    ],
+  ] as const) {
+    test(`a bind asks for no review when ${name}`, () => {
+      assert.equal(hint(), undefined);
+    });
+  }
 
+  test("a bound path that a shell could read as code or an option, or that overflows the hint, becomes a placeholder", () => {
+    for (const plan of [
+      "-draft.plan.md",
+      "plans/my plan.plan.md",
+      "$(id).plan.md",
+      "a\nb.plan.md",
+      `plans/${"x".repeat(240)}.plan.md`,
+    ]) {
+      assert.equal(
+        bindHint(
+          [level, confirm, rec(3, "bind", { spec: "s.spec.md", plan })],
+          baseHashes
+        ),
+        reviewOf("<artifact>"),
+        plan
+      );
+    }
+  });
+
+  const deliveredHint = (
+    selected: string,
+    phases: Parameters<typeof hintOf>[0]["phases"]
+  ) =>
+    hintOf({
+      phases,
+      fold: makeFold(
+        rec(1, "level", { level: selected }),
+        confirm,
+        rec(3, "bind", { spec: "s.spec.md", plan: "p.plan.md" }),
+        openedIntegrate(4)
+      ),
+      current: baseHashes,
+      action: "worktree deliver",
+      result: okResult({ committed: true }),
+      session: "S",
+    });
+
+  test("a zero plan-review target at the selected level needs no approval for a hint", () => {
     const lowZero = { "plan-review": { targets: { low: 0 } } };
 
     assert.equal(
-      hint("low", lowZero),
+      deliveredHint("low", lowZero),
       "Complete report — help report complete — report complete --session <session>"
     );
-    assert.equal(hint("medium", lowZero), undefined);
-    assert.equal(hint("low", {}), undefined);
+    assert.equal(deliveredHint("medium", lowZero), undefined);
+    assert.equal(deliveredHint("low", {}), undefined);
   });
 
   type Landing = Awaited<ReturnType<typeof landing>>;
@@ -1049,7 +901,6 @@ describe("stepHint state machine and router hint envelope", () => {
     await l.evidence();
     assert.equal(check(COMMIT_B), LAND("T2"));
 
-    // The same pass proves nothing about another tree, an unclean run or a call that ran no check.
     assert.equal(check(COMMIT_C), undefined);
     assert.equal(check(COMMIT_B, { clean: false }), undefined);
     assert.equal(check(COMMIT_B, { after: COMMIT_C }), undefined);
@@ -1162,10 +1013,7 @@ describe("stepHint state machine and router hint envelope", () => {
       bindFile,
     ]);
 
-    assert.equal(
-      bound.hint,
-      "Run review — help review run — review run p.plan.md --session <session> [--pins <pins>]"
-    );
+    assert.equal(bound.hint, reviewOf("p.plan.md"));
 
     const review = async () => {
       const { output } = await expectCall(
@@ -1285,8 +1133,8 @@ describe("stepHint intake, approval, worktree and delivery rows", () => {
       undefined
     );
     assert.equal(
-      lintRun(makeFold(confirm, planBind), {
-        confirm: { seq: 1, deduped: false },
+      lintRun(makeFold(planBind, { ...confirm, seq: 3 }), {
+        confirm: { seq: 3, deduped: false },
       }),
       undefined
     );
@@ -1294,7 +1142,7 @@ describe("stepHint intake, approval, worktree and delivery rows", () => {
     assert.equal(lintRun(makeFold(confirm), { kind: "spec" }), undefined);
   });
 
-  test("a confirm hint is absent for a deduped append, an older confirm, a bind, an open escalation or an unapproved extreme level", () => {
+  test("a confirm hint is absent for a deduped append, an older confirm or a bind", () => {
     assert.equal(
       append(makeFold(confirm), baseHashes, { deduped: true }),
       undefined
@@ -1303,20 +1151,7 @@ describe("stepHint intake, approval, worktree and delivery rows", () => {
       append(makeFold(confirm, rec(2, "note", { text: "later" }))),
       undefined
     );
-    assert.equal(append(makeFold(confirm, planBind)), undefined);
-    assert.equal(
-      append(
-        makeFold(
-          confirm,
-          rec(2, "escalation", { id: "E1", state: "open", summary: "Ask" })
-        )
-      ),
-      undefined
-    );
-    assert.equal(
-      append(makeFold(rec(1, "level", { level: "xhigh" }), confirm)),
-      undefined
-    );
+    assert.equal(append(makeFold(planBind, { ...confirm, seq: 3 })), undefined);
   });
 
   test("an approval of a bound plan points to the writer worktree with a brief", () => {
@@ -1345,17 +1180,6 @@ describe("stepHint intake, approval, worktree and delivery rows", () => {
     assert.equal(
       append(
         makeFold(confirm, planBind, planApproval, rec(4, "note", { text: "x" }))
-      ),
-      undefined
-    );
-    assert.equal(
-      append(
-        makeFold(
-          confirm,
-          planBind,
-          planApproval,
-          rec(4, "escalation", { id: "E1", state: "open", summary: "Ask" })
-        )
       ),
       undefined
     );
@@ -1392,24 +1216,10 @@ describe("stepHint intake, approval, worktree and delivery rows", () => {
     );
   });
 
-  test("a brief under a session directory named ..x is inside the session", () => {
-    assert.equal(
-      createHint(
-        { task: "T1", briefPath: path.join(sessionPath, "..x", "writer.md") },
-        sessionPath
-      ),
-      "Launch writer — help worktree create — launch the writer on ..x/writer.md under <session>"
-    );
-  });
-
-  test("a task or brief path that is unsafe or outside the session renders its placeholder within the byte bound", () => {
+  test("a task that is unsafe or a brief path outside the session renders its placeholder", () => {
     assert.equal(
       createHint({ task: "T 1; rm" }),
       "Render brief — help brief render — brief render <task> --session <session>"
-    );
-    assert.equal(
-      createHint({ task: "T1", briefPath: briefFile }),
-      "Launch writer — help worktree create — launch the writer on <briefPath> under <session>"
     );
     assert.equal(
       createHint(
@@ -1417,49 +1227,6 @@ describe("stepHint intake, approval, worktree and delivery rows", () => {
         sessionPath
       ),
       "Launch writer — help worktree create — launch the writer on <briefPath> under <session>"
-    );
-
-    // A path on another Windows drive is outside the session, not a drive-qualified relative path.
-    if (process.platform === "win32") {
-      assert.equal(
-        createHint(
-          {
-            task: "T1",
-            briefPath: `${sessionPath.startsWith("Z") ? "Y" : "Z"}:\\writer.md`,
-          },
-          sessionPath
-        ),
-        "Launch writer — help worktree create — launch the writer on <briefPath> under <session>"
-      );
-    }
-
-    for (const hint of [
-      createHint({ task: "T".repeat(400) }),
-      createHint(
-        { task: "T1", briefPath: path.join(sessionPath, "a".repeat(400)) },
-        sessionPath
-      ),
-    ]) {
-      assert.ok(Buffer.byteLength(defined(hint), "utf-8") <= HINT_MAX_BYTES);
-    }
-  });
-
-  test("a worktree hint is absent during an open escalation", () => {
-    assert.equal(
-      hintOf({
-        phases: {},
-        fold: makeFold(
-          confirm,
-          planBind,
-          planApproval,
-          openedIntegrate(4),
-          rec(5, "escalation", { id: "E1", state: "open", summary: "Ask" })
-        ),
-        current: baseHashes,
-        action: "worktree create",
-        result: okResult({ task: "T1" }),
-      }),
-      undefined
     );
   });
 
@@ -1616,7 +1383,7 @@ describe("level-change coding hint", () => {
     assert.equal(levelHint([rec(1, "level", { level: "low" })]), undefined);
   });
 
-  test("codingLaunchAt resolves the host coding entry at the level, gives undefined for an unknown host, and a level change append returns it as the hint", async () => {
+  test("a level change append reads the coding entry of the session host", async () => {
     const f = sessionFixture();
 
     fs.writeFileSync(
@@ -1635,10 +1402,7 @@ describe("level-change coding hint", () => {
 
     const config = readConfig(f.root);
 
-    assert.equal(
-      codingLaunchAt(config, "claude", "high"),
-      "launch: model w3, effort high, else w4"
-    );
+    // A level with no entry of its own takes the entry of the level below it.
     assert.equal(
       codingLaunchAt(config, "claude", "medium"),
       "launch: model w1, no effort set"

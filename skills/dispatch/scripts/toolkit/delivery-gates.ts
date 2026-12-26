@@ -5,19 +5,17 @@ import type { RejectionState } from "./confirmations.ts";
 import { coverageState } from "./coverage.ts";
 import { INTEGRATION_REVIEW } from "./domain/ids.ts";
 import {
+  duplicateOriginal,
   findingRulings,
   gatingSeverity,
   rejectionSettles,
 } from "./domain/severity.ts";
 import type { CriterionStatus } from "./domain/types.ts";
-import {
-  criterionStatuses,
-  currentTree,
-  inspectionSubjects,
-} from "./evidence.ts";
+import { criterionStatuses, currentTree, owedProof } from "./evidence.ts";
 import { codeReviewOwed } from "./gates.ts";
 import { headCommit, isAncestor, listCommits } from "./git.ts";
 import type { HandlerContext } from "./handler.ts";
+import { phasesOf } from "./host-config.ts";
 import { preservedInspections } from "./inspection-sync.ts";
 import { openFollowUp, openingFixes } from "./integration-state.ts";
 import type { OwedSyncReview } from "./integration-state.ts";
@@ -32,7 +30,7 @@ import { admission } from "./review-admission.ts";
 import { roundApplies } from "./review-binding.ts";
 import { completedReviewRounds, reviewedRound } from "./review-state.ts";
 import type { CompletedRound } from "./review-state.ts";
-import { storyState } from "./story-state.ts";
+import { storyState, workState } from "./story-state.ts";
 import {
   currentRuntimeVerification,
   openRechecks,
@@ -41,7 +39,7 @@ import {
   verifierOut,
 } from "./verification-state.ts";
 
-/** Each reason of a delivery block; the delivery help names them all. */
+/** The delivery help names them all. */
 export const DELIVERY_REASONS = [
   "follow-up-empty",
   "review-confirmation-required",
@@ -69,25 +67,28 @@ type DeliveryRoute =
   | "fix-review-lite-pending"
   | "story-required";
 
-export interface DeliveryBlock {
+interface ReviewBlock {
   reason: DeliveryReason;
-  route: DeliveryRoute;
+  route: "review";
+  message: string;
+}
+
+interface StepBlock {
+  reason: DeliveryReason;
+  route: Exclude<DeliveryRoute, "review">;
   message?: string;
   evidence?: string;
   /** The reviewed round whose later fix commits still lack a lite review. */
   owedLite?: OwedLite;
 }
 
-const reviewBlock = (
-  reason: DeliveryReason,
-  message: string
-): DeliveryBlock => ({
+export type DeliveryBlock = ReviewBlock | StepBlock;
+
+const reviewBlock = (reason: DeliveryReason, message: string): ReviewBlock => ({
   reason,
   route: "review",
   message,
 });
-
-// SECTION: follow-up
 
 /** An open follow-up without a named commit or a commit of its own would deliver nothing. */
 export const followUpEmpty = (fold: Fold) => {
@@ -156,11 +157,8 @@ const unsettledMust = (
     }
 
     if (kind === "duplicate") {
-      const original = reports.find(
-        (report) =>
-          report.finding.id !== finding.id &&
-          rationale.includes(report.finding.id)
-      );
+      const id = duplicateOriginal(rationale, finding.id);
+      const original = reports.find((report) => report.finding.id === id);
 
       return original !== undefined && settled(original, seen);
     }
@@ -194,7 +192,7 @@ const unrecordedCommit = (fold: Fold, commits: readonly string[]) => {
 
 /** A level that staffs no code round with no round run owes none. */
 const convergence = async (
-  ctx: Pick<HandlerContext, "deps" | "session" | "phases">,
+  ctx: Pick<HandlerContext, "deps" | "session" | "config">,
   fold: Fold,
   cwd: string,
   confirmed: ReadonlySet<string>
@@ -209,7 +207,7 @@ const convergence = async (
   if (!reviewed) {
     if (
       rounds.length === 0 &&
-      !codeReviewOwed(fold, ctx.phases["code-review"])
+      !codeReviewOwed(fold, phasesOf(ctx.config)["code-review"])
     ) {
       return null;
     }
@@ -344,15 +342,10 @@ const checksBlock = (
     };
   }
 
-  const missing = rows.map((row) => row.criterion);
-  const inspections = inspectionSubjects(planChecks, missing);
-
-  const reviews = planChecks
-    .filter(
-      (check) =>
-        check.evidenceClass === "review" && missing.includes(check.criterion)
-    )
-    .map((check) => check.criterion);
+  const { inspections, reviews } = owedProof(
+    planChecks,
+    rows.map((row) => row.criterion)
+  );
 
   const steps = [
     ...(inspections.length
@@ -403,7 +396,7 @@ const owedCodeBlock = (
 
 // SECTION: story
 
-/** The message lists this many problems; `report render` returns all of them. */
+/** `report render` returns all problems. */
 const PROBLEMS_SHOWN = 3;
 
 type Story = Pick<
@@ -449,7 +442,7 @@ export const rejectionBlock = (states: readonly RejectionState[]) => {
  * The story moves no tree, so it comes last.
  */
 export const deliveryReadiness = async (
-  ctx: Pick<HandlerContext, "deps" | "session" | "manifest" | "phases">,
+  ctx: Pick<HandlerContext, "deps" | "session" | "manifest" | "config">,
   fold: Fold,
   cwd: string
 ): Promise<DeliveryBlock | null> => {
@@ -545,7 +538,9 @@ export const deliveryReadiness = async (
     return missingBlock;
   }
 
-  const story = storyRefusal(await storyState(ctx, fold, cwd));
+  const story = storyRefusal(
+    await storyState(ctx, await workState(ctx, fold, cwd))
+  );
 
   return story
     ? {

@@ -1,20 +1,21 @@
 import type { OsEnv } from "../../../../skills/dispatch/scripts/lib/platform.ts";
 import { readDelegateSession } from "../../../../skills/dispatch/scripts/lib/usage/delegate.ts";
 import { MAX_TOTAL_BYTES } from "../../../../skills/dispatch/scripts/lib/usage/read.ts";
-import type { HostUsageFs } from "../../../../skills/dispatch/scripts/lib/usage/rows.ts";
+import type { HostUsageFs } from "../../../../skills/dispatch/scripts/lib/usage/store.ts";
 import { claude } from "../../../../skills/dispatch/scripts/platforms/claude.ts";
+import { reportedSession } from "../../../../skills/dispatch/scripts/platforms/response.ts";
 import type { RunnerPorts } from "../../../../skills/dispatch/scripts/platforms/runner.ts";
 import type {
   DelegateRequest,
   Launch,
   PlatformSpec,
+  Prepare,
   ProcessResult,
   StdoutReport,
   StdoutUsage,
 } from "../../../../skills/dispatch/scripts/platforms/types.ts";
 import { missingDb, usageFs } from "../../../helpers/usage-fs.ts";
 
-/** The runner test harness: fake process, manual clock, in-memory fs and usage ports. */
 const defaultFiles = () => ({
   "/r/p.md": "Review it",
 });
@@ -40,7 +41,6 @@ export const memUsageFs = (
   };
 };
 
-/** The production session read over a fake store. */
 export const storeOf =
   (fs: HostUsageFs): RunnerPorts["readSession"] =>
   (query) =>
@@ -50,7 +50,10 @@ export const storeOf =
       budget: { remaining: MAX_TOTAL_BYTES },
     });
 
-/** `spec` with parts of its stdout report replaced. */
+const noop = () => {
+  // These ports have no timer, signal or lease to act on.
+};
+
 export const withReport = (
   spec: PlatformSpec,
   over: Partial<Pick<StdoutReport, "session" | "outcome">> & {
@@ -69,11 +72,17 @@ export const withReport = (
   };
 };
 
-/** `spec` with the CLI's own settings already read, so a test drives only the launches. */
-export const withSettings = (spec: PlatformSpec): PlatformSpec => ({
+const nothingToPrepare: Prepare = async () =>
+  await Promise.resolve({ kind: "launch", env: {}, release: noop });
+
+/** `spec` with the CLI's own settings already read, so a test drives only `prepare` and the launches. */
+export const withSettings = (
+  spec: PlatformSpec,
+  prepare = nothingToPrepare
+): PlatformSpec => ({
   ...spec,
   resolveLaunch: async (_binary, request) =>
-    await Promise.resolve({ kind: "launch", request }),
+    await Promise.resolve({ kind: "launch", request, prepare }),
 });
 
 export const posix: OsEnv = {
@@ -95,12 +104,11 @@ export const sessionReadOf = (
     endMs: number;
     env?: Record<string, string>;
     sessionId?: string;
-    resumed?: boolean;
   }
 ) => {
   const sessionId =
     over.sessionId ??
-    spec.report(stdout).session({ stderrTail: "", resume: null });
+    reportedSession(spec.report(stdout), { stderrTail: "", resume: null });
 
   return sessionId === null
     ? undefined
@@ -112,7 +120,7 @@ export const sessionReadOf = (
         home: "/home",
         env: (name) => over.env?.[name],
         cwd: "/repo",
-        resumed: over.resumed ?? false,
+        resumed: false,
         ...(spec.storeDir && {
           storeDir: spec.storeDir({ ...posix, home: "/home" }, "cli"),
         }),
@@ -180,7 +188,6 @@ export const tickingElapsed = () => {
   };
 };
 
-/** Timers fire only when the test advances time. */
 const manualClock = () => {
   let now = 0;
 
@@ -303,10 +310,6 @@ export const harness = (
   };
 };
 
-const noop = () => {
-  // These ports have no timer or signal to act on.
-};
-
 /** Ports whose launches end at once with `results` in order, then with an empty failure. */
 export const immediatePorts = (
   osEnv: OsEnv,
@@ -369,15 +372,11 @@ export const nudgeOutcome = (out: ProcessResult) =>
 /** `spec` with one argv shape for every platform, so a test reads the resumed session and the prompt by position. */
 export const withNudgeArgv = (spec: PlatformSpec): PlatformSpec => ({
   ...spec,
-  argv: (r) => ({
-    argv: [
-      "bin",
-      r.resume !== null && r.resume !== "" ? `resume:${r.resume}` : "fresh",
-      r.prompt,
-    ],
-    env: {},
-    cwd: r.cwd,
-  }),
+  argv: (r) => [
+    "bin",
+    r.resume !== null && r.resume !== "" ? `resume:${r.resume}` : "fresh",
+    r.prompt,
+  ],
 });
 
 export const makeNudgeSpec = (sessionId: string | null) =>

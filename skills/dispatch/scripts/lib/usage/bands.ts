@@ -1,11 +1,17 @@
-import { addCounters, BAND_TOPS, BANDS, tokenTotal, usageKey } from "./rows.ts";
+import {
+  addCounters,
+  BAND_TOPS,
+  BANDS,
+  tokenTotal,
+  usageKey,
+} from "./counters.ts";
 import type {
   BandedCounters,
   CacheRebuilds,
   Counters,
   ModelMap,
-  UsageRow,
-} from "./rows.ts";
+} from "./counters.ts";
+import type { ModelCall } from "./store.ts";
 
 const compareKeys = (a: string, b: string) => {
   if (a < b) {
@@ -49,7 +55,6 @@ export const addRebuilds = (total: CacheRebuilds, part: CacheRebuilds) => {
   return total;
 };
 
-/** A call that wrote both classes splits the tokens by share. */
 const rewritten = (row: Counters, tokens: number): Counters => {
   const w5m = row.cacheWrite5m ?? 0;
   const w1h = row.cacheWrite1h ?? 0;
@@ -64,8 +69,8 @@ const rewritten = (row: Counters, tokens: number): Counters => {
 };
 
 /** Only an agent that reports a cache write is measurable; a row of another agent has no entry. */
-export const cacheRebuilds = (rows: readonly UsageRow[]) => {
-  const agents = new Map<string, UsageRow[]>();
+export const cacheRebuilds = (rows: readonly ModelCall[]) => {
+  const agents = new Map<string, ModelCall[]>();
 
   for (const row of rows) {
     if (row.responseActor !== undefined) {
@@ -76,12 +81,12 @@ export const cacheRebuilds = (rows: readonly UsageRow[]) => {
     }
   }
 
-  const tallies = new Map<UsageRow, CacheRebuilds>();
+  const tallies = new Map<ModelCall, CacheRebuilds>();
 
   for (const agentRows of agents.values()) {
-    // An advisor call and a call of another context have their own cache.
+    // A call of another context, such as an advisor call, has its own cache.
     const calls = agentRows
-      .filter((r) => !r.advisor && r.skip !== "other-context")
+      .filter((r) => r.skip !== "other-context")
       .toSorted((a, b) => a.atMs - b.atMs);
 
     if (!calls.some((r) => (r.cacheWrite ?? 0) > 0)) {
@@ -119,7 +124,7 @@ export const cacheRebuilds = (rows: readonly UsageRow[]) => {
   return tallies;
 };
 
-export const foldRows = (rows: readonly UsageRow[]) => {
+export const foldRows = (rows: readonly ModelCall[]) => {
   const total: Counters = { input: 0, output: 0 };
   const models: Record<string, BandedCounters> = {};
 
@@ -143,7 +148,7 @@ export const foldRows = (rows: readonly UsageRow[]) => {
 /** `models` is a result of `boundModels`. */
 export const boundedKeyOf = (
   models: Record<string, Counters>,
-  row: Pick<UsageRow, "model" | "effort">
+  row: Pick<ModelCall, "model" | "effort">
 ) => {
   const key = usageKey(row.model, row.effort);
 

@@ -1,7 +1,8 @@
 import type { CostParts, CostRange, PricedCost } from "../../lib/cost.ts";
-import type { DispatchRole } from "../../lib/usage/dispatch-role.ts";
+import type { FollowUpState } from "./diagnostic-events.ts";
+import type { DispatchRole } from "./dispatch-role.ts";
 import type { DispatchTier } from "./report-vocabulary.ts";
-import type { SeverityCounts } from "./severity.ts";
+import type { RulingState, SeverityCounts } from "./severity.ts";
 
 /** Key order is severity order. Hosts send the keys; the report renders the labels. */
 export const CATEGORIES = {
@@ -162,7 +163,7 @@ interface StageRowValues extends TurnRowValues {
 export interface FollowUpRowValues {
   run: number;
   followUp: number;
-  state: "landed" | "dropped" | "open";
+  state: FollowUpState;
   cost: CostValue;
   /** Of the cost of its run. */
   share: CountValue;
@@ -308,7 +309,7 @@ export interface SummaryValues {
 }
 
 /** One round row of the review-health table. `cap` is set only on a round past it. `wallMs` is the round's span from its first start to its critical end; `lowerBound` marks a span that excludes an unmeasured slot. */
-export interface ReviewRoundRowValues {
+export interface ReviewRoundRowValues extends Record<RulingState, CountValue> {
   run: number;
   review: string;
   round: number;
@@ -318,11 +319,6 @@ export interface ReviewRoundRowValues {
   raised: SeverityCounts | { state: "unavailable" };
   /** `notApplicable` in round 1, which follows no fix. */
   fromFixes: CountValue;
-  accepted: CountValue;
-  rejected: CountValue;
-  duplicate: CountValue;
-  deferred: CountValue;
-  open: CountValue;
 }
 
 /** One row of the responder-yield table. `platform` reads `<platform> (native)` for a native row; the counts other than `rounds` and `raised` are over the row's unique issues. */
@@ -333,16 +329,16 @@ export interface ReviewYieldRowValues {
   unique: number;
   exclusive: number;
   shared: number;
-  rounds: CountValue | { state: "notApplicable" };
-  raised: SeverityCounts | { state: "notApplicable" };
+  rounds: { state: "exact"; value: number };
+  raised: SeverityCounts;
   accepted: number;
   rejected: number;
   /** The summed wall time of the row's launches; a lower bound when a launch has no span. */
   runtimeMs: CountValue;
-  cost: CostValue | { state: "notApplicable" };
+  cost: CostValue;
   /** The `partial` suffix of the Cost and Cost / accepted cells; set only on a priced row. */
   costPartial: boolean;
-  /** `notApplicable` on a tool row and on a row with no accepted finding; the cell prints `0 accepted` when `accepted` is 0, else `n/a`. */
+  /** `notApplicable` on a row with no accepted finding; the cell prints `0 accepted`. */
   costPerAccepted: CostValue | { state: "notApplicable" };
 }
 

@@ -1,12 +1,14 @@
-// The one delegate runner: credential stripping, sensitive-file guardrail, argv spill, timeout with tree kill, output cap,
-// then `spec.report`. `nextLaunch` chooses what follows each launch.
+// The one delegate runner; `nextLaunch` chooses what follows each launch.
 
 import { nodeErrorCode } from "../lib/fs-ext.ts";
 import { hasText } from "../lib/json.ts";
 import type { OsEnv } from "../lib/platform.ts";
 import { validSessionId } from "../lib/session-id.ts";
 import type { SessionRead } from "../lib/usage/delegate.ts";
-import type { DelegateQuery, DiagnosticUsage } from "../lib/usage/rows.ts";
+import type {
+  DelegateQuery,
+  DiagnosticUsage,
+} from "../lib/usage/launch-usage.ts";
 import {
   CONTINUE_PROMPT,
   deadlineNotice,
@@ -19,7 +21,7 @@ import { measureLaunch } from "./measure.ts";
 import { nextLaunch, WRAP_UP_LEAD_MS } from "./next-launch.ts";
 import { startOwned } from "./owned-process.ts";
 import { KILL_ESCALATION_MS, sanitizeEnv } from "./process-policy.ts";
-import { failOutcome } from "./response.ts";
+import { failOutcome, reportedSession } from "./response.ts";
 import { launchMarksOf, NEW_SESSION, stalledLogOf } from "./types.ts";
 import type {
   Clock,
@@ -32,6 +34,7 @@ import type {
   ModeId,
   PlatformSpec,
   Prelaunch,
+  Prepare,
   ProcessPort,
   ProcessResult,
   RunOutcome,
@@ -58,15 +61,15 @@ type Failure = Extract<RunOutcome, { status: "fail" }>;
 interface Call {
   spec: PlatformSpec;
   mode: ModeId;
-  /** The caller's request, or the effective one once the CLI's own settings are known. */
+  /** The caller's request, or the effective one once the CLI's own settings are known. Its effort is null once the CLI rejected the requested one. */
   req: DelegateRequest;
   ports: RunnerPorts;
   /** One row per launch attempt, including the effort retry and attempts that never launched. */
   invocations: Invocation[];
   /** Steps that ran before the first launch and that no row holds yet. */
   preflight: LifecycleStep[];
-  /** The effort of the next launch; null once the CLI rejected the requested one. */
-  effort: string | null;
+  /** Runs before every launch; only a platform with a native config sets it. */
+  prepare?: Prepare | undefined;
 }
 
 interface Run extends Call {
@@ -83,7 +86,7 @@ interface Run extends Call {
 // SECTION: Invocation rows
 
 const attributionOf = (
-  { spec, req: { model }, effort }: Call,
+  { spec, req: { model, effort } }: Call,
   usage: DiagnosticUsage | undefined
 ) => {
   const policy = spec.invocationAttribution;
@@ -173,15 +176,13 @@ const sessionOf = (
   stdout: StdoutReport,
   stop: Pick<ProcessResult, "stderrTail" | "idleMs" | "wrapUpStop">
 ) =>
-  validSessionId(
-    stdout.session({
-      stderrTail: stop.stderrTail,
-      idleMs: stop.idleMs,
-      wrapUpStop: stop.wrapUpStop,
-      resume: current.resume,
-      sessionPreset: current.sessionPreset,
-    })
-  );
+  reportedSession(stdout, {
+    stderrTail: stop.stderrTail,
+    idleMs: stop.idleMs,
+    wrapUpStop: stop.wrapUpStop,
+    resume: current.resume,
+    sessionPreset: current.sessionPreset,
+  });
 
 const wrapUpSession = (
   run: Run,
@@ -189,7 +190,7 @@ const wrapUpSession = (
   stop: Parameters<typeof sessionOf>[2]
 ) =>
   sessionOf(run, stdout, stop) ??
-  (run.spec.stopHidesSession ? null : validSessionId(run.current.resume));
+  (run.spec.stopHidesSession ? null : run.current.resume);
 
 const readSession = (
   { spec, mode, req, ports }: Run,
@@ -312,11 +313,11 @@ const launchCurrent = async (
     patchLaunch(run, { sessionPreset: isResume ? null : ports.nonce() });
   }
 
-  if (spec.prepare) {
+  if (run.prepare) {
     const startMs = clock.now();
 
     try {
-      pre = await spec.prepare(run.current, run.deadline);
+      pre = await run.prepare(run.deadline);
     } catch (error) {
       return { kind: "threw", error };
     }
@@ -349,7 +350,7 @@ const launchCurrent = async (
 
     patchLaunch(run, { timeoutMs: remaining });
 
-    const launch = spec.argv(run.current, mode);
+    const argv = spec.argv(run.current);
     let named: string | null = null;
 
     run.attempts += 1;
@@ -368,8 +369,9 @@ const launchCurrent = async (
 
     const result = await launchOnce(
       {
-        ...launch,
-        env: { ...sanitizeEnv(ports.env), ...launch.env, ...pre?.env },
+        argv,
+        env: { ...sanitizeEnv(ports.env), ...spec.env?.(mode), ...pre?.env },
+        cwd: run.current.cwd,
       },
       run.current,
       ports,
@@ -457,9 +459,7 @@ const recordLaunch = (
 
   // Cut output can end before the session id, so the ids the runner holds back it up.
   const measuredId = result.truncated
-    ? (sessionId ??
-      validSessionId(current.resume) ??
-      validSessionId(current.sessionPreset))
+    ? (sessionId ?? current.resume ?? current.sessionPreset ?? null)
     : sessionId;
 
   let read: SessionRead | undefined;
@@ -521,7 +521,9 @@ const WRAP_UP_FLOOR_MS = 10 * 60_000;
 
 /** Extends the call itself, so a launch that throws still finds the rows and the effort of its call. */
 const startRun = (call: Call, binary: string): Run => {
-  const { spec, mode, req, ports } = call;
+  const { spec, ports } = call;
+  // An unsafe id must not reach argv, so the call starts a fresh session.
+  const req = { ...call.req, resume: validSessionId(call.req.resume) };
   const deadline = ports.clock.now() + req.timeoutMs;
   const wrapUpPossible = req.timeoutMs >= WRAP_UP_FLOOR_MS;
 
@@ -540,7 +542,6 @@ const startRun = (call: Call, binary: string): Run => {
   return Object.assign(call, {
     current: withPrompt(
       spec,
-      mode,
       {
         ...req,
         sandbox: req.sandbox && spec.sandbox !== undefined,
@@ -565,8 +566,7 @@ const startRun = (call: Call, binary: string): Run => {
 
 const finish = (run: Run, outcome: RunOutcome, ended: Ended): RunResult => {
   const sessionId =
-    sessionOf(run, ended.report, ended.result) ??
-    validSessionId(run.current.resume);
+    sessionOf(run, ended.report, ended.result) ?? run.current.resume;
 
   return {
     outcome: sessionId === null ? outcome : { ...outcome, sessionId },
@@ -599,7 +599,7 @@ const copyStalled = (
 };
 
 const resumeCurrent = (run: Run, resume: string, wrapUp: boolean) => {
-  const { spec, mode, ports, deadline } = run;
+  const { spec, ports, deadline } = run;
   const timeoutMs = deadline - ports.clock.now();
   const wrapUpAt = deadline - WRAP_UP_LEAD_MS;
 
@@ -613,7 +613,6 @@ const resumeCurrent = (run: Run, resume: string, wrapUp: boolean) => {
 
   run.current = withPrompt(
     spec,
-    mode,
     { ...run.current, resume, timeoutMs },
     nudgeLine(notice, wrapUp ? WRAP_UP_PROMPT : CONTINUE_PROMPT),
     ports.fs
@@ -699,11 +698,11 @@ const runLaunches = async (run: Run) => {
         result,
         sessionId: result.wrapUpStop
           ? (named ?? wrapUpSession(run, ended.report, result))
-          : (sessionId ?? validSessionId(run.current.resume)),
+          : (sessionId ?? run.current.resume),
       },
       {
         attempts: run.attempts,
-        effort: run.effort,
+        effort: run.req.effort,
         resumesUsed,
         resumed: resumed?.outcome,
         wrappingUp: run.wrappingUp,
@@ -723,7 +722,7 @@ const runLaunches = async (run: Run) => {
 
     if (next.kind === "without-effort") {
       patchLaunch(run, { effort: null });
-      run.effort = null;
+      run.req = { ...run.req, effort: null };
       continue;
     }
 
@@ -1000,8 +999,6 @@ const launchOnce = async (
   }
 };
 
-// SECTION: launchDelegate
-
 /** A sandboxed request is refused where the sandbox cannot run, never downgraded. */
 export const launchDelegate = async (
   spec: PlatformSpec,
@@ -1018,7 +1015,6 @@ export const launchDelegate = async (
     ports,
     invocations: [],
     preflight: [],
-    effort: request.effort,
   };
 
   if (!hasText(binary)) {
@@ -1058,6 +1054,7 @@ export const launchDelegate = async (
       return refuse(call, resolved.outcome);
     }
 
+    call.prepare = resolved.prepare;
     call.req = {
       ...resolved.request,
       timeoutMs: Math.max(1, request.timeoutMs - (clock.now() - startMs)),
@@ -1070,14 +1067,14 @@ export const launchDelegate = async (
     if (
       call.req.collectDiagnostics === true &&
       call.req.openLaunch !== undefined &&
-      hasText(call.req.resume)
+      run.current.resume !== null
     ) {
-      reportInterrupted(run, call.req.openLaunch, call.req.resume);
+      reportInterrupted(run, call.req.openLaunch, run.current.resume);
     }
 
     return await runLaunches(run);
   } catch (error) {
-    record(call, undefined, { launched: false, outcome: "launch-failed" });
+    record(call, undefined, { launched: false, outcome: "launch-error" });
 
     throw error;
   }

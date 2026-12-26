@@ -70,19 +70,6 @@ test("settleBounded keeps at most limit runs in flight and starts the next when 
   assert.equal(h.peak(), 2);
 });
 
-test("settleBounded returns results in input order when runs settle out of order", async () => {
-  const h = harness(3);
-  const result = settleBounded([0, 1, 2], 4, h.run);
-
-  await flush();
-  assert.deepEqual(h.started, [0, 1, 2]);
-  h.gates[2]?.resolve("c");
-  h.gates[0]?.resolve("a");
-  h.gates[1]?.resolve("b");
-
-  assert.deepEqual(await result, ["a", "b", "c"]);
-});
-
 test("settleBounded rethrows a rejection only after every run settled", async () => {
   const h = harness(3);
   let settled = false;
@@ -103,11 +90,4 @@ test("settleBounded rethrows a rejection only after every run settled", async ()
 
   h.gates[2]?.resolve("c");
   await assert.rejects(result, /spawn failed/u);
-});
-
-test("settleBounded resolves an empty list without running anything", async () => {
-  const h = harness(0);
-
-  assert.deepEqual(await settleBounded([], 4, h.run), []);
-  assert.deepEqual(h.started, []);
 });

@@ -1,36 +1,37 @@
 import { sumCost } from "../../lib/cost.ts";
 import type { Cost } from "../../lib/cost.ts";
 import { hasText } from "../../lib/json.ts";
+import {
+  hasLimitedResponses,
+  isPlatformId,
+} from "../../lib/platform-registry.ts";
 import { priceRebuilds } from "../../lib/pricing.ts";
 import type { Pricer } from "../../lib/pricing.ts";
-import type { DispatchRole } from "../../lib/usage/dispatch-role.ts";
 import {
-  LIMITED_RESPONSE_BASES,
-  STAGE_ORDER,
-  followUpAt,
+  pickActivity,
   splitUsageKey,
   withoutActivity,
-  MAX_RESPONSE_AGENTS,
-} from "../../lib/usage/rows.ts";
+} from "../../lib/usage/counters.ts";
 import type {
+  Activity,
   CacheRebuilds,
-  CoverageReason,
-  HostUsageRow,
-} from "../../lib/usage/rows.ts";
+  DiagnosticModelUsage,
+} from "../../lib/usage/counters.ts";
+import { MAX_RESPONSE_AGENTS } from "../../lib/usage/folds.ts";
+import type { CoverageReason } from "../../lib/usage/launch-usage.ts";
 import { defined, opt } from "./defined.ts";
-import { DELEGATE_CHILD_PREFIX } from "./diagnostic-events.ts";
+import { DELEGATE_CHILD_PREFIX, DELEGATE_PREFIX } from "./diagnostic-events.ts";
 import {
   completeDelegateResponses,
   isSessionDelegate,
 } from "./diagnostics-facts.ts";
 import type { InvocationFacts, RunFacts } from "./diagnostics-facts.ts";
 import type { RatioValue, RoleLabel } from "./diagnostics-types.ts";
-import type {
-  DelegateResponseFacts,
-  ModelUsage,
-  Usage,
-} from "./diagnostics-usage.ts";
+import type { DelegateResponseFacts, Usage } from "./diagnostics-usage.ts";
+import { sharedRole } from "./dispatch-role.ts";
+import type { DispatchRole } from "./dispatch-role.ts";
 import { DASH, NA } from "./format.ts";
+import type { HostUsageRow } from "./host-usage.ts";
 import {
   NOT_APPLICABLE_RATIO,
   UNAVAILABLE_RATIO,
@@ -38,6 +39,7 @@ import {
   exactOf,
   midOrNone,
 } from "./report-values.ts";
+import { STAGE_ORDER, followUpAt } from "./stages.ts";
 import {
   billedTokens,
   cacheReadsOf,
@@ -51,7 +53,7 @@ export const unrecordedOf = (rows: readonly { unrecorded?: object }[]) =>
 
 export const usageCountsOf = (
   rows: readonly {
-    usage?: { turns?: number; toolCalls?: number; toolTurns?: number };
+    usage?: Activity;
     unrecorded?: object;
   }[],
   extraUnmeasured = 0
@@ -74,14 +76,17 @@ export const usageCountsOf = (
   };
 };
 
-const hasAnyToken = (u: ModelUsage) =>
+const hasAnyToken = (u: DiagnosticModelUsage) =>
   u.input > 0 ||
   u.output > 0 ||
   (u.cacheWrite ?? 0) > 0 ||
   (u.reasoning ?? 0) > 0;
 
 const cacheMissing = (
-  units: readonly { usage?: ModelUsage | undefined; unrecorded?: object }[],
+  units: readonly {
+    usage?: DiagnosticModelUsage | undefined;
+    unrecorded?: object;
+  }[],
   scopePartial: boolean
 ) =>
   scopePartial ||
@@ -90,11 +95,12 @@ const cacheMissing = (
     (u) => !u.usage || (u.usage.cacheRead === undefined && hasAnyToken(u.usage))
   );
 
-const cacheReporting = (units: readonly { usage?: ModelUsage | undefined }[]) =>
-  units.flatMap((u) => (u.usage?.cacheRead === undefined ? [] : [u.usage]));
+const cacheReporting = (
+  units: readonly { usage?: DiagnosticModelUsage | undefined }[]
+) => units.flatMap((u) => (u.usage?.cacheRead === undefined ? [] : [u.usage]));
 
 export const cacheHitOf = (
-  units: readonly { usage?: ModelUsage | undefined }[],
+  units: readonly { usage?: DiagnosticModelUsage | undefined }[],
   scopePartial = false
 ): RatioValue => {
   const reporting = cacheReporting(units);
@@ -127,7 +133,7 @@ export interface Unit {
   model: string;
   effort: string;
   configured: boolean;
-  usage?: ModelUsage;
+  usage?: DiagnosticModelUsage;
   coverage?: readonly CoverageReason[];
   usageSource?: InvocationFacts["usageSource"];
   /** One object per launch whose session usage lacks a step, shared by its units, so a count adds the launch once. */
@@ -159,7 +165,7 @@ interface TurnRow {
   followUp?: number;
   role: string;
   dispatchRole?: DispatchRole;
-  usage?: ModelUsage;
+  usage?: DiagnosticModelUsage;
   cost: Cost | undefined;
   limited?: boolean;
   unrecorded?: object;
@@ -168,7 +174,7 @@ interface TurnRow {
 export const priceUnit = (
   pricer: Pricer | undefined,
   model: string,
-  usage: ModelUsage | undefined,
+  usage: DiagnosticModelUsage | undefined,
   platform: string | null | undefined,
   onDate: string | undefined
 ): Cost | undefined => {
@@ -192,27 +198,31 @@ export const hostStageOfPhase = (phase: string | undefined) =>
 const stageForPhase = (run: RunFacts, phaseKey: string | undefined) =>
   hostStageOfPhase(run.phases.find((p) => p.key === phaseKey)?.name) ?? DASH;
 
-const delegateFallbackUsage = (
-  usage: Usage,
-  i: Parameters<typeof completeDelegateResponses>[0]
-) => {
-  if (i.usageSource === "stdout") {
-    return withoutActivity(usage);
+/** The counts that the launch's usage states; usage without a turn count takes those of the complete delegate responses. */
+export const launchActivityOf = (
+  launch: Parameters<typeof completeDelegateResponses>[0] & {
+    usage?: Activity | undefined;
   }
+): Activity => {
+  const stated = pickActivity(launch.usage ?? {});
 
   const delegates =
-    usage.turns === undefined ? completeDelegateResponses(i) : undefined;
+    stated.turns === undefined ? completeDelegateResponses(launch) : undefined;
 
-  if (!delegates) {
-    return usage;
-  }
-
-  return {
-    ...usage,
-    turns: delegates.reduce((n, r) => n + r.observed, 0),
-    ...opt("toolCalls", exactOf(countOf(delegates.map((r) => r.toolCalls)))),
-    ...opt("toolTurns", exactOf(countOf(delegates.map((r) => r.toolTurns)))),
-  };
+  return delegates
+    ? {
+        ...stated,
+        turns: delegates.reduce((n, r) => n + r.observed, 0),
+        ...opt(
+          "toolCalls",
+          exactOf(countOf(delegates.map((r) => r.toolCalls)))
+        ),
+        ...opt(
+          "toolTurns",
+          exactOf(countOf(delegates.map((r) => r.toolTurns)))
+        ),
+      }
+    : stated;
 };
 
 // NOTE: stdout usage has no turn count, so it is already one unmeasured unit.
@@ -254,7 +264,7 @@ export const invocationUnits = (
   const unit = (
     model: string,
     effortName: string,
-    part: ModelUsage | undefined,
+    part: DiagnosticModelUsage | undefined,
     configured = false
   ) => {
     const cleanPart =
@@ -310,7 +320,7 @@ export const invocationUnits = (
       unit(
         ambiguous ? DASH : (observed ?? i.model),
         effort,
-        usage && delegateFallbackUsage(usage, i),
+        usage && { ...usage, ...launchActivityOf(i) },
         !ambiguous && observed === undefined
       )
     );
@@ -355,42 +365,55 @@ const hostUnitOf = (
   cost: priceUnit(pricer, h.model, h, platform, run.startedAt),
 });
 
+/** A host read already gave its agents their final labels, which its rows hold too; a delegate agent gets its number here. Both count against one cap. */
 export const agentLabelsOf = (run: RunFacts) => {
   const labels = new Map<string, string>();
   const ordinals = new Map<string, number>();
   const unlabelled = new Set<string>();
 
-  const responses: readonly { agent?: string; role: string }[] = [
-    ...(run.hostUsages ?? []).flatMap((record) => record.responses ?? []),
-    ...run.invocations
-      .filter(isLaunchedCli)
-      .flatMap((launch) => launch.responses ?? []),
-  ];
-
-  for (const { agent, role } of responses) {
-    if (!hasText(agent) || labels.has(agent)) {
-      continue;
-    }
-
-    if (labels.size >= MAX_RESPONSE_AGENTS) {
-      unlabelled.add(agent);
-      continue;
-    }
-
+  const numbered = (agent: string) => {
     const prefix = agent.startsWith(DELEGATE_CHILD_PREFIX)
       ? DELEGATE_CHILD_PREFIX
-      : `${role}-`;
+      : DELEGATE_PREFIX;
 
     const ordinal = (ordinals.get(prefix) ?? 0) + 1;
-
     ordinals.set(prefix, ordinal);
-    labels.set(agent, `${prefix}${ordinal}`);
-  }
+
+    return `${prefix}${ordinal}`;
+  };
+
+  const label = (
+    responses: readonly { agent?: string }[],
+    labelOf: (agent: string) => string
+  ) => {
+    for (const { agent } of responses) {
+      if (!hasText(agent) || labels.has(agent)) {
+        continue;
+      }
+
+      if (labels.size >= MAX_RESPONSE_AGENTS) {
+        unlabelled.add(agent);
+      } else {
+        labels.set(agent, labelOf(agent));
+      }
+    }
+  };
+
+  label(
+    (run.hostUsages ?? []).flatMap((record) => record.responses ?? []),
+    (agent) => agent
+  );
+
+  label(
+    run.invocations
+      .filter(isLaunchedCli)
+      .flatMap((launch) => launch.responses ?? []),
+    numbered
+  );
 
   return { labels, unlabelled: unlabelled.size };
 };
 
-/** A launch belongs to the follow-up in which it started. */
 const followUpOfLaunch = (run: RunFacts, { startMs }: InvocationFacts) =>
   startMs === undefined
     ? undefined
@@ -484,7 +507,8 @@ export const turnRowsOf = (run: RunFacts, units: readonly Unit[]) => {
       }
 
       const limited =
-        LIMITED_RESPONSE_BASES.has(r.basis) &&
+        isPlatformId(i.platform) &&
+        hasLimitedResponses(i.platform) &&
         r.observed !== undefined &&
         isSessionDelegate(i);
 
@@ -580,13 +604,7 @@ export const roleLabelOf = (row: {
 
 export const groupDispatchRole = (
   entries: readonly Parameters<typeof roleLabelOf>[0][]
-): RoleLabel => {
-  const roles = new Set(entries.map(roleLabelOf));
-
-  const [only] = roles;
-
-  return roles.size === 1 && only !== undefined ? only : "unknown";
-};
+): RoleLabel => sharedRole(entries.map(roleLabelOf));
 
 type SpendRow = Pick<Unit, "cost" | "usage" | "platform">;
 
@@ -643,7 +661,7 @@ export const costBasisOf = (units: readonly SpendRow[]) => ({
 });
 
 interface UsageEvidence {
-  usage?: ModelUsage | undefined;
+  usage?: DiagnosticModelUsage | undefined;
   usageSource?: InvocationFacts["usageSource"];
   coverage?: readonly CoverageReason[];
 }

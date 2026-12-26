@@ -2,7 +2,6 @@
 
 import { escapeRegExp } from "../../lib/escape-regexp.ts";
 import { defined } from "./defined.ts";
-import { FINDING_ID_SOURCE } from "./ids.ts";
 import {
   authoredText,
   closesFence,
@@ -11,6 +10,7 @@ import {
   structuralLines,
 } from "./markdown-structure.ts";
 import type { QualityConsumer } from "./quality-families.ts";
+import { duplicateOriginal } from "./severity.ts";
 
 /** The trimmed text between one `<!-- slot:<name> -->` pair; a missing, unclosed or repeated pair throws, so a markup edit cannot silently change a render. */
 export const slotText = (markdown: string, name: string) => {
@@ -62,13 +62,6 @@ export const showsDefectWhole = (entry: Settled) =>
   entry.severity === "MUST" ||
   (head(entry.defect) === entry.defect && entry.defect.length <= ROW_CLIP);
 
-const DUPLICATE_OF = new RegExp(
-  String.raw`duplicate\s+of\s+(?<cap1>${FINDING_ID_SOURCE})`,
-  "iu"
-);
-
-const CITED_FINDING = new RegExp(String.raw`\b${FINDING_ID_SOURCE}\b`, "gu");
-
 export const settledSection = (
   settled: readonly SettledEntry[],
   acceptedNew?: ReadonlySet<string>
@@ -85,7 +78,7 @@ export const settledSection = (
     return "";
   }
 
-  // Each row prints what a reviewer needs to contest its ruling, so only a MUST duplicate shows its defect.
+  // Each row prints what a reviewer needs to contest its ruling, so of the duplicates only a MUST shows its defect.
   const row = (entry: SettledEntry) => {
     if (isDecision(entry)) {
       return `- ${entry.id} — user decision: ${clip(head(entry.summary), ROW_CLIP)} — quote: "${clip(head(entry.quote), ROW_CLIP)}"`;
@@ -105,23 +98,16 @@ export const settledSection = (
 
     if (entry.ruling === "duplicate") {
       const reason = entry.reason || "no reason recorded";
-      const labeled = DUPLICATE_OF.exec(reason)?.[1];
-
-      const cited = [...reason.matchAll(CITED_FINDING)].flatMap(([id]) =>
-        id === entry.id ? [] : [id]
-      );
-
-      const target =
-        labeled !== undefined && labeled !== entry.id ? labeled : cited[0];
+      const target = duplicateOriginal(reason, entry.id);
 
       const subject =
         entry.severity === "MUST"
           ? `${entry.locus}: ${entry.defect}`
           : entry.locus;
 
-      return target !== undefined && target !== ""
-        ? `- ${entry.id} ${subject} — duplicate of ${target}`
-        : `- ${entry.id} ${subject} — duplicate: ${clip(reason, ROW_CLIP)}`;
+      return target === undefined
+        ? `- ${entry.id} ${subject} — duplicate: ${clip(reason, ROW_CLIP)}`
+        : `- ${entry.id} ${subject} — duplicate of ${target}`;
     }
 
     return `- ${entry.id} ${entry.locus}: ${entry.defect} — ${entry.ruling}: ${entry.reason || "no reason recorded"}${ratingTag(entry.rating)}`;

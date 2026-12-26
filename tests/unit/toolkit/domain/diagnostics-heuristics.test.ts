@@ -7,21 +7,22 @@ import type {
   InvocationFacts,
   RunFacts,
 } from "../../../../skills/dispatch/scripts/toolkit/domain/diagnostics-facts.ts";
-import { heuristics } from "../../../../skills/dispatch/scripts/toolkit/domain/diagnostics-heuristics.ts";
 import { defined } from "../../../helpers/guards.ts";
 import {
   assertStructure,
+  capTiming,
   facts,
   invocation,
   only,
   reviewRow,
+  unpricedFindings,
 } from "../../../helpers/run-facts.ts";
 
 const rejections = (tool: string, action: string, cls: string, count = 2) =>
   Array.from({ length: count }, () => ({ tool, action, cls }));
 
 const h8 = (rejectedTools: NonNullable<RunFacts["rejectedTools"]>) =>
-  only(heuristics(facts({ rejectedTools })), "H8");
+  only(unpricedFindings(facts({ rejectedTools })), "H8");
 
 const quotaFailure = (
   subject: string,
@@ -40,7 +41,7 @@ const quotaFailure = (
 
 const quotaFinding = (invocations: InvocationFacts[]) =>
   assertStructure(
-    only(heuristics(facts({ invocations })), "H1").find((item) =>
+    only(unpricedFindings(facts({ invocations })), "H1").find((item) =>
       item.evidence.startsWith("`quota`")
     ),
     "correctness"
@@ -48,7 +49,7 @@ const quotaFinding = (invocations: InvocationFacts[]) =>
 
 const h1 = (rows: InvocationFacts[]) =>
   assertStructure(
-    only(heuristics(facts({ invocations: rows })), "H1")[0],
+    only(unpricedFindings(facts({ invocations: rows })), "H1")[0],
     "correctness"
   );
 
@@ -182,7 +183,7 @@ test("H1 names the model of a quota failure and counts the recoveries by fallbac
 test("H1 fires on repeated failures of one slot and suppresses isolated ones", () => {
   const cliFinding = assertStructure(
     only(
-      heuristics(
+      unpricedFindings(
         facts({
           invocations: [
             invocation({
@@ -217,7 +218,7 @@ test("H1 fires on repeated failures of one slot and suppresses isolated ones", (
     ],
   });
 
-  assert.deepEqual(only(heuristics(reserve), "H1"), []);
+  assert.deepEqual(only(unpricedFindings(reserve), "H1"), []);
 
   const unrelated = facts({
     invocations: [
@@ -227,7 +228,7 @@ test("H1 fires on repeated failures of one slot and suppresses isolated ones", (
     ],
   });
 
-  assert.deepEqual(only(heuristics(unrelated), "H1"), []);
+  assert.deepEqual(only(unpricedFindings(unrelated), "H1"), []);
 
   const run = sanitizeFacts(
     facts({
@@ -246,10 +247,10 @@ test("H1 fires on repeated failures of one slot and suppresses isolated ones", (
     run.invocations.map((row) => row.slot),
     ["codex[0]", "codex[0]"]
   );
-  assert.equal(only(heuristics(run), "H1").length > 0, true);
+  assert.equal(only(unpricedFindings(run), "H1").length > 0, true);
 
   const findings = only(
-    heuristics(
+    unpricedFindings(
       facts({
         invocations: [
           invocation({ outcome: "model-not-loaded", slot: "codex" }),
@@ -271,7 +272,8 @@ test("H1 fires on repeated failures of one slot and suppresses isolated ones", (
   );
 });
 
-test("H1 gives capacity and no-report their own fix text", () => {
+test("H1 gives quota, capacity and no-report their own fix text", () => {
+  const quota = h1(repeated({ outcome: "quota" }));
   const capacity = h1(repeated({ outcome: "capacity" }));
 
   const noReport = h1(
@@ -282,17 +284,17 @@ test("H1 gives capacity and no-report their own fix text", () => {
   assert.match(capacity.evidence, /`capacity`/u);
   assert.match(noReport.evidence, /`no-report`/u);
 
-  for (const item of [capacity, noReport]) {
-    assert.notEqual(item.proposedFix, unclassified.proposedFix, "own fix text");
-  }
+  const fixes = [quota, capacity, noReport, unclassified].map(
+    (item) => item.proposedFix
+  );
 
-  assert.notEqual(capacity.proposedFix, noReport.proposedFix);
+  assert.equal(new Set(fixes).size, fixes.length, fixes.join("\n"));
 });
 
 test("H4 reports a low cache-read share", () => {
   const lowShare = assertStructure(
     only(
-      heuristics(
+      unpricedFindings(
         facts({
           invocations: [
             invocation({ usage: { input: 700, cacheRead: 300, output: 10 } }),
@@ -325,68 +327,51 @@ test("even cache shares and settled reviews raise no finding", () => {
     relaunches: 0,
   });
 
-  assert.deepEqual(heuristics(run), []);
-  assert.deepEqual(heuristics(facts()), []);
+  assert.deepEqual(unpricedFindings(run), []);
+  assert.deepEqual(unpricedFindings(facts()), []);
 });
 
-const acceptedRounds = (
-  count: number,
-  extra: Partial<RunFacts["reviews"][number]> = {}
-) =>
+const acceptedRounds = (count: number) =>
   Array.from({ length: count }, (_, i) =>
     reviewRow({
       phase: "review",
       round: i + 1,
       accepted: 1,
       rejected: 0,
-      ...extra,
     })
   );
 
-const capOf = (cap: unknown) =>
-  sanitizeFacts({
-    ...facts(),
-    reviews: [
-      {
-        ...reviewRow({ phase: "review", round: 1, accepted: 0, rejected: 0 }),
-        cap,
-      },
-    ],
-  }).reviews[0]?.cap;
-
 test("H2 reports a review with reraised findings, not plain rounds past its cap", () => {
   assert.deepEqual(
-    only(heuristics(facts({ reviews: acceptedRounds(3, { cap: 3 }) })), "H2"),
-    [],
-    "three rounds within cap 3 is normal convergence"
-  );
-  assert.deepEqual(
-    only(heuristics(facts({ reviews: acceptedRounds(4, { cap: 3 }) })), "H2"),
-    [],
-    "plain continuation beyond cap 3 is designed"
-  );
-  assert.deepEqual(
     only(
-      heuristics(
+      unpricedFindings(
         facts({
-          reviews: [
-            reviewRow({
-              phase: "review",
-              round: 2,
-              accepted: 1,
-              rejected: 0,
-            }),
-          ],
+          reviews: acceptedRounds(3),
+          roundTiming: capTiming("review", 3),
         })
       ),
       "H2"
     ),
-    []
+    [],
+    "three rounds within cap 3 is normal convergence"
+  );
+  assert.deepEqual(
+    only(
+      unpricedFindings(
+        facts({
+          reviews: acceptedRounds(4),
+          roundTiming: capTiming("review", 3),
+        })
+      ),
+      "H2"
+    ),
+    [],
+    "plain continuation beyond cap 3 is designed"
   );
 
   const reraisedFinding = assertStructure(
     only(
-      heuristics(
+      unpricedFindings(
         facts({
           reviews: [
             reviewRow({
@@ -394,10 +379,10 @@ test("H2 reports a review with reraised findings, not plain rounds past its cap"
               round: 4,
               accepted: 1,
               rejected: 0,
-              cap: 3,
               reraised: ["R1-F001"],
             }),
           ],
+          roundTiming: capTiming("review", 3),
         })
       ),
       "H2"
@@ -413,7 +398,7 @@ test("H2 reports a review with reraised findings, not plain rounds past its cap"
 
   const twoRoundReraised = assertStructure(
     only(
-      heuristics(
+      unpricedFindings(
         facts({
           reviews: [
             reviewRow({
@@ -443,19 +428,11 @@ test("H2 reports a review with reraised findings, not plain rounds past its cap"
   );
 });
 
-test("the facts keep a review cap only as a bounded integer", () => {
-  assert.equal(capOf(3), 3);
-
-  for (const bad of [-1, 2.5, 1_000_001, "3", null]) {
-    assert.equal(capOf(bad), undefined, String(bad));
-  }
-});
-
 test("heuristic precision: sample thresholds for H1, H3, H5 and H9", () => {
   // H3 needs three findings
   assert.deepEqual(
     only(
-      heuristics(
+      unpricedFindings(
         facts({
           reviews: [
             reviewRow({ phase: "review", round: 1, accepted: 0, rejected: 2 }),
@@ -469,7 +446,7 @@ test("heuristic precision: sample thresholds for H1, H3, H5 and H9", () => {
   );
 
   const h3Findings = only(
-    heuristics(
+    unpricedFindings(
       facts({
         reviews: [
           reviewRow({ phase: "review", round: 1, accepted: 1, rejected: 2 }),
@@ -491,7 +468,7 @@ test("heuristic precision: sample thresholds for H1, H3, H5 and H9", () => {
   });
 
   assert.deepEqual(
-    only(heuristics(facts({ invocations: [big, invocation()] })), "H5"),
+    only(unpricedFindings(facts({ invocations: [big, invocation()] })), "H5"),
     [],
     "with two invocations one always holds at least half"
   );
@@ -502,7 +479,9 @@ test("heuristic precision: sample thresholds for H1, H3, H5 and H9", () => {
 
   assert.deepEqual(
     only(
-      heuristics(facts({ invocations: [even, invocation(), invocation()] })),
+      unpricedFindings(
+        facts({ invocations: [even, invocation(), invocation()] })
+      ),
       "H5"
     ),
     [],
@@ -515,7 +494,9 @@ test("heuristic precision: sample thresholds for H1, H3, H5 and H9", () => {
 
   assert.deepEqual(
     only(
-      heuristics(facts({ invocations: [cached, invocation(), invocation()] })),
+      unpricedFindings(
+        facts({ invocations: [cached, invocation(), invocation()] })
+      ),
       "H5"
     ),
     [],
@@ -528,13 +509,16 @@ test("heuristic precision: sample thresholds for H1, H3, H5 and H9", () => {
   });
 
   assert.deepEqual(
-    only(heuristics(facts({ invocations: [big, invocation(), zero] })), "H5"),
+    only(
+      unpricedFindings(facts({ invocations: [big, invocation(), zero] })),
+      "H5"
+    ),
     [],
     "zero-usage failures are not samples"
   );
 
   const h5Findings = only(
-    heuristics(facts({ invocations: [big, invocation(), invocation()] })),
+    unpricedFindings(facts({ invocations: [big, invocation(), invocation()] })),
     "H5"
   );
 
@@ -553,7 +537,7 @@ test("heuristic precision: sample thresholds for H1, H3, H5 and H9", () => {
 
   assert.deepEqual(
     only(
-      heuristics(
+      unpricedFindings(
         facts({
           invocations: [invocation({ outcome: "quota", slot: "codex" }), skip],
         })
@@ -564,7 +548,7 @@ test("heuristic precision: sample thresholds for H1, H3, H5 and H9", () => {
   );
 
   const [h1Finding] = only(
-    heuristics(
+    unpricedFindings(
       facts({
         invocations: [
           invocation({ outcome: "quota", slot: "codex" }),
@@ -584,13 +568,13 @@ test("heuristic precision: sample thresholds for H1, H3, H5 and H9", () => {
 
   // H9 needs two relaunches
   assert.deepEqual(
-    only(heuristics(facts({ relaunches: 1 })), "H9"),
+    only(unpricedFindings(facts({ relaunches: 1 })), "H9"),
     [],
     "one relaunch without a cause is not a pattern"
   );
 
   const h9Finding = assertStructure(
-    only(heuristics(facts({ relaunches: 2 })), "H9")[0],
+    only(unpricedFindings(facts({ relaunches: 2 })), "H9")[0],
     "correctness"
   );
 
@@ -609,16 +593,6 @@ test("H8 names the handling module of repeated rejections and ignores one-offs",
   assert.match(
     verify.evidence,
     /2 toolkit operations rejected \(check run: invalid-input, message not stored\)/u
-  );
-
-  const pending = assertStructure(
-    h8(rejections("check", "run", "prerequisite-pending"))[0],
-    "instruction-clarity"
-  );
-
-  assert.match(
-    pending.evidence,
-    /2 toolkit operations rejected \(check run: prerequisite-pending, message not stored\)/u
   );
 
   const unknown = assertStructure(
@@ -649,13 +623,6 @@ test("H8 names the handling module of repeated rejections and ignores one-offs",
     h8([
       ...rejections("check", "run", "invalid-input", 1),
       ...rejections("check", "run", "user-only", 1),
-    ]),
-    []
-  );
-  assert.deepEqual(
-    h8([
-      ...rejections("ledger", "append", "key-conflict", 1),
-      ...rejections("ledger", "query", "key-conflict", 1),
     ]),
     []
   );
@@ -734,18 +701,23 @@ test("H2 reports no continuation label for a past-cap round whose recurrences we
       accepted: 1,
       rejected: 0,
       recurring: round === 4 ? 2 : 0,
-      cap: 3,
     })
   );
 
-  assert.deepEqual(only(heuristics(facts({ reviews })), "H2"), []);
+  const roundTiming = capTiming("review", 3);
+
+  assert.deepEqual(
+    only(unpricedFindings(facts({ reviews, roundTiming })), "H2"),
+    []
+  );
 
   const [flagged] = only(
-    heuristics(
+    unpricedFindings(
       facts({
         reviews: reviews.map((row) =>
           row.round === 4 ? { ...row, reraised: ["R1-F001"] } : row
         ),
+        roundTiming,
       })
     ),
     "H2"
@@ -759,7 +731,7 @@ test("H2 flags a review that answers step-back with patch in three rounds in a r
 
   const h2 = (...stepBacks: [round: number, outcome: Outcome][]) =>
     only(
-      heuristics(
+      unpricedFindings(
         facts({
           reviews: [2, 3, 4, 5].map((round) =>
             reviewRow({

@@ -1,4 +1,3 @@
-// Sessions whose delivery landed, and what the follow-up tests do with them.
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
@@ -24,7 +23,7 @@ import { doneSlot, saveRound } from "../../helpers/review-round.ts";
 import { writeStory } from "../../helpers/story.ts";
 import { prepared, ref as sourceRef } from "./deliver-fixture.ts";
 import type { Repo } from "./deliver-fixture.ts";
-import { gitHook, head, refused } from "./delivery-run.ts";
+import { gitHook, head, refused, resume, succeeds } from "./delivery-run.ts";
 import { snapshot } from "./repo-snapshot.ts";
 import { DELIVER, ruleFixesUnaffected } from "./toolkit-repo.ts";
 
@@ -56,24 +55,6 @@ const droppedGuard = withFields({
   removed: listOf(text),
 });
 
-const resumeGuard = withFields({
-  reason: text,
-  action: optional(text),
-  guide: optional(text),
-});
-
-export const succeeds = async (
-  r: Repo,
-  args: string[],
-  hook?: Parameters<Repo["run"]>[1]
-) => {
-  const result = await r.run(args, hook);
-
-  assert.equal(result.exit, 0, JSON.stringify(result.output));
-
-  return result.value;
-};
-
 export const reopen = async (r: Repo, ...args: string[]) =>
   narrow(await succeeds(r, [...REOPEN, ...args]), reopenedGuard);
 
@@ -82,15 +63,6 @@ export const drop = async (r: Repo) =>
 
 export const squash = async (r: Repo) =>
   narrow(await succeeds(r, SQUASH), squashedGuard);
-
-export const resume = async (r: Repo) => {
-  const { reason, action, guide } = narrow(
-    await succeeds(r, ["status", "show", "--resume"]),
-    resumeGuard
-  );
-
-  return { reason, action, guide };
-};
 
 export const resumesAt = async (r: Repo, reason: string) => {
   const step = await resume(r);
@@ -108,7 +80,6 @@ export const rejects = async (r: Repo, args: string[]) => {
   return output.summary ?? "";
 };
 
-/** Runs `args` and stops the call at the hook `point`, as a crash there does. */
 export const stopAt = async (r: Repo, args: string[], point: string) => {
   let reached = false;
 
@@ -143,9 +114,7 @@ export const reviewRound = (r: Repo, round: number) => {
         base: currentBase(fold),
         head: r.git(["rev-parse", "HEAD"], r.integration),
       },
-      roster: [
-        { slot, platform: "codex", index: 0, native: false, reserve: false },
-      ],
+      roster: [{ slot, platform: "codex", native: false, reserve: false }],
     },
     slots: [
       doneSlot(slot, {
@@ -157,7 +126,7 @@ export const reviewRound = (r: Repo, round: number) => {
 };
 
 /** Lands the integration as `worktree deliver` leaves it: one caller commit, the source ref and the records. The real call takes about 70 Git processes, and the tests make it where they judge it. */
-export const recordLanding = async (r: Repo) => {
+const recordLanding = async (r: Repo) => {
   const from = head(r);
   const source = r.git(["rev-parse", "HEAD"], r.integration);
 
@@ -199,19 +168,6 @@ export const finished = snapshot("follow-up-finished", async () => {
 
   return { r };
 });
-
-/** Commits `files` on the caller's branch, outside Dispatch. */
-export const callerCommit = (
-  r: Repo,
-  message: string,
-  files: Record<string, string>
-) => {
-  writeFiles(r.root, files);
-  r.git(["add", "--", ...Object.keys(files)]);
-  r.git(["commit", "-qm", message]);
-
-  return head(r);
-};
 
 export const tweak = async (r: Repo, content: string) => {
   writeFiles(r.integration, { "src/file.ts": content });

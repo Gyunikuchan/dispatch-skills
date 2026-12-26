@@ -8,7 +8,6 @@ import type {
   ProcessPort,
 } from "../../skills/dispatch/scripts/platforms/types.ts";
 
-/** What a launched program does: write chunks (each after a delay), then exit with `exit`, or hang until signalled. */
 export interface ProcessProgram {
   out?: { text: string; delayMs?: number }[];
   err?: string;
@@ -112,7 +111,6 @@ const PROCESS_SCENARIOS: readonly ProcessScenario[] = [
   },
 ];
 
-/** A port and launch for one program, plus the way to read the log the port wrote. */
 export interface ProcessSubject {
   open: (program: ProcessProgram) => {
     port: ProcessPort;
@@ -163,7 +161,6 @@ const observe = async (
   } satisfies ProcessObservation;
 };
 
-/** Registers one test per scenario against `subject`; `root` is a directory the subject may write logs into. */
 export const defineProcessContract = (
   subject: ProcessSubject,
   root: () => string

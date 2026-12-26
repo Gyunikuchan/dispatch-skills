@@ -10,6 +10,7 @@ import {
   parseBlockedReply,
 } from "./domain/blocker.ts";
 import type { CliDeps, HandlerContext, NativeFailure } from "./handler.ts";
+import type { EditInput } from "./records.ts";
 
 interface PayloadInput {
   readonly args: HandlerContext["args"];
@@ -61,11 +62,20 @@ export const readNativeFailures = (
 export interface DirectFieldSpec {
   readonly flag: string;
   readonly key: string;
-  /** An optional field may stay absent when the required direct fields are given. */
   readonly optional?: true;
   /** A comma-separated value reads as a list. */
   readonly list?: true;
 }
+
+/** The flags of `lint run` that state an edit without a JSON payload. */
+export const EDIT_FIELDS: readonly (DirectFieldSpec & {
+  readonly key: keyof EditInput;
+})[] = [
+  { flag: "class", key: "class" },
+  { flag: "rationale", key: "rationale" },
+  { flag: "affects", key: "affects", list: true },
+  { flag: "diff-ref", key: "diffRef" },
+];
 
 interface TextPayloadSpec {
   readonly positional?: string;
@@ -77,7 +87,6 @@ interface TextPayloadSpec {
 type JsonPayloadSpec = TextPayloadSpec & {
   readonly direct?: readonly DirectFieldSpec[];
   readonly optional?: boolean;
-  /** Appended to the unreadable-file refusal; malformed JSON keeps its own message. */
   readonly unreadableHint?: string;
 };
 

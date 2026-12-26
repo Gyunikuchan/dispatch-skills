@@ -1,22 +1,28 @@
 import path from "node:path";
 
-import { hasText, isCount } from "../json.ts";
+import { hasText, row } from "../json.ts";
+import type { JsonObject } from "../json.ts";
 import { storeEnv } from "../platform-registry.ts";
 import {
+  addCounters,
+  BASE_COUNTER_KEYS,
+  sameCounters,
+  turnWith,
+} from "./counters.ts";
+import type { Counters } from "./counters.ts";
+import {
   cacheSplit,
-  counter,
   mapCounters,
   note,
   readErrorReason,
   readFailed,
   readRoleTranscript,
   recordTime,
-  row,
   transcriptRows,
 } from "./read.ts";
-import type { FieldMap, Row } from "./read.ts";
+import type { FieldMap, RecordTime } from "./read.ts";
+import { readGap } from "./store.ts";
 import type {
-  Counters,
   HostNotes,
   HostRole,
   HostUnavailable,
@@ -25,13 +31,7 @@ import type {
   ModelCall,
   StoreQuery,
   StoreRead,
-} from "./rows.ts";
-import {
-  addCounters,
-  BASE_COUNTER_KEYS,
-  readGap,
-  sameCounters,
-} from "./rows.ts";
+} from "./store.ts";
 
 // The launch prompt of a subagent is its first user record. Other records (queued-command attachments) can precede it; an assistant record means a fork, which has none.
 const launchPromptOf = (text: string): string | undefined => {
@@ -62,14 +62,14 @@ const launchPromptOf = (text: string): string | undefined => {
   return undefined;
 };
 
-const claudeStoreRoot: HostUsageAdapter["storeRoot"] = (home, env) => {
+const claudeStoreRoot = (home: string, env: StoreQuery["env"]) => {
   const configDir = env(storeEnv("claude"));
 
   return hasText(configDir) ? configDir : path.join(home, ".claude");
 };
 
 /** Whether a user record is a prompt of the user, not a tool result or a note of the CLI. */
-const isPrompt = (entry: Row) => {
+const isPrompt = (entry: JsonObject) => {
   const content = row(entry["message"])?.["content"];
   // Older transcripts name no origin.
   const origin = row(entry["origin"])?.["kind"];
@@ -126,7 +126,7 @@ const parseTranscript = (text: string, gap: (count?: number) => void) => {
   const messages = new Map<
     string,
     {
-      time: { atMs: number; wholeSecond?: true };
+      time: RecordTime;
       firstAtMs: number;
       model: string;
       effort: string | null;
@@ -173,7 +173,7 @@ const parseTranscript = (text: string, gap: (count?: number) => void) => {
       continue;
     }
 
-    const usage = claudeCounters(message["usage"], counter);
+    const usage = claudeCounters(message["usage"]);
 
     if (
       typeof id !== "string" ||
@@ -220,11 +220,10 @@ const parseTranscript = (text: string, gap: (count?: number) => void) => {
         ...usage,
         model: message.model,
         effort: message.effort,
-        turns: index === 0 ? 1 : 0,
-        toolCalls: index === 0 ? toolCalls : 0,
-        toolTurns: index === 0 && toolCalls > 0 ? 1 : 0,
+        ...(index === 0
+          ? turnWith(toolCalls)
+          : { turns: 0, toolCalls: 0, toolTurns: 0 }),
       })),
-      // An advisor call is another context, so it is no response of the agent.
       ...message.calls.advisors.map(({ model, usage }) => ({
         ...shared,
         ...usage,
@@ -239,13 +238,8 @@ const parseTranscript = (text: string, gap: (count?: number) => void) => {
   return { calls, prompts };
 };
 
-export const findClaudeTranscript = (
-  {
-    cwd,
-    sessionId,
-    home,
-    env,
-  }: Pick<StoreQuery, "cwd" | "sessionId" | "home" | "env">,
+const findClaudeTranscript = (
+  { cwd, sessionId, home, env }: StoreQuery,
   fs: HostUsageFs
 ): { file: string } | { unavailable: HostUnavailable } => {
   const root = path.join(claudeStoreRoot(home, env), "projects");
@@ -290,13 +284,12 @@ export const findClaudeTranscript = (
 
 /**
  * The subagent transcripts of the host transcript at `file`, nested ones included.
- * A folder that cannot be listed throws, unless `onUnlisted` takes it.
  * @yields {{ file: string, id: string, folders: readonly string[] }} One transcript; `folders` leads to it from the subagent folder.
  */
-export function* subagentFiles(
+function* subagentFiles(
   { file, sessionId }: { file: string; sessionId: string },
   fs: Pick<HostUsageFs, "list">,
-  onUnlisted?: () => void
+  onUnlisted: () => void
 ): Generator<{ file: string; id: string; folders: readonly string[] }> {
   const walk = function* walk(
     dir: string,
@@ -306,11 +299,7 @@ export function* subagentFiles(
 
     try {
       names = fs.list(dir);
-    } catch (error) {
-      if (!onUnlisted) {
-        throw error;
-      }
-
+    } catch {
       onUnlisted();
     }
 
@@ -421,27 +410,21 @@ const readClaudeStore = (query: StoreQuery, fs: HostUsageFs): StoreRead => {
   return result;
 };
 
-/** The Claude API `usage` record, shared by transcript messages and the `result` event. */
-export const CLAUDE_FIELDS: FieldMap = {
+const CLAUDE_FIELDS: FieldMap = {
   input: "input_tokens",
   output: "output_tokens",
   cacheRead: "cache_read_input_tokens",
   cacheWrite: "cache_creation_input_tokens",
 };
 
-export const claudeCacheSplit = (
-  target: Counters,
-  usage: unknown,
-  valid: (v: unknown) => v is number
-) => {
+export const claudeCacheSplit = (target: Counters, usage: unknown) => {
   const split = row(row(usage)?.["cache_creation"]);
 
   if (split) {
     cacheSplit(
       target,
       split["ephemeral_5m_input_tokens"],
-      split["ephemeral_1h_input_tokens"],
-      valid
+      split["ephemeral_1h_input_tokens"]
     );
   }
 };
@@ -449,7 +432,7 @@ export const claudeCacheSplit = (
 /** A split of another total is not the entry's own. */
 export const ownCacheSplit = (part: Counters, usage: unknown) => {
   const probe = { ...part };
-  claudeCacheSplit(probe, usage, isCount);
+  claudeCacheSplit(probe, usage);
 
   if (
     (probe.cacheWrite5m ?? 0) + (probe.cacheWrite1h ?? 0) ===
@@ -459,11 +442,12 @@ export const ownCacheSplit = (part: Counters, usage: unknown) => {
   }
 };
 
-const claudeCounters = (usage: unknown, valid: (v: unknown) => v is number) => {
-  const out = mapCounters(usage, CLAUDE_FIELDS, valid);
+/** The Claude API `usage` record, shared by transcript messages and the `result` event. */
+export const claudeCounters = (usage: unknown) => {
+  const out = mapCounters(usage, CLAUDE_FIELDS);
 
   if (out) {
-    claudeCacheSplit(out, usage, valid);
+    claudeCacheSplit(out, usage);
   }
 
   return out;
@@ -478,7 +462,7 @@ interface ClaudeCalls {
 
 /** `usage` holds one cache-write split for all main calls together. */
 const iterationCounters = (entry: unknown) => {
-  const part = mapCounters(entry, CLAUDE_FIELDS, counter);
+  const part = mapCounters(entry, CLAUDE_FIELDS);
 
   if (part) {
     ownCacheSplit(part, entry);
@@ -539,6 +523,5 @@ const claudeCalls = (usage: unknown, top: Counters): ClaudeCalls => {
 };
 
 export const claudeCode: HostUsageAdapter = {
-  storeRoot: claudeStoreRoot,
   read: readClaudeStore,
 };

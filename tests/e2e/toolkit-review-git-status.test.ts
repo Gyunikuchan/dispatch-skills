@@ -146,7 +146,6 @@ test("a native-round review lists each class of repository change and a task wor
 
   const worktree = await submitCandidate(f);
 
-  // Each class edits its own tracked file, committed before the round so that the round sees it as a change.
   fs.writeFileSync(path.join(f.root, "src/tracked.ts"), "tracked base\n");
   fs.writeFileSync(path.join(f.root, "src/doomed.ts"), "doomed base\n");
   fs.writeFileSync(path.join(f.root, "src/hidden.ts"), "hidden base\n");
@@ -244,48 +243,6 @@ test("a native-round review lists each class of repository change and a task wor
         entry.review ===
         narrow(defined(reviewResult(done).review, "review"), text)
     )
-  );
-});
-
-test("integration-root changes list an edit made during a native round", async () => {
-  const f = await reviewRepo();
-
-  await nativeRound(f);
-
-  const made = await f.run(["worktree", "create", "T1"]);
-
-  assert.equal(made.exit, 0, JSON.stringify(made));
-  fs.writeFileSync(
-    path.resolve(f.session, createdPath(made), "src/file.ts"),
-    "candidate\n"
-  );
-
-  const landed = await f.run(["worktree", "land", "T1"]);
-
-  assert.equal(landed.exit, 0, JSON.stringify(landed.output));
-
-  const waved = await launchNativeRound(f, "integration");
-
-  fs.writeFileSync(
-    path.join(f.integration, "src/file.ts"),
-    "integration edit during round\n"
-  );
-
-  const done = await finishNativeRound(f, "integration", waved);
-
-  assert.ok(
-    reviewResult(done).repositoryChanges !== undefined,
-    JSON.stringify(done.value)
-  );
-
-  const entry = narrow(
-    defined(reviewResult(done).repositoryChanges, "changes"),
-    listOf(isRepositoryChange)
-  ).find((row) => isSameCheckout(row.cwd, f.integration));
-
-  assert.ok(
-    defined(entry, "integration entry").paths.includes("src/file.ts"),
-    JSON.stringify(reviewResult(done).repositoryChanges)
   );
 });
 

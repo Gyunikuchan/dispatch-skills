@@ -26,9 +26,7 @@ export const FAILURE_RULES = {
   refusal: { disposition: "cascade", resumeRetry: true },
   "no-report": { disposition: "cascade" },
   blocked: { disposition: "cascade" },
-  truncated: { disposition: "cascade" },
   "launch-error": { disposition: "cascade", resumeRetry: true },
-  integrity: { disposition: "terminal-run" },
   config: { disposition: "terminal-run" },
 } as const satisfies Readonly<Record<string, FailureRule>>;
 

@@ -2,20 +2,23 @@ import path from "node:path";
 import type { DatabaseSync } from "node:sqlite";
 import { types } from "node:util";
 
-import { hasText, isCount } from "../json.ts";
+import { hasText, isCount, row } from "../json.ts";
 import { LEVELS, isLevel } from "../level.ts";
 import { storeEnv } from "../platform-registry.ts";
+import { turnWith } from "./counters.ts";
 import {
   MAX_DESCENDANTS,
   MAX_FILE_BYTES,
-  counter,
+  fitsBudget,
   note,
   readErrorReason,
   readRoleTranscript,
   recordTime,
-  row,
+  spendBudget,
   transcriptRows,
 } from "./read.ts";
+import type { RecordTime } from "./read.ts";
+import { readGap } from "./store.ts";
 import type {
   Generation,
   HostNotes,
@@ -25,8 +28,7 @@ import type {
   ModelCall,
   StoreQuery,
   StoreRead,
-} from "./rows.ts";
-import { readGap } from "./rows.ts";
+} from "./store.ts";
 
 /** How many steps or rows past a mismatch the resync searches for the next aligned pair. */
 const MAX_LOOKAHEAD = 3;
@@ -52,7 +54,7 @@ const generationBlobs = (db: DatabaseSync) =>
 export const agyProfileRoot = (home: string, profile: string) =>
   path.join(home, ".gemini", profile);
 
-const agyStoreRoot: HostUsageAdapter["storeRoot"] = (home, env) => {
+const agyStoreRoot = (home: string, env: StoreQuery["env"]) => {
   const envData = env(storeEnv("agy"));
 
   return hasText(envData) ? envData : agyProfileRoot(home, "antigravity");
@@ -91,20 +93,15 @@ const readAgyStore = (query: StoreQuery, fsPort: HostUsageFs): StoreRead => {
       }
 
       const dbSize = statDb.size + (fsPort.stat(`${dbFile}-wal`)?.size ?? 0);
-      const limit = Math.min(MAX_FILE_BYTES, query.budget.remaining);
 
       if (dbSize > MAX_FILE_BYTES) {
         note(notes, role, "unreadable files");
-      } else if (dbSize > limit) {
-        query.budget.remaining = 0;
-        note(notes, role, "read budget reached");
-      } else if (limit > 0) {
+      } else if (fitsBudget(query.budget, dbSize, notes, role)) {
         const blobs = fsPort.readDb(dbFile, generationBlobs);
 
-        query.budget.remaining = Math.max(
-          0,
-          query.budget.remaining -
-            blobs.reduce((sum, blob) => sum + blob.byteLength, 0)
+        spendBudget(
+          query.budget,
+          blobs.reduce((sum, blob) => sum + blob.byteLength, 0)
         );
 
         return blobs.map(decodeAgyGenMetadata);
@@ -158,8 +155,7 @@ const readAgyStore = (query: StoreQuery, fsPort: HostUsageFs): StoreRead => {
         continue;
       }
 
-      if (query.budget.remaining <= 0) {
-        note(notes, "subagent", "read budget reached");
+      if (!fitsBudget(query.budget, 0, notes, "subagent")) {
         break;
       }
 
@@ -172,17 +168,12 @@ const readAgyStore = (query: StoreQuery, fsPort: HostUsageFs): StoreRead => {
         if (stat) {
           const capped = Math.min(stat.size, 65_536);
 
-          if (query.budget.remaining < capped) {
-            query.budget.remaining = 0;
-            note(notes, "subagent", "read budget reached");
+          if (!fitsBudget(query.budget, capped, notes, "subagent")) {
             break;
           }
 
           const buf = fsPort.read(descFile, capped);
-          query.budget.remaining = Math.max(
-            0,
-            query.budget.remaining - buf.length
-          );
+          spendBudget(query.budget, buf.length);
 
           const conversationId = row(JSON.parse(buf.toString("utf-8")))?.[
             "conversationId"
@@ -285,11 +276,11 @@ const readAgyStore = (query: StoreQuery, fsPort: HostUsageFs): StoreRead => {
           : [];
 
         if (
-          !counter(stepIndex) ||
+          !isCount(stepIndex) ||
           !time ||
-          !counter(input) ||
-          !counter(output) ||
-          (cacheRead !== undefined && !counter(cacheRead))
+          !isCount(input) ||
+          !isCount(output) ||
+          (cacheRead !== undefined && !isCount(cacheRead))
         ) {
           note(notes, role, "unparsed lines");
           continue;
@@ -435,13 +426,7 @@ const readAgyStore = (query: StoreQuery, fsPort: HostUsageFs): StoreRead => {
           : { model: fallbackModel, effort: null, modelAssumed: true }),
         depth,
         ...step.time,
-        ...(repeated
-          ? { skip: "repeat" as const }
-          : {
-              turns: 1,
-              toolCalls: step.toolCalls,
-              toolTurns: step.toolCalls > 0 ? 1 : 0,
-            }),
+        ...(repeated ? { skip: "repeat" as const } : turnWith(step.toolCalls)),
         input: step.input_tokens,
         output: step.output_tokens,
         ...(step.cache_read_tokens !== undefined && {
@@ -822,7 +807,7 @@ const generationOf = ({
 
 interface ParsedStep {
   step_index: number;
-  time: { atMs: number; wholeSecond?: true };
+  time: RecordTime;
   input_tokens: number;
   output_tokens: number;
   cache_read_tokens?: number;
@@ -830,7 +815,6 @@ interface ParsedStep {
 }
 
 export const agy: HostUsageAdapter = {
-  storeRoot: agyStoreRoot,
   read: readAgyStore,
 };
 

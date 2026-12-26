@@ -35,7 +35,6 @@ const followUpStart = (rows: readonly LedgerRecord[]) => {
     : reopened;
 };
 
-/** Splits every stored row, in order, into the live rows and the dropped ones. */
 export const foldRows = (rows: readonly LedgerRecord[]): Fold => {
   const records: LedgerRecord[] = [];
   const dropped: LedgerRecord[] = [];

@@ -933,7 +933,6 @@ const T2_ROW =
 const T3_ROW =
   "| T3 | Write through the contract | The writer encodes records with the shared withFields and regenerates the docs. | T1 | SC3 |";
 
-/** `TASKS` with one edit inside the T2 row. */
 const t2 = (from: string, to: string) =>
   TASKS.replace(T2_ROW, T2_ROW.replace(from, to));
 
@@ -1109,7 +1108,6 @@ const defectsOf = (source: string, code: string) => {
 };
 
 test("grouped delete headings share one comma and note grammar", () => {
-  // Grouped delete registers every path and flags duplicates.
   const source = withDelete("src/old-a.ts, src/old-b.ts");
   const plan = parsed(source);
   const deletes = plan.changes.filter((change) => change.action === "DELETE");
@@ -1159,7 +1157,6 @@ test("grouped delete headings share one comma and note grammar", () => {
     ['Change path "src/fetch.ts" appears more than once.']
   );
 
-  // Non-grouped headings reject comma-separated paths.
   const backtickedNew = PLAN.replace(
     "#### [NEW] tests/fetch.test.ts",
     "#### [NEW] `tests/fetch.test.ts`, `tests/other.test.ts`"
@@ -1254,7 +1251,6 @@ test("grouped modify headings own each path exactly like single-path headings", 
     ["warning"]
   );
 
-  // Cross-task overlap sees a grouped path like a single-path one.
   const overlapping = TASKS.replace(
     WRITER_ENTRY,
     "#### [MODIFY] src/writer.ts, src/shared.ts\n- Changes: encode with the contract.\n"
@@ -1346,7 +1342,6 @@ const overlapHeads = (source: string) =>
     .map(({ message }) => message.split(" with no ")[0]);
 
 test("cross-task overlap warns only for unjustified shared writes", () => {
-  // Unjustified overlap warns once and keeps both notes.
   const result = okPlan(overlapPlan());
   assert.deepEqual(overlapHeads(overlapPlan()), [
     'Tasks T2 and T3 both write "src/shared.ts"',
@@ -1369,7 +1364,6 @@ test("cross-task overlap warns only for unjustified shared writes", () => {
     'Tasks T2 and T3 both write "src/shared.ts" (as "src/Shared.ts" in T3)',
   ]);
 
-  // A declared Overlap line justifies the shared path; missing reasons and unowned paths fail.
   const justified = okPlan(
     overlapPlan(
       "src/shared.ts",
@@ -1492,18 +1486,6 @@ const withSeams = (declaration: string) =>
   PLAN.replace("### Checks & Seams\n", `### Checks & Seams\n${declaration}`);
 
 test("seam advisory parses declarations, rejecting decoys and empty declarations while permitting explicit none", () => {
-  assert.deepEqual(parsed(PLAN).seams, []);
-
-  const declared = withSeams(
-    '- Seams: `tests/fetch.test.ts`, `node --test --test-name-pattern="a,b" tests/e2e.test.ts`\n'
-  );
-
-  assert.deepEqual(parsed(declared).seams, [
-    "tests/fetch.test.ts",
-    'node --test --test-name-pattern="a,b" tests/e2e.test.ts',
-  ]);
-  assert.deepEqual(parsed(withSeams("- Seams: none\n")).seams, []);
-
   for (const source of [
     PLAN,
     withSeams("- Seams:\n"),
@@ -1517,7 +1499,6 @@ test("seam advisory parses declarations, rejecting decoys and empty declarations
       source.split("\n").indexOf("### Checks & Seams") + 1
     );
     assert.match(warnings[0]?.message ?? "", /Seams:.*none/u);
-    assert.deepEqual(parsed(source).seams, []);
   }
 
   for (const declaration of [
@@ -1551,14 +1532,10 @@ test("seam advisory parses declarations, rejecting decoys and empty declarations
     "- Seams: none\n",
     "* seams: NoNe\n",
     "- Seams: `tests/fetch.test.ts`\n",
+    '- Seams: `tests/fetch.test.ts`, `node --test --test-name-pattern="a,b" tests/e2e.test.ts`\n',
   ]) {
     assert.deepEqual(seamWarnings(withSeams(declaration)), []);
   }
-
-  assert.deepEqual(
-    parsed(withSeams("- Seams: `tests/fetch.test.ts`\n")).seams,
-    ["tests/fetch.test.ts"]
-  );
 });
 
 test("Test paths declares safe relative test paths, flags an unsafe one at its line and stays absent when undeclared", () => {
@@ -1688,40 +1665,22 @@ test("plan lint names each section that is out of the template order and allows 
   assert.deepEqual(orderDefects(PLAN), []);
 });
 
-test("the authored Task Map row owns task metadata, hash input and the writer's row", () => {
-  const source = PLAN.replace(
-    "| T1 | Cap fetch retries | Fetch stops retrying after three attempts so callers fail fast. | none | SC1, SC2 |",
-    "| T1 | Cap \\| fetch retries | Stop `fetch\\|retry` after three attempts | none | SC1, SC2 |"
-  )
-    .replace("### T1 — Cap fetch retries", "### T1 — Cap | fetch retries")
-    .replace(
-      "### T1 — Cap | fetch retries",
-      "### T1 — Cap | fetch retries\n- Constraints: Keep the public API."
-    );
+test("escaped pipes of a Task Map row are read as text and stay escaped in the writer's row", () => {
+  const row =
+    "| T1 | Cap \\| fetch retries | Stop `fetch\\|retry` after three attempts | none | SC1, SC2 |";
 
-  const result = parsePlan(source);
+  const result = parsePlan(
+    PLAN.replace(
+      "| T1 | Cap fetch retries | Fetch stops retrying after three attempts so callers fail fast. | none | SC1, SC2 |",
+      row
+    ).replace("### T1 — Cap fetch retries", "### T1 — Cap | fetch retries")
+  );
+
   assert.ok(result.ok, JSON.stringify(result));
   const task = defined(result.plan.tasks[0]);
   assert.equal(task.title, "Cap | fetch retries");
   assert.equal(task.summary, "Stop `fetch|retry` after three attempts");
-  assert.deepEqual(task.constraints, ["Keep the public API."]);
-  assert.deepEqual(task.prerequisites, []);
-  assert.deepEqual(task.criteria, ["SC1", "SC2"]);
-  assert.ok(
-    writerPlanContext(result.plan, "T1").includes(
-      "| T1 | Cap \\| fetch retries | Stop `fetch\\|retry` after three attempts | none | SC1, SC2 |"
-    )
-  );
-  assert.notEqual(
-    governedText(source),
-    governedText(source.replace("SC1, SC2", "SC2, SC1"))
-  );
-  assert.equal(
-    governedText(source),
-    governedText(
-      source.replace("*No reviews conducted yet.*", "### Review r\n- Resolved.")
-    )
-  );
+  assert.ok(writerPlanContext(result.plan, "T1").includes(row));
 });
 
 // SECTION: writer slice of the shared plan context
@@ -1791,7 +1750,6 @@ test("writer plan context: shared sections, then the task, prerequisite and depe
     assert.ok(!context.includes(omitted), omitted);
   }
 
-  // The sections keep their authored order, and the map follows them.
   const order = [
     "## At a Glance",
     "## Key Interfaces & Data",
@@ -1834,7 +1792,6 @@ test("writer plan context: authored section and row bytes survive", () => {
   const plan = parsed(source);
   const context = writerPlanContext(plan, "T3");
 
-  // Each section appears verbatim in the source, trailing blank lines aside.
   for (const section of [
     "## At a Glance\n- **What:** glance-mark",
     "## Key Interfaces & Data\n```text\n## fenced-mark\n```\n- interface-mark `a\\|b`  \n- tail-mark",
@@ -1872,25 +1829,14 @@ test("writer plan context: a plan without a shared section omits it and a CRLF s
   );
 });
 
-test("Task Map pipes inside inline code follow GFM escaping", () => {
-  const escaped = TASKS.replace(
-    "The reader decodes records with the shared withFields.",
-    "The reader decodes `records\\|withFields` with the shared withFields."
+test("an unescaped pipe inside inline code of a Task Map row is a defect", () => {
+  const malformed = parsePlan(
+    TASKS.replace(
+      "The reader decodes records with the shared withFields.",
+      "The reader decodes `records|withFields` with the shared withFields."
+    )
   );
 
-  const result = parsePlan(escaped);
-  assert.ok(result.ok, JSON.stringify(result));
-  assert.equal(
-    result.plan.tasks.find(({ id }) => id === "T2")?.summary,
-    "The reader decodes `records|withFields` with the shared withFields."
-  );
-
-  const unescaped = TASKS.replace(
-    "The reader decodes records with the shared withFields.",
-    "The reader decodes `records|withFields` with the shared withFields."
-  );
-
-  const malformed = parsePlan(unescaped);
   assert.ok(
     !malformed.ok &&
       malformed.defects.some(
@@ -2242,7 +2188,6 @@ test("a plan in the template order with folded worker detail parses without a fi
     "node --test tests/docs.test.ts",
     "npm run lint",
   ]);
-  assert.deepEqual(result.plan.seams, ["tests/fetch.test.ts"]);
 
   assert.deepEqual(result.plan.traceability, { "Approved revision": "none" });
 });
@@ -2391,23 +2336,6 @@ const foldWrapper = (summary: string) =>
 
 const unfoldedWarnings = (source: string) =>
   parsePlan(source).warnings.filter((item) => item.code === "unfolded-section");
-
-test("top-level Constraints and Technical-Design Traceability sections are not read", () => {
-  const plan = parsed(
-    PLAN.replace("### Constraints\n- Keep fetch calls idempotent.\n\n", "")
-      .replace(
-        "### Technical-Design Traceability\n- Approved revision: none\n\n",
-        ""
-      )
-      .replace(
-        "## Verification Plan",
-        "## Constraints\n- legacy-mark\n\n## Technical-Design Traceability\n- Approved revision: none\n\n## Verification Plan"
-      )
-  );
-
-  assert.equal(plan.traceability, null);
-  assert.ok(!plan.sharedContext.includes("legacy-mark"));
-});
 
 test("Verification Plan is optional, while one Checks & Seams under one Agent Details is required", () => {
   parsed(

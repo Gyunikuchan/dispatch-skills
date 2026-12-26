@@ -1,5 +1,3 @@
-// The `--view retro` slice: the stored retro notes by component, and the grounding rounds by phase.
-
 import { errorMessage } from "../../../../skills/dispatch/scripts/lib/fs-ext.ts";
 import { isRecord } from "../../../../skills/dispatch/scripts/lib/json.ts";
 import {
@@ -26,6 +24,7 @@ import {
   readSessionFile,
   sessionDirs,
   skippedLines,
+  skippedReason,
   tableRow,
 } from "./session-files.ts";
 import type {
@@ -33,6 +32,7 @@ import type {
   ChangedState,
   Ports,
   Skipped,
+  SkippedReason,
 } from "./session-files.ts";
 
 interface RetroNote {
@@ -74,7 +74,7 @@ interface Retro {
   refused: number;
   groups: RetroGroup[];
   rounds: GroundingRound[];
-  skipped: { folder: string; reason: string }[];
+  skipped: SkippedReason[];
 }
 
 const GROUNDING_RE =
@@ -216,7 +216,7 @@ export const loadRetro = (
     );
 
     if ("skipped" in entry) {
-      skipped.push({ folder: entry.folder, reason: entry.skipped });
+      skipped.push(skippedReason(entry));
       continue;
     }
 

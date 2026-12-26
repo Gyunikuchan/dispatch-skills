@@ -150,7 +150,7 @@ const setVersion = (session: string, version: number) => {
 };
 
 describe("session database on the in-memory factory", () => {
-  test("creation writes schema, views, manifest and stamped seed rows in one open and close without a file", (t) => {
+  test("creation writes the views, the manifest and stamped seed rows in one open and close without a file", (t) => {
     const { session, counts } = memorySession(t);
 
     createSessionDb(session, { manifest, records: [seed(1), seed(2)] });
@@ -160,9 +160,7 @@ describe("session database on the in-memory factory", () => {
     assert.equal(fs.existsSync(session), false);
 
     readDb(session, (db) => {
-      assert.deepEqual(rows(db, "PRAGMA user_version"), [
-        { user_version: SESSION_DB_VERSION },
-      ]);
+      // The user queries these views: references/readme/troubleshooting.md.
       assert.deepEqual(
         rows(
           db,
@@ -198,7 +196,6 @@ describe("session database on the in-memory factory", () => {
           data: '{"n":2}',
         },
       ]);
-      assert.deepEqual(rows(db, "SELECT * FROM leases"), []);
     });
     assert.deepEqual(counts, { opens: 2, closes: 2 });
   });
@@ -296,7 +293,7 @@ describe("session database on the in-memory factory", () => {
   for (const [version, refusal] of [
     [0, { exit: 2, reason: "state-unreadable" }],
     [1, { exit: 4, reason: "legacy-session" }],
-    [2, { exit: 4, reason: "legacy-session" }],
+    [SESSION_DB_VERSION - 1, { exit: 4, reason: "legacy-session" }],
     [SESSION_DB_VERSION + 1, { exit: 2, reason: "state-unreadable" }],
   ] as const) {
     test(`user_version ${version} refuses ${refusal.reason} on every entry point and closes each handle`, (t) => {

@@ -13,8 +13,6 @@ export const agentSubsections = (
   heading: string
 ) => subsectionsNamed(lines, PLAN_HEADINGS.agentDetails, heading);
 
-// SECTION: Verification and seams
-
 const CHECK_ENTRY = /^-\s+`(?<cap1>[^`]+)`\s*$/u;
 
 const BULLET = /^\s*(?:[-*+]|\d+[.)])\s/u;
@@ -27,8 +25,8 @@ interface Checks {
   checks: string[];
   /** The line of its `- None: <reason>` entry, which no `check` criterion may rest on. */
   noneLine: number | null;
-  /** The entry points of its `Seams:` bullets; null when they say `none`. */
-  seams: string[] | null;
+  /** A `Seams:` bullet names an entry point or says `none`. */
+  seamsStated: boolean;
   testPaths: string[];
 }
 
@@ -59,7 +57,7 @@ export const parseVerification = (
   const empty: Checks = {
     checks: [],
     noneLine: null,
-    seams: [],
+    seamsStated: false,
     testPaths: [],
   };
 
@@ -148,9 +146,9 @@ const parseChecks = (
   out: LintDefect[]
 ): Checks => {
   const checks: string[] = [];
-  const seamLists: string[] = [];
   const testPaths: string[] = [];
   let noneLine: number | null = null;
+  let seamsStated = false;
 
   for (const { text, line } of lines) {
     const command = CHECK_ENTRY.exec(text)?.[1]?.trim();
@@ -171,7 +169,7 @@ const parseChecks = (
     } else if (field?.toLowerCase() === "test paths") {
       testPaths.push(...testPathEntries(value, line, out));
     } else if (field !== undefined) {
-      seamLists.push(value);
+      seamsStated ||= isNone(value) || listEntries(value).length > 0;
     } else if (BULLET.test(text)) {
       // `check run` would never run a command that this section drops, so an unreadable bullet is a defect.
       out.push(
@@ -184,14 +182,5 @@ const parseChecks = (
     }
   }
 
-  const seams = seamLists
-    .filter((value) => !isNone(value))
-    .flatMap(listEntries);
-
-  return {
-    checks,
-    noneLine,
-    seams: !seams.length && seamLists.some(isNone) ? null : seams,
-    testPaths,
-  };
+  return { checks, noneLine, seamsStated, testPaths };
 };

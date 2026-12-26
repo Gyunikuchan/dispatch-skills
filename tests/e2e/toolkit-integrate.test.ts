@@ -34,7 +34,6 @@ const candidate = async (
 
   const { path: wtPath } = narrow(made.value, withFields({ path: text }));
 
-  // NOTE: `written` replaces the default src/file.ts write for a plan that declares other paths.
   for (const [file, body] of Object.entries(
     written ?? { "src/file.ts": content }
   )) {
@@ -125,7 +124,7 @@ describe("toolkit integrate step", () => {
     assert.equal(rows(r, "done").length, 1);
   });
 
-  // NOTE: both callers test the -z unmerged-path read only for emptiness; this regression case pins a quoted non-ASCII path through the conflict, continue and done records (a plan cannot declare a path with a space).
+  // Both callers test the -z unmerged-path read only for emptiness; this case pins a quoted non-ASCII path through the conflict, continue and done records (a plan cannot declare a path with a space).
   it("reports and resolves a conflict on a path that Git quotes without -z", async () => {
     const r = await toolkitRepo(FILE_PLAN.replaceAll("src/file.ts", SPECIAL), {
       [SPECIAL]: "base\n",

@@ -131,7 +131,6 @@ test("a fence that opens on a list marker closes at its own closer and hides its
   assert.equal(lines[0]?.text, "- ```sh");
 });
 
-/** The lines that a reader of prose sees: outside each fence and comment. */
 const texts = (source: readonly string[]) =>
   structuralLines(source.join("\n")).flatMap(({ fenced, text }) =>
     fenced || text === "" ? [] : [text]

@@ -1,6 +1,4 @@
-// Dispatch config load and strict validation (ADR 0001).
-// The first existing candidate loads wholly (no merge); `config.sample.jsonc` is the validation
-// reference only. Every problem names the sample so users can diff against it.
+// ADR 0001: the first existing candidate loads wholly, without a merge; `config.sample.jsonc` is the validation reference only.
 
 import path from "node:path";
 
@@ -68,15 +66,15 @@ export const CONFIG_CANDIDATES = [
 
 export const HINT = `diff against ${SAMPLE_NAME}`;
 
-export const TABLES = [
-  "reasoning",
-  "coding",
-  "utility",
-  "phases",
-  "diagnostics",
-  "write-concurrency",
-  "pricing",
-];
+export const TABLES = Object.values({
+  reasoning: "reasoning",
+  coding: "coding",
+  utility: "utility",
+  phases: "phases",
+  diagnostics: "diagnostics",
+  writeConcurrency: "write-concurrency",
+  pricing: "pricing",
+} satisfies Record<keyof DispatchConfig, string>);
 
 // SECTION: JSONC
 
@@ -445,12 +443,12 @@ const parsePlatformTable = <T>(
   return { entries, named };
 };
 
-const WRAP_UP_KEYS = new Set([
-  "floorMs",
-  "softCapMs",
-  "peerGraceFactor",
-  "peerGraceMinMs",
-]);
+const WRAP_UP_KEYS = Object.keys({
+  floorMs: true,
+  softCapMs: true,
+  peerGraceFactor: true,
+  peerGraceMinMs: true,
+} satisfies Record<keyof WrapUpEntry, true>);
 
 const isWrapUpEntry = (entry: unknown): entry is WrapUpEntry => {
   if (!isRecord(entry)) {
@@ -460,7 +458,7 @@ const isWrapUpEntry = (entry: unknown): entry is WrapUpEntry => {
   const { floorMs, softCapMs, peerGraceFactor, peerGraceMinMs } = entry;
 
   return (
-    Object.keys(entry).every((key) => WRAP_UP_KEYS.has(key)) &&
+    Object.keys(entry).every((key) => WRAP_UP_KEYS.includes(key)) &&
     isPositiveInteger(floorMs) &&
     (softCapMs === undefined ||
       (isPositiveInteger(softCapMs) && softCapMs >= floorMs)) &&
@@ -552,7 +550,13 @@ const parseOnly = (
   return found.filter((platform) => platform !== undefined);
 };
 
-const PHASE_KEYS = ["targets", "rounds", "only", "wrapUp", "order"];
+const PHASE_KEYS = Object.keys({
+  targets: true,
+  rounds: true,
+  only: true,
+  wrapUp: true,
+  order: true,
+} satisfies Record<keyof PhasePolicy, true>);
 
 const parsePhase = (
   where: string,

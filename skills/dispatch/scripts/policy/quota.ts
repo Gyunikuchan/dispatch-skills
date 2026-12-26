@@ -1,3 +1,4 @@
+import { QUOTA_COOLDOWN_MS } from "../lib/quota-record.ts";
 import type {
   DeadCliFailure,
   DeadCliRecord,
@@ -5,26 +6,14 @@ import type {
   QuotaObservation,
 } from "../lib/quota-record.ts";
 
-// SECTION: Quota cooldown
-
-const COOLDOWN_MS = 3_600_000;
-
-/** Failures of one bucket share a stored row, so a busy key writes one row per cooldown. */
-export const quotaBucket = (at: number) => Math.floor(at / COOLDOWN_MS);
-
-/** The buckets that can hold a failure still cooling at `now`. */
-export const coolingBuckets = (now: number) => [
-  quotaBucket(now),
-  quotaBucket(now) - 1,
-];
-
 /** A failure in the future says nothing: the clock went back. */
 export const quotaCooling = (
   observations: readonly Pick<QuotaObservation, "observedAt">[],
   now: number
 ) =>
   observations.some(
-    ({ observedAt }) => observedAt <= now && now - observedAt < COOLDOWN_MS
+    ({ observedAt }) =>
+      observedAt <= now && now - observedAt < QUOTA_COOLDOWN_MS
   );
 
 // SECTION: Breakers

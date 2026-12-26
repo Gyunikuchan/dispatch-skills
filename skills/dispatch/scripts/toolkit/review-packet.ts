@@ -3,9 +3,9 @@ import path from "node:path";
 import { toPosixPath } from "../lib/fs-ext.ts";
 import { nodeRunnerFs } from "../platforms/node-process.ts";
 import { findSensitiveMatch } from "../platforms/sensitive-paths.ts";
-import { excludeSpec } from "./domain/fix-review-lite.ts";
-import { patchFiles } from "./domain/patch.ts";
+import { numstatRows, patchFiles, withHunks } from "./domain/patch.ts";
 import type { PatchHunk } from "./domain/patch.ts";
+import { excludeSpec } from "./domain/pathspec.ts";
 import { safeText } from "./domain/sanitize.ts";
 import { CONTENT_DIFF_FLAGS, diffPaths, git, readOnlyEnv } from "./git.ts";
 import type { GitDeps } from "./git.ts";
@@ -82,7 +82,6 @@ const fencedHunks = (hunks: readonly PacketHunk[]) => {
 const fits = (text: string, limit: number) =>
   Buffer.byteLength(text, "utf-8") <= limit;
 
-/** Whole hunks in file order while they fit; a hunk that does not fit leaves the later, smaller ones their turn. */
 const renderPacket = (
   recovery: string,
   files: readonly PacketFile[],
@@ -201,21 +200,14 @@ const codePacket = async (
       ...specs,
     ]);
 
-  const numstat = await content(["--numstat", "-z"]);
-  const counted = numstat.split("\0").filter(Boolean);
+  const rows = numstatRows(await content(["--numstat", "-z"]));
+  const patched = withHunks(rows, await content(["--submodule=short"]));
 
-  const hunks = patchFiles(await content(["--submodule=short"]));
-
-  const files = counted.map((record, index) => {
-    const [added, removed, ...rest] = record.split("\t");
-    const name = rest.join("\t");
-
-    return {
-      name,
-      counts: added === "-" ? "binary" : `+${added} -${removed}`,
-      hunks: (hunks[index] ?? []).map((hunk) => ({ ...hunk, file: name })),
-    };
-  });
+  const files = patched.map(({ path: name, added, removed, hunks }) => ({
+    name,
+    counts: added === null ? "binary" : `+${added} -${removed}`,
+    hunks: hunks.map((hunk) => ({ ...hunk, file: name })),
+  }));
 
   const recent = new Set(
     since === undefined

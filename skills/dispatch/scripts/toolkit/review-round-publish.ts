@@ -147,8 +147,6 @@ const withSymbols = async (
   return marked;
 };
 
-// SECTION: Round inputs
-
 const roundInputs = (
   { env: { kind, directory }, n }: RoundView,
   round: Round
@@ -189,7 +187,6 @@ export const settleRound = async (
     ctx: { manifest, deps },
     kind,
     review,
-    artifact,
     target,
     directory,
     cache,
@@ -266,7 +263,6 @@ export const settleRound = async (
   const pending = finalizeRound({
     review,
     kind,
-    artifact,
     round,
     earlier,
     replies,
@@ -414,7 +410,6 @@ export const roundResult = (
     isUnresolvedLocus(finding.locus)
   );
 
-  // Advisory only: reporting a boundary opens no escalation and grants no round.
   const { budget } = admission(session, cache.fold(), review, {
     rejections: cache.rejections(),
   });
@@ -430,7 +425,6 @@ export const roundResult = (
   const roundCounts = `${severities.join(", ")}, ${recurrences} recurrences${omitted}, ${renderBudget(budget)}, ${pending.failed.length} failed slots${loci}${induced}`;
   const countsAndFiles = ` round ${n}/${round.cap}: ${roundCounts}; findings ${findingsFile}${rulingsNote}`;
 
-  // Leave room for the cap's ellipsis if the notices push the summary over budget.
   const summaryReview =
     Buffer.byteLength(
       `${notice.prefix}review ${review}${countsAndFiles}`,
@@ -473,8 +467,7 @@ export const roundResult = (
   const noted = `warning: ${liteNotice}; ${summary}`;
 
   return {
-    ok: true,
-    exit: 0,
+    ok: true as const,
     value: {
       path: reviewFindingsFile(dir),
       review,
@@ -506,7 +499,6 @@ export const roundResult = (
         warning: [notice.value.warning, liteNotice].filter(Boolean).join("; "),
       }),
     },
-    // A summary already at its byte bound keeps its own text; the value warning still carries the notice.
     summary:
       liteNotice !== "" &&
       Buffer.byteLength(noted, "utf-8") <= SUMMARY_MAX_BYTES

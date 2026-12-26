@@ -13,8 +13,6 @@ export const MANIFEST_NAME = "skill-hashes.json";
 const SCRIPT_EXTENSION = /\.ts$/u;
 const REFERENCE_EXTENSION = /\.(?:md|json)$/u;
 
-// SECTION: skill file hashing
-
 // NOTE: unparseable JSON hashes as CRLF-normalized text so it still drifts deterministically.
 const jsonForm = (text: string) => {
   try {

@@ -114,7 +114,6 @@ test("worktree commit and abort refuse a missing or blank reason before any Git 
     ["abort", "T1"],
     ["abort", "T1", "--reason", ""],
   ]) {
-    // The fixture's Git throws, so only a refusal that precedes every Git call exits with this reason.
     const { output } = await expectCall(f, 1, ["worktree", ...args]);
 
     assert.equal(output.reason, "invalid-input", args.join(" "));

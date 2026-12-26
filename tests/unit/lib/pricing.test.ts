@@ -26,7 +26,6 @@ import {
 } from "../../../skills/dispatch/scripts/lib/pricing.ts";
 import { defined, pricedOf } from "../../helpers/guards.ts";
 
-/** Loads the rates under the config that the same `read` serves. */
 const load = (read: (file: string) => string | null) =>
   loadPricing("/skill", readConfig("/skill", read), read);
 
@@ -659,7 +658,6 @@ test("cost pricing adds reasoning at the output rate only when the unit counts i
 });
 
 test("cost pricing never throws and keeps finite non-negative ordered costs for hostile counters", () => {
-  // Method-parameter bivariance lets malformed counters reach the pricer without a cast.
   // eslint-disable-next-line typescript/method-signature-style -- method shorthand keeps bivariance so hostile counters reach the pricer without a cast.
   const untrusted: { price(model: string, usage: unknown): Cost } = shipped();
 
@@ -717,7 +715,6 @@ test("cost pricing selects the active rate period by UTC date and falls back to 
     bands: { le200k: { input: 150_000, output: 0 } },
   };
 
-  // Undefined or before first period uses base rates and base tiers.
   near(pricedOf(pricer.price("staged", usage)).low, 1);
   near(pricedOf(pricer.price("staged", usage, undefined, "2026-11-30")).low, 1);
   near(
@@ -725,7 +722,6 @@ test("cost pricing selects the active rate period by UTC date and falls back to 
     perMillion(150_000, 2)
   );
 
-  // On and after first period `from` uses that period's rates and tiers.
   near(pricedOf(pricer.price("staged", usage, undefined, "2026-12-01")).low, 3);
   near(pricedOf(pricer.price("staged", usage, undefined, "2026-12-15")).low, 3);
   near(
@@ -743,7 +739,6 @@ test("cost pricing selects the active rate period by UTC date and falls back to 
     0
   );
 
-  // Undated entry prices identically for any date.
   near(pricedOf(pricer.price("flat", usage, undefined, "2026-11-30")).low, 4);
   near(pricedOf(pricer.price("flat", usage, undefined, "2027-01-01")).low, 4);
 });
@@ -877,7 +872,6 @@ test("pricing override replaces a shipped rate, adds ids and keeps absent ids on
 
   assert.equal(formatCost(local), "~$0");
 
-  // JSONC comments and trailing commas in the config parse like any other config.
   const commented = shipped(
     '{ // local\n "pricing": { "house-model": { "rates": { "input": 3, "output": 3, }, }, }, }'
   );

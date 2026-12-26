@@ -1,9 +1,5 @@
-// GitHub Copilot: headless `--allow-all-tools --no-ask-user`; sandbox adds `--sandbox`;
-// quota moves to the next mode, auth does not; resume `copilot --resume <id>`.
-
 import { hasText } from "../lib/json.ts";
 import type { OsEnv } from "../lib/platform.ts";
-import { validSessionId } from "../lib/session-id.ts";
 import { flag, sessionFlags } from "./flags.ts";
 import { osJoin } from "./os-path.ts";
 import {
@@ -57,7 +53,7 @@ const UNSUPPORTED_HOST_WARNING = new RegExp(
 );
 
 const classify = (text: string, checkSandbox = true) => {
-  if (checkSandbox && isSandboxUnsupported(text)) {
+  if (checkSandbox && isSandboxUnsupported(text, ["sandbox"])) {
     return "sandbox-unsupported";
   }
 
@@ -68,7 +64,6 @@ const classify = (text: string, checkSandbox = true) => {
   return classifyFailure(text);
 };
 
-/** JSON `session_id`, a `session id:` line, or the CLI's own `--resume` mention. */
 const shownSession = (text: string) =>
   (
     /"session_id"\s*:\s*"(?<rg1>[a-zA-Z0-9_-]+)"/u.exec(text) ??
@@ -78,13 +73,13 @@ const shownSession = (text: string) =>
 
 const copilotSession = (stdout: string, ids: AttemptIds) => {
   if (hasText(ids.resume)) {
-    return validSessionId(ids.resume);
+    return ids.resume;
   }
 
   const extracted = shownSession(stdout) ?? shownSession(ids.stderrTail ?? "");
 
   if (hasText(extracted)) {
-    return validSessionId(extracted);
+    return extracted;
   }
 
   if (
@@ -92,7 +87,7 @@ const copilotSession = (stdout: string, ids: AttemptIds) => {
     stdout.trim() !== "" &&
     hasText(ids.sessionPreset)
   ) {
-    return validSessionId(ids.sessionPreset);
+    return ids.sessionPreset;
   }
 
   return null;
@@ -174,21 +169,17 @@ export const copilot: SpecOf<"copilot"> = {
 
   // NOTE: a preset id alone proves nothing; only an idle kill after streamed output reports it.
   presetsSession: true,
-  argv(req) {
-    const argv = [
-      req.binary,
-      ...(req.sandbox ? ["--sandbox"] : []),
-      "--allow-all-tools",
-      "--no-ask-user",
-      "-p",
-      req.prompt,
-      ...sessionFlags(req),
-      ...flag("--model", req.model),
-      ...flag("--reasoning-effort", req.effort),
-    ];
-
-    return { argv, env: {}, cwd: req.cwd };
-  },
+  argv: (req) => [
+    req.binary,
+    ...(req.sandbox ? ["--sandbox"] : []),
+    "--allow-all-tools",
+    "--no-ask-user",
+    "-p",
+    req.prompt,
+    ...sessionFlags(req),
+    ...flag("--model", req.model),
+    ...flag("--reasoning-effort", req.effort),
+  ],
   report: (stdout) => ({
     session: (ids) => copilotSession(stdout, ids),
     outcome: copilotOutcome,

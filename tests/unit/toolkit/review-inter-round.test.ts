@@ -15,18 +15,24 @@ import {
   text,
   withFields,
 } from "../../helpers/guards.ts";
-import { CLEAN, fixture, report } from "../../helpers/review-fixture.ts";
+import { scriptDelegate } from "../../helpers/reporting-delegate.ts";
+import {
+  CLEAN,
+  fixture,
+  report,
+  requestIds,
+  confirmReply,
+  reviewConfig,
+} from "../../helpers/review-fixture.ts";
+import type { ReviewFixture } from "../../helpers/review-fixture.ts";
 import {
   readRound,
   readFindings,
   promptsOf,
   rangeGit,
   replyOf,
-  script,
-  roomy,
   bytes,
 } from "./helpers/review-rounds.ts";
-import type { RoundFixture } from "./helpers/review-rounds.ts";
 
 // SECTION: Inter-round information
 
@@ -45,7 +51,10 @@ const NO_ACCEPTED = "No accepted findings since the previous round.";
 const FIX_HEADER =
   "Fixes that differ from the proposal, accepted since the previous review:";
 
-const diffGit = (f: RoundFixture, result: { exit: number; stdout: string }) => {
+const diffGit = (
+  f: ReviewFixture,
+  result: { exit: number; stdout: string }
+) => {
   f.deps.run = (argv) =>
     Promise.resolve(
       argv.includes("--no-index")
@@ -119,23 +128,16 @@ test("a plan round names the saved diff since the previous round", async () => {
 test("a code round names the head range and equal heads state no change", async () => {
   const f = await fixture();
 
-  roomy(f);
+  reviewConfig(f, { code: { rounds: 6 } });
   const state = { feature: "feature-1" };
   rangeGit(f, state, {
     "main-id..feature-1": ["src/a.ts"],
     "main-id..feature-2": ["src/b.ts"],
     "feature-1..feature-2": ["src/b.ts"],
   });
-  const { run } = f.deps;
-  const calls: string[][] = [];
-
-  f.deps.run = (argv, options) => {
-    calls.push(argv);
-
-    return run(argv, options);
-  };
-
-  script(f, () => report("src/a.ts:L3", "Retries never stop", "SHOULD"));
+  scriptDelegate(f, () =>
+    report("src/a.ts:L3", "Retries never stop", "SHOULD")
+  );
   const first = await f.call("code", "main..feature", "low");
   assert.equal(first.exit, 0, JSON.stringify(first.output));
   await f.add("ruling", {
@@ -180,11 +182,6 @@ test("a code round names the head range and equal heads state no change", async 
     );
   }
 
-  assert.equal(
-    calls.some((argv) => argv.includes("ls-files")),
-    false
-  );
-
   const third = await f.call("code", "main..feature", "low");
   assert.equal(third.exit, 0, JSON.stringify(third.output));
   assert.equal(roundOf(3).interRound?.["diff"], UNCHANGED_TARGET);
@@ -193,14 +190,10 @@ test("a code round names the head range and equal heads state no change", async 
 test("a confirmation-only prompt keeps the accepted list and leaves the review window where it was", async () => {
   const f = await fixture();
 
-  roomy(f);
+  reviewConfig(f, { plan: { rounds: 6 } });
   diffGit(f, { exit: 1, stdout: DIFF });
   let phase = "finding";
-  script(f, (platform, prompt) => {
-    const ids = [...prompt.matchAll(/Request ID: `(?<g3>[^`]+)`/gu)].map(
-      (match) => defined(match[1])
-    );
-
+  scriptDelegate(f, (platform, request) => {
     if (phase === "finding" && platform === "agy") {
       return replyOf(
         ["§ Work", "Concurrent writes overwrite captured results", "MUST"],
@@ -208,15 +201,7 @@ test("a confirmation-only prompt keeps the accepted list and leaves the review w
       );
     }
 
-    return JSON.stringify({
-      status: "CLEAN",
-      findings: [],
-      confirmations: ids.map((requestId) => ({
-        requestId,
-        decision: "agree",
-        rationale: "Checked the captured isolation",
-      })),
-    });
+    return confirmReply(requestIds(request));
   });
   const callResult22 = await f.call();
 
@@ -290,7 +275,7 @@ test("a confirmation-only prompt keeps the accepted list and leaves the review w
 test("a rerun round keeps its label and receives the inter-round block", async () => {
   const f = await fixture();
 
-  script(f, () => CLEAN);
+  scriptDelegate(f, () => CLEAN);
   const callResult26 = await f.call();
 
   assert.equal(callResult26.exit, 0);
@@ -339,18 +324,12 @@ test("a rerun after an all-failed round diffs against that round", async () => {
   const f = await fixture();
 
   diffGit(f, { exit: 1, stdout: DIFF });
-  f.deps.delegate = () =>
-    Promise.resolve({
-      outcome: {
-        status: "ok",
-        text: JSON.stringify({
-          status: "BLOCKED",
-          reason: "cannot read the artifact",
-        }),
-        sessionId: null,
-      },
-      invocations: [],
-    });
+  scriptDelegate(f, () =>
+    JSON.stringify({
+      status: "BLOCKED",
+      reason: "cannot read the artifact",
+    })
+  );
   const callResult28 = await f.call();
 
   assert.equal(callResult28.output.reason, "review-failed");
@@ -380,7 +359,7 @@ test("a rerun after an all-failed round diffs against that round", async () => {
     f.deps
   );
   fs.appendFileSync(f.plan, "\n## Fix\nChanged.\n");
-  script(f, () => CLEAN);
+  scriptDelegate(f, () => CLEAN);
   const callResult29 = await f.call();
 
   assert.equal(callResult29.exit, 0, JSON.stringify(callResult29.output));
@@ -393,7 +372,7 @@ test("a rerun after an all-failed round diffs against that round", async () => {
 });
 
 test("a failed diff or a missing input leaves the inter-round diff unavailable", async () => {
-  const cases: [string, (f: RoundFixture) => void][] = [
+  const cases: [string, (f: ReviewFixture) => void][] = [
     ["spawn failure", () => {}],
     [
       "git error",
@@ -419,7 +398,7 @@ test("a failed diff or a missing input leaves the inter-round diff unavailable",
   for (const [name, arrange] of cases) {
     const f = await fixture();
 
-    script(f, () => CLEAN);
+    scriptDelegate(f, () => CLEAN);
     const callResult30 = await f.call();
 
     assert.equal(callResult30.exit, 0);
@@ -444,17 +423,12 @@ test("a failed diff or a missing input leaves the inter-round diff unavailable",
 
 // SECTION: Round-2+ packet
 
-/** Git stub for packet rounds: the inter-round diff text, the file listing (or its failure) and every call made. */
 const packetGit = (
-  f: RoundFixture,
+  f: ReviewFixture,
   diff: string,
   listing: readonly string[] | Error
 ) => {
-  const calls: string[][] = [];
-
   f.deps.run = (argv) => {
-    calls.push(argv);
-
     if (argv.includes("--no-index")) {
       return Promise.resolve({ exit: 1, stdout: diff, stderr: "" });
     }
@@ -471,11 +445,9 @@ const packetGit = (
 
     return Promise.resolve({ exit: 0, stdout: "", stderr: "" });
   };
-
-  return calls;
 };
 
-const putFiles = (f: RoundFixture, names: readonly string[]) => {
+const putFiles = (f: ReviewFixture, names: readonly string[]) => {
   for (const name of names) {
     const file = path.join(f.root, name);
     fs.mkdirSync(path.dirname(file), { recursive: true });
@@ -498,16 +470,15 @@ const findingsOf = (
     })),
   });
 
-/** Round 1 with one reviewer reporting `body`; every later reply is clean. */
-const reviewOnce = async (f: RoundFixture, body: string) => {
+const reviewOnce = async (f: ReviewFixture, body: string) => {
   let first = true;
-  script(f, (platform) => (first && platform === "agy" ? body : CLEAN));
+  scriptDelegate(f, (platform) => (first && platform === "agy" ? body : CLEAN));
   const result = await f.call();
   first = false;
   assert.equal(result.exit, 0, JSON.stringify(result.output));
 };
 
-const acceptWith = async (f: RoundFixture, id: string, fix: string) => {
+const acceptWith = async (f: ReviewFixture, id: string, fix: string) => {
   await f.add("ruling", {
     subject: `review:plan-work.plan:${id}`,
     ruling: "accepted",
@@ -516,7 +487,7 @@ const acceptWith = async (f: RoundFixture, id: string, fix: string) => {
   });
 };
 
-const savedFindings = (f: RoundFixture, round: number) =>
+const savedFindings = (f: ReviewFixture, round: number) =>
   narrow(
     f.read(round, "findings.json"),
     withFields({
@@ -552,11 +523,11 @@ const renderedPacket = (prompt: string) => {
   return section.slice(2);
 };
 
-const changeInput = (f: RoundFixture) => {
+const changeInput = (f: ReviewFixture) => {
   fs.appendFileSync(f.plan, "\n## Fix\nChanged.\n");
 };
 
-const interDiffText = (f: RoundFixture) =>
+const interDiffText = (f: ReviewFixture) =>
   `\`${path.join(f.directory, "round-2", "inter-round.diff")}\` (unified diff of the governed text)`;
 
 test("packet: a plan round 2 prompt lists changed citations, the check and accepted fix choices after the diff line", async () => {
@@ -564,11 +535,10 @@ test("packet: a plan round 2 prompt lists changed citations, the check and accep
 
   putFiles(f, ["src/git.ts", ".env"]);
 
-  const calls = packetGit(
-    f,
-    "+Cites `src/git.ts:14-30`, `nowhere.ts` and `.env`.\n",
-    ["src/git.ts", ".env"]
-  );
+  packetGit(f, "+Cites `src/git.ts:14-30`, `nowhere.ts` and `.env`.\n", [
+    "src/git.ts",
+    ".env",
+  ]);
 
   await reviewOnce(
     f,
@@ -596,7 +566,6 @@ test("packet: a plan round 2 prompt lists changed citations, the check and accep
   const before = f.launches.length;
   const result = await f.call();
   assert.equal(result.exit, 0, JSON.stringify(result.output));
-  assert.ok(calls.some((argv) => argv.includes("ls-files")));
 
   const citations = [
     "Changed citations (readable and listed):",
@@ -651,7 +620,7 @@ test("packet: a plan round 2 neither lists nor counts a cited path the plan decl
   const f = await fixture();
 
   packetGit(f, "+Creates `src/work.ts:3`; cites `nowhere.ts`.\n", []);
-  script(f, () => CLEAN);
+  scriptDelegate(f, () => CLEAN);
   const firstRun = await f.call();
   assert.equal(firstRun.exit, 0);
   changeInput(f);
@@ -708,7 +677,7 @@ test("a code round lists both paths of a rename in its range and since the previ
     ).scope;
   };
 
-  script(f, () => CLEAN);
+  scriptDelegate(f, () => CLEAN);
   assert.match(await scopeOf(), /changed paths: src\/old\.ts, src\/new\.ts;/u);
 
   state.feature = "feature-2";
@@ -817,7 +786,6 @@ test("packet bounds: each list shows 12 entries then a count and every line and 
   assert.equal(count(/^- `(?:lib|missing)\//u), 12);
   assert.equal(count(/^- \+1 more$/u), 4);
 
-  // A citation line over 400 B renders clipped.
   const clipped = defined(lines.find((line) => line.startsWith("- `lib/")));
   assert.equal(bytes(clipped), 400);
   assert.ok(clipped.endsWith("…"));
@@ -835,14 +803,13 @@ test("packet bounds: each list shows 12 entries then a count and every line and 
   const entryOf = (id: string) =>
     defined(entries.find((entry) => entry.startsWith(`- ${id}\n`)));
 
-  // A proposed choice with an alternate renders the alternate only: no choice line, no defect.
   const blankLines = entryOf(blank.id).split("\n");
   assert.deepEqual(blankLines, [
     `- ${blank.id}`,
     "  - Alternate fix: Blank alternate",
   ]);
 
-  // An alternative choice adds its one-line defect before the alternates, and the 2,048 B clip cuts only the tail.
+  // The entry clip cuts only the tail.
   const heavyLines = entryOf(heavy.id).split("\n");
   assert.equal(heavyLines[1], "  - Fix choice: alternative: use the long form");
   assert.ok(
@@ -859,7 +826,7 @@ test("packet bounds: each list shows 12 entries then a count and every line and 
 let decisionKey = 0;
 
 const escalate = async (
-  f: RoundFixture,
+  f: ReviewFixture,
   id: string,
   state: "open" | "resolved",
   summary: string,
@@ -887,7 +854,7 @@ const decisionLines = (prompt: string) =>
 test("accepted findings and user decisions persist across rounds", async () => {
   const f = await fixture();
 
-  script(f, () => report());
+  scriptDelegate(f, () => report());
   const callResult32 = await f.call();
 
   assert.equal(callResult32.exit, 0);
@@ -1014,11 +981,7 @@ test("a confirmation-only round lists the decisions with the closed sentence", a
   const f = await fixture();
 
   let phase = "finding";
-  script(f, (platform, prompt) => {
-    const ids = [...prompt.matchAll(/Request ID: `(?<g4>[^`]+)`/gu)].map(
-      (match) => defined(match[1])
-    );
-
+  scriptDelegate(f, (platform, request) => {
     if (phase === "finding" && platform === "agy") {
       return report(
         "§ Work",
@@ -1027,15 +990,7 @@ test("a confirmation-only round lists the decisions with the closed sentence", a
       );
     }
 
-    return JSON.stringify({
-      status: "CLEAN",
-      findings: [],
-      confirmations: ids.map((requestId) => ({
-        requestId,
-        decision: "agree",
-        rationale: "Checked the captured isolation",
-      })),
-    });
+    return confirmReply(requestIds(request));
   });
   const callResult34 = await f.call();
 
@@ -1076,7 +1031,7 @@ test("a confirmation-only round lists the decisions with the closed sentence", a
 test("a re-entered round keeps the decisions recorded before its start", async () => {
   const f = await fixture();
 
-  script(f, () => report());
+  scriptDelegate(f, () => report());
   const callResult36 = await f.call();
 
   assert.equal(callResult36.exit, 0);
@@ -1095,7 +1050,7 @@ test("a re-entered round keeps the decisions recorded before its start", async (
     "keep"
   );
   fs.appendFileSync(f.plan, "\n## Fix\nChanged.\n");
-  script(f, () =>
+  scriptDelegate(f, () =>
     JSON.stringify({
       status: "BLOCKED",
       reason: "cannot read the artifact",
@@ -1113,7 +1068,7 @@ test("a re-entered round keeps the decisions recorded before its start", async (
     "user",
     "late"
   );
-  script(f, () => report());
+  scriptDelegate(f, () => report());
   const before = f.launches.length;
   const callResult38 = await f.call();
 

@@ -3,6 +3,9 @@ import { DEFAULT_LEVEL, isLevel, isUserLevel } from "../lib/level.ts";
 import type { Level } from "../lib/level.ts";
 import type { RefusalReason } from "../lib/tool-error.ts";
 import { codeReviewRequired, planApprovalRequired } from "../policy/roster.ts";
+import type { HandlerContext } from "./handler.ts";
+import { phasesOf } from "./host-config.ts";
+import { currentHashes } from "./ledger.ts";
 import { refuse } from "./output.ts";
 import { artifactKinds, binding, latest, rowsOf } from "./records.ts";
 import type { Fold, Hashes, LedgerRecord } from "./records.ts";
@@ -119,7 +122,6 @@ export const levelGate = (fold: Fold, level?: string): GateResult => {
   return { allowed: true };
 };
 
-// SECTION: intent confirmation
 // Fail closed: a missing spec hash or confirm record cannot match, so the spec is never implicitly confirmed.
 export const confirmGate = (
   fold: Fold,
@@ -196,13 +198,17 @@ export const gate = (
   return { allowed: true };
 };
 
-export const requireGate = (
-  fold: Fold,
-  current: Hashes,
-  policy: PhasePolicy | undefined
-) => {
-  const decision = gate(fold, current, policy);
+export const planGate = (
+  { manifest, config }: Pick<HandlerContext, "manifest" | "config">,
+  fold: Fold
+) =>
+  gate(
+    fold,
+    currentHashes(manifest.repositoryRoot, binding(fold)),
+    phasesOf(config)["plan-review"]
+  );
 
+export const requireGate = (decision: GateResult) => {
   if (!decision.allowed) {
     refuse(decision.reason, JSON.stringify(decision));
   }

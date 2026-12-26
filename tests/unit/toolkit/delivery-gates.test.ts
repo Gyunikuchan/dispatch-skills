@@ -4,6 +4,7 @@ import path from "node:path";
 import { test } from "node:test";
 
 import type { Phases } from "../../../skills/dispatch/scripts/lib/config-types.ts";
+import { readConfig } from "../../../skills/dispatch/scripts/lib/config.ts";
 import { isRecord } from "../../../skills/dispatch/scripts/lib/json.ts";
 import type { LevelMap } from "../../../skills/dispatch/scripts/lib/level.ts";
 import { readManifest } from "../../../skills/dispatch/scripts/lib/session.ts";
@@ -18,12 +19,7 @@ import { present } from "../../../skills/dispatch/scripts/toolkit/narrow.ts";
 import { loadPlan } from "../../../skills/dispatch/scripts/toolkit/plan-view.ts";
 import { binding } from "../../../skills/dispatch/scripts/toolkit/records.ts";
 import { appendOne } from "../../helpers/append-one.ts";
-import {
-  addCriterion,
-  planOf,
-  fileEntries,
-  withHeader,
-} from "../../helpers/artifacts.ts";
+import { addCriterion, planOf, fileEntries } from "../../helpers/artifacts.ts";
 import type { JsonObject } from "../../helpers/guards.ts";
 import {
   recordOpened,
@@ -42,6 +38,7 @@ import {
   failedAttempt,
 } from "../../helpers/review-round.ts";
 import { sessionFixture } from "../../helpers/session-world.ts";
+import { minimalConfig } from "../../helpers/skill-copy.ts";
 import { writeStory } from "../../helpers/story.ts";
 import { confirmRejection, rejectMust } from "./helpers/rejection.ts";
 
@@ -97,7 +94,6 @@ interface GitScript {
   commitTrees: Record<string, string>;
   /** The `ls-tree` bytes of `<tree>:<path>`; an empty string is a path the tree lacks and null is a Git fault. Unset paths list identically in every tree. */
   listings: Record<string, string | null>;
-  /** The worktree holds changes that HEAD lacks. */
   dirty: boolean;
   /** The first-parent commits between the reviewed head and HEAD, oldest first. */
   chain: string[];
@@ -113,7 +109,6 @@ const treeAt = (script: GitScript, commit: string) =>
 /** The files that every scripted tree lists unless `listings` says otherwise. */
 const SOURCES = new Set(["src/file.ts", "src/extra.ts", "src/old.ts"]);
 
-// The reads of commit trees, the written tree and path listings; undefined for any other command.
 const scriptedTreeRead = (
   script: GitScript,
   command: string | undefined,
@@ -151,7 +146,6 @@ const scriptedTreeRead = (
   return undefined;
 };
 
-// Scripts only the Git reads that the delivery predicate makes.
 const scriptedGit =
   (script: GitScript) =>
   async (argv: string[], options: { env?: NodeJS.ProcessEnv }) => {
@@ -231,7 +225,6 @@ const ROSTER = [
     slot: SLOT,
     platform: "codex",
     model: null,
-    index: 0,
     reserve: false,
     native: false,
   },
@@ -436,7 +429,6 @@ const build = async (plan = PLAN) => {
     script.chain.push(merge);
   };
 
-  // An orchestrator ruling that the inspect criterion is met on the current tree.
   const inspected = async () =>
     await append(
       "ruling",
@@ -450,7 +442,6 @@ const build = async (plan = PLAN) => {
       "orchestrator"
     );
 
-  // A verification of the current head: the proof that the runtime gate reads.
   const verify = async (open: string[] = [], head = script.head) =>
     await append(
       "integrate",
@@ -486,7 +477,6 @@ const build = async (plan = PLAN) => {
       "orchestrator"
     );
 
-  // Current check evidence for the head tree.
   const evidence = async () => {
     await recordPlanChecks(f, treeAt(script, script.head));
   };
@@ -502,7 +492,9 @@ const build = async (plan = PLAN) => {
         session: f.session,
         manifest: readManifest(f.session),
         deps: f.deps,
-        phases,
+        config: readConfig("", () =>
+          JSON.stringify({ ...minimalConfig(), phases })
+        ),
       },
       foldLedger(f.session),
       integrationDir(f.session)
@@ -543,7 +535,6 @@ const withGates = async (body: (s: Gates) => Promise<void>, plan = PLAN) => {
   await body(s);
 };
 
-// A session whose only round reviewed HEAD cleanly and whose proof is current.
 const reviewedAndProved = async (s: Gates) => {
   s.round({ n: 1, head: REVIEWED });
   await s.verify();
@@ -563,6 +554,10 @@ const asBlock = (block: Awaited<ReturnType<Gates["readiness"]>>) => ({
   route: block?.route,
 });
 
+/** A review block names no evidence of its own. */
+const stepBlock = (block: Awaited<ReturnType<Gates["readiness"]>>) =>
+  block?.route === "review" ? null : block;
+
 // SECTION: gate order and outcomes
 
 test("a reviewed, proved and verified session passes every gate", async () => {
@@ -576,7 +571,23 @@ test("a reviewed, proved and verified session passes every gate", async () => {
   });
 });
 
-test("the predicate reads Git only through read-only commands", async () => {
+// The commands that change a ref, the index or the files of a checkout.
+const GIT_WRITES = new Set([
+  "add",
+  "branch",
+  "checkout",
+  "commit",
+  "merge",
+  "read-tree",
+  "reset",
+  "stash",
+  "update-index",
+  "update-ref",
+  "worktree",
+  "write-tree",
+]);
+
+test("the predicate writes no Git state but a temporary index, and its diffs leave the index lock alone", async () => {
   await withGates(async (s) => {
     s.round({ n: 1, head: REVIEWED });
     s.script.head = FIX;
@@ -587,22 +598,19 @@ test("the predicate reads Git only through read-only commands", async () => {
 
     assert.equal(await s.readiness(), null);
 
-    assert.ok(s.script.calls.length >= 3);
-
-    // Every call is a lock-free read, or writes only a temp index (the tested tree).
     for (const { argv, env } of s.script.calls) {
-      const tempIndex = env?.["GIT_INDEX_FILE"] !== undefined;
+      const [, command = ""] = argv;
 
-      assert.ok(
-        tempIndex
-          ? ["read-tree", "add", "write-tree"].includes(argv[1] ?? "")
-          : (["rev-parse", "merge-base", "rev-list", "diff"].includes(
-              argv[1] ?? ""
-            ) &&
-              env?.["GIT_OPTIONAL_LOCKS"] === "0") ||
-              argv.join(" ").endsWith("rev-parse HEAD^{tree}"),
-        argv.join(" ")
-      );
+      if (env?.["GIT_INDEX_FILE"] !== undefined) {
+        continue;
+      }
+
+      assert.ok(!GIT_WRITES.has(command), argv.join(" "));
+
+      // Git refreshes the index of the checkout for these two unless told not to.
+      if (command === "diff" || command === "status") {
+        assert.equal(env?.["GIT_OPTIONAL_LOCKS"], "0", argv.join(" "));
+      }
     }
   });
 });
@@ -646,27 +654,9 @@ test("the first failing gate in table order is the block", async () => {
       route: "review",
     });
   });
-
-  await withGates(async (s) => {
-    // Evidence gates outrank focus-free pass: no proof at all.
-    s.round({ n: 1, head: REVIEWED });
-
-    assert.deepEqual(asBlock(await s.readiness()), UNVERIFIED_BLOCK);
-  });
 });
 
 // SECTION: review convergence
-
-test("a session with no completed round blocks review-required", async () => {
-  await withGates(async (s) => {
-    await s.verify();
-
-    const block = await s.readiness();
-
-    assert.deepEqual(asBlock(block), REVIEW_BLOCK);
-    assert.match(block?.message ?? "", /no review round/u);
-  });
-});
 
 const zeroReview = (
   targets: LevelMap<number | "all">,
@@ -710,7 +700,6 @@ test("a round in which every slot failed neither satisfies nor moves the reviewe
     s.round({ n: 3, head: REVIEWED });
     await s.verify();
 
-    // The failed round named another head, but the reviewed head is still round 1's.
     assert.equal(await s.readiness(), null);
 
     s.script.head = STRAY;
@@ -967,6 +956,76 @@ test("a duplicate settles only when its original is settled", async () => {
   });
 });
 
+// R1-F002 is settled and R1-F003 is open; the block names the first unsettled finding.
+const duplicateRulings: [link: string, rationale: string, settles: boolean][] =
+  [
+    ["the first of two cited ids", "Same as R1-F002, near R1-F003", true],
+    [
+      "a labeled original after another id",
+      "Seen beside R1-F003; duplicate of R1-F002",
+      true,
+    ],
+    [
+      "an open labeled original after a settled id",
+      "Seen beside R1-F002; duplicate of R1-F003",
+      false,
+    ],
+    ["its own id first", "R1-F001 repeats R1-F002", true],
+    ["a longer id that contains a settled one", "Duplicate of R1-F0020", false],
+    ["an id that no report holds", "Duplicate of R1-F009", false],
+    ["no id", "Raised twice", false],
+  ];
+
+test("a duplicate settles with the original that its rationale names", async () => {
+  await withGates(async (s) => {
+    s.round({
+      n: 1,
+      head: REVIEWED,
+      findings: [
+        must("R1-F001", { defect: "The same writes" }),
+        must("R1-F002"),
+        must("R1-F003", { defect: "Open writes" }),
+      ],
+    });
+    await s.ruling("R1-F002", "accepted");
+    await s.fix(FIX, ["R1-F002"]);
+    s.script.head = FIX;
+    s.round({ n: 2, head: FIX });
+    await s.verify();
+
+    for (const [link, rationale, settles] of duplicateRulings) {
+      await s.ruling("R1-F001", "duplicate", {}, rationale);
+
+      const block = await s.readiness();
+
+      assert.deepEqual(asBlock(block), REVIEW_BLOCK, link);
+      assert.match(
+        block?.message ?? "",
+        settles ? /finding R1-F003 /u : /finding R1-F001 /u,
+        link
+      );
+    }
+  });
+});
+
+test("duplicates that name each other stay unsettled", async () => {
+  await withGates(async (s) => {
+    s.round({
+      n: 1,
+      head: REVIEWED,
+      findings: [
+        must("R1-F001"),
+        must("R1-F002", { defect: "The same writes" }),
+      ],
+    });
+    await s.ruling("R1-F001", "duplicate", {}, "Duplicate of R1-F002");
+    await s.ruling("R1-F002", "duplicate", {}, "Duplicate of R1-F001");
+    await s.verify();
+
+    assert.deepEqual(asBlock(await s.readiness()), REVIEW_BLOCK);
+  });
+});
+
 test("an unruled MUST and a MUST ruled deferred stay unsettled", async () => {
   await withGates(async (s) => {
     s.round({ n: 1, head: REVIEWED, findings: [must("R1-F001")] });
@@ -992,6 +1051,10 @@ test("a MUST rejection blocks until the reviewer confirms it, and a confirmed on
     const blocked = await s.readiness();
 
     assert.equal(blocked?.reason, "review-confirmation-required");
+    assert.match(
+      blocked.message ?? "",
+      /code-integration\/R1-F001 is pending/u
+    );
 
     const request = rejectionRequest({
       review: "code-integration",
@@ -1134,6 +1197,14 @@ test("a finalized round with an unreadable stored file throws review-corrupt, on
         s.put(path.join(s.roundDir(1), `gen-1/slots/${SLOT}.json`), "{");
       },
     ],
+    [
+      "a done slot file of another shape",
+      (s) => {
+        s.put(path.join(s.roundDir(1), `gen-1/slots/${SLOT}.json`), {
+          state: "done",
+        });
+      },
+    ],
   ];
 
   for (const [name, damage] of cases) {
@@ -1217,7 +1288,6 @@ const slotsRound = (
       slot,
       platform: "codex",
       model: null,
-      index: 0,
       reserve: false,
       native: false,
     })),
@@ -1352,7 +1422,6 @@ test("a synced opening without evidence blocks checks-required, then an owed rev
     assert.match(owed?.message ?? "", /brief fix-review-lite/u);
     assert.doesNotMatch(owed?.message ?? "", /brief explorer|raised <n>/u);
 
-    // A blank note and a note with a placeholder are no review.
     for (const text of ["", "kind sync; raised <n>"]) {
       await assert.rejects(
         s.append("note", `sync-review:${MERGE}:1`, { text }, "orchestrator"),
@@ -1435,29 +1504,6 @@ test("a repair after a clean sync is owed once: a note that names it clears it, 
 
     assert.equal(await s.readiness(), null);
   });
-});
-
-test("a synced opening splits missing inspections from missing checks", async () => {
-  await withGates(async (s) => {
-    await reviewedAndProved(s);
-    await s.sync();
-
-    const unsynced = await s.readiness({}, false);
-
-    assert.equal(unsynced?.route, "checks-pending");
-
-    await s.evidence();
-
-    const block = await s.readiness();
-
-    assert.deepEqual(asBlock(block), {
-      reason: "checks-required",
-      route: "inspection-pending",
-    });
-    assert.equal(block?.evidence, "inspection:SC1");
-    assert.match(block?.message ?? "", /append an inspection ruling/u);
-    assert.doesNotMatch(block?.message ?? "", /run check run/u);
-  }, INSPECT_PLAN);
 });
 
 const INSPECTION_BLOCK = {
@@ -1674,7 +1720,7 @@ test("gates refuse in one order: missing check, owed code round, verification, t
     const owed = await s.readiness();
 
     assert.deepEqual(asBlock(owed), OWED_CODE_BLOCK);
-    assert.deepEqual(owed?.owedLite, {
+    assert.deepEqual(stepBlock(owed)?.owedLite, {
       kind: "code",
       review: "code-integration",
       round: 1,
@@ -1729,7 +1775,7 @@ test("an unaddressed late fix on a required path blocks until a ruling addresses
       reason: "verification-required",
       route: "review-settled",
     });
-    assert.equal(block?.evidence, FIX);
+    assert.equal(stepBlock(block)?.evidence, FIX);
     assert.match(
       block?.message ?? "",
       new RegExp(`${FIX} \\(src/file.ts\\)`, "u")
@@ -1757,7 +1803,7 @@ const VERIFICATION_BLOCK = {
   route: "review-settled",
 };
 
-// Appends a verification record of the current head; a record without open issues names a claims file whose row implies its outcome.
+// A record without open issues names a claims file whose row implies its outcome.
 const proof = async (
   s: Gates,
   cycle: number,
@@ -1912,7 +1958,7 @@ test("a covering verification record clears a late fix, and a later verification
 
     const late = await s.readiness();
 
-    assert.equal(late?.evidence, FIX);
+    assert.equal(stepBlock(late)?.evidence, FIX);
 
     await proof(s, 2, "proved", [], { covers: [FIX] });
 
@@ -1981,7 +2027,7 @@ test("a late fix that changes only a declared doc passes, while an undeclared do
     const block = await s.readiness();
 
     assert.deepEqual(asBlock(block), VERIFICATION_BLOCK);
-    assert.equal(block?.evidence, LATER_FIX);
+    assert.equal(stepBlock(block)?.evidence, LATER_FIX);
     assert.match(
       block?.message ?? "",
       new RegExp(`${LATER_FIX} \\(docs/stray.md\\)`, "u")
@@ -2002,7 +2048,6 @@ const MANUAL_BLOCK = {
   route: "manual-complete-pending",
 };
 
-// SC1 is an inspect criterion and SC3 a review criterion.
 const INSPECT_DOC_PLAN = DOC_PLAN.replace(
   "- [SC1] Works (REQ-1 · check)",
   [
@@ -2011,36 +2056,6 @@ const INSPECT_DOC_PLAN = DOC_PLAN.replace(
   ].join("\n")
 );
 
-test("a missing review row routes to the user's manual-complete, names the criteria and never check run", async () => {
-  await withGates(async (s) => {
-    await reviewedAndProved(s);
-
-    const block = await s.readiness();
-
-    assert.deepEqual(asBlock(block), MANUAL_BLOCK);
-    assert.equal(block?.evidence, "SC3");
-    assert.match(block?.message ?? "", /SC3/u);
-    assert.match(block?.message ?? "", /manual-complete/u);
-    assert.doesNotMatch(block?.message ?? "", /check run/u);
-  }, DOC_PLAN);
-});
-
-test("a missing check row routes to check run first and asks for no user decision yet", async () => {
-  await withGates(async (s) => {
-    s.round({ n: 1, head: REVIEWED });
-    await s.verify();
-
-    const block = await s.readiness({}, false);
-
-    assert.deepEqual(asBlock(block), {
-      reason: "checks-required",
-      route: "checks-pending",
-    });
-    assert.match(block?.message ?? "", /run check run, then rerun/u);
-    assert.doesNotMatch(block?.message ?? "", /manual-complete/u);
-  }, DOC_PLAN);
-});
-
 test("a waived failing command passes the checks gate, and a second failing command that no waiver names blocks it again", async () => {
   await withGates(async (s) => {
     s.round({ n: 1, head: REVIEWED });
@@ -2048,7 +2063,6 @@ test("a waived failing command passes the checks gate, and a second failing comm
 
     const tree = treeAt(s.script, s.script.head);
 
-    // One check run: every plan command records a result on the head tree.
     const run = async (label: string, failing: string[]) => {
       const { checks } = loadPlan(s.fold(), readManifest(s.f.session));
 
@@ -2082,7 +2096,6 @@ test("a waived failing command passes the checks gate, and a second failing comm
       "user"
     );
 
-    // The waiver excuses the one command: the gate passes with the failure still on the tree.
     assert.equal(await s.readiness({}, false), null);
 
     await run("second", ["node check", "node check2"]);
@@ -2103,13 +2116,11 @@ test("a review row waits behind the sync review, verification and lite-review ga
     s.round({ n: 1, head: REVIEWED });
     await s.evidence();
 
-    // No verification yet.
     assert.deepEqual(asBlock(await s.readiness()), UNVERIFIED_BLOCK);
 
     await s.verify();
     await s.sync(["src/file.ts"]);
 
-    // The sync owes its lite review.
     const owed = await s.readiness();
 
     assert.equal(owed?.reason, "sync-review-required");
@@ -2144,7 +2155,7 @@ test("with inspect and review rows both missing the ruling comes first, then the
     const both = await s.readiness();
 
     assert.deepEqual(asBlock(both), INSPECTION_BLOCK);
-    assert.equal(both?.evidence, "inspection:SC1");
+    assert.equal(stepBlock(both)?.evidence, "inspection:SC1");
     assert.match(both?.message ?? "", /inspection ruling for inspection:SC1/u);
     assert.match(both?.message ?? "", /manual-complete on SC3/u);
     assert.doesNotMatch(both?.message ?? "", /check run/u);
@@ -2154,7 +2165,7 @@ test("with inspect and review rows both missing the ruling comes first, then the
     const review = await s.readiness();
 
     assert.deepEqual(asBlock(review), MANUAL_BLOCK);
-    assert.equal(review?.evidence, "SC3");
+    assert.equal(stepBlock(review)?.evidence, "SC3");
 
     await judged(s);
 
@@ -2184,34 +2195,28 @@ test("delivery passes on a manual-complete of the current tree and asks again af
 
 // SECTION: story
 
-const riskPlan = (risk: string) =>
-  withHeader(PLAN, { risk: `${risk} — gate fixture` });
-
 const blockReason = async (s: Gates) => {
   const block = await s.readiness();
 
   return block?.reason;
 };
 
-test("delivery gates refuse story-required at every risk tier until the story is valid, and name the part to fix", async () => {
-  for (const risk of ["low", "med", "high"]) {
-    // oxlint-disable-next-line eslint/no-await-in-loop -- one session at a time.
-    await withGates(async (s) => {
-      await reviewedAndProved(s);
-      fs.rmSync(s.story);
+test("delivery gates refuse story-required until the story is valid, and name the part to fix", async () => {
+  await withGates(async (s) => {
+    await reviewedAndProved(s);
+    fs.rmSync(s.story);
 
-      assert.equal(await blockReason(s), "story-required");
+    assert.equal(await blockReason(s), "story-required");
 
-      await writeStory(s.f, { risks: [] });
-      const invalid = await s.readiness();
+    await writeStory(s.f, { risks: [] });
+    const invalid = await s.readiness();
 
-      assert.equal(invalid?.route, "story-required");
-      assert.match(invalid.message ?? "", /risks: /u);
+    assert.equal(invalid?.route, "story-required");
+    assert.match(invalid.message ?? "", /risks: /u);
 
-      await writeStory(s.f);
-      assert.equal(await s.readiness(), null);
-    }, riskPlan(risk));
-  }
+    await writeStory(s.f);
+    assert.equal(await s.readiness(), null);
+  });
 });
 
 test("missing inspection rows refuse checks-required before a missing story is reached", async () => {

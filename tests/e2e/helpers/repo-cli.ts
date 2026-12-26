@@ -1,4 +1,3 @@
-// The toolkit of this repository as a process of its own, and the reply of any toolkit process.
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import path from "node:path";
@@ -27,7 +26,6 @@ export const REPO_CLI_ENV: NodeJS.ProcessEnv = {
   NODE_OPTIONS: `--import=${HIDDEN_CONFIG}`,
 };
 
-/** The one reply that a toolkit process printed for `args`. */
 export const processReply = (
   args: readonly string[],
   { stdout, stderr }: { stdout: string; stderr: string }
@@ -37,7 +35,6 @@ export const processReply = (
   return boundedReply(args, stdout.split(/(?<=\n)/u));
 };
 
-/** Runs `REPO_CLI` in `cwd` until it ends; returns its exit and its reply. */
 export const runRepoCli = (
   args: readonly string[],
   { cwd, input = "" }: { cwd: string; input?: string }

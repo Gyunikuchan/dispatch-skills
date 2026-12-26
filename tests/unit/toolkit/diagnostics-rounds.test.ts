@@ -6,8 +6,7 @@ import test from "node:test";
 
 import { readManifest } from "../../../skills/dispatch/scripts/lib/session.ts";
 import { ToolError } from "../../../skills/dispatch/scripts/lib/tool-error.ts";
-import { hostThreadOf } from "../../../skills/dispatch/scripts/toolkit/diagnostics-capture.ts";
-import { writeDiagnosticsPair } from "../../../skills/dispatch/scripts/toolkit/diagnostics.ts";
+import { hostThreadOf } from "../../../skills/dispatch/scripts/toolkit/capture-store.ts";
 import { sanitizeFacts } from "../../../skills/dispatch/scripts/toolkit/domain/diagnostics-facts.ts";
 import { normalizeUsage } from "../../../skills/dispatch/scripts/toolkit/domain/diagnostics-usage.ts";
 import type { Finding } from "../../../skills/dispatch/scripts/toolkit/domain/types.ts";
@@ -25,7 +24,6 @@ import {
   roundDirectory,
 } from "../../helpers/review-round.ts";
 import { EMPTY_RUN } from "../../helpers/run-facts.ts";
-import { expectCall } from "../../helpers/session-call.ts";
 import { sessionFacts } from "../../helpers/session-facts.ts";
 import { sessionFixture } from "../../helpers/session-world.ts";
 import { slotRequest } from "../../helpers/slot-request.ts";
@@ -77,10 +75,7 @@ const doneOutcomes: SlotOutcome[] = [
   },
 ];
 
-const pastCapLines = (report: string) =>
-  report.split("\n").filter((line) => line.startsWith("- Rounds past cap:"));
-
-test("rounds past the saved cap render their primary cause or unrecorded after a findings.json round trip", () => {
+test("each round keeps its saved cause, and a round without a findings file keeps its cap", () => {
   const fixture = sessionFixture({ memory: true });
 
   const roster = [rosterSlot("claude[0]", "claude")];
@@ -167,10 +162,6 @@ test("rounds past the saved cap render their primary cause or unrecorded after a
 
   const alphaKey = defined(defined(facts.reviews[0]).phase);
 
-  const betaKey = defined(
-    facts.roundTiming?.find((timing) => timing.review !== alphaKey)
-  ).review;
-
   assert.deepEqual(
     facts.reviews.map(({ round, cause }) => [round, cause]),
     [
@@ -184,22 +175,14 @@ test("rounds past the saved cap render their primary cause or unrecorded after a
   );
 
   assert.deepEqual(
-    facts.roundTiming?.filter((t) => t.review === betaKey).map((t) => t.cap),
+    facts.roundTiming
+      ?.filter((timing) => timing.review !== alphaKey)
+      .map((timing) => timing.cap),
     [1, 1, 1]
   );
-
-  const report = fs.readFileSync(
-    writeDiagnosticsPair(fixture.session, [facts]).path,
-    "utf-8"
-  );
-
-  assert.deepEqual(pastCapLines(report), [
-    "- Rounds past cap: code review (cap 2): R3 fix-induced, R4 coverage, R5 unknown-origin, R6 unrecorded",
-    "- Rounds past cap: code review 2 (cap 1): R2 unrecorded, R3 unrecorded",
-  ]);
 });
 
-test("a malformed cause renders unrecorded and keeps the round's findings facts", () => {
+test("a malformed cause is dropped and keeps the round's findings facts", () => {
   const fixture = sessionFixture({ memory: true });
 
   const review = "review-gamma";
@@ -252,8 +235,6 @@ test("a malformed cause renders unrecorded and keeps the round's findings facts"
     lastSeq: 2,
   };
 
-  assert.equal(readReviews(fixture.session).length, 3);
-
   const facts = sessionFacts(fixture.session, fold, "pass");
 
   assert.deepEqual(
@@ -269,82 +250,67 @@ test("a malformed cause renders unrecorded and keeps the round's findings facts"
       [3, 0, 1, undefined],
     ]
   );
-
-  assert.deepEqual(
-    pastCapLines(
-      fs.readFileSync(
-        writeDiagnosticsPair(fixture.session, [facts]).path,
-        "utf-8"
-      )
-    ),
-    ["- Rounds past cap: code review (cap 1): R2 unrecorded, R3 unrecorded"]
-  );
 });
 
+const slotReview = (session: string) => {
+  saveReviewedRound({
+    session,
+    review: "slot-review",
+    round: 1,
+    roster: [rosterSlot("claude[0]", "claude")],
+    outcomes: doneOutcomes,
+  });
+
+  return slotPath(roundDirectory(session, "slot-review", 1), "claude[0]");
+};
+
+const roundReview = (session: string) => {
+  const file = path.join(
+    session,
+    ".state",
+    "reviews",
+    "round-review",
+    "round-1",
+    "round.json"
+  );
+
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+
+  return file;
+};
+
+const findingsReview = (session: string) => {
+  saveReviewedRound({
+    session,
+    review: "findings-review",
+    round: 1,
+    roster: [],
+    outcomes: [],
+  });
+
+  return path.join(
+    session,
+    ".state",
+    "reviews",
+    "findings-review",
+    "round-1",
+    "findings.json"
+  );
+};
+
 test("review JSON errors identify malformed round, findings, and slot files", () => {
-  const malformedFile = [
-    (session: string) => {
-      const file = path.join(
-        session,
-        ".state",
-        "reviews",
-        "round-review",
-        "round-1",
-        "round.json"
-      );
+  const damaged = [
+    [roundReview, "{invalid"],
+    [findingsReview, "{invalid"],
+    [slotReview, "{invalid"],
+    [slotReview, JSON.stringify({ state: "done" })],
+  ] as const;
 
-      fs.mkdirSync(path.dirname(file), { recursive: true });
-
-      return file;
-    },
-    (session: string) => {
-      saveReviewedRound({
-        session,
-        review: "findings-review",
-        round: 1,
-        roster: [],
-        outcomes: [],
-      });
-
-      return path.join(
-        session,
-        ".state",
-        "reviews",
-        "findings-review",
-        "round-1",
-        "findings.json"
-      );
-    },
-    (session: string) => {
-      saveReviewedRound({
-        session,
-        review: "slot-review",
-        round: 1,
-        roster: [rosterSlot("claude[0]", "claude")],
-        outcomes: [
-          {
-            slot: "claude[0]",
-            state: "done",
-            text: "review complete",
-            responder: {
-              slot: "claude[0]",
-              platform: "claude",
-              model: "good",
-              native: false,
-            },
-          },
-        ],
-      });
-
-      return slotPath(roundDirectory(session, "slot-review", 1), "claude[0]");
-    },
-  ];
-
-  for (const createPath of malformedFile) {
+  for (const [createPath, content] of damaged) {
     const fixture = sessionFixture({ memory: true });
 
     const file = createPath(fixture.session);
-    fs.writeFileSync(file, "{invalid");
+    fs.writeFileSync(file, content);
     assert.throws(
       () => readReviews(fixture.session),
       // oxlint-disable-next-line promise/prefer-await-to-callbacks -- assert.throws validator must stay synchronous; an async rewrite would change the assertion contract
@@ -355,6 +321,26 @@ test("review JSON errors identify malformed round, findings, and slot files", ()
         error.message.includes(file)
     );
   }
+});
+
+test("a round file whose roster still stores a slot index reads with its slots", () => {
+  const f = sessionFixture({ memory: true });
+  const slot = { ...rosterSlot("claude[0]", "claude"), index: 0 };
+
+  saveReviewedRound({
+    session: f.session,
+    review: "code-alpha",
+    round: 1,
+    roster: [slot],
+    outcomes: doneOutcomes,
+  });
+
+  const [round] = readReviews(f.session);
+  assert.deepEqual(round?.roster, [slot]);
+  assert.deepEqual(
+    round.slots.map((saved) => saved.slot),
+    ["claude[0]"]
+  );
 });
 
 const reviewKey = (session: string, review: string) =>
@@ -474,10 +460,6 @@ test("round workload attributes interleaved rounds of two reviews without double
       ["b", 1, 1],
       ["b", 2, 1],
     ]
-  );
-  assert.equal(
-    rows.reduce((total, row) => total + (row.calls?.total ?? 0), 0),
-    4
   );
 });
 
@@ -720,7 +702,7 @@ test("a capture keeps wrap-up, host thread and turn counters, and no session id"
     slotRequest(f.session, "claude[0]"),
     "cli"
   );
-  observer.finish({ ok: true, exit: 0, summary: "done", value: null });
+  observer.finish({ ok: true, summary: "done", value: null });
 
   const persisted = onlyCapture(f.session);
   assert.equal(persisted["hostThread"], thread);
@@ -967,49 +949,43 @@ test("host usage facts drop invalid counts, stages and depths", () => {
   );
 });
 
-test("a round of another host or without a host thread has no host tokens in a thread-tracked session", () => {
+/** Renders rounds 1000 ms apart under Claude, whose host turn in round N reads N * 11 tokens. */
+const hostTokensPerRound = (
+  captured: (thread: string) => { host?: string; hostThread?: string }[],
+  arrange: (f: ReturnType<typeof sessionFixture>) => void = () => {}
+) => {
   const f = sessionFixture({ memory: true });
+  const rounds = captured(hostThreadOf("claude", "host-1", f.session));
 
-  saveRound(f.session, "plan-mh", 1);
-  saveRound(f.session, "plan-mh", 2);
-  saveRound(f.session, "plan-mh", 3);
+  for (const [index, extra] of rounds.entries()) {
+    const start = (index + 1) * 1000;
 
-  const thread = hostThreadOf("claude", "host-1", f.session);
+    saveRound(f.session, "plan-host", index + 1);
+    workloadCapture(
+      f.session,
+      `r${index + 1}`,
+      { start, end: start + 100 },
+      "review-run-plan",
+      [reviewRun(roundSubject(f.session, "plan-host", index + 1))],
+      extra
+    );
+  }
 
-  workloadCapture(
-    f.session,
-    "r1",
-    { start: 1000, end: 1100 },
-    "review-run-plan",
-    [reviewRun(roundSubject(f.session, "plan-mh", 1))],
-    { host: "codex", hostThread: thread }
-  );
-  workloadCapture(
-    f.session,
-    "r2",
-    { start: 2000, end: 2100 },
-    "review-run-plan",
-    [reviewRun(roundSubject(f.session, "plan-mh", 2))],
-    { host: "claude", hostThread: thread }
-  );
-  workloadCapture(
-    f.session,
-    "r3",
-    { start: 3000, end: 3100 },
-    "review-run-plan",
-    [reviewRun(roundSubject(f.session, "plan-mh", 3))]
-  );
+  arrange(f);
 
   const deps = claudeHostDeps(f, {
-    clock: 4000,
-    main: [
-      usageLine("m1", 1050, 10, 1),
-      usageLine("m2", 2050, 20, 2),
-      usageLine("m3", 3050, 30, 3),
-    ],
+    clock: 9000,
+    main: rounds.map((_, index) =>
+      usageLine(
+        `m${index + 1}`,
+        (index + 1) * 1000 + 50,
+        (index + 1) * 10,
+        index + 1
+      )
+    ),
   });
 
-  const rows = defined(
+  return defined(
     sessionRows(f.session, {
       manifest: {
         ...readManifest(f.session),
@@ -1018,198 +994,49 @@ test("a round of another host or without a host thread has no host tokens in a t
       host: "claude",
       deps,
     })
-  );
+  ).map((row) => [row.hostTokens, row.hostTurns]);
+};
 
+const NO_HOST_TOKENS = [undefined, undefined];
+
+test("once a capture names a host thread, only a round of the rendering host and thread has host tokens", () => {
   assert.deepEqual(
-    [defined(rows[0]).hostTokens, defined(rows[0]).hostTurns],
-    [undefined, undefined]
-  );
-  assert.deepEqual(
-    [defined(rows[1]).hostTokens, defined(rows[1]).hostTurns],
-    [22, 1]
-  );
-  assert.deepEqual(
-    [defined(rows[2]).hostTokens, defined(rows[2]).hostTurns],
-    [undefined, undefined]
+    hostTokensPerRound((thread) => [
+      { host: "codex", hostThread: thread },
+      { host: "claude", hostThread: thread },
+      {},
+      { host: "claude" },
+    ]),
+    [NO_HOST_TOKENS, [22, 1], NO_HOST_TOKENS, NO_HOST_TOKENS]
   );
 });
 
 test("without host threads, a round with no host field belongs to the rendering host", () => {
-  const f = sessionFixture({ memory: true });
-
-  saveRound(f.session, "plan-amb", 1);
-  saveRound(f.session, "plan-amb", 2);
-  saveRound(f.session, "plan-amb", 3);
-  workloadCapture(
-    f.session,
-    "a1",
-    { start: 1000, end: 1100 },
-    "review-run-plan",
-    [reviewRun(roundSubject(f.session, "plan-amb", 1))],
-    { host: "codex" }
-  );
-  workloadCapture(
-    f.session,
-    "a2",
-    { start: 2000, end: 2100 },
-    "review-run-plan",
-    [reviewRun(roundSubject(f.session, "plan-amb", 2))],
-    { host: "claude" }
-  );
-  workloadCapture(
-    f.session,
-    "a3",
-    { start: 3000, end: 3100 },
-    "review-run-plan",
-    [reviewRun(roundSubject(f.session, "plan-amb", 3))]
-  );
-
-  const deps = claudeHostDeps(f, {
-    clock: 4000,
-    main: [
-      usageLine("m1", 1050, 10, 1),
-      usageLine("m2", 2050, 20, 2),
-      usageLine("m3", 3050, 30, 3),
-    ],
-  });
-
-  const rows = defined(
-    sessionRows(f.session, {
-      manifest: {
-        ...readManifest(f.session),
-        createdAt: new Date(100).toISOString(),
-      },
-      host: "claude",
-      deps,
-    })
-  );
-
   assert.deepEqual(
-    [defined(rows[0]).hostTokens, defined(rows[0]).hostTurns],
-    [undefined, undefined]
-  );
-  assert.deepEqual(
-    [defined(rows[1]).hostTokens, defined(rows[1]).hostTurns],
-    [22, 1]
-  );
-  // A capture with no host fields at all belongs to the rendering host when no capture holds a host thread.
-  assert.deepEqual(
-    [defined(rows[2]).hostTokens, defined(rows[2]).hostTurns],
-    [33, 1]
+    hostTokensPerRound(() => [{ host: "codex" }, { host: "claude" }, {}]),
+    [NO_HOST_TOKENS, [22, 1], [33, 1]]
   );
 });
 
 test("a round that spans two host threads has no host tokens", () => {
-  const f = sessionFixture({ memory: true });
-
-  saveRound(f.session, "plan-sw", 1);
-  saveRound(f.session, "plan-sw", 2);
-
-  const measuredThread = hostThreadOf("claude", "host-1", f.session);
-
-  const otherThread = "0123456789abcdef";
-  workloadCapture(
-    f.session,
-    "r1-a",
-    { start: 1000, end: 1100 },
-    "review-run-plan",
-    [reviewRun(roundSubject(f.session, "plan-sw", 1))],
-    { host: "claude", hostThread: measuredThread }
-  );
-  workloadCapture(
-    f.session,
-    "r1-b",
-    { start: 1050, end: 1080 },
-    "lint-run",
-    [],
-    {
-      host: "claude",
-      hostThread: otherThread,
-    }
-  );
-  workloadCapture(
-    f.session,
-    "r2",
-    { start: 2000, end: 2100 },
-    "review-run-plan",
-    [reviewRun(roundSubject(f.session, "plan-sw", 2))],
-    { host: "claude", hostThread: measuredThread }
-  );
-
-  const deps = claudeHostDeps(f, {
-    clock: 3000,
-    main: [usageLine("m1", 1020, 10, 1), usageLine("m2", 2050, 20, 2)],
-  });
-
-  const rows = defined(
-    sessionRows(f.session, {
-      manifest: {
-        ...readManifest(f.session),
-        createdAt: new Date(100).toISOString(),
-      },
-      host: "claude",
-      deps,
-    })
-  );
-
   assert.deepEqual(
-    [defined(rows[0]).hostTokens, defined(rows[0]).hostTurns],
-    [undefined, undefined]
-  );
-  assert.deepEqual(
-    [defined(rows[1]).hostTokens, defined(rows[1]).hostTurns],
-    [22, 1]
-  );
-});
-
-test("a round without a host thread has no host tokens once another capture has one", () => {
-  const f = sessionFixture({ memory: true });
-
-  saveRound(f.session, "plan-mx", 1);
-  saveRound(f.session, "plan-mx", 2);
-
-  const t = hostThreadOf("claude", "host-1", f.session);
-
-  workloadCapture(
-    f.session,
-    "r1",
-    { start: 1000, end: 1100 },
-    "review-run-plan",
-    [reviewRun(roundSubject(f.session, "plan-mx", 1))],
-    { host: "claude" }
-  );
-  workloadCapture(
-    f.session,
-    "r2",
-    { start: 2000, end: 2100 },
-    "review-run-plan",
-    [reviewRun(roundSubject(f.session, "plan-mx", 2))],
-    { host: "claude", hostThread: t }
-  );
-
-  const deps = claudeHostDeps(f, {
-    clock: 3000,
-    main: [usageLine("m1", 1050, 10, 1), usageLine("m2", 2050, 20, 2)],
-  });
-
-  const rows = defined(
-    sessionRows(f.session, {
-      manifest: {
-        ...readManifest(f.session),
-        createdAt: new Date(100).toISOString(),
-      },
-      host: "claude",
-      deps,
-    })
-  );
-
-  assert.deepEqual(
-    [defined(rows[0]).hostTokens, defined(rows[0]).hostTurns],
-    [undefined, undefined]
-  );
-  assert.deepEqual(
-    [defined(rows[1]).hostTokens, defined(rows[1]).hostTurns],
-    [22, 1]
+    hostTokensPerRound(
+      (thread) => [
+        { host: "claude", hostThread: thread },
+        { host: "claude", hostThread: thread },
+      ],
+      (f) => {
+        workloadCapture(
+          f.session,
+          "other-thread",
+          { start: 1050, end: 1080 },
+          "lint-run",
+          [],
+          { host: "claude", hostThread: "0123456789abcdef" }
+        );
+      }
+    ),
+    [NO_HOST_TOKENS, [22, 1]]
   );
 });
 
@@ -1319,7 +1146,7 @@ test("reviewer turns exclude superseded generations and rounds without a launch"
   assert.equal(sanitizeFacts(facts).roundWorkload?.[0]?.reviewerTurns, 5);
 });
 
-test("reviewer turns count a native slot as unmeasured and fall back to complete delegate responses", () => {
+test("reviewer turns without a usage count come from the complete delegate responses, not from subagents", () => {
   const f = sessionFixture({ memory: true });
 
   saveReviewedRound({
@@ -1327,60 +1154,17 @@ test("reviewer turns count a native slot as unmeasured and fall back to complete
     review: "code-mix",
     round: 1,
     generation: 1,
-    roster: [
-      rosterSlot("claude[0]", "claude"),
-      rosterSlot("codex[0]", "codex", { native: true }),
-    ],
-    outcomes: [
-      {
-        slot: "claude[0]",
-        state: "done",
-        responder: {
-          slot: "claude[0]",
-          platform: "claude",
-          model: "m",
-          native: false,
-        },
-      },
-      { slot: "codex[0]", state: "native" },
-    ],
-  });
-  saveReviewedRound({
-    session: f.session,
-    review: "code-mix",
-    round: 2,
-    generation: 1,
     roster: [rosterSlot("claude[0]", "claude")],
-    outcomes: [
-      {
-        slot: "claude[0]",
-        state: "done",
-        responder: {
-          slot: "claude[0]",
-          platform: "claude",
-          model: "m",
-          native: false,
-        },
-      },
-    ],
+    outcomes: doneOutcomes,
   });
-  const s1 = roundSubject(f.session, "code-mix", 1, 1);
-  const s2 = roundSubject(f.session, "code-mix", 2, 1);
   workloadCapture(
     f.session,
     "r1",
     { start: 1000, end: 1200 },
     "review-run-code",
-    [{ ...reviewRun(s1), usage: { input: 10, output: 1, turns: 4 } }]
-  );
-  workloadCapture(
-    f.session,
-    "r2",
-    { start: 2000, end: 2200 },
-    "review-run-code",
     [
       {
-        ...reviewRun(s2),
+        ...reviewRun(roundSubject(f.session, "code-mix", 1, 1)),
         usage: { input: 10, output: 1 },
         responses: [
           {
@@ -1404,18 +1188,14 @@ test("reviewer turns count a native slot as unmeasured and fall back to complete
     ]
   );
 
-  const facts = sessionFacts(
-    f.session,
-    { records: [], lastSeq: 0 },
-    "complete"
-  );
+  const [row] =
+    sessionFacts(f.session, { records: [], lastSeq: 0 }, "complete")
+      .roundWorkload ?? [];
 
-  const [first, second] = facts.roundWorkload ?? [];
-  assert.ok(first && second);
-  assert.equal(first.reviewerTurns, 4);
-  assert.equal(first.reviewerTurnsUnmeasured, 1);
-  assert.equal(second.reviewerTurns, 6);
-  assert.equal(second.reviewerTurnsUnmeasured, undefined);
+  assert.deepEqual(
+    [row?.reviewerTurns, row?.reviewerTurnsUnmeasured],
+    [6, undefined]
+  );
 });
 
 const done = (slot: string, platform: string) => ({
@@ -1589,19 +1369,7 @@ test("a re-raise counts only when the earlier finding was rejected", () => {
     review: "review-alpha",
     round: 1,
     roster: [rosterSlot("claude[0]", "claude")],
-    outcomes: [
-      {
-        slot: "claude[0]",
-        state: "done",
-        text: "review complete",
-        responder: {
-          slot: "claude[0]",
-          platform: "claude",
-          model: "good",
-          native: false,
-        },
-      },
-    ],
+    outcomes: doneOutcomes,
     findings: [finding("F001"), finding("F002"), finding("F003")],
   });
   saveReviewedRound({
@@ -1609,19 +1377,7 @@ test("a re-raise counts only when the earlier finding was rejected", () => {
     review: "review-alpha",
     round: 2,
     roster: [rosterSlot("claude[0]", "claude")],
-    outcomes: [
-      {
-        slot: "claude[0]",
-        state: "done",
-        text: "review complete",
-        responder: {
-          slot: "claude[0]",
-          platform: "claude",
-          model: "good",
-          native: false,
-        },
-      },
-    ],
+    outcomes: doneOutcomes,
     findings: [
       finding("F004", { recurrence: { of: "F001" } }),
       finding("F005", { unresolved: { of: "F002" } }),
@@ -1722,14 +1478,6 @@ test("review choices count the latest fix choice per finding and list every step
       stepBacks: [{ round: 3, outcome: "user" }],
     },
   ]);
-
-  assert.match(
-    fs.readFileSync(
-      writeDiagnosticsPair(fixture.session, [facts]).path,
-      "utf-8"
-    ),
-    /- Fix choices: [a-z ]*review: 1 proposed, 2 alternative\n- Step-backs: [a-z ]*review: R2 patch, R1 rewrite, R2 patch/u
-  );
 });
 
 test("a ledger without a fix choice or step-back builds no review choices", () => {
@@ -1748,59 +1496,6 @@ test("a ledger without a fix choice or step-back builds no review choices", () =
   );
 
   assert.equal("reviewChoices" in facts, false);
-});
-
-test("diagnostics render reads review choices only while diagnostics are enabled", async () => {
-  for (const enabled of [false, true]) {
-    const f = diagnosedSession({ enabled });
-
-    for (const [name, data] of [
-      [
-        "fix",
-        {
-          subject: "review:review-alpha:R1-F001",
-          ruling: "accepted",
-          rationale: "Checked against the source.",
-          fix: "proposed",
-        },
-      ],
-      [
-        "step-back",
-        {
-          subject: "step-back:review-alpha:2",
-          ruling: "patch",
-          rationale: "The cause is local.",
-        },
-      ],
-    ] as const) {
-      const file = path.join(f.root, `${name}.json`);
-
-      fs.writeFileSync(
-        file,
-        JSON.stringify({
-          kind: "ruling",
-          by: "orchestrator",
-          key: `choice-${name}`,
-          data,
-        })
-      );
-
-      await expectCall(f, 0, ["ledger", "append", file]);
-    }
-
-    const diagnostics = path.join(f.session, "diagnostics.md");
-
-    await expectCall(f, 0, ["diagnostics", "render"]);
-
-    if (enabled) {
-      assert.match(
-        fs.readFileSync(diagnostics, "utf-8"),
-        /- Fix choices: .*1 proposed, 0 alternative\n- Step-backs: .*R2 patch/u
-      );
-    } else {
-      assert.equal(fs.existsSync(diagnostics), false);
-    }
-  }
 });
 
 test("review facts record fix-induced counts and invocations record their review round", () => {

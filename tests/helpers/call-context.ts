@@ -1,13 +1,12 @@
 import { readConfig } from "../../skills/dispatch/scripts/lib/config.ts";
 import type { PlatformId } from "../../skills/dispatch/scripts/lib/platform-registry.ts";
-import type { ToolAction } from "../../skills/dispatch/scripts/toolkit/capture-store.ts";
 import { observeCall } from "../../skills/dispatch/scripts/toolkit/diagnostics-capture.ts";
+import type { ToolAction } from "../../skills/dispatch/scripts/toolkit/domain/tool-actions.ts";
 import type {
   CallObserver,
   CliDeps,
 } from "../../skills/dispatch/scripts/toolkit/handler.ts";
 
-/** What a test sets of the call that it makes: the host that runs it, and the observer events it wants to hear. */
 export interface Caller {
   host: PlatformId | null;
   observer?: Partial<CallObserver>;
@@ -31,11 +30,10 @@ const silent: CallObserver = {
   },
 };
 
-/** The context field for `observer`, whose missing members stay silent. */
 export const observerField = (observer: Partial<CallObserver> | undefined) =>
   observer && { observer: { ...silent, ...observer } };
 
-/** Observes a call of the fixture as `runCall` does, with the config that its skill holds now; the result stands in for the fixture in `fanOutIn`. */
+/** Reads the config that the skill holds now; the result stands in for the fixture in `fanOutIn`. */
 export const observe = (
   {
     session,

@@ -37,7 +37,6 @@ interface Integration {
 
 const UNHELD: Integration = { holds: false };
 
-// The parent links of the modelled commit graph: SOURCE and a related caller HEAD descend from BASE; an unrelated caller HEAD has no parent.
 const graphOf = (caller: Caller, held: Integration) => {
   const parents = new Map([
     [SOURCE, held.holds ? [BASE, caller.head] : [BASE]],
@@ -50,7 +49,7 @@ const graphOf = (caller: Caller, held: Integration) => {
   return parents;
 };
 
-// Whether `ancestor` is reachable from `descendant` along the parent links; a commit is its own ancestor.
+// As in Git, a commit is its own ancestor.
 const reaches = (
   parents: ReadonlyMap<string, readonly string[]>,
   ancestor: string,
@@ -73,7 +72,6 @@ const reaches = (
   return false;
 };
 
-// Answers `git merge-base --is-ancestor <ancestor> <descendant>` from the parent links, or undefined for any other call.
 const ancestryOf = (
   parents: ReadonlyMap<string, readonly string[]>,
   [command, ...args]: readonly string[]
@@ -82,7 +80,6 @@ const ancestryOf = (
     ? out("", reaches(parents, args[1] ?? "", args[2] ?? "") ? 0 : 1)
     : undefined;
 
-// An opened integration at BASE whose worktree is at SOURCE, delivering into branch main of the fixture root.
 const opened = async () => {
   const f = sessionFixture({ memory: true });
   const integration = integrationDir(f.session);
@@ -90,7 +87,6 @@ const opened = async () => {
   fs.mkdirSync(integration, { recursive: true });
   await recordOpened(f, BASE);
 
-  // Scripts only the Git reads that precede a sync merge; any other call fails the test.
   const script = (caller: Caller, held = UNHELD) => {
     const parents = graphOf(caller, held);
 

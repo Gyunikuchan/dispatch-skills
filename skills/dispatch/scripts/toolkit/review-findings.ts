@@ -26,11 +26,11 @@ import {
   isRuling,
   isSeverity,
   RANK,
-  RULINGS,
+  RULING_STATES,
   SEVERITIES,
 } from "./domain/severity.ts";
-import type { FindingRuling } from "./domain/severity.ts";
-import type { Finding, StepBack } from "./domain/types.ts";
+import type { FindingRuling, Severity } from "./domain/severity.ts";
+import type { Finding, FindingOrigin, StepBack } from "./domain/types.ts";
 import { foldLedger } from "./ledger.ts";
 import { present } from "./narrow.ts";
 import type { Fold } from "./records.ts";
@@ -40,7 +40,6 @@ import { boundReviews } from "./review-binding.ts";
 import {
   reviewDirectory,
   reviewFindingsFile,
-  reviewPointer,
   readReviews,
   reviewRoundDirectory,
   slotRecord,
@@ -53,16 +52,16 @@ export interface ReviewRow {
   round: number;
   severity: string;
   /** The reviewer's severity when a ruling correction lowered it. */
-  downgradedFrom?: string;
+  downgradedFrom?: Severity;
   /** `model/effort` of each source slot, or the slot id when the roster lacks it. */
-  sources?: readonly string[];
+  sources: readonly string[];
   ruling: FindingRuling | null;
   rationale: string;
   /** The finding's defect text. */
   summary: string;
   recurrence?: string;
   unresolved?: string;
-  origin?: string;
+  origin?: FindingOrigin;
 }
 
 interface RoundLink {
@@ -137,13 +136,10 @@ export const reviewRows = (
       review: round.review,
       round: round.round,
       findings: findings.length,
-      path: reviewPointer(
-        session,
-        reviewFindingsFile(
-          reviewRoundDirectory(
-            reviewDirectory(session, round.review),
-            round.round
-          )
+      path: reviewFindingsFile(
+        reviewRoundDirectory(
+          reviewDirectory(session, round.review),
+          round.round
         )
       ),
     });
@@ -201,9 +197,7 @@ const findingRow = (row: ReviewRow) => {
     row.unresolved !== undefined &&
       row.unresolved !== "" &&
       `(unresolved ${line(row.unresolved)})`,
-    row.origin !== undefined &&
-      row.origin !== "" &&
-      `(origin ${line(row.origin)})`,
+    row.origin !== undefined && `(origin ${row.origin})`,
   ].filter(Boolean);
 
   const rulingStatus =
@@ -213,13 +207,13 @@ const findingRow = (row: ReviewRow) => {
 
   const status = [
     rulingStatus,
-    ...(row.downgradedFrom !== undefined && row.downgradedFrom !== ""
-      ? [`(downgraded from ${line(row.downgradedFrom)})`]
-      : []),
+    ...(row.downgradedFrom === undefined
+      ? []
+      : [`(downgraded from ${row.downgradedFrom})`]),
     ...markers,
   ].join(" ");
 
-  return `| ${cell(row.id)} | ${cell(row.severity)} | ${cell(row.sources !== undefined && row.sources.length > 0 ? row.sources.join(", ") : "—")} | ${cell(status)} | ${cell(clip(row.rationale, 80))} |`;
+  return `| ${cell(row.id)} | ${cell(row.severity)} | ${cell(row.sources.join(", ") || "—")} | ${cell(status)} | ${cell(clip(row.rationale, 80))} |`;
 };
 
 const tally = (values: readonly string[], order: readonly string[]) => {
@@ -252,7 +246,7 @@ const roundSummary = (
         ).join(", "),
         tally(
           rows.map((row) => row.ruling ?? "open"),
-          [...RULINGS, "open"]
+          RULING_STATES
         ).join(", "),
       ].join(" · ")})`
     : "";
@@ -278,12 +272,9 @@ export const renderFindingsSection = (
   ];
 
   for (const round of rounds) {
-    const target = path.isAbsolute(round.path)
-      ? round.path
-      : path.resolve(fromDir, round.path);
-
     const relative =
-      toPosixPath(path.relative(fromDir, target)) || path.basename(target);
+      toPosixPath(path.relative(fromDir, round.path)) ||
+      path.basename(round.path);
 
     const link = encodeURI(relative)
       .replaceAll("(", "%28")
@@ -474,13 +465,8 @@ export const refreshFindingsSection = (
     }
 
     const source = fs.readFileSync(artifact, "utf-8");
-    const rejections = loadRejections(session, fold, [review]);
+    const rejections = loadRejections(session, fold, review);
     const current = reviewRows(session, fold, rejections, [review]);
-
-    const resolvedRounds = current.rounds.map((round) => ({
-      ...round,
-      path: path.resolve(session, round.path),
-    }));
 
     const budget = current.rounds.length
       ? `Budget (${line(review)}): ${renderBudget(admission(session, fold, review, { rejections }).budget)}`
@@ -488,7 +474,7 @@ export const refreshFindingsSection = (
 
     const body = renderFindingsSection(
       current.rows,
-      resolvedRounds,
+      current.rounds,
       path.dirname(artifact),
       budget
     );

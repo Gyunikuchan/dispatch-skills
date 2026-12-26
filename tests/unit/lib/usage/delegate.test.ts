@@ -1,13 +1,12 @@
 import assert from "node:assert/strict";
-import path from "node:path";
 import { test } from "node:test";
 
 import { readDelegateSession } from "../../../../skills/dispatch/scripts/lib/usage/delegate.ts";
 import type {
   DelegateQuery,
   MeasuredUsage,
-  HostUsageFs,
-} from "../../../../skills/dispatch/scripts/lib/usage/rows.ts";
+} from "../../../../skills/dispatch/scripts/lib/usage/launch-usage.ts";
+import type { HostUsageFs } from "../../../../skills/dispatch/scripts/lib/usage/store.ts";
 import { billedTokens } from "../../../../skills/dispatch/scripts/toolkit/domain/usage-math.ts";
 import { buildGenMetadataBlob } from "../../../helpers/agy-blob.ts";
 import { defined } from "../../../helpers/guards.ts";
@@ -144,7 +143,7 @@ test("claude delegate reads encoded cwd path, nested subagents, and window bound
   const nestedSubagent = `/home/.claude/projects/${encoded}/sess-1/subagents/deep/agent-sub1.jsonl`;
   const otherProject = "/home/.claude/projects/other-proj/sess-1.jsonl";
 
-  const baseFs = usageFs(
+  const fs = usageFs(
     {
       [sessionFile]: lines(
         cacheMessage("before", 9999, 100),
@@ -160,22 +159,8 @@ test("claude delegate reads encoded cwd path, nested subagents, and window bound
     { [nestedSubagent]: 15_000 }
   );
 
-  let listRootCalls = 0;
-
-  const fs: HostUsageFs = {
-    ...baseFs,
-    list(dir) {
-      if (path.normalize(dir) === path.normalize("/home/.claude/projects")) {
-        listRootCalls += 1;
-      }
-
-      return baseFs.list(dir);
-    },
-  };
-
   const res = readDelegateSession(baseQuery({ platform: "claude", fs }));
-  assert.equal(listRootCalls, 0);
-  assert.ok(baseFs.reads.every((r) => !r.includes("other-proj")));
+  assert.ok(fs.reads.every((r) => !r.includes("other-proj")));
   assert.equal(res.complete, true);
   assert.equal(usageOf(res)?.input, 121_500);
   assert.deepEqual(res.responses, [
@@ -462,20 +447,11 @@ test("opencode delegate reads DB in window, marks truncated or skipped incomplet
     false
   );
 
-  let called = 0;
-
-  const spentFs = makeFs(() => {
-    called += 1;
-
-    return {};
-  });
-
   const spent = readDelegateSession(
-    baseQuery({ platform: "opencode", fs: spentFs, budget: { remaining: 0 } })
+    baseQuery({ platform: "opencode", fs: okFs, budget: { remaining: 0 } })
   );
 
   assert.equal(spent.complete, false);
-  assert.equal(called, 0);
 });
 
 const unrecordedRead = (over: OpencodeStore = {}) =>
@@ -614,7 +590,6 @@ test("agy delegate reads mode-profile storeDir and treats wholeSecond created_at
     }
   );
 
-  // Missing SQLite metadata makes an agy delegate read incomplete
   const noDbFs: HostUsageFs = usageFs({
     [transcript]: lines({
       step_index: 1,
@@ -767,7 +742,6 @@ test("readDelegateSession keeps delegate turns and tools separate from children 
   const sessionFile = `/home/.claude/projects/${encoded}/sess-1.jsonl`;
   const childFile = `/home/.claude/projects/${encoded}/sess-1/subagents/agent-1.jsonl`;
 
-  // Shared model between delegate root and child subagent
   const sharedFs = usageFs(
     {
       [sessionFile]: lines(
@@ -813,7 +787,6 @@ test("readDelegateSession keeps delegate turns and tools separate from children 
     },
   ]);
 
-  // Distinct models: root uses model A, child uses model B (gets known-zero turns/tools)
   const splitFs = usageFs(
     {
       [sessionFile]: lines(toolMessage("d1", 12_000, "model-a", 1)),

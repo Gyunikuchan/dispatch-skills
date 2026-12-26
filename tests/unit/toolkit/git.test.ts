@@ -78,7 +78,6 @@ const fault = async (action: Promise<unknown>) => {
   return assert.fail("expected a Git fault");
 };
 
-/** A spawn rejection rethrows the original error: no `ToolError`, no `exit`. */
 const spawnFailure = async (action: Promise<unknown>) => {
   try {
     await action;
@@ -134,6 +133,18 @@ describe("silent Git exit on Windows", () => {
         exit: SILENT,
         subcommand: "config",
         run: async (deps: GitDeps) => await isSparseCheckout(deps, CWD),
+      },
+      {
+        label: "ancestry check, SILENT",
+        exit: SILENT,
+        subcommand: "merge-base",
+        run: async (deps: GitDeps) => await isAncestor(deps, CWD, "a", "b"),
+      },
+      {
+        label: "branch read, SILENT",
+        exit: SILENT,
+        subcommand: "symbolic-ref",
+        run: async (deps: GitDeps) => await headBranch(deps, CWD),
       },
     ];
 
@@ -196,14 +207,6 @@ describe("silent Git exit on Windows", () => {
 
     assert.equal(await testedTree(f.deps, "/tmp/session-x", CWD), "tree1");
     assert.equal(f.calls.length, 6);
-  });
-
-  test("an ancestry check retries and faults with attribution", async () => {
-    const f = scripted("win32", [silent]);
-    const message = await fault(isAncestor(f.deps, CWD, "a", "b"));
-
-    assert.equal(f.calls.length, 3);
-    assert.match(message, /git merge-base in \/work\/tree/u);
   });
 
   test("a write faults at once with attribution", async () => {
@@ -315,21 +318,6 @@ describe("Git spawn failure", () => {
     );
   });
 
-  test("a rejection that is no Error becomes a plain Error with attribution and no exit", async () => {
-    const deps: GitDeps = {
-      hostOs: "linux",
-      // oxlint-disable-next-line eslint/prefer-promise-reject-errors -- the case is a non-Error rejection
-      run: () => Promise.reject("boom"),
-    };
-
-    const error = await spawnFailure(gitRaw(deps, CWD, ["status"]));
-
-    assert.equal(
-      error.message,
-      "boom; Git did not start (no code): git status in /work/tree"
-    );
-  });
-
   test("a Windows read retries a transient spawn EPERM, EAGAIN or EBUSY and succeeds", async () => {
     for (const code of ["EPERM", "EAGAIN", "EBUSY"]) {
       const f = scripted("win32", [spawnError(code), ok("abc\n")]);
@@ -420,28 +408,17 @@ describe("Git spawn failure", () => {
     assert.equal(f.sleeps.length, 1);
   });
 
-  test("a write never retries a silent exit or an EPERM that is not from the spawn", async () => {
-    for (const first of [spawnError("EPERM"), silent]) {
-      const f = scripted("win32", [first]);
-      await (first instanceof Error ? spawnFailure : fault)(
-        gitRaw(f.deps, CWD, ["commit", "-m", "x"])
-      );
+  test("a write never retries an EPERM that is not from the spawn", async () => {
+    const f = scripted("win32", [spawnError("EPERM")]);
+    await spawnFailure(gitRaw(f.deps, CWD, ["commit", "-m", "x"]));
 
-      assert.equal(f.calls.length, 1);
-      assert.deepEqual(f.sleeps, []);
-    }
+    assert.equal(f.calls.length, 1);
+    assert.deepEqual(f.sleeps, []);
   });
 });
 
 describe("Git questions that exit 1 for no", () => {
   const no = { exit: 1, stdout: "", stderr: "" };
-
-  test("names the branch that Git prints", async () => {
-    assert.equal(
-      await headBranch(scripted("linux", [ok("main\n")]).deps, CWD),
-      "main"
-    );
-  });
 
   test("exit 1 answers no, and a killed Git faults although it reports exit 1", async () => {
     const answers = scripted("linux", [no]).deps;
@@ -492,16 +469,7 @@ describe("Git questions that exit 1 for no", () => {
   });
 });
 
-describe("headBranch", () => {
-  test("a silent exit retries, then faults instead of reading as detached", async () => {
-    const f = scripted("win32", [silent]);
-
-    const message = await fault(headBranch(f.deps, CWD));
-
-    assert.equal(f.calls.length, 3);
-    assert.match(message, /git symbolic-ref in \/work\/tree/u);
-  });
-
+describe("symbolic-ref", () => {
   test("a symbolic-ref that would write or delete the ref never retries", async () => {
     for (const args of [
       ["symbolic-ref", "HEAD", "refs/heads/x"],

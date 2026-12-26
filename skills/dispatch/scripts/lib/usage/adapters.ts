@@ -5,13 +5,13 @@ import { claudeCode } from "./claude.ts";
 import { codex } from "./codex.ts";
 import { copilot } from "./copilot.ts";
 import { opencode } from "./opencode.ts";
-import { readGap } from "./rows.ts";
+import { readGap } from "./store.ts";
 import type {
   HostUsageAdapter,
   HostUsageFs,
   SessionTree,
   StoreQuery,
-} from "./rows.ts";
+} from "./store.ts";
 
 export const USAGE_ADAPTERS: Readonly<Record<PlatformId, HostUsageAdapter>> = {
   agy,

@@ -46,7 +46,6 @@ const FIXTURE_TIMEOUT_MS = 1500;
 // A loaded Windows host can take seconds for the cmd shim and node to start, so a fixture that settles on its own exit gets this hang ceiling, not a tight budget.
 const SETTLE_CEILING_MS = 30_000;
 
-// Slack that teardown may add after a fixture's own timeout.
 const TEARDOWN_SLACK_MS = 2100;
 
 const PID_FILE_WAIT_MS = 5000;

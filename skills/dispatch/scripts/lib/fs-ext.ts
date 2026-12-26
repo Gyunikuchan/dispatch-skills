@@ -26,7 +26,7 @@ export const within = (root: string, candidate: string) => {
 export const strictlyWithin = (root: string, candidate: string) =>
   path.relative(root, candidate) !== "" && within(root, candidate);
 
-/** Whether two paths name the same location: resolved, without the Windows `\\?\` prefix, and case-insensitive on Windows. */
+/** Ignores the Windows `\\?\` prefix and, on Windows, case; follows no symlink. */
 export const samePath = (a: string, b: string) => {
   const left = path.resolve(a).replace(/^\\\\\?\\/u, "");
   const right = path.resolve(b).replace(/^\\\\\?\\/u, "");

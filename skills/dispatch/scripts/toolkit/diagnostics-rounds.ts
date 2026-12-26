@@ -1,6 +1,9 @@
-import { diagnosticSubject } from "./diagnostics-capture.ts";
 import { opt } from "./domain/defined.ts";
-import { reviewKey, UNRECORDED_NAME } from "./domain/diagnostic-events.ts";
+import {
+  diagnosticSubject,
+  reviewKey,
+  UNRECORDED_NAME,
+} from "./domain/diagnostic-events.ts";
 import type {
   InvocationFacts,
   ReviewChoiceFacts,
@@ -10,24 +13,28 @@ import {
   reviewKindOf,
   STEP_BACK_SUBJECT,
 } from "./domain/ids.ts";
-import { isRuling, latestRuling, SEVERITIES } from "./domain/severity.ts";
-import type { FindingRuling, SeverityCounts } from "./domain/severity.ts";
+import {
+  byRulingState,
+  isRuling,
+  isSeverity,
+  latestRuling,
+  noSeverities,
+} from "./domain/severity.ts";
 import { ROUND_CAUSES, STEP_BACK_OUTCOMES } from "./domain/types.ts";
-import { isSlotOutcome } from "./fanout/store.ts";
+import { readSlots } from "./fanout/store.ts";
 import type { SlotOutcome } from "./fanout/store.ts";
 import type { Fold } from "./records.ts";
 import { rowsOf, isAlternativeFix } from "./records.ts";
 import type { ReviewRound } from "./review-state.ts";
 import {
   reviewDirectory,
-  slotFilesOf,
   scanReviews,
   isRoundFile,
   reviewGenerationDirectory,
   isFindingsFile,
   slotRecord,
 } from "./review-state.ts";
-import { readStored } from "./stored-file.ts";
+import { shapedAs } from "./stored-file.ts";
 import type { Stored } from "./stored-file.ts";
 
 export interface RoundGeneration {
@@ -51,14 +58,13 @@ export interface ReviewedRound extends Pick<
 const keyOf = (session: string, review: string) =>
   reviewKey(diagnosticSubject(reviewDirectory(session, review)));
 
-/** `report` gets each file or directory that is malformed or cannot be read. */
 export const readReviewedRounds = (
   session: string,
   report: (problem: "corrupt" | "unreadable") => void
 ): ReviewedRound[] => {
   const accepted = <T>(
-    stored: Stored<unknown>,
-    accepts: (value: unknown) => value is T
+    stored: Stored<T>,
+    accepts: (value: T) => boolean = () => true
   ) => {
     if (stored.state === "ok" && accepts(stored.value)) {
       return stored.value;
@@ -72,8 +78,8 @@ export const readReviewedRounds = (
   // Earlier generations hold the findings of a re-run round; `scanReviews` reads only the current one.
   const earlierSlots = (roundDir: string, generation: number) => {
     try {
-      return slotFilesOf(roundDir, generation).flatMap(
-        (file) => accepted(readStored(file), isSlotOutcome) ?? []
+      return readSlots(reviewGenerationDirectory(roundDir, generation)).flatMap(
+        (slot) => accepted(slot) ?? []
       );
     } catch {
       report("unreadable");
@@ -90,7 +96,7 @@ export const readReviewedRounds = (
 
   return scan.rounds
     .flatMap((scanned): ReviewedRound[] => {
-      const round = accepted(scanned.round, isRoundFile);
+      const round = accepted(shapedAs(scanned.round, isRoundFile));
 
       if (round === null) {
         return [];
@@ -108,12 +114,9 @@ export const readReviewedRounds = (
       const current = generationOf(
         round.generation,
         scanned.slots.flatMap(
-          (file) =>
-            accepted(
-              file,
-              (value): value is SlotOutcome =>
-                isSlotOutcome(value) &&
-                round.roster.some((entry) => entry.slot === value.slot)
+          (saved) =>
+            accepted(saved, ({ slot }) =>
+              round.roster.some((entry) => entry.slot === slot)
             ) ?? []
         )
       );
@@ -129,7 +132,7 @@ export const readReviewedRounds = (
           findings:
             scanned.findings.state === "missing"
               ? null
-              : accepted(scanned.findings, isFindingsFile),
+              : accepted(shapedAs(scanned.findings, isFindingsFile)),
           current,
           generations: scanned.generations.map((generation) =>
             generation === round.generation
@@ -162,7 +165,6 @@ export const placesOf = (rounds: readonly ReviewedRound[]) =>
 
 // SECTION: slot runs
 
-/** Whether the round files name a native reviewer for the slot; a recorded responder decides over the roster. */
 export const recordedAsNative = ({
   target,
   outcome,
@@ -258,15 +260,8 @@ export const reviewFacts = (round: ReviewedRound, fold: Fold) => {
     return null;
   }
 
-  const ruled: Record<FindingRuling | "open", number> = {
-    accepted: 0,
-    rejected: 0,
-    duplicate: 0,
-    deferred: 0,
-    open: 0,
-  };
-
-  const raised: SeverityCounts = { MUST: 0, SHOULD: 0, CONSIDER: 0 };
+  const ruled = byRulingState(() => 0);
+  const raised = noSeverities();
   const reraised = new Set<string>();
   let recurring = 0;
   let fixInduced = 0;
@@ -281,10 +276,8 @@ export const reviewFacts = (round: ReviewedRound, fold: Fold) => {
 
     ruled[isRuling(ruling) ? ruling : "open"] += 1;
 
-    const severity = SEVERITIES.find((name) => name === finding.severity);
-
-    if (severity !== undefined) {
-      raised[severity] += 1;
+    if (isSeverity(finding.severity)) {
+      raised[finding.severity] += 1;
     }
 
     if (finding.recurrence || finding.unresolved) {
@@ -310,7 +303,6 @@ export const reviewFacts = (round: ReviewedRound, fold: Fold) => {
   return {
     phase: round.key,
     round: round.round,
-    cap: round.cap,
     ...ruled,
     raised,
     recurring,

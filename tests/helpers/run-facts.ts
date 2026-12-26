@@ -5,12 +5,12 @@ import type {
   InvocationFacts,
   RunFacts,
 } from "../../skills/dispatch/scripts/toolkit/domain/diagnostics-facts.ts";
+import { heuristics } from "../../skills/dispatch/scripts/toolkit/domain/diagnostics-heuristics.ts";
 import type {
   CATEGORIES,
   Finding,
 } from "../../skills/dispatch/scripts/toolkit/domain/diagnostics-types.ts";
 
-/** The facts of a run with no capture, review or retro note. */
 export const EMPTY_RUN: RunFacts = {
   phases: [],
   invocations: [],
@@ -46,7 +46,6 @@ export const invocation = (
   ...overrides,
 });
 
-/** An invocation that recorded no usage. */
 export const bare = (overrides: Partial<InvocationFacts> = {}) => {
   const { usage: _usage, ...rest } = invocation(overrides);
 
@@ -67,6 +66,10 @@ export const reviewRow = (
   raised: { MUST: 0, SHOULD: row.accepted + row.rejected, CONSIDER: 0 },
   ...row,
 });
+
+export const capTiming = (review: string, cap: number) => [
+  { review, round: 1, cap, slots: [] },
+];
 
 /** The facts of one complete review run on Windows. */
 export const facts = (overrides: Partial<RunFacts> = {}): RunFacts => ({
@@ -89,6 +92,13 @@ export const facts = (overrides: Partial<RunFacts> = {}): RunFacts => ({
   invocations: [invocation()],
   ...overrides,
 });
+
+export const unpricedFindings = (run: RunFacts) =>
+  heuristics(run, 1, undefined, {
+    total: { priced: false, reasons: new Set() },
+    groups: [],
+    agents: [],
+  });
 
 export const only = (findings: readonly Finding[], source: string) =>
   findings.filter((f) => f.source === source);

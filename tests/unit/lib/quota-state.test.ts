@@ -24,7 +24,6 @@ import type { DocStore } from "../../../skills/dispatch/scripts/lib/session-db.t
 import {
   deadCliFailures,
   emptyOutputBreakerOpen,
-  quotaBucket,
 } from "../../../skills/dispatch/scripts/policy/quota.ts";
 import {
   cliHealth,
@@ -50,7 +49,7 @@ const deadFailure: DeadCliEntry = {
 
 // SECTION: fixture
 
-// Independent of the store: these helpers spell the docs keys the way the former files were named.
+// Spelled apart from the store, so that a change of the stored key format fails a test.
 const hashOf = (parts: readonly (string | null)[]) =>
   crypto
     .createHash("sha256")
@@ -66,7 +65,6 @@ const emptyOutputBase = (target: EmptyOutputKey) =>
 const deadCliBase = (target: DeadCliKey) =>
   `.state/quota/dead-cli/${hashOf([target.platform, target.slot])}`;
 
-/** A session whose files and database both live in memory, so the test creates nothing on disk. */
 const setup = () => {
   const root = path.join(
     path.parse(os.tmpdir()).root,
@@ -88,13 +86,11 @@ const setup = () => {
 
   const store = quotaStore(sessionDir);
 
-  /** Whether a new wave at `clock` skips `target`. */
   const cooling = (target: QuotaKey = key, clock = now) =>
     cliHealth(store).quotaCooling(target, clock);
 
-  /** Records a quota failure of `target` at `at`, as a voice launched then does. */
   const fail = (target: QuotaKey, at: number) =>
-    store.observe(store.generation(target), quotaBucket(at), at);
+    store.observe(store.generation(target), at);
 
   const docs = (name: DocStore, prefix = "") =>
     readDb(sessionDir, (db) => listDocs(db, name, prefix));
@@ -119,7 +115,6 @@ const setup = () => {
 
 type Fixture = ReturnType<typeof setup>;
 
-/** Runs `body` on a fresh fixture and always cleans it up. */
 const withFixture = (body: (f: Fixture) => void) => () => {
   const f = setup();
 
@@ -135,7 +130,6 @@ const emptyOpen = (f: Fixture, target: EmptyOutputKey = emptyKey) =>
 const busy = () =>
   Object.assign(new Error("database is locked"), { errcode: 5 });
 
-/** Refuses every new connection as a busy database. */
 const refuseConnections = (f: Fixture) => {
   const { factory } = f.memory;
 
@@ -147,7 +141,6 @@ const refuseConnections = (f: Fixture) => {
   });
 };
 
-/** Lets connections open and read but refuses every write transaction as busy. */
 const refuseWrites = (f: Fixture) => {
   const raw = f.memory.factory.open(f.sessionDir, "existing");
   const exec = raw.exec.bind(raw);
@@ -191,6 +184,17 @@ const competeFor = (
     );
   });
 };
+
+test(
+  "a new wave finds a failure from the bucket before its own until the failure stops cooling",
+  withFixture((f) => {
+    const at = now - HOUR + 1;
+    f.fail(key, at);
+
+    assert.equal(f.cooling(), true);
+    assert.equal(f.cooling(key, at + HOUR), false);
+  })
+);
 
 // SECTION: session access
 
@@ -322,7 +326,7 @@ test(
     const old = f.store.generation(key);
     const fresh = f.store.renewGeneration(key);
 
-    assert.equal(f.store.observe(old, quotaBucket(now), now), true);
+    assert.equal(f.store.observe(old, now), true);
     assert.deepEqual(f.store.generation(key), fresh);
     assert.equal(f.cooling(), false);
   })
@@ -336,25 +340,6 @@ test(
     assert.equal(wave.quotaCooling(key, now), false);
     f.store.renewGeneration(key);
     wave.quotaFailed(key, now);
-    assert.equal(f.cooling(), false);
-  })
-);
-
-test(
-  "reprobe replaces the marker with one upsert and returns the stored generation",
-  withFixture((f) => {
-    const old = f.store.generation(key);
-
-    f.fail(key, now);
-    assert.equal(f.cooling(), true);
-
-    const fresh = f.store.renewGeneration(key);
-
-    assert.notEqual(fresh.generation, old.generation);
-    assert.deepEqual(
-      f.docs("quota", `${quotaBase()}/generation.json`).map((row) => row.body),
-      [fresh]
-    );
     assert.equal(f.cooling(), false);
   })
 );
@@ -761,7 +746,7 @@ test(
 
     for (const refused of [
       () => f.store.renewGeneration(key),
-      () => f.store.observe(marker, quotaBucket(now), now),
+      () => f.store.observe(marker, now),
       () => f.store.appendEmptyOutput(emptyKey, "empty-output-reset", now),
       () => f.store.appendDeadCli(deadTarget, deadFailure, now),
       () => f.store.latestDeadClis(),

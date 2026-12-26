@@ -19,14 +19,17 @@ import {
   splitOmitted,
 } from "./domain/finding-identity.ts";
 import type { reviewKindOf } from "./domain/ids.ts";
-import { FINDING_ID_SOURCE, reviewSubject } from "./domain/ids.ts";
+import { reviewSubject } from "./domain/ids.ts";
 import { parseReport } from "./domain/review-reply.ts";
 import {
+  duplicateOriginal,
+  isDecisiveRuling,
   isOmittedRating,
+  isSeverity,
   latestRuling,
-  SEVERITIES,
+  noSeverities,
 } from "./domain/severity.ts";
-import type { Severity } from "./domain/severity.ts";
+import type { DecisiveRuling, Severity } from "./domain/severity.ts";
 import { isLaunchedCli } from "./domain/usage-math.ts";
 import type { SlotOutcome } from "./fanout/store.ts";
 import { present } from "./narrow.ts";
@@ -34,12 +37,10 @@ import type { Fold } from "./records.ts";
 import { rowsOf } from "./records.ts";
 import type { slotRecord } from "./review-state.ts";
 
-const RATIONALE_FINDING = new RegExp(FINDING_ID_SOURCE, "u");
-
 interface IssueDraft {
   key: string;
   severity: Severity;
-  ruling?: "accepted" | "rejected";
+  ruling?: DecisiveRuling;
   identity?: Parameters<typeof matchFinding>[0];
   rows: Set<string>;
   /** The issue this one repeats: its original when ruled `duplicate`, else the matching issue of a later generation. */
@@ -97,7 +98,7 @@ export const reviewYieldFacts = (
     const found = rows.get(yieldRowKey(row)) ?? {
       ...row,
       rounds: 0,
-      raised: { MUST: 0, SHOULD: 0, CONSIDER: 0 },
+      raised: noSeverities(),
     };
 
     rows.set(yieldRowKey(row), found);
@@ -109,12 +110,6 @@ export const reviewYieldFacts = (
     rowOf(row);
   }
 
-  const toolRow = () =>
-    yieldRowKey(
-      rowOf({ kind: "tool", platform: "tool", model: null, effort: null })
-    );
-
-  // NOTE: a reserve serves its target slot, so the answering row follows the responder, not the slot's first model.
   const voiceOf = (
     round: ReviewedRound,
     generation: RoundGeneration,
@@ -186,12 +181,7 @@ export const reviewYieldFacts = (
     const voiceRows = (
       generation: RoundGeneration,
       sources: readonly string[]
-    ) =>
-      new Set(
-        sources.flatMap((name) =>
-          name === "tool" ? [toolRow()] : voiceOf(round, generation, name)
-        )
-      );
+    ) => new Set(sources.flatMap((slot) => voiceOf(round, generation, slot)));
 
     for (const generation of round.generations.toSorted(
       (a, b) => b.generation - a.generation
@@ -201,9 +191,9 @@ export const reviewYieldFacts = (
 
       if (generation === round.current) {
         for (const item of round.findings?.findings ?? []) {
-          const severity = SEVERITIES.find((name) => name === item.severity);
+          const { severity } = item;
 
-          if (severity === undefined) {
+          if (!isSeverity(severity)) {
             continue;
           }
 
@@ -218,9 +208,7 @@ export const reviewYieldFacts = (
             key: keyOf(item.id),
             severity,
             rows: voiceRows(generation, item.sources ?? []),
-            ...((verdict === "accepted" || verdict === "rejected") && {
-              ruling: verdict,
-            }),
+            ...(isDecisiveRuling(verdict) && { ruling: verdict }),
             ...(isRecord(item) &&
               typeof item["locus"] === "string" &&
               typeof item["category"] === "string" &&
@@ -238,7 +226,7 @@ export const reviewYieldFacts = (
           };
 
           if (verdict === "duplicate") {
-            const original = RATIONALE_FINDING.exec(rationale ?? "")?.[0];
+            const original = duplicateOriginal(rationale ?? "", item.id);
 
             duplicates.push({
               issue,

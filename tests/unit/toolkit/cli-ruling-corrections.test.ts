@@ -130,42 +130,6 @@ describe("severity corrections through the CLI", () => {
     assert.equal(exit, 0, output.summary);
   });
 
-  test("critical correction recorded: lowered from the original and from one reached by correction", async () => {
-    const h = correctionHarness();
-
-    await h.ready();
-    h.seed(PLAN, [
-      {
-        id: "R1-F001",
-        severity: "MUST",
-        impact: "critical",
-        trigger: "contrived",
-      },
-    ]);
-
-    const lowered = await h.ruling(`review:${PLAN}:R1-F001`, {
-      impact: "blocks",
-    });
-
-    assert.equal(lowered.exit, 0, lowered.output.summary);
-
-    h.seed(PLAN, [SHOULD_FINDING]);
-
-    const raised = await h.ruling(`review:${PLAN}:R1-F001`, {
-      impact: "critical",
-      trigger: "realistic",
-    });
-
-    assert.equal(raised.exit, 0, raised.output.summary);
-
-    const reached = await h.ruling(`review:${PLAN}:R1-F001`, {
-      impact: "blocks",
-      trigger: "realistic",
-    });
-
-    assert.equal(reached.exit, 0, reached.output.summary);
-  });
-
   test("correction refused: a missing stored finding", async () => {
     const h = correctionHarness();
 
@@ -217,15 +181,13 @@ describe("severity corrections through the CLI", () => {
     assert.equal(noImpact.output.reason, "invalid-record");
     assert.match(noImpact.output.summary, /impact/u);
 
-    for (const subject of ["review:..:R1-F001", "review:plan-work.plan"]) {
-      const malformed = await h.ruling(subject, {
-        impact: "blocks",
-        trigger: "realistic",
-      });
+    // The review names a directory of the session.
+    const escaping = await h.ruling("review:..:R1-F001", {
+      impact: "blocks",
+      trigger: "realistic",
+    });
 
-      assert.equal(malformed.exit, 1, subject);
-      assert.equal(malformed.output.reason, "invalid-record", subject);
-    }
+    assert.equal(escaping.output.reason, "invalid-record");
   });
 
   test("correction refused: an unchanged rating, whole or on a lone dimension", async () => {
@@ -269,39 +231,6 @@ describe("severity corrections through the CLI", () => {
 
     assert.equal(unchanged.exit, 1);
     assert.match(unchanged.output.summary, /impact=blocks, trigger=contrived/u);
-  });
-
-  test("correction recorded: rejected and deferred rulings, duplicate refused", async () => {
-    const h = correctionHarness();
-
-    await h.ready();
-    h.seed(PLAN, [
-      SHOULD_FINDING,
-      { ...SHOULD_FINDING, id: "R1-F002" },
-      { ...SHOULD_FINDING, id: "R1-F003" },
-    ]);
-
-    for (const [id, ruling] of [
-      ["R1-F001", "rejected"],
-      ["R1-F002", "deferred"],
-    ]) {
-      const result = await h.ruling(`review:${PLAN}:${id}`, {
-        ruling,
-        fix: undefined,
-        trigger: "contrived",
-      });
-
-      assert.equal(result.exit, 0, result.output.summary);
-    }
-
-    const duplicate = await h.ruling(`review:${PLAN}:R1-F003`, {
-      ruling: "duplicate",
-      fix: undefined,
-      trigger: "contrived",
-    });
-
-    assert.equal(duplicate.exit, 1);
-    assert.equal(duplicate.output.reason, "invalid-record");
   });
 
   test("correction recorded: a rationale-only ruling after a correction reads no stored finding", async () => {

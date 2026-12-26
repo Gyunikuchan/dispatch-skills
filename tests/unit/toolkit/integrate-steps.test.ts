@@ -13,6 +13,7 @@ import { binding } from "../../../skills/dispatch/scripts/toolkit/records.ts";
 import { submit } from "../../../skills/dispatch/scripts/toolkit/writers.ts";
 import { FILE_PLAN } from "../../helpers/artifacts.ts";
 import { listOf, narrow, text, withFields } from "../../helpers/guards.ts";
+import { recordEdit } from "../../helpers/ledger-setup.ts";
 import { crashAt } from "../../helpers/session-call.ts";
 import { taskStep } from "../../helpers/task-step.ts";
 import { checkRepo, rowsOf } from "./helpers/check-fixture.ts";
@@ -51,7 +52,7 @@ const candidate = async (
   return narrow(submitted.value, withFields({ candidate: text })).candidate;
 };
 
-// Runs only the integrate step of `worktree land`, the same function the retired integrate action ran, so a conflict it leaves is the state an older version left for continue and abort.
+// A conflict that this step leaves is the state that an older version left for `worktree continue` and `worktree abort`.
 const integrateStep = async (
   r: CheckRepo,
   task: string,
@@ -186,7 +187,7 @@ describe("integrate steps on the Git model", () => {
 
     const hashes = currentHashes(r.root, binding(foldLedger(r.session)));
 
-    await r.edit({
+    await recordEdit(r, {
       artifact: "plan",
       before: hashes.plan,
       after: hashes.plan,

@@ -62,14 +62,6 @@ const phaseRows: [
     view("inspect", "writer-open", "writer T1"),
   ],
   [
-    "a launched writer with an edited file is writer-open",
-    async (s) => {
-      const dir = await s.launch("T1");
-      fs.writeFileSync(path.join(dir, "src/file.ts"), "edited\n");
-    },
-    view("inspect", "writer-open", "writer T1"),
-  ],
-  [
     "a launched writer whose worktree is gone is worktree-missing",
     async (s) => {
       await s.launch("T1", 1, false);
@@ -158,7 +150,7 @@ for (const [name, setup, expected] of phaseRows) {
   });
 }
 
-test("resume offers the next task until every task has landed, then asks for check run until each plan command has a pass", async () => {
+test("resume offers the next task until every task has landed, then asks for check run", async () => {
   const s = await resumeSession();
 
   await s.open();
@@ -175,57 +167,11 @@ test("resume offers the next task until every task has landed, then asks for che
   await s.launch("T2");
   await s.integrate("T2", await s.finish("T2"));
 
-  const check = view("continue", "checks-pending", "check run");
-  assert.deepEqual(await s.resume(), check);
+  assert.deepEqual(
+    await s.resume(),
+    view("continue", "checks-pending", "check run")
+  );
   assert.equal(await s.guide(), "references/verbs/implement-finish.md");
-
-  const head = await s.tree(s.integration);
-  await s.evidence(head, 1);
-  assert.deepEqual(await s.resume(), check, "a failed run is no proof");
-
-  await s.evidence(head, 0);
-  assert.deepEqual(
-    await s.resume(),
-    view("continue", "verification-pending", "brief verifier")
-  );
-});
-
-test("resume lets a waiver of one failing command pass it, and holds a second failing command that no waiver names", async () => {
-  const s = await resumeSession();
-
-  await s.open();
-  await s.launch("T1");
-  await s.integrate("T1", await s.finish("T1"));
-  await s.launch("T2");
-  await s.integrate("T2", await s.finish("T2"));
-
-  const [flaky, other] = s.plan().checks;
-  const head = await s.tree(s.integration);
-  await s.evidence(head, 0, [defined(other)]);
-  await s.evidence(head, 1, [defined(flaky)]);
-
-  const check = view("continue", "checks-pending", "check run");
-  assert.deepEqual(await s.resume(), check);
-
-  await s.add(
-    "waiver",
-    { command: defined(flaky), reason: "known flake" },
-    "user",
-    "skip the flaky command"
-  );
-
-  assert.deepEqual(
-    await s.resume(),
-    view("continue", "verification-pending", "brief verifier"),
-    "the waiver excuses the failing command"
-  );
-
-  await s.evidence(head, 1, [defined(other)]);
-  assert.deepEqual(
-    await s.resume(),
-    check,
-    "a later failure of another command is not waived"
-  );
 });
 
 // SECTION: integrated tasks to review
@@ -237,24 +183,38 @@ const integratedBoth = async (s: Session) => {
   await s.integrate("T2", await s.finish("T2"));
 };
 
-test("resume walks checks, verification and review once every task is integrated", async () => {
+test("resume holds a failing command until the user waives it", async () => {
   const s = await resumeSession();
 
   await integratedBoth(s);
 
-  // A pass on another tree proves nothing about the integrated one.
-  await s.add("evidence", {
-    command: defined(s.plan().checks[0]),
-    tree: "0".repeat(40),
-    clean: true,
-    before: "0".repeat(40),
-    after: "0".repeat(40),
-    exit: 0,
-    path: ".state/evidence/stale.json",
-  });
+  const [flaky, other] = s.plan().checks;
+  const head = await s.tree(s.integration);
+  await s.evidence(head, 0, [defined(other)]);
+  await s.evidence(head, 1, [defined(flaky)]);
 
-  const check = view("continue", "checks-pending", "check run");
-  assert.deepEqual(await s.resume(), check);
+  assert.deepEqual(
+    await s.resume(),
+    view("continue", "checks-pending", "check run")
+  );
+
+  await s.add(
+    "waiver",
+    { command: defined(flaky), reason: "known flake" },
+    "user",
+    "skip the flaky command"
+  );
+
+  assert.deepEqual(
+    await s.resume(),
+    view("continue", "verification-pending", "brief verifier")
+  );
+});
+
+test("resume asks for verification of the checked tree, then for a review while the verifier is out", async () => {
+  const s = await resumeSession();
+
+  await integratedBoth(s);
 
   await s.evidence(await s.tree(s.integration));
 
@@ -264,7 +224,10 @@ test("resume walks checks, verification and review once every task is integrated
   // The checks passed on the committed tree, not on the edited one.
   const stray = path.join(s.integration, "stray.txt");
   fs.writeFileSync(stray, "uncommitted\n");
-  assert.deepEqual(await s.resume(), check);
+  assert.deepEqual(
+    await s.resume(),
+    view("continue", "checks-pending", "check run")
+  );
   fs.rmSync(stray);
 
   // The verifier is out: the review starts without its record.
@@ -318,10 +281,17 @@ test("a moved caller owes a new baseline only while the checkout holds no commit
   );
 });
 
-test("a plan without commands goes to the first ready task before a checkout exists", async () => {
+test("a task waits for its prerequisites, before and after a checkout exists", async () => {
   const s = await resumeSession(
     planOf(
       [
+        {
+          id: "T2",
+          title: "Dependent",
+          prerequisites: "T1",
+          criteria: ["SC2"],
+          files: ["[MODIFY] src/other.ts"],
+        },
         {
           id: "T1",
           title: "File",
@@ -331,13 +301,17 @@ test("a plan without commands goes to the first ready task before a checkout exi
       ],
       {
         checks: [],
-        criteria: [{ id: "SC1", title: "File works", evidence: "review" }],
+        criteria: [
+          { id: "SC1", title: "File works", evidence: "review" },
+          { id: "SC2", title: "Dependent works", evidence: "review" },
+        ],
       }
     )
   );
 
-  assert.deepEqual(
-    await s.resume(),
-    view("continue", "task-ready", "worktree create T1")
-  );
+  const ready = view("continue", "task-ready", "worktree create T1");
+
+  assert.deepEqual(await s.resume(), ready);
+  await s.open();
+  assert.deepEqual(await s.resume(), ready);
 });

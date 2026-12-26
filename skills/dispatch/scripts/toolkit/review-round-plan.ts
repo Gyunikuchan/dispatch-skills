@@ -5,7 +5,6 @@ import { writeAtomic, writeJsonAtomic } from "../lib/node-fs-ext.ts";
 import { ToolError } from "../lib/tool-error.ts";
 import type { RosterSlot } from "../policy/roster.ts";
 import { rejectionRequest } from "./confirmations.ts";
-import type { ConfirmationRound } from "./confirmations.ts";
 import { canonical } from "./contained-path.ts";
 import { governedText } from "./domain/document-lint.ts";
 import { isArtifactReviewKind } from "./domain/ids.ts";
@@ -40,7 +39,7 @@ import {
   sameReviewCapture,
   targetSnapshotFile,
 } from "./review-state.ts";
-import type { Round, RoundMode } from "./review-state.ts";
+import type { FinishedRound, Round, RoundMode } from "./review-state.ts";
 
 interface RoundPlan {
   round: Round;
@@ -70,13 +69,12 @@ const savedSlot = (view: RoundView, round: Round | null, name: string) =>
     ...(round?.roster ?? []),
   ].find((slot) => slot.slot === name);
 
-// Later rounds anchor target selection and decisive rulings to the latest substantive round.
 const latestSubstantive = ({ earlier }: RoundView) =>
   earlier.findLast(({ metadata }) => metadata.mode !== "confirmation");
 
 const acceptedSeverities = (
   view: RoundView,
-  value: ConfirmationRound | undefined
+  value: FinishedRound | undefined
 ) => {
   const { review } = view.env;
   const rulings = rulingRows(view.env);
@@ -86,10 +84,7 @@ const acceptedSeverities = (
   );
 };
 
-const decisiveRound = (
-  view: RoundView,
-  value: ConfirmationRound | undefined
-) => {
+const decisiveRound = (view: RoundView, value: FinishedRound | undefined) => {
   if (!value) {
     return false;
   }
@@ -120,7 +115,6 @@ const rerunSlots = (view: RoundView) => {
   return failedRound?.roster.filter((slot) => !slot.reserve) ?? [];
 };
 
-/** A saved round keeps its mark; a new one gets it when nothing requires it. */
 const optionalMark = (
   { admitted, n }: RoundView,
   saved: Round | null
@@ -204,7 +198,6 @@ const staffing = (
 
 // SECTION: Change since the last review
 
-// Accepted findings that no reviewer has checked yet: accepted after the latest round that reviewed a target.
 const acceptedSinceReview = (view: RoundView) => {
   const window = latestSubstantive(view)?.metadata.startSeq;
 
@@ -426,7 +419,6 @@ const planGeneration = async (
       })
     );
 
-  // The fast path needs the captured identity the previous round reviewed; an accepted MUST or a moved target keeps the standard prompt.
   const confirmsOnly =
     !isWholeTargetRound(staffed) &&
     requests.length > 0 &&
@@ -436,7 +428,6 @@ const planGeneration = async (
 
   const mode: RoundMode = confirmsOnly ? "confirmation" : staffed.mode;
 
-  // A confirmation request names its source slot, which the round must still hold from its original run.
   const savedSourceOf = (source: string) => {
     const slot = savedSlot(view, saved, source);
 
@@ -584,7 +575,6 @@ const writeGeneration = async (
   return value;
 };
 
-// The artifact lints against its bound governing artifacts before any snapshot or reviewer launch.
 const assertLint = ({ kind, cache, artifact, ctx }: ReviewRoundEnv) => {
   if (!isArtifactReviewKind(kind)) {
     return [];

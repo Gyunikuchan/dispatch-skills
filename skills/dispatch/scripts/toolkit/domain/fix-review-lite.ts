@@ -1,16 +1,17 @@
-import { isGitObjectId, parseLiteNoteKey, SYNC_REVIEW_KEY } from "./ids.ts";
+import {
+  ARTIFACT_REVIEW_KINDS,
+  isGitObjectId,
+  parseLiteNoteKey,
+  SYNC_REVIEW_KEY,
+} from "./ids.ts";
 import { CODE_SPAN, codeSpans } from "./markdown-structure.ts";
+import { excludeSpec } from "./pathspec.ts";
 import { parseLineRef } from "./relative-path.ts";
 import type { FileRef } from "./relative-path.ts";
+import type { ReviewKind } from "./types.ts";
 
 // A leading-dot name such as `.env` has its extension in the last segment, so it counts.
 const WHOLE_FILE = /^[^\s:`]*\.[A-Za-z0-9]{1,8}$/u;
-
-// Rendered pathspecs are double-quoted; these characters pass bash, PowerShell and cmd unchanged.
-const SAFE_CHAR = /[A-Za-z0-9._/@+-]/u;
-
-export const safePathspec = (value: string) =>
-  value !== "" && Array.from(value).every((char) => SAFE_CHAR.test(char));
 
 // Removed and context lines carry no claim.
 export const addedCitations = (diff: string) => {
@@ -51,22 +52,6 @@ const citationOf = (span: string, last: string | null): FileRef | null => {
   return WHOLE_FILE.test(span) ? { path: span, start: null, end: null } : null;
 };
 
-// One `?` per UTF-8 byte outside the safe set, so no shell or pathspec metacharacter survives.
-const shellSafeGlob = (value: string) =>
-  [...Buffer.from(value, "utf-8")]
-    .map((byte) => String.fromCodePoint(byte))
-    .map((char) => (SAFE_CHAR.test(char) ? char : "?"))
-    .join("");
-
-/** A pathspec to put in double quotes. */
-export const includeSpec = (value: string) =>
-  safePathspec(value) ? value : `:(glob)${shellSafeGlob(value)}`;
-
-export const excludeSpec = (value: string) =>
-  safePathspec(value)
-    ? `:(exclude,literal)${value}`
-    : `:(exclude,glob)${shellSafeGlob(value)}`;
-
 /** The command that the explorer runs with `<name>` replaced; the brief states when it adds `-w`. */
 export const consumerSearchText = (excludes: readonly string[]) =>
   [
@@ -74,7 +59,7 @@ export const consumerSearchText = (excludes: readonly string[]) =>
     ...excludes.map((value) => `"${excludeSpec(value)}"`),
   ].join(" ");
 
-export type LiteReviewKind = "plan" | "design" | "code" | "sync";
+export type LiteReviewKind = ReviewKind | "sync";
 
 /** The part of a lite review's ledger note that the tool reads; the orchestrator adds free text after `; `. The governed `hash` or the `commits` limit which debt it clears. */
 export const liteNoteSkeleton = (
@@ -95,8 +80,10 @@ export const skippedNote = (hash: string, reason: string) =>
   `mode=skipped; hash=${hash}; reason=${reason}`;
 
 // A reviewed note ends after its kind or goes on with `; ` and free text, also over several lines; a skipped note ends with its one-line reason, which may hold `;`.
-const LITE_NOTE =
-  /^mode=(?<mode>reviewed|skipped); hash=(?<hash>sha256:[0-9a-f]{64}); (?:(?<kind>kind (?:plan|design))(?:;[\s\S]*)?|reason=\S.*)$/u;
+const LITE_NOTE = new RegExp(
+  String.raw`^mode=(?<mode>reviewed|skipped); hash=(?<hash>sha256:[0-9a-f]{64}); (?:(?<kind>kind (?:${ARTIFACT_REVIEW_KINDS.join("|")}))(?:;[\s\S]*)?|reason=\S.*)$`,
+  "u"
+);
 
 // A skeleton field left unfilled: `<` opens it at a letter or digit and not after a word character, `>` closes it with no space before. `Map<string, T>` and `took <4 ms and >3 runs` are text.
 const PLACEHOLDER = /(?<!\w)<[A-Za-z0-9](?:[^<>]*[^<>\s])?>/u;

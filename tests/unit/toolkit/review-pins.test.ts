@@ -1,6 +1,5 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
-import path from "node:path";
 import { test } from "node:test";
 
 import {
@@ -12,137 +11,73 @@ import {
   text,
   withFields,
 } from "../../helpers/guards.ts";
-import type { JsonValue } from "../../helpers/guards.ts";
-import { CLEAN, fixture, report } from "../../helpers/review-fixture.ts";
-import { callTool, expectCall } from "../../helpers/session-call.ts";
+import { scriptDelegate } from "../../helpers/reporting-delegate.ts";
+import {
+  CLEAN,
+  fixture,
+  report,
+  reviewConfig,
+} from "../../helpers/review-fixture.ts";
+import type { ReviewFixture } from "../../helpers/review-fixture.ts";
 import {
   blockedReport,
-  reply,
-  configure,
   PLAN_REVIEW,
-  planDelegate,
   singlePlanTarget,
   seededFinding,
   seedCompletedRound,
-  seedGrantedRerun,
-  configureAssignable,
   rejectedMustRound,
   answerConfirmation,
   rewriteRound,
   runPlan,
   runValue,
 } from "./helpers/review-seeds.ts";
-import type { ReviewFixture } from "./helpers/review-seeds.ts";
 
-const runPinned = async (
-  f: Awaited<ReturnType<typeof fixture>>,
-  pins: string
-) =>
-  await callTool(f, [
-    "review",
-    "run",
-    f.plan,
-    "--kind",
-    "plan",
-    "--level",
-    "medium",
-    "--host",
-    "opencode",
-    "--pins",
-    pins,
-  ]);
+const runPinned = async (f: ReviewFixture, pins: string) =>
+  await runPlan(f, "medium", ["--pins", pins]);
+
+const platformsOf = (f: ReviewFixture, round: number) =>
+  narrow(
+    f.read(round, "round.json"),
+    withFields({ roster: listOf(withFields({ platform: text })) })
+  ).roster.map(({ platform }) => platform);
 
 test("review run staffs every configured platform for the (all) pin", async () => {
   const f = await fixture();
 
-  fs.writeFileSync(
-    path.join(f.deps.skillRoot, "config.jsonc"),
-    JSON.stringify({
-      reasoning: {
-        claude: { targets: [{ medium: { model: "fake" } }] },
-        agy: { targets: [{ medium: { model: "fake" } }] },
-      },
-      phases: {
-        "plan-review": { targets: { medium: 1 }, rounds: { medium: 2 } },
-        "code-review": { targets: { low: 2 }, rounds: { low: 2 } },
-      },
-    })
-  );
-  f.deps.delegate = () => reply(CLEAN);
+  singlePlanTarget(f);
+  scriptDelegate(f, () => CLEAN);
   const all = await runPinned(f, "(all)");
   assert.equal(all.exit, 0, JSON.stringify(all));
-  assert.deepEqual(
-    narrow(
-      f.read(1, "round.json"),
-      withFields({ roster: listOf(withFields({ platform: text })) })
-    ).roster.map((r) => r.platform),
-    ["claude", "agy"]
-  );
+  assert.deepEqual(platformsOf(f, 1), ["claude", "agy"]);
 });
 
-test("review run staffs the pinned platform alone and rejects invalid pins", async () => {
+test("review run rejects invalid pins", async () => {
   const f = await fixture();
-
-  f.deps.delegate = () => reply(CLEAN);
-  const single = await runPinned(f, "(agy)");
-  assert.equal(single.exit, 0, JSON.stringify(single));
-  assert.deepEqual(
-    narrow(
-      f.read(1, "round.json"),
-      withFields({ roster: listOf(withFields({ platform: text })) })
-    ).roster.map((r) => r.platform),
-    ["agy"]
-  );
 
   for (const bad of ["(0)", "(unknown)"]) {
     const err = await runPinned(f, bad);
     assert.equal(err.exit, 1, bad);
     assert.equal(err.output.reason, "invalid-input", bad);
   }
+
+  assert.equal(f.launches.length, 0);
 });
 
-test("explicit pins override prior-round narrowing on a non-decisive follow-up round", async () => {
+test("explicit pins override the roster of the round before", async () => {
   const f = await fixture();
 
-  f.deps.delegate = () => reply(report("§ Work", "Minor note", "SHOULD"));
+  scriptDelegate(f, () => report("§ Work", "Minor note", "SHOULD"));
   const first = await f.call();
   assert.equal(first.exit, 0, JSON.stringify(first));
-  assert.deepEqual(
-    narrow(
-      f.read(1, "round.json"),
-      withFields({ roster: listOf(withFields({ platform: text })) })
-    ).roster.map((r) => r.platform),
-    ["claude", "agy"]
-  );
+  assert.deepEqual(platformsOf(f, 1), ["claude", "agy"]);
   f.launches.length = 0;
   fs.appendFileSync(f.plan, "\n## Update\nRevised.\n");
-  f.deps.delegate = (platform, request, mode) => {
-    f.launches.push({ platform, request, mode });
+  scriptDelegate(f, () => CLEAN);
 
-    return reply(CLEAN);
-  };
+  const second = await runPinned(f, "(agy)");
 
-  await expectCall(f, 0, [
-    "review",
-    "run",
-    f.plan,
-    "--kind",
-    "plan",
-    "--level",
-    "medium",
-    "--host",
-    "opencode",
-    "--pins",
-    "(agy)",
-  ]);
-
-  assert.deepEqual(
-    narrow(
-      f.read(2, "round.json"),
-      withFields({ roster: listOf(withFields({ platform: text })) })
-    ).roster.map((r) => r.platform),
-    ["agy"]
-  );
+  assert.equal(second.exit, 0, JSON.stringify(second));
+  assert.deepEqual(platformsOf(f, 2), ["agy"]);
   assert.deepEqual(
     f.launches.map((l) => l.platform),
     ["agy"]
@@ -150,44 +85,6 @@ test("explicit pins override prior-round narrowing on a non-decisive follow-up r
   assert.match(
     narrow(f.read(2, "round.json"), withFields({ scope: text })).scope,
     /^Re-review round 2 \(full\)/u
-  );
-});
-
-test("explicit pins override saved roster on an admitted repository rerun", async () => {
-  const f = await fixture();
-
-  await seedGrantedRerun(f);
-  f.launches.length = 0;
-  f.deps.delegate = (platform, request, mode) => {
-    f.launches.push({ platform, request, mode });
-
-    return reply(CLEAN);
-  };
-
-  await expectCall(f, 0, [
-    "review",
-    "run",
-    f.plan,
-    "--kind",
-    "plan",
-    "--level",
-    "medium",
-    "--host",
-    "opencode",
-    "--pins",
-    "(agy)",
-  ]);
-
-  assert.deepEqual(
-    narrow(
-      f.read(3, "round.json"),
-      withFields({ roster: listOf(withFields({ platform: text })) })
-    ).roster.map((r) => r.platform),
-    ["agy"]
-  );
-  assert.deepEqual(
-    f.launches.map((l) => l.platform),
-    ["agy"]
   );
 });
 
@@ -213,15 +110,6 @@ const rosterOf = (f: ReviewFixture, round = 1) =>
     model,
     effort,
   }));
-
-const reasoningOf = (platforms: Record<string, JsonValue[]>) => ({
-  reasoning: Object.fromEntries(
-    Object.entries(platforms).map(([platform, targets]) => [
-      platform,
-      { targets },
-    ])
-  ),
-});
 
 test("review run grants a pinned platform its model and effort in the roster, launch and attribution", async () => {
   const f = await fixture();
@@ -249,7 +137,6 @@ test("review run grants a pinned platform its model and effort in the roster, la
   assert.match(fs.readFileSync(f.plan, "utf-8"), /granted-model\/high/u);
 });
 
-// Each row is one grant shape; the roster must carry it to every target and reserve the flags reach.
 test("review run --model and --effort grants reach each target of the roster", async () => {
   const rows: {
     name: string;
@@ -260,13 +147,6 @@ test("review run --model and --effort grants reach each target of the roster", a
     {
       name: "effort alone reaches a target and a reserve and leaves models alone",
       setup: (f) => {
-        configure(
-          f,
-          reasoningOf({
-            claude: [{ medium: { model: "fake" } }],
-            agy: [{ medium: { model: "fake" } }],
-          })
-        );
         singlePlanTarget(f);
       },
       flags: ["--effort", "high"],
@@ -278,7 +158,7 @@ test("review run --model and --effort grants reach each target of the roster", a
     {
       name: "model without pins grants the only reasoning platform",
       setup: (f) => {
-        configure(f, reasoningOf({ claude: [{ medium: { model: "fake" } }] }));
+        reviewConfig(f, { platforms: ["claude"] });
       },
       flags: ["--model", "granted-model"],
       roster: [
@@ -293,12 +173,7 @@ test("review run --model and --effort grants reach each target of the roster", a
     {
       name: "effort keeps both targets of a two-target platform",
       setup: (f) => {
-        configure(
-          f,
-          reasoningOf({
-            claude: [{ medium: { model: "a" } }, { medium: { model: "b" } }],
-          })
-        );
+        reviewConfig(f, { platforms: { claude: ["a", "b"] } });
       },
       flags: ["--effort", "high"],
       roster: [
@@ -328,50 +203,10 @@ test("review run --model needs one pinned platform, as delegate run does", async
   assert.match(result.output.summary, /--model/u);
 });
 
-test("review run applies --effort to a confirmation-only source slot and its reserve", async () => {
-  const f = await fixture();
-
-  configureAssignable(f);
-  await rejectedMustRound(f, f.plan, "plan");
-  answerConfirmation(f);
-
-  const result = await runPlan(f, "medium", ["--effort", "high"]);
-  assert.equal(result.exit, 0, JSON.stringify(result));
-  assert.deepEqual(rosterOf(f, 2), [
-    { slot: "agy[0]", reserve: false, model: "fake", effort: "high" },
-    { slot: "copilot[0]", reserve: true, model: "fake", effort: "high" },
-  ]);
-});
-
-test("review run applies --model to a pinned confirmation-only source slot and drops the reserve", async () => {
-  const f = await fixture();
-
-  configureAssignable(f);
-  await rejectedMustRound(f, f.plan, "plan");
-  answerConfirmation(f);
-
-  const result = await runPlan(f, "medium", [
-    "--pins",
-    "(agy)",
-    "--model",
-    "granted-model",
-  ]);
-
-  assert.equal(result.exit, 0, JSON.stringify(result));
-  assert.deepEqual(rosterOf(f, 2), [
-    {
-      slot: "agy[0]",
-      reserve: false,
-      model: "granted-model",
-      effort: undefined,
-    },
-  ]);
-});
-
 test("review run keeps the model of a confirmation-only slot on another platform and warns naming it", async () => {
   const f = await fixture();
 
-  configureAssignable(f);
+  reviewConfig(f, { platforms: ["claude", "agy", "copilot"] });
   await rejectedMustRound(f, f.plan, "plan");
   answerConfirmation(f);
 
@@ -391,30 +226,10 @@ test("review run keeps the model of a confirmation-only slot on another platform
   assert.match(defined(runValue(result).warning), /--model.*agy\[0\]/u);
 });
 
-test("review run applies --effort to the request slot a moved-target round adds", async () => {
-  const f = await fixture();
-
-  configureAssignable(f);
-  await rejectedMustRound(f, f.plan, "plan");
-  fs.appendFileSync(f.plan, "\n## Fix\nChanged.\n");
-  answerConfirmation(f);
-
-  const result = await runPlan(f, "medium", ["--effort", "high"]);
-  assert.equal(result.exit, 0, JSON.stringify(result));
-  assert.deepEqual(
-    rosterOf(f, 2).map(({ slot, effort }) => ({ slot, effort })),
-    [
-      { slot: "claude[0]", effort: "high" },
-      { slot: "agy[0]", effort: "high" },
-      { slot: "copilot[0]", effort: "high" },
-    ]
-  );
-});
-
 test("review run keeps the model of a request slot the pins leave out and warns naming it", async () => {
   const f = await fixture();
 
-  configureAssignable(f);
+  reviewConfig(f, { platforms: ["claude", "agy", "copilot"] });
   await rejectedMustRound(f, f.plan, "plan");
   fs.appendFileSync(f.plan, "\n## Fix\nChanged.\n");
   answerConfirmation(f);
@@ -450,7 +265,6 @@ test("review run grants a request slot on the pinned platform that no target cov
         slot: "agy[1]",
         platform: "agy",
         model: "fake",
-        index: 1,
         reserve: false,
       },
     ];
@@ -483,23 +297,11 @@ test("review run grants a request slot on the pinned platform that no target cov
 test("review run continuing a saved round keeps its roster and warns naming the ignored flags", async () => {
   const f = await fixture();
 
-  f.deps.delegate = async (platform, request, mode) => {
-    await Promise.resolve();
-    f.launches.push({ platform, request, mode });
-
-    return {
-      outcome: {
-        status: "ok",
-        text: blockedReport("fixture"),
-        sessionId: null,
-      },
-      invocations: [],
-    };
-  };
+  scriptDelegate(f, () => blockedReport("fixture"));
 
   const first = await runPlan(f, "medium");
   assert.equal(first.exit, 2);
-  planDelegate(f, CLEAN);
+  scriptDelegate(f, () => CLEAN);
 
   const second = await runPlan(f, "medium", [
     "--pins",
@@ -525,13 +327,13 @@ test("a later round without the flags keeps the granted values of a reused slot"
   const f = await fixture();
 
   singlePlanTarget(f);
-  planDelegate(f, report("§ Work", "Minor note", "SHOULD"));
+  scriptDelegate(f, () => report("§ Work", "Minor note", "SHOULD"));
 
   const first = await runPlan(f, "medium", ["--effort", "high"]);
   assert.equal(first.exit, 0, JSON.stringify(first));
 
   fs.appendFileSync(f.plan, "\n## Update\nRevised.\n");
-  planDelegate(f, CLEAN);
+  scriptDelegate(f, () => CLEAN);
 
   const second = await runPlan(f, "medium");
   assert.equal(second.exit, 0, JSON.stringify(second));

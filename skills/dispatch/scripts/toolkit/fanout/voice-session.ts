@@ -8,6 +8,7 @@ import type { PlatformId } from "../../lib/platform-registry.ts";
 import { validSessionId } from "../../lib/session-id.ts";
 import { SPECS } from "../../platforms/index.ts";
 import { savedBaseline } from "../../platforms/measure.ts";
+import { reportedSession } from "../../platforms/response.ts";
 import {
   LAUNCH_MARKS,
   launchMarksOf,
@@ -80,7 +81,7 @@ const isSavedSession = (value: unknown): value is SavedSession =>
   isCount(value["resumesUsed"]) &&
   isCount(value["reportResumes"]);
 
-// An invalid saved launch is dropped whole; it never marks the state stale.
+// An invalid saved launch is dropped whole; the rest of the state stays valid.
 const validOpenLaunch = (value: unknown): LaunchStart | undefined => {
   if (!isRecord(value)) {
     return undefined;
@@ -158,7 +159,7 @@ export const openVoiceSession = (
       fs.rmSync(statePath, { force: true });
     } catch {
       void 0;
-      // State writes stay disabled; a leftover file is rejected as stale.
+      // State writes stay off until the next launch.
     }
   };
 
@@ -183,7 +184,7 @@ export const openVoiceSession = (
 
     const sessionId =
       validSessionId(saved.sessionId) ??
-      (leftover ? SPECS[platform].report(leftover).session({}) : null);
+      (leftover ? reportedSession(SPECS[platform].report(leftover), {}) : null);
 
     if (
       sessionId === null ||
@@ -210,7 +211,7 @@ export const openVoiceSession = (
     };
   };
 
-  /** Where the last run of this voice in this generation stopped; undefined when its file cannot continue it. */
+  /** Undefined when the state file cannot continue the voice. */
   const load = () => {
     const saved = readSaved(statePath);
 

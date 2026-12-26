@@ -7,7 +7,6 @@ import { linkTargets, requiredLinks } from "../../scripts/doc-links.ts";
 import {
   growthErrors,
   measure,
-  readingLine,
   VERB_READS,
   VERBS,
 } from "../../scripts/reading-size.ts";
@@ -133,5 +132,4 @@ test("only a reading above its limit is growth", () => {
   assert.deepEqual(growthErrors("plan", 201, 200), [
     "plan reads 201 bytes, above its limit 200",
   ]);
-  assert.equal(readingLine("plan", 151, 200), "plan: 151 bytes (limit 200)");
 });

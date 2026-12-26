@@ -1,16 +1,16 @@
-// Antigravity: headless accept-edits mode; token, subscription, and execution
-// failures cascade to the next mode; a spilled brief is reachable through `--add-dir`; resume `conversation://<id>`.
-
 import type { JsonObject } from "../lib/json.ts";
-import { hasText, isRecord } from "../lib/json.ts";
+import { hasText, isRecord, row } from "../lib/json.ts";
 import { configEnv } from "../lib/platform-registry.ts";
 import type { OsEnv } from "../lib/platform.ts";
-import { validSessionId } from "../lib/session-id.ts";
 import { agyProfileRoot, normalizeAgyModelEffort } from "../lib/usage/agy.ts";
-import { mapCounters, row } from "../lib/usage/read.ts";
+import {
+  addCounters,
+  emptyModelMap,
+  pickCounters,
+} from "../lib/usage/counters.ts";
+import type { DiagnosticModelUsage } from "../lib/usage/counters.ts";
+import { mapCounters } from "../lib/usage/read.ts";
 import type { FieldMap } from "../lib/usage/read.ts";
-import { addCounters, emptyModelMap, pickCounters } from "../lib/usage/rows.ts";
-import type { DiagnosticModelUsage } from "../lib/usage/rows.ts";
 import { flag } from "./flags.ts";
 import { osDirname, osJoin } from "./os-path.ts";
 import { classifyFailure, exitDetail, failOutcome } from "./response.ts";
@@ -249,10 +249,11 @@ export const agy: SpecOf<"agy"> = {
   silentUntilExit: true,
   stopHidesSession: true,
   storeDir: (osEnv, mode) => agyProfileRoot(osEnv.home, profileOf(mode)),
-  argv(req, mode) {
+  env: (mode) => ({ [PROFILE_ENV]: profileOf(mode) }),
+  argv(req) {
     const seconds = Math.max(1, Math.ceil(req.timeoutMs / 1000));
 
-    const argv = [
+    return [
       req.binary,
       "--print",
       req.prompt,
@@ -269,19 +270,13 @@ export const agy: SpecOf<"agy"> = {
       "accept-edits",
       "--dangerously-skip-permissions",
     ];
-
-    return {
-      argv,
-      env: { [PROFILE_ENV]: profileOf(mode) },
-      cwd: req.cwd,
-    };
   },
   report(stdout) {
     const envelope = parseEnvelope(stdout);
 
     return {
       usage: envelope?.usage,
-      session: () => validSessionId(envelope?.conversationId ?? null),
+      session: () => envelope?.conversationId ?? null,
       outcome: (out) => agyOutcome(out, envelope),
     };
   },

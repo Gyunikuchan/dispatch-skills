@@ -1,6 +1,4 @@
-// Review roster: level → phase policy (`targets`, `only`) → pins → the phase's
-// `order` → `-m`/`-e` collapse → count cut → reserves.
-
+import { platformEntries } from "../lib/config-types.ts";
 import type {
   PhasePolicy,
   PlatformMap,
@@ -15,8 +13,7 @@ import type { PlatformId } from "../lib/platform-registry.ts";
 
 export interface RosterSlot {
   slot: string;
-  platform: string;
-  index: number;
+  platform: PlatformId;
   model?: string | readonly string[];
   effort?: string;
   sandbox?: boolean;
@@ -24,22 +21,7 @@ export interface RosterSlot {
   reserve: boolean;
 }
 
-// SECTION: Sparse level maps
-
 /** Exact level, else the nearest defined below, else the lowest defined above. */
-const selectLevel = (defined: readonly Level[], level: Level) => {
-  const requested = LEVELS.indexOf(level);
-
-  const ordered = [...defined].toSorted(
-    (a, b) => LEVELS.indexOf(a) - LEVELS.indexOf(b)
-  );
-
-  return (
-    ordered.findLast((item) => LEVELS.indexOf(item) <= requested) ??
-    ordered.find((item) => LEVELS.indexOf(item) > requested)
-  );
-};
-
 export const resolveLevel = <T>(
   map: LevelMap<T> | undefined,
   level: Level
@@ -48,10 +30,11 @@ export const resolveLevel = <T>(
     return undefined;
   }
 
-  const chosen = selectLevel(
-    LEVELS.filter((item) => map[item] !== undefined),
-    level
-  );
+  const defined = LEVELS.filter((item) => map[item] !== undefined);
+  const requested = LEVELS.indexOf(level);
+
+  const chosen =
+    defined.findLast((item) => LEVELS.indexOf(item) <= requested) ?? defined[0];
 
   return chosen === undefined ? undefined : map[chosen];
 };
@@ -63,7 +46,6 @@ export type Pins =
   | { kind: "count"; count: number }
   | { kind: "all" };
 
-/** Parses `(a,b)`, `(3)`, or `(all)`; a count or `all` must stand alone. */
 export const parsePins: (text: string) => Pins = (text) => {
   const inner = /^\(\s*(?<rg1>.*?)\s*\)$/u.exec(text.trim())?.[1];
 
@@ -194,9 +176,9 @@ export interface RosterInput {
   pins?: Pins | null;
   overrides?: Overrides;
   host: PlatformId | null;
-  /** Unpinned selection keeps only live platforms; absent means every platform is live. */
+  /** Unpinned selection drops a CLI slot whose platform is not live; absent means every platform is live. */
   liveness?: Readonly<Record<string, boolean>> | undefined;
-  /** Unpinned selection drops a sandboxed platform marked false; absent means every platform is supported. */
+  /** Unpinned selection drops a sandboxed CLI slot whose platform is marked false; absent means every platform is supported. */
   sandboxSupported?: Readonly<Record<string, boolean>>;
 }
 
@@ -216,13 +198,13 @@ export interface Roster {
   underfill?: Underfill;
 }
 
-type Candidate = Omit<RosterSlot, "slot" | "index" | "reserve">;
+type Candidate = Omit<RosterSlot, "slot" | "reserve">;
 
 const candidates = (input: RosterInput) => {
   const only = input.policy?.only;
 
-  return Object.entries(input.reasoning).flatMap(([platform, delegate]) =>
-    only && !only.some((key) => key === platform)
+  return platformEntries(input.reasoning).flatMap(([platform, delegate]) =>
+    only && !only.includes(platform)
       ? []
       : delegate.targets.map((map): Candidate => ({
           platform,
@@ -239,26 +221,11 @@ const demote = (list: readonly Candidate[], host: PlatformId | null) => {
   return [...list.filter((item) => !own(item)), ...list.filter(own)];
 };
 
-/** Every value keeps one platform's targets in written order, because `platform[index]` slot identity counts them by position. */
-const arrange = (
-  list: readonly Candidate[],
-  host: PlatformId | null,
-  order: ReviewerOrder = "config-order"
-) => {
-  if (order === "config-order") {
-    return list;
-  }
-
-  const hostLast = demote(list, host);
-
-  if (order === "diversity-deep") {
-    return hostLast;
-  }
-
+const roundRobin = (list: readonly Candidate[]) => {
   const taken = new Map<string, number>();
 
-  // Round robin: the stable sort keeps the platform sequence inside each turn.
-  return hostLast
+  // The stable sort keeps the platform sequence inside each turn.
+  return list
     .map((item) => {
       const turn = taken.get(item.platform) ?? 0;
       taken.set(item.platform, turn + 1);
@@ -267,6 +234,21 @@ const arrange = (
     })
     .toSorted((a, b) => a.turn - b.turn)
     .map(({ item }) => item);
+};
+
+/** Every value keeps one platform's targets in written order, because `platform[index]` slot identity counts them by position. */
+const ARRANGE: Readonly<
+  Record<
+    ReviewerOrder,
+    (
+      list: readonly Candidate[],
+      host: PlatformId | null
+    ) => readonly Candidate[]
+  >
+> = {
+  "config-order": (list) => list,
+  "diversity-deep": demote,
+  "diversity-broad": (list, host) => roundRobin(demote(list, host)),
 };
 
 /** `-m`/`-e` collapse each platform to its first candidate carrying the override. */
@@ -300,7 +282,6 @@ const collapse = (
   });
 };
 
-/** Positional identity `${platform}[${index}]`, counted per platform across targets then reserves. */
 const identify = (
   targets: readonly Candidate[],
   reserves: readonly Candidate[]
@@ -310,9 +291,8 @@ const identify = (
   const slot = (reserve: boolean) => (item: Candidate) => {
     const index = counters.get(item.platform) ?? 0;
     counters.set(item.platform, index + 1);
-    const id = `${item.platform}[${index}]`;
 
-    return { ...item, slot: id, index, reserve };
+    return { ...item, slot: `${item.platform}[${index}]`, reserve };
   };
 
   return [targets.map(slot(false)), reserves.map(slot(true))];
@@ -341,46 +321,42 @@ const pinnedBreadth = (pins: Pins | null) => {
   return pins?.kind === "count" ? pins.count : undefined;
 };
 
-const isLive = (
-  item: Candidate,
-  explicit: boolean,
-  liveness: RosterInput["liveness"],
-  host: PlatformId | null
-) =>
-  explicit ||
-  liveness === undefined ||
-  liveness[item.platform] === true ||
-  item.native ||
-  hostOwns(host, item.platform);
+const platformsOf = (list: readonly Candidate[]) => [
+  ...new Set(list.map((item) => item.platform)),
+];
 
-const isBlocked = (
-  item: Candidate,
-  explicit: boolean,
-  host: PlatformId | null,
-  sandboxSupported: RosterInput["sandboxSupported"]
-) =>
-  !explicit &&
-  !item.native &&
-  !hostOwns(host, item.platform) &&
-  item.sandbox === true &&
-  sandboxSupported?.[item.platform] === false;
+type Environment = Pick<RosterInput, "host" | "liveness" | "sandboxSupported">;
+
+/** The candidates that an unpinned selection may take, and the platforms that it drops because their sandbox cannot run. */
+const openCandidates = (
+  list: readonly Candidate[],
+  { host, liveness, sandboxSupported }: Environment
+) => {
+  const needsCli = (item: Candidate) => slotRoute(item, host) === "cli";
+
+  const live = list.filter(
+    (item) =>
+      !needsCli(item) ||
+      liveness === undefined ||
+      liveness[item.platform] === true
+  );
+
+  const blocked = live.filter(
+    (item) =>
+      needsCli(item) &&
+      item.sandbox === true &&
+      sandboxSupported?.[item.platform] === false
+  );
+
+  return {
+    open: live.filter((item) => !blocked.includes(item)),
+    sandboxUnsupported: platformsOf(blocked),
+  };
+};
 
 export const sandboxBlockedPlatforms = (
-  input: Pick<
-    RosterInput,
-    "level" | "reasoning" | "host" | "liveness" | "sandboxSupported"
-  >
-) => [
-  ...new Set(
-    candidates(input)
-      .filter(
-        (item) =>
-          isLive(item, false, input.liveness, input.host) &&
-          isBlocked(item, false, input.host, input.sandboxSupported)
-      )
-      .map((item) => item.platform)
-  ),
-];
+  input: Environment & Pick<RosterInput, "level" | "reasoning">
+) => openCandidates(candidates(input), input).sandboxUnsupported;
 
 const underfillFor = (
   host: string | null,
@@ -441,21 +417,12 @@ export const resolveRoster = (input: RosterInput): Roster => {
     return { rounds, targets, reserves: [] };
   }
 
-  const explicit = pins !== null;
-
-  const live = usable.filter((item) =>
-    isLive(item, explicit, input.liveness, host)
-  );
-
-  const blocked = (item: Candidate) =>
-    isBlocked(item, explicit, host, input.sandboxSupported);
+  const { open, sandboxUnsupported } = pins
+    ? { open: usable, sandboxUnsupported: [] }
+    : openCandidates(usable, input);
 
   const ordered = collapse(
-    arrange(
-      live.filter((item) => !blocked(item)),
-      host,
-      input.policy?.order
-    ),
+    ARRANGE[input.policy?.order ?? "config-order"](open, host),
     input.overrides
   );
 
@@ -467,17 +434,11 @@ export const resolveRoster = (input: RosterInput): Roster => {
     ordered.slice(count)
   );
 
-  const excluded = [
-    ...new Set(
-      all
-        .filter((item) => item.native && !hostOwns(host, item.platform))
-        .map((item) => item.platform)
-    ),
-  ];
+  const excluded = platformsOf(
+    all.filter((item) => item.native && !hostOwns(host, item.platform))
+  );
 
   const short = wanted !== "all" && count < wanted;
-
-  const sandboxUnsupported = explicit ? [] : sandboxBlockedPlatforms(input);
 
   const underfill = underfillFor(
     host,

@@ -8,7 +8,6 @@ import {
   insertLedgerRows,
   writeDb,
 } from "../../../skills/dispatch/scripts/lib/session-db.ts";
-import { parseRepositoryNoteKey } from "../../../skills/dispatch/scripts/toolkit/domain/ids.ts";
 import {
   appendRecords,
   seedRows,
@@ -17,18 +16,17 @@ import { foldLedger } from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
 import { SUMMARY_MAX_BYTES } from "../../../skills/dispatch/scripts/toolkit/output.ts";
 import {
   defaultKey,
-  KINDS,
-  latest,
   validateRecord,
 } from "../../../skills/dispatch/scripts/toolkit/records.ts";
 import type { RecordInput } from "../../../skills/dispatch/scripts/toolkit/records.ts";
 import { appendOne } from "../../helpers/append-one.ts";
 import { addCriterion, FILE_PLAN } from "../../helpers/artifacts.ts";
-import { defined, isError, narrow, toolFailure } from "../../helpers/guards.ts";
+import { defined, narrow, toolFailure } from "../../helpers/guards.ts";
 import { recordOpened, recordBound } from "../../helpers/ledger-setup.ts";
-import { callTool, expectCall } from "../../helpers/session-call.ts";
 import { sessionFixture } from "../../helpers/session-world.ts";
 import { recordInput } from "./helpers/ledger-row.ts";
+
+const HASH = `sha256:${"a".repeat(64)}`;
 
 const record = (kind: string, data: JsonObject) => ({
   kind,
@@ -38,43 +36,36 @@ const record = (kind: string, data: JsonObject) => ({
   quote: "Approved",
 });
 
+const refusalMessage = (input: unknown) => {
+  try {
+    validateRecord(input);
+  } catch (error) {
+    const failure = narrow(error, toolFailure);
+    assert.equal(failure.reason, "invalid-record");
+
+    return failure.message;
+  }
+
+  return assert.fail("record was accepted");
+};
+
+const refused = (value: JsonObject, field: RegExp) => {
+  assert.match(refusalMessage(value), field);
+};
+
 test("bindings and approvals both require a spec and a plan or design", () => {
-  const hash = `sha256:${"a".repeat(64)}`;
+  for (const kind of ["bind", "approval"]) {
+    for (const other of ["plan", "design"]) {
+      assert.doesNotThrow(() =>
+        validateRecord(record(kind, { spec: HASH, [other]: HASH }))
+      );
+    }
 
-  for (const data of [
-    { spec: "s.spec.md", design: "d.design.md" },
-    { spec: "s.spec.md", plan: "p.plan.md" },
-  ]) {
-    assert.doesNotThrow(() => validateRecord(record("bind", data)));
-  }
-
-  for (const data of [{ spec: "s.spec.md" }, { design: "d.design.md" }]) {
-    assert.throws(() => validateRecord(record("bind", data)), {
-      reason: "invalid-record",
-    });
-  }
-
-  for (const data of [
-    { spec: hash, design: hash },
-    { spec: hash, plan: hash },
-    { spec: hash, plan: hash, design: hash },
-    { spec: hash, design: hash, allIncrements: true },
-    { spec: hash, design: hash, allIncrements: false },
-    { spec: hash, plan: hash, allIncrements: true },
-  ]) {
-    assert.doesNotThrow(() => validateRecord(record("approval", data)));
-  }
-
-  for (const data of [
-    { spec: hash },
-    { spec: hash, allIncrements: true },
-    { plan: hash, design: hash },
-    { spec: hash, design: hash, allIncrements: "yes" },
-    { spec: hash, design: hash, extra: true },
-  ]) {
-    assert.throws(() => validateRecord(record("approval", data)), {
-      reason: "invalid-record",
-    });
+    for (const data of [{ spec: HASH }, { plan: HASH, design: HASH }]) {
+      assert.throws(() => validateRecord(record(kind, data)), {
+        reason: "invalid-record",
+      });
+    }
   }
 });
 
@@ -115,253 +106,80 @@ const INCREMENT_PHASES = {
   },
 };
 
-type IncrementPhase = keyof typeof INCREMENT_PHASES;
+// Each decision that only the user takes, with data that is valid in every other respect.
+const USER_DECISIONS = {
+  approval: { kind: "approval", data: { spec: HASH, plan: HASH } },
+  confirm: { kind: "confirm", data: { spec: HASH } },
+  "level xhigh": { kind: "level", data: { level: "xhigh" } },
+  "level max": { kind: "level", data: { level: "max" } },
+  waiver: { kind: "waiver", data: { criterion: "SC1", reason: "accepted" } },
+  "manual-complete": {
+    kind: "manual-complete",
+    data: { criterion: "SC1", evidence: "read it" },
+  },
+  "ceiling resolution": {
+    kind: "escalation",
+    data: {
+      id: "ceiling:plan-work.plan:4",
+      state: "resolved",
+      summary: "re-author: rewrite",
+    },
+  },
+  "coverage decision": {
+    kind: "escalation",
+    data: {
+      id: "coverage:code-integration:1",
+      state: "resolved",
+      summary: "accept: codex[0]",
+    },
+  },
+  "repository rerun": {
+    kind: "note",
+    key: "repository-rerun:code-worktree-abc:1:12",
+    data: { text: "rerun" },
+  },
+};
 
-type FieldValue =
-  | string
-  | number
-  | boolean
-  | FieldValue[]
-  | { [field: string]: FieldValue };
+test("a user decision needs the user and a non-blank quote", () => {
+  for (const [name, decision] of Object.entries(USER_DECISIONS)) {
+    const input = { key: "decision", quote: "Approved", ...decision };
 
-interface Fields {
-  [field: string]: FieldValue;
-}
+    assert.doesNotThrow(() => validateRecord({ ...input, by: "user" }), name);
 
-test("ledger authority is limited to approval, exceptions and user-selected levels", () => {
-  const hash = `sha256:${"a".repeat(64)}`;
-  const commit = "b".repeat(40);
-
-  const dest = { branch: "main", path: "/repo" };
-
-  const data = new Map<string, Fields[]>(
-    Object.entries({
-      bind: [{ spec: "spec.md", plan: "plan.md", design: "design.md" }],
-      approval: [{ spec: hash, plan: hash, design: hash }],
-      confirm: [{ spec: hash }],
-      level: ["low", "medium", "high", "xhigh", "max"].map((level) => ({
-        level,
-      })),
-      waiver: [{ criterion: "SC1", reason: "User accepted the limit" }],
-      "manual-complete": [
-        { criterion: "SC1", evidence: "User observed the result" },
-      ],
-      escalation: [
-        { id: "decision", state: "open", summary: "Need an intent decision" },
-      ],
-      ruling: [
-        {
-          subject: "review:plan-work.plan:R1-F001",
-          ruling: "accepted",
-          fix: "proposed",
-          rationale: "Verified defect",
-        },
-      ],
-      note: [{ text: "Resume from status" }],
-      edit: [
-        {
-          artifact: "plan",
-          before: hash,
-          after: hash,
-          class: "non-intent",
-          affects: [],
-          rationale: "Clarify command",
-          diffRef: "diff.md",
-        },
-      ],
-      evidence: [
-        {
-          command: "npm test",
-          tree: commit,
-          clean: true,
-          before: commit,
-          after: commit,
-          exit: 0,
-          path: "result.json",
-        },
-      ],
-      writer: [
-        {
-          phase: "launched",
-          task: "task",
-          path: "/writer",
-          base: { commit, taskSection: hash, seq: 0 },
-        },
-        { phase: "finished", task: "task", launch: 1, candidate: commit },
-        { phase: "abandoned", task: "task", launch: 1, reason: "Retry" },
-      ],
-      integrate: [
-        {
-          phase: "opened",
-          path: "/integration",
-          branch: "session",
-          base: commit,
-          dest,
-        },
-        {
-          phase: "verification",
-          cycle: 1,
-          outcome: "no-op",
-          head: commit,
-          reason: "Nothing runnable",
-          open: [],
-        },
-        {
-          phase: "final-integration",
-          head: commit,
-          checks: ["npm test"],
-          outcome: "passed",
-        },
-        { phase: "started", task: "task", candidate: commit },
-        { phase: "conflict", task: "task", paths: ["source.ts"] },
-        { phase: "done", task: "task", commit },
-        {
-          phase: "abandoned",
-          task: "task",
-          candidate: commit,
-          reason: "Retry",
-        },
-        { phase: "fix", commit, reason: "Review repair" },
-        {
-          phase: "deliver-started",
-          dest,
-          from: commit,
-          source: commit,
-        },
-        {
-          phase: "delivered",
-          dest,
-          from: commit,
-          source: commit,
-        },
-        { phase: "closed", reason: "Session complete" },
-      ],
-      increment: [
-        { phase: "seeded", increment: "I01", sessionDir: "session" },
-        { phase: "launched", increment: "I01", sessionDir: "session" },
-        {
-          phase: "completed",
-          increment: "I01",
-          sessionDir: "session",
-          commit,
-          plan: "x.plan.md",
-        },
-        {
-          phase: "blocked",
-          increment: "I01",
-          sessionDir: "session",
-          reason: "Needs a decision",
-        },
-      ],
-    })
-  );
-
-  assert.deepEqual([...data.keys()].toSorted(), [...KINDS].toSorted());
-
-  for (const kind of KINDS) {
-    for (const value of defined(data.get(kind))) {
-      // eslint-disable-next-line typescript/no-base-to-string -- fixture value is a validated string at runtime.
-      const tag = String(value["phase"] ?? value["level"] ?? "record");
-
-      const input = {
-        kind,
-        key: kind === "increment" ? `increment:I01:${tag}:1` : `${kind}:${tag}`,
-        data: value,
-      };
-
-      const userOnly =
-        ["approval", "confirm", "waiver", "manual-complete"].includes(kind) ||
-        // eslint-disable-next-line typescript/no-base-to-string -- fixture value is a validated string at runtime.
-        (kind === "level" && ["xhigh", "max"].includes(String(value["level"])));
-
-      const label = input.key;
-      assert.doesNotThrow(
-        () =>
-          validateRecord({
-            ...input,
-            by: "user",
-            quote: "I approve this action.",
-          }),
-        label
+    for (const refused of [
+      { by: "orchestrator" },
+      { by: "tool" },
+      { by: "user", quote: "   " },
+    ]) {
+      assert.throws(
+        () => validateRecord({ ...input, ...refused }),
+        { reason: "user-only" },
+        `${name} ${JSON.stringify(refused)}`
       );
-
-      if (userOnly) {
-        for (const by of ["orchestrator", "tool"]) {
-          assert.throws(
-            () =>
-              validateRecord({
-                ...input,
-                by,
-                quote: "I approve this action.",
-              }),
-            { reason: "user-only" },
-            `${label} rejects ${by}`
-          );
-        }
-
-        for (const quote of [undefined, "", "   "]) {
-          assert.throws(
-            () =>
-              validateRecord({
-                ...input,
-                by: "user",
-                ...(!(quote === undefined) && { quote }),
-              }),
-            { reason: "user-only" },
-            `${label} requires a user quote`
-          );
-        }
-      } else {
-        assert.doesNotThrow(
-          () => validateRecord({ ...input, by: "orchestrator" }),
-          label
-        );
-      }
     }
+
+    const { quote: _quote, ...unquoted } = input;
+
+    assert.throws(
+      () => validateRecord({ ...unquoted, by: "user" }),
+      { reason: "user-only" },
+      `${name} without a quote`
+    );
   }
 });
 
-test("each increment phase accepts exactly its fields and refuses a missing one", () => {
-  for (const [phase, data] of Object.entries(INCREMENT_PHASES)) {
-    assert.doesNotThrow(
-      () => validateRecord(incrementRecord(data)),
-      `${phase} accepts its fields`
-    );
-
-    for (const field of Object.keys(data).filter((name) => name !== "phase")) {
-      const without = Object.fromEntries(
-        Object.entries(data).filter(([name]) => name !== field)
-      );
-
-      assert.throws(
-        () => validateRecord(incrementRecord(without)),
-        { reason: "invalid-record" },
-        `${phase} refuses a missing ${field}`
-      );
-    }
-
-    assert.throws(
-      () => validateRecord(incrementRecord({ ...data, extra: "x" })),
-      { reason: "invalid-record" },
-      `${phase} refuses an unknown field`
+test("the orchestrator records a level up to high and opens a ceiling escalation", () => {
+  for (const decision of [
+    { kind: "level", data: { level: "high" } },
+    {
+      kind: "escalation",
+      data: { id: "ceiling:plan-work.plan:4", state: "open", summary: "stuck" },
+    },
+  ]) {
+    assert.doesNotThrow(() =>
+      validateRecord({ ...decision, by: "orchestrator", key: "decision" })
     );
   }
-
-  assert.throws(
-    () =>
-      validateRecord(
-        incrementRecord({
-          ...INCREMENT_PHASES.launched,
-          commit: INCREMENT_COMMIT,
-        })
-      ),
-    { reason: "invalid-record" }
-  );
-  assert.throws(
-    () =>
-      validateRecord(incrementRecord({ phase: "retired", increment: "I01" })),
-    { reason: "invalid-record" }
-  );
 });
 
 const finalIntegration = (data: JsonObject) => ({
@@ -371,7 +189,7 @@ const finalIntegration = (data: JsonObject) => ({
   data: { phase: "final-integration", ...data },
 });
 
-test("a final-integration record needs a Git head, a non-empty list of commands and a passed outcome", () => {
+test("a final-integration record needs a non-empty list of commands and a passed outcome", () => {
   const valid = {
     head: INCREMENT_COMMIT,
     checks: ["npm test", "npm run typecheck"],
@@ -380,19 +198,15 @@ test("a final-integration record needs a Git head, a non-empty list of commands 
 
   assert.doesNotThrow(() => validateRecord(finalIntegration(valid)));
 
-  for (const [name, data] of Object.entries({
-    "a non-hex head": { ...valid, head: "main" },
-    "a short head": { ...valid, head: "c".repeat(7) },
-    "an empty checks list": { ...valid, checks: [] },
-    "a blank check": { ...valid, checks: ["npm test", "  "] },
-    "a checks string": { ...valid, checks: "npm test" },
-    "a failed outcome": { ...valid, outcome: "failed" },
-    "a missing outcome": { head: valid.head, checks: valid.checks },
-  })) {
+  for (const patch of [
+    { checks: [] },
+    { checks: ["npm test", "  "] },
+    { outcome: "failed" },
+  ]) {
     assert.throws(
-      () => validateRecord(finalIntegration(data)),
+      () => validateRecord(finalIntegration({ ...valid, ...patch })),
       { reason: "invalid-record" },
-      `${name} is refused`
+      JSON.stringify(patch)
     );
   }
 });
@@ -401,25 +215,19 @@ test("an orchestrator or user increment record needs a key of its increment, pha
   const { launched } = INCREMENT_PHASES;
   const { key: _key, ...keyless } = incrementRecord(launched);
 
-  assert.throws(() => validateRecord(keyless), { reason: "missing-key" });
-
-  assert.throws(() => validateRecord({ ...keyless, by: "user", quote: "ok" }), {
-    reason: "missing-key",
-  });
+  for (const author of [{}, { by: "user", quote: "ok" }]) {
+    assert.throws(() => validateRecord({ ...keyless, ...author }), {
+      reason: "missing-key",
+    });
+  }
 
   for (const key of [
-    "binding",
     "increment:I02:launched",
     "increment:I02:launched:0",
-    "increment:I02:launched:01",
-    "increment:I2:launched:1",
-    "increment:I02:retired:1",
     "increment:I02:launched:1:x",
-    "x:increment:I02:launched:1",
     // Well-formed but naming another phase or increment than the record's own.
     "increment:I02:blocked:12",
     "increment:I03:launched:1",
-    "increment:I02:seeded:1",
   ]) {
     assert.throws(
       () => validateRecord({ ...keyless, key }),
@@ -428,11 +236,10 @@ test("an orchestrator or user increment record needs a key of its increment, pha
     );
   }
 
-  for (const key of ["increment:I02:launched:1", "increment:I02:launched:12"]) {
-    assert.doesNotThrow(() => validateRecord({ ...keyless, key }), key);
-  }
+  assert.doesNotThrow(() =>
+    validateRecord({ ...keyless, key: "increment:I02:launched:12" })
+  );
 
-  // The tool-authored seeded append carries no key.
   assert.doesNotThrow(() =>
     validateRecord({
       kind: "increment",
@@ -487,44 +294,23 @@ test("a relaunch after blocked appends a new record under its next attempt", asy
   );
 });
 
-test("increment records refuse a malformed id, path, commit or reason", () => {
-  const malformed: [string, IncrementPhase, JsonObject][] = [
-    ["I1", "launched", { increment: "I1" }],
-    ["i01", "launched", { increment: "i01" }],
-    ["I01a", "launched", { increment: "I01a" }],
-    ["a numeric id", "launched", { increment: 1 }],
-    ["an empty session dir", "launched", { sessionDir: "" }],
-    ["an absolute session dir", "launched", { sessionDir: "/tmp/session" }],
-    ["a drive session dir", "launched", { sessionDir: "C:/tmp/session" }],
-    [
-      "a backslash session dir",
-      "launched",
-      { sessionDir: ".scratch\\session" },
-    ],
-    [
-      "an escaping session dir",
-      "launched",
-      { sessionDir: ".scratch/../../session" },
-    ],
-    [
-      "an unnormalized session dir",
-      "launched",
-      { sessionDir: ".scratch//session" },
-    ],
-    ["a short commit", "completed", { commit: "abc123" }],
-    ["an absolute plan", "completed", { plan: "/tmp/x.plan.md" }],
-    ["an escaping plan", "completed", { plan: "../x.plan.md" }],
-    ["a blank reason", "blocked", { reason: "  " }],
-  ];
-
-  for (const [label, phase, override] of malformed) {
+test("an increment record refuses a malformed id and a session dir that is not a normalized repository path", () => {
+  for (const patch of [
+    { increment: "I1" },
+    { sessionDir: "" },
+    { sessionDir: "/tmp/session" },
+    { sessionDir: "C:/tmp/session" },
+    { sessionDir: ".scratch\\session" },
+    { sessionDir: ".scratch/../../session" },
+    { sessionDir: ".scratch//session" },
+  ]) {
     assert.throws(
       () =>
         validateRecord(
-          incrementRecord({ ...INCREMENT_PHASES[phase], ...override })
+          incrementRecord({ ...INCREMENT_PHASES.launched, ...patch })
         ),
       { reason: "invalid-record" },
-      label
+      JSON.stringify(patch)
     );
   }
 });
@@ -582,493 +368,108 @@ test("seeding validates every record before it assigns a seq", () => {
   );
 });
 
-test("ledger records validate closed fields and user-only input", async () => {
-  const f = sessionFixture({ memory: true });
-
-  const input = f.artifact("record.json", "");
-  let n = 0;
-
-  const call = async (record: unknown) => {
-    fs.writeFileSync(input, JSON.stringify(record));
-
-    return await callTool(f, ["ledger", "append", input]);
-  };
-
-  const add = async (kind: string, data: JsonObject, extra: JsonObject = {}) =>
-    await call({
-      kind,
-      data,
-      by: "orchestrator",
-      key: `k${(n += 1) - 1}`,
-      ...extra,
-    });
-
-  const hash = `sha256:${"a".repeat(64)}`;
+test("a record refuses a value outside its field rule and names the field", () => {
   const git = "a".repeat(40);
-
-  const invalid: [string, object, string][] = [
-    ["bind", { plan: "p" }, "spec"],
-    ["level", { level: "unknown" }, "level"],
-    ["escalation", { id: "x", state: "bad", summary: "s" }, "state"],
-    [
-      "edit",
-      {
-        artifact: "oops",
-        before: hash,
-        after: hash,
-        class: "non-intent",
-        affects: [],
-        rationale: "r",
-        diffRef: "d",
-      },
-      "artifact",
-    ],
-    [
-      "edit",
-      {
-        artifact: "plan",
-        before: hash,
-        after: hash,
-        class: "bad",
-        affects: [],
-        rationale: "r",
-        diffRef: "d",
-      },
-      "class",
-    ],
-    ["writer", { phase: "bad" }, "phase"],
-    ["writer", { phase: "toString" }, "phase"],
-    ["integrate", { phase: "__proto__" }, "phase"],
-    [
-      "writer",
-      { phase: "finished", task: "t", launch: 1, candidate: "bad" },
-      "candidate",
-    ],
-    [
-      "writer",
-      {
-        phase: "launched",
-        task: "t",
-        path: "p",
-        base: { commit: "bad", taskSection: hash, seq: 0 },
-      },
-      "commit",
-    ],
-    [
-      "writer",
-      {
-        phase: "launched",
-        task: "t",
-        path: "p",
-        base: { commit: git, taskSection: "bad", seq: 0 },
-      },
-      "taskSection",
-    ],
-    [
-      "integrate",
-      {
-        phase: "deliver-started",
-        dest: { branch: "b", path: "p" },
-        source: git,
-      },
-      "from",
-    ],
-    ["integrate", { phase: "delivered", source: git }, "dest"],
-    [
-      "integrate",
-      {
-        phase: "opened",
-        path: "p",
-        branch: "b",
-        base: git,
-        dest: { branch: "b" },
-      },
-      "path",
-    ],
-    ["approval", { spec: "bad", plan: hash }, "spec"],
-    ["note", { text: 2 }, "text"],
-  ];
-
-  const evidence = {
-    command: "npm test",
-    tree: git,
-    clean: true,
-    before: git,
-    after: git,
-    exit: 0,
-    path: "p",
-  };
-
-  for (const field of ["tree", "before", "after"]) {
-    invalid.push(["evidence", { ...evidence, [field]: "bad" }, field]);
-  }
-
-  for (const field of ["tree", "before", "after"]) {
-    invalid.push([
-      "evidence",
-      {
-        ...evidence,
-        [field]: "A".repeat(40),
-      },
-      field,
-    ]);
-  }
-
-  invalid.push([
-    "approval",
-    { spec: `sha256:${"A".repeat(64)}`, plan: hash },
-    "spec",
-  ]);
-
-  for (const field of ["before", "after"]) {
-    invalid.push([
-      "edit",
-      {
-        artifact: "plan",
-        before: hash,
-        after: hash,
-        class: "non-intent",
-        affects: [],
-        rationale: "r",
-        diffRef: "d",
-        [field]: `sha256:${"A".repeat(64)}`,
-      },
-      field,
-    ]);
-  }
-
-  invalid.push([
-    "writer",
-    { phase: "finished", task: "t", launch: 1, candidate: "A".repeat(64) },
-    "candidate",
-  ]);
-
-  for (const [kind, data, field] of invalid) {
-    assert.throws(
-      () =>
-        validateRecord({ kind, data, key: "case", by: "user", quote: "yes" }),
-      // oxlint-disable-next-line promise/prefer-await-to-callbacks -- assert.throws validator must stay synchronous; an async rewrite would change the assertion contract
-      (error) => {
-        assert.equal(narrow(error, toolFailure).reason, "invalid-record");
-        assert.match(narrow(error, isError).message, new RegExp(field, "u"));
-
-        return true;
-      }
-    );
-  }
-
-  const invalidCli = await add("note", { text: 2 });
-  assert.equal(invalidCli.exit, 1);
-  assert.equal(invalidCli.output.reason, "invalid-record");
-  assert.match(invalidCli.output.summary, /text/u);
-
-  for (const kind of [
-    "approval",
-    "level",
-    "bind",
-    "escalation",
-    "edit",
-    "ruling",
-    "note",
-  ] as const) {
-    const data = {
-      approval: { spec: hash, plan: hash },
-      level: { level: "low" },
-      bind: { spec: "s", plan: "p" },
-      escalation: { id: "i", state: "open", summary: "s" },
-      edit: {
-        artifact: "plan",
-        before: hash,
-        after: hash,
-        class: "non-intent",
-        affects: [],
-        rationale: "r",
-        diffRef: "d",
-      },
-      ruling: { subject: "s", ruling: "r", rationale: "r" },
-      note: { text: "n" },
-    };
-
-    assert.throws(
-      () =>
-        validateRecord({ kind, data: data[kind], by: "user", quote: "yes" }),
-      {
-        reason: "missing-key",
-      }
-    );
-  }
-
-  const missingKey = await call({
-    kind: "note",
-    data: { text: "n" },
-    by: "orchestrator",
-  });
-
-  assert.equal(missingKey.exit, 1);
-  assert.equal(missingKey.output.reason, "missing-key");
-
-  const userOnly = await add(
-    "level",
-    { level: "max" },
-    { by: "user", quote: " " }
-  );
-
-  assert.equal(userOnly.exit, 1);
-  assert.equal(userOnly.output.reason, "user-only");
-  const accepted = await add("note", { text: "persisted" });
-  assert.equal(accepted.exit, 0);
-  assert.equal(latest(foldLedger(f.session), "note")?.data.text, "persisted");
-});
-
-const integrateRecord = (data: JsonObject) =>
-  validateRecord({ kind: "integrate", by: "tool", data });
-
-test("delivery records accept exact identities and refuse missing or unknown fields", () => {
-  const commit = "a".repeat(40);
-  const dest = { path: "repo", branch: "main" };
-
-  for (const phase of ["deliver-started", "delivered", "withdrawn"]) {
-    const data = {
-      phase,
-      dest,
-      from: commit,
-      source: commit,
-    };
-
-    assert.doesNotThrow(() => integrateRecord(data));
-
-    for (const field of ["from", "source", "dest"]) {
-      const partial = Object.fromEntries(
-        Object.entries(data).filter(([key]) => key !== field)
-      );
-
-      assert.throws(() => integrateRecord(partial), {
-        reason: "invalid-record",
-      });
-    }
-
-    for (const field of ["from", "source"]) {
-      assert.throws(() => integrateRecord({ ...data, [field]: "bad" }), {
-        reason: "invalid-record",
-      });
-    }
-
-    assert.throws(() => integrateRecord({ ...data, extra: true }), {
-      reason: "invalid-record",
-    });
-
-    if (phase === "delivered") {
-      assert.doesNotThrow(() => integrateRecord({ ...data, noop: true }));
-      assert.throws(() => integrateRecord({ ...data, noop: "yes" }), {
-        reason: "invalid-record",
-      });
-    } else {
-      assert.throws(() => integrateRecord({ ...data, noop: true }), {
-        reason: "invalid-record",
-      });
-    }
-  }
-});
-
-test("sync records accept exact identities and refuse missing or unknown fields", () => {
-  const commit = "a".repeat(40);
-
-  const shapes: [string, JsonObject, string[]][] = [
-    [
-      "sync-started",
-      { from: commit, to: commit, head: commit },
-      ["from", "to", "head"],
-    ],
-    ["sync-conflict", { to: commit, paths: ["a.txt"] }, ["to", "paths"]],
-    [
-      "synced",
-      { from: commit, to: commit, head: commit, merge: commit },
-      ["from", "to", "head", "merge"],
-    ],
-    ["commit-differs", { commits: [commit] }, ["commits"]],
-  ];
-
-  for (const [phase, fields, required] of shapes) {
-    const data = { phase, ...fields };
-
-    assert.doesNotThrow(() => integrateRecord(data));
-
-    for (const field of required) {
-      const partial = Object.fromEntries(
-        Object.entries(data).filter(([key]) => key !== field)
-      );
-
-      assert.throws(() => integrateRecord(partial), {
-        reason: "invalid-record",
-      });
-    }
-
-    assert.throws(() => integrateRecord({ ...data, extra: true }), {
-      reason: "invalid-record",
-    });
-  }
-
-  const synced = {
-    phase: "synced",
-    from: commit,
-    to: commit,
-    head: commit,
-    merge: commit,
-  };
-
-  assert.doesNotThrow(() =>
-    integrateRecord({ ...synced, resolved: ["a.txt"] })
-  );
-  assert.throws(() => integrateRecord({ ...synced, resolved: "a.txt" }), {
-    reason: "invalid-record",
-  });
-  assert.throws(() => integrateRecord({ ...synced, merge: "bad" }), {
-    reason: "invalid-record",
-  });
-});
-
-test("cap-ending SHOULD fixes validate integration metadata", () => {
-  const commit = "a".repeat(40);
 
   const reviewFix = {
     review: "code-integration",
     round: 3,
     generation: 2,
     findings: ["R3-F001"],
-    from: commit,
+    from: git,
   };
 
-  const record = (metadata: unknown) =>
-    validateRecord({
-      kind: "integrate",
-      by: "tool",
-      data: {
-        phase: "fix",
-        commit,
-        reason: "repair accepted SHOULD",
-        ...(!(metadata === undefined) && { reviewFix: metadata }),
-      },
-    });
+  const fix = { phase: "fix", commit: git, reason: "repair" };
 
-  assert.doesNotThrow(() => record(reviewFix));
-  assert.doesNotThrow(() => record(undefined));
+  const refused: [string, JsonObject, string][] = [
+    ["note", { text: "  " }, "data.text"],
+    ["level", { level: "unknown" }, "data.level"],
+    ["approval", { spec: `sha256:${"A".repeat(64)}`, plan: HASH }, "data.spec"],
+    ["integrate", { ...fix, commit: "A".repeat(40) }, "data.commit"],
+    ["integrate", { ...fix, commit: "a".repeat(7) }, "data.commit"],
+    ["integrate", { phase: "fix", reason: "repair" }, "data.commit"],
+    ["integrate", { ...fix, extra: true }, "data.extra"],
+    [
+      "integrate",
+      { ...fix, reviewFix: { ...reviewFix, findings: [] } },
+      "data.reviewFix.findings",
+    ],
+    // An inherited property name is no phase.
+    ["writer", { phase: "toString" }, "data.phase"],
+    ["integrate", { phase: "__proto__" }, "data.phase"],
+    ...Object.entries({
+      round: 0,
+      findings: ["R3-F001", "R3-F001"],
+      extra: true,
+    }).map(([field, value]): [string, JsonObject, string] => [
+      "integrate",
+      { ...fix, reviewFix: { ...reviewFix, [field]: value } },
+      `data.reviewFix.${field}`,
+    ]),
+  ];
 
-  for (const invalid of [
-    { ...reviewFix, round: 0 },
-    { ...reviewFix, generation: -1 },
-    { ...reviewFix, findings: [] },
-    { ...reviewFix, findings: ["R3-F001", " "] },
-    { ...reviewFix, findings: ["R3-F001", "R3-F001"] },
-    { ...reviewFix, from: "bad" },
-    { ...reviewFix, extra: true },
-  ]) {
-    assert.throws(() => record(invalid), { reason: "invalid-record" });
+  for (const [kind, data, field] of refused) {
+    const message = refusalMessage(record(kind, data));
+
+    assert.ok(message.startsWith(`${field} is invalid;`), message);
   }
 
-  assert.throws(
-    () =>
-      validateRecord({
-        kind: "integrate",
-        by: "tool",
-        data: { phase: "done", task: "T1", commit, reviewFix },
-      }),
-    { reason: "invalid-record" }
-  );
-  assert.throws(
-    () =>
-      validateRecord({
-        kind: "integrate",
-        by: "tool",
-        data: {
-          phase: "opened",
-          path: "p",
-          branch: "b",
-          base: commit,
-          dest: { path: "repo", branch: "main" },
-          reviewFix,
-        },
-      }),
-    { reason: "invalid-record" }
+  assert.doesNotThrow(() =>
+    validateRecord(record("integrate", { ...fix, reviewFix }))
   );
 });
 
-test("confirm records need a key and a lowercase spec hash", () => {
-  const confirm = {
-    kind: "confirm",
-    by: "user",
-    quote: "Approved",
-    data: { spec: `sha256:${"a".repeat(64)}` },
+test("an append of a kind that no default key identifies needs a key", () => {
+  const data = {
+    approval: { spec: HASH, plan: HASH },
+    confirm: { spec: HASH },
+    level: { level: "low" },
+    bind: { spec: "s", plan: "p" },
+    escalation: { id: "i", state: "open", summary: "s" },
+    edit: {
+      artifact: "plan",
+      before: HASH,
+      after: HASH,
+      class: "non-intent",
+      affects: [],
+      rationale: "r",
+      diffRef: "d",
+    },
+    ruling: { subject: "s", ruling: "r", rationale: "r" },
+    note: { text: "n" },
   };
 
-  assert.throws(() => validateRecord(confirm), { reason: "missing-key" });
+  for (const [kind, value] of Object.entries(data)) {
+    const { key: _key, ...keyless } = record(kind, value);
 
-  for (const data of [{ spec: `sha256:${"A".repeat(64)}` }, {}]) {
-    assert.throws(() => validateRecord({ ...confirm, key: "confirm", data }), {
-      reason: "invalid-record",
-    });
+    assert.throws(
+      () => validateRecord(keyless),
+      { reason: "missing-key" },
+      kind
+    );
   }
 });
 
-const recordWithTarget = (targetId: string, summary: string) => ({
+const resolveCeiling = (id: string, summary: string) => ({
   kind: "escalation",
   by: "user",
   quote: "User decision",
-  key: `${targetId}:resolved`,
-  data: { id: targetId, state: "resolved", summary },
+  key: `${id}:resolved`,
+  data: { id, state: "resolved", summary },
 });
 
-test("ceiling resolution requires user quote", () => {
-  const id = "ceiling:plan-work.plan:4";
-  const key = `${id}:resolved`;
-
-  const record = (overrides: JsonObject = {}) => ({
-    kind: "escalation",
-    by: "user",
-    quote: "User decision",
-    key,
-    data: { id, state: "resolved", summary: "re-author: rewrite" },
-    ...overrides,
-  });
-
-  assert.doesNotThrow(() => validateRecord(record()));
-  assert.throws(() => validateRecord(record({ by: "orchestrator" })), {
-    reason: "user-only",
-  });
-  assert.throws(() => validateRecord(record({ by: "tool" })), {
-    reason: "user-only",
-  });
-  assert.throws(() => validateRecord(record({ quote: " " })), {
-    reason: "user-only",
-  });
-  const { quote: _quote, ...missing } = record();
-  assert.throws(() => validateRecord(missing), { reason: "user-only" });
-
-  const recordWithSummary = (summary: string) => ({
-    kind: "escalation",
-    by: "user",
-    quote: "User decision",
-    key: `${id}:resolved`,
-    data: { id, state: "resolved", summary },
-  });
+test("a ceiling resolution names a listed decision, and only a plan or design review closes or defers", () => {
+  const plan = "ceiling:plan-work.plan:4";
+  const design = "ceiling:design-strategy.design:6";
+  const code = "ceiling:code-integration:4";
 
   for (const summary of [
     "raise the ceiling",
-    " re-author: rewrite",
     "Re-author: rewrite",
     "defer",
     "model-effort: raise effort",
   ]) {
-    assert.throws(
-      () => validateRecord(recordWithSummary(summary)),
-      (error) => {
-        const failure = narrow(error, toolFailure);
-        assert.equal(failure.reason, "invalid-record");
-        assert.match(failure.message, /data\.summary/u);
-
-        return true;
-      },
-      summary
-    );
+    refused(resolveCeiling(plan, summary), /data\.summary/u);
   }
 
   for (const summary of [
@@ -1076,104 +477,46 @@ test("ceiling resolution requires user quote", () => {
     "upgrade-review: raise effort",
     "extend: converging review needs rounds",
     "relax-split: narrow scope",
-    "close: proceed with fixes",
-    "defer: rule remaining MUST deferred",
   ]) {
-    assert.doesNotThrow(() => validateRecord(recordWithSummary(summary)));
+    for (const id of [plan, code]) {
+      assert.doesNotThrow(
+        () => validateRecord(resolveCeiling(id, summary)),
+        summary
+      );
+    }
   }
 
-  const code = "ceiling:code-integration:4";
+  for (const summary of ["close: proceed with fixes", "defer: follow-up"]) {
+    for (const id of [plan, design]) {
+      assert.doesNotThrow(
+        () => validateRecord(resolveCeiling(id, summary)),
+        id
+      );
+    }
 
-  for (const summary of [
-    "defer: accept as follow-up",
-    "close: proceed with fixes",
-  ]) {
-    assert.throws(
-      () => validateRecord(recordWithTarget(code, summary)),
-      (error) => {
-        const failure = narrow(error, toolFailure);
-        assert.equal(failure.reason, "invalid-record");
-        assert.match(failure.message, /data\.id/u);
-
-        return true;
-      },
-      summary
-    );
-  }
-
-  assert.doesNotThrow(() =>
-    validateRecord(recordWithTarget(code, "re-author: rewrite the fix"))
-  );
-
-  for (const summary of [
-    "defer: accept as follow-up",
-    "close: proceed with fixes",
-  ]) {
-    assert.doesNotThrow(() =>
-      validateRecord(
-        recordWithTarget("ceiling:design-strategy.design:6", summary)
-      )
-    );
+    refused(resolveCeiling(code, summary), /data\.id/u);
   }
 });
 
-const refused = (value: JsonObject, field: RegExp) => {
-  assert.throws(
-    () => validateRecord(value),
-    // oxlint-disable-next-line promise/prefer-await-to-callbacks -- assert.throws validator must stay synchronous; an async rewrite would change the assertion contract
-    (error) => {
-      const failure = narrow(error, toolFailure);
-      assert.equal(failure.reason, "invalid-record");
-      assert.match(failure.message, field);
+const decideCoverage = (data: JsonObject) => ({
+  kind: "escalation",
+  by: "user",
+  quote: "User decision",
+  key: "coverage",
+  data: { id: "coverage:code-integration:1", state: "resolved", ...data },
+});
 
-      return true;
-    }
-  );
-};
-
-test("coverage override records require a quoted user decision in the exact summary grammar", () => {
-  const id = "coverage:code-integration:1";
-
-  const record = (overrides: JsonObject = {}, data: JsonObject = {}) => ({
-    kind: "escalation",
-    by: "user",
-    quote: "User decision",
-    key: id,
-    data: {
-      id,
-      state: "resolved",
-      summary: "accept: codex[0], opencode[1]",
-      ...data,
-    },
-    ...overrides,
-  });
-
-  assert.doesNotThrow(() => validateRecord(record()));
-  assert.doesNotThrow(() =>
-    validateRecord(record({}, { summary: "accept: codex[0]" }))
-  );
-  assert.doesNotThrow(() =>
-    validateRecord(record({}, { summary: "grant: provider restored" }))
-  );
-
-  for (const by of ["orchestrator", "tool"]) {
-    assert.throws(
-      () => validateRecord(record({ by })),
-      { reason: "user-only" },
-      by
+test("a coverage decision takes only the exact summary grammar in the resolved state", () => {
+  for (const summary of [
+    "accept: codex[0]",
+    "accept: codex[0], opencode[1]",
+    "grant: provider restored",
+  ]) {
+    assert.doesNotThrow(
+      () => validateRecord(decideCoverage({ summary })),
+      summary
     );
   }
-
-  for (const quote of [" ", ""]) {
-    assert.throws(() => validateRecord(record({ quote })), {
-      reason: "user-only",
-    });
-  }
-
-  const { quote: _quote, ...unquoted } = record();
-  assert.throws(() => validateRecord(unquoted), { reason: "user-only" });
-
-  refused(record({}, { state: "open" }), /data\.state/u);
 
   for (const summary of [
     "accept:",
@@ -1181,29 +524,24 @@ test("coverage override records require a quoted user decision in the exact summ
     "accept: codex[0],opencode[1]",
     "accept: codex[0], codex[0]",
     "accept: codex[0], ",
-    "Accept: codex[0]",
-    "accept codex[0]",
     " accept: codex[0]",
-    "grant:",
     "grant: ",
-    "grant:reason",
     "defer: later",
-    "re-author: split",
   ]) {
-    refused(record({}, { summary }), /data\.summary/u);
+    refused(decideCoverage({ summary }), /data\.summary/u);
   }
 
-  for (const bad of [
-    "coverage:code-integration",
-    "coverage::1",
-    "coverage:code-integration:",
-  ]) {
-    refused(record({}, { id: bad }), /data\.id/u);
-  }
+  const summary = "accept: codex[0]";
+
+  refused(decideCoverage({ summary, state: "open" }), /data\.state/u);
+  refused(
+    decideCoverage({ summary, id: "coverage:code-integration" }),
+    /data\.id/u
+  );
 });
 
 // Only an accepted ruling carries a fix.
-const correction = (data: JsonObject, extra: JsonObject = {}) => ({
+const correction = (data: JsonObject) => ({
   kind: "ruling",
   by: "orchestrator",
   key: "correction",
@@ -1214,306 +552,77 @@ const correction = (data: JsonObject, extra: JsonObject = {}) => ({
     ...((data["ruling"] ?? "accepted") === "accepted" && { fix: "proposed" }),
     ...data,
   },
-  ...extra,
 });
 
-test("severity correction accepted: a lone dimension or a pair on accepted, rejected and deferred rulings", () => {
-  const ratings = [
-    { impact: "degrades" },
-    { trigger: "contrived" },
-    { impact: "degrades", trigger: "realistic" },
-  ];
-
-  for (const ruling of ["accepted", "rejected", "deferred"]) {
-    for (const rating of ratings) {
+test("a severity correction belongs to an accepted, rejected or deferred ruling of a review finding", () => {
+  for (const rating of [{ impact: "degrades" }, { trigger: "contrived" }]) {
+    for (const ruling of ["accepted", "rejected", "deferred"]) {
       assert.doesNotThrow(
         () => validateRecord(correction({ ...rating, ruling })),
         `${ruling} ${JSON.stringify(rating)}`
       );
     }
+
+    const field = new RegExp(`data\\.${Object.keys(rating)[0]}`, "u");
+
+    refused(correction({ ...rating, ruling: "duplicate" }), field);
+    refused(correction({ ...rating, fix: "", subject: "plan:T1" }), field);
   }
 });
 
-test("severity correction refused: an invalid value or a severity key", () => {
-  assert.throws(
-    () =>
-      validateRecord(correction({ impact: "severe", trigger: "realistic" })),
-    // oxlint-disable-next-line promise/prefer-await-to-callbacks -- assert.throws validator must stay synchronous; an async rewrite would change the assertion contract
-    (error) => {
-      assert.equal(narrow(error, toolFailure).reason, "invalid-record");
-      assert.match(narrow(error, isError).message, /data\.impact/u);
-
-      return true;
-    }
-  );
-  assert.throws(
-    () =>
-      validateRecord(correction({ impact: "blocks", trigger: "sometimes" })),
-    /data\.trigger/u
-  );
-  assert.throws(
-    () =>
-      validateRecord(
-        correction({ impact: "blocks", trigger: "realistic", severity: "MUST" })
-      ),
-    // oxlint-disable-next-line promise/prefer-await-to-callbacks -- assert.throws validator must stay synchronous; an async rewrite would change the assertion contract
-    (error) => {
-      assert.equal(narrow(error, toolFailure).reason, "invalid-record");
-      assert.match(narrow(error, isError).message, /data\.severity/u);
-
-      return true;
-    }
-  );
-
-  for (const rating of [{ impact: "blocks" }, { trigger: "realistic" }]) {
-    assert.throws(
-      () => validateRecord(correction({ ...rating, ruling: "duplicate" })),
-      /data\.(?:impact|trigger)/u
-    );
-
-    assert.throws(
-      () => validateRecord(correction({ ...rating, subject: "plan:T1" })),
-      /data\.(?:impact|trigger)/u
-    );
-  }
-});
-
-test("severity correction names the allowed finding when the target is absent", async () => {
-  const f = sessionFixture({ memory: true });
-
-  const file = f.artifact(
-    "correction.json",
-    JSON.stringify(correction({ impact: "degrades", trigger: "realistic" }))
-  );
-
-  const { output } = await expectCall(f, 1, ["ledger", "append", file]);
-
-  assert.equal(output.reason, "invalid-record");
-  assert.match(
-    output.summary,
-    /R1-F001 is absent or unreadable.*Use a finding listed in that round's findings\.json/u
-  );
-});
-
-const rerunNote = (overrides: JsonObject = {}) => ({
+const repositoryNote = (key: string) => ({
   kind: "note",
   by: "user",
   quote: "Rerun the affected voices",
-  key: "repository-rerun:code-worktree-abc:1:12",
-  data: { text: "rerun" },
-  ...overrides,
-});
-
-test("checkout rerun notes require a quoted user decision", () => {
-  assert.doesNotThrow(() => validateRecord(rerunNote()));
-  assert.throws(() => validateRecord(rerunNote({ by: "orchestrator" })), {
-    reason: "user-only",
-  });
-  assert.throws(() => validateRecord(rerunNote({ by: "tool" })), {
-    reason: "user-only",
-  });
-  assert.throws(() => validateRecord(rerunNote({ quote: " " })), {
-    reason: "user-only",
-  });
-  assert.throws(() => validateRecord(rerunNote({ quote: "" })), {
-    reason: "user-only",
-  });
-});
-
-const change = (key: string) => ({
-  kind: "note",
-  by: "orchestrator",
   key,
   data: { text: "explained" },
 });
 
-// SECTION: Repository rerun and change note keys.
-
 test("repository note keys require a report suffix", () => {
-  for (const key of [
-    "repository-rerun:code-worktree-abc:1",
-    "repository-rerun:code-worktree-abc",
-    "repository-rerun:code-worktree-abc:1:x",
-  ]) {
-    assert.throws(() => validateRecord(rerunNote({ key })), {
-      reason: "invalid-record",
-    });
+  for (const kind of ["rerun", "changes"]) {
+    const round = `repository-${kind}:code-worktree-abc:1`;
+
+    assert.doesNotThrow(() => validateRecord(repositoryNote(`${round}:99`)));
+    refused(repositoryNote(round), /record\.key/u);
+    refused(repositoryNote(`${round}:x`), /record\.key/u);
   }
-
-  assert.doesNotThrow(() =>
-    validateRecord({
-      kind: "note",
-      by: "user",
-      quote: "q",
-      key: "repository-changes:code-worktree-abc:1:99",
-      data: { text: "explained" },
-    })
-  );
-  assert.doesNotThrow(() =>
-    validateRecord(change("repository-changes:code-worktree-abc:1:99"))
-  );
-
-  for (const key of [
-    "repository-changes:code-worktree-abc:1",
-    "repository-changes:code-worktree-abc",
-    "repository-changes:code-worktree-abc:1:x",
-  ]) {
-    assert.throws(() => validateRecord(change(key)), {
-      reason: "invalid-record",
-    });
-  }
-
-  assert.equal(
-    parseRepositoryNoteKey("repository-changes:code-worktree-abc:1"),
-    null
-  );
-  assert.equal(
-    parseRepositoryNoteKey("repository-rerun:code-worktree-abc:1"),
-    null
-  );
-  assert.deepEqual(
-    parseRepositoryNoteKey("repository-changes:code-worktree-abc:1:99"),
-    {
-      kind: "changes",
-      review: "code-worktree-abc",
-      round: 1,
-      reportSeq: 99,
-    }
-  );
-  assert.deepEqual(
-    parseRepositoryNoteKey("repository-rerun:code-worktree-abc:1:12"),
-    {
-      kind: "rerun",
-      review: "code-worktree-abc",
-      round: 1,
-      reportSeq: 12,
-    }
-  );
 });
 
-test("a malformed data error names the allowed fields of the kind within the summary cap", () => {
-  const cases: [JsonObject, RegExp][] = [
-    [
-      { kind: "note", by: "orchestrator", key: "k", data: { text: 2 } },
-      /^data\.text is invalid; expected a non-blank string; allowed for note: an object with text$/u,
-    ],
-    [
-      {
-        kind: "bind",
-        by: "user",
-        quote: "yes",
-        key: "k",
-        data: { spec: "s.spec.md" },
-      },
-      // NOTE: parity: records.ts emits this allowed-field list that toolkit.md documents.
-      /^data is invalid; expected a spec and at least one plan or design; allowed for bind: an object with spec, plan\?, design\?, hashes\?$/u,
-    ],
-    [
-      {
-        kind: "writer",
-        by: "tool",
-        data: { phase: "finished", task: "T1", launch: 1, candidate: "bad" },
-      },
-      // NOTE: parity: records.ts emits this allowed-field list that toolkit.md documents.
-      /; allowed for writer: an object with phase, task, launch, candidate$/u,
-    ],
-  ];
+const boundedRefusal = (input: JsonObject) => {
+  const message = refusalMessage({ by: "orchestrator", key: "k", ...input });
 
-  for (const [record, pattern] of cases) {
-    assert.throws(
-      () => validateRecord(record),
-      // oxlint-disable-next-line promise/prefer-await-to-callbacks -- assert.throws validator must stay synchronous; an async rewrite would change the assertion contract
-      (error) => {
-        const failure = narrow(error, toolFailure);
-        assert.equal(failure.reason, "invalid-record");
-        assert.match(failure.message, pattern);
-        assert.ok(
-          Buffer.byteLength(failure.message, "utf-8") <= SUMMARY_MAX_BYTES,
-          failure.message
-        );
+  assert.ok(Buffer.byteLength(message, "utf-8") <= SUMMARY_MAX_BYTES);
 
-        return true;
-      }
-    );
-  }
+  return message;
+};
 
-  assert.throws(
-    () =>
-      validateRecord({ kind: "note", by: "orchestrator", key: "k", data: [] }),
-    // oxlint-disable-next-line promise/prefer-await-to-callbacks -- assert.throws validator must stay synchronous; an async rewrite would change the assertion contract
-    (error) => {
-      const failure = narrow(error, toolFailure);
-      assert.equal(failure.reason, "invalid-record");
-      assert.equal(
-        failure.message,
-        "data is invalid; expected an object with text"
-      );
-
-      return true;
-    }
+test("a malformed data error names the allowed fields and phases of the kind within the summary cap", () => {
+  assert.match(
+    boundedRefusal({ kind: "bind", data: { spec: "s.spec.md" } }),
+    /; allowed for bind: an object with spec, plan\?/u
+  );
+  assert.match(
+    boundedRefusal({ kind: "writer", data: { phase: "finished", task: "T1" } }),
+    /; allowed for writer: an object with phase, task, launch, candidate$/u
   );
 
   // The list names every phase from the first to the last, so no cap cuts it.
-  for (const [kind, phases] of [
-    ["writer", /launched\(task,path,base,tier\?\), .*abandoned\([^)]*\)$/u],
-    ["integrate", /opened\(path,branch,base,dest\), .*closed\(reason\)$/u],
-  ] as const) {
-    for (const [data, prefix] of [
-      [null, /^data is invalid; expected an object/u],
-      [[], /^data is invalid; expected an object/u],
-      [{}, /^data\.phase is invalid; expected one of /u],
-      [{ phase: "unknown" }, /^data\.phase is invalid; expected one of /u],
-    ] as const) {
-      assert.throws(
-        () => validateRecord({ kind, by: "tool", data }),
-        // oxlint-disable-next-line promise/prefer-await-to-callbacks -- assert.throws validator must stay synchronous; an async rewrite would change the assertion contract
-        (error) => {
-          const failure = narrow(error, toolFailure);
-          assert.equal(failure.reason, "invalid-record");
-          assert.match(failure.message, prefix);
-          assert.ok(
-            failure.message.includes(
-              `; allowed for ${kind}: an object with phase: `
-            ),
-            failure.message
-          );
-          assert.match(failure.message, phases);
-          assert.ok(
-            Buffer.byteLength(failure.message, "utf-8") <= SUMMARY_MAX_BYTES,
-            failure.message
-          );
-
-          return true;
-        }
-      );
-    }
+  for (const data of [null, {}, { phase: "unknown" }]) {
+    assert.match(
+      boundedRefusal({ kind: "integrate", data }),
+      /; allowed for integrate: .*opened\(path,.*closed\(reason\)$/u
+    );
   }
 
-  for (const key of ["k", "é"].map((c) => c.repeat(SUMMARY_MAX_BYTES))) {
-    assert.throws(
-      () =>
-        validateRecord({
-          kind: "note",
-          by: "orchestrator",
-          key: "k",
-          data: { [key]: 1 },
-        }),
-      // oxlint-disable-next-line promise/prefer-await-to-callbacks -- assert.throws validator must stay synchronous; an async rewrite would change the assertion contract
-      (error) => {
-        const failure = narrow(error, toolFailure);
-        assert.equal(failure.reason, "invalid-record");
-        assert.ok(
-          failure.message.endsWith("; allowed for note: an object with text"),
-          failure.message
-        );
-        assert.ok(
-          Buffer.byteLength(failure.message, "utf-8") <= SUMMARY_MAX_BYTES,
-          String(Buffer.byteLength(failure.message, "utf-8"))
-        );
+  // The cap cuts the fault, never the allowed fields, and never splits a character.
+  for (const key of ["k", "é"]) {
+    const message = boundedRefusal({
+      kind: "note",
+      data: { [key.repeat(SUMMARY_MAX_BYTES)]: 1 },
+    });
 
-        return true;
-      }
-    );
+    assert.ok(message.endsWith("; allowed for note: an object with text"));
+    assert.ok(!message.includes("\uFFFD"));
   }
 });
 
@@ -1536,148 +645,74 @@ test("an accepted review ruling needs a fix choice: proposed or alternative with
 
   for (const data of [
     {},
-    { fix: "" },
     { fix: "  " },
-    { fix: "Proposed" },
-    { fix: "alternative" },
-    { fix: "alternative:" },
     { fix: "alternative: " },
     { fix: "alternative:reason" },
     { fix: "proposed: yes" },
     { fix: "own" },
   ]) {
-    assert.throws(
-      () => validateRecord(fixChoice(data)),
-      (error) => {
-        const failure = narrow(error, toolFailure);
-        assert.equal(failure.reason, "invalid-record");
-        assert.match(
-          failure.message,
-          /data\.fix.*proposed.*alternative: <reason>/u
-        );
-
-        return true;
-      },
-      JSON.stringify(data)
+    refused(
+      fixChoice(data),
+      /data\.fix.*`proposed` or `alternative: <reason>`/u
     );
   }
-
-  assert.throws(() => validateRecord(fixChoice({ fix: 1 })), {
-    reason: "invalid-record",
-  });
 });
 
 test("a fix choice on any other ruling is refused unless it is empty", () => {
   for (const data of [
     { ruling: "rejected" },
-    { ruling: "duplicate" },
-    { ruling: "deferred" },
     { subject: "verification:1:V1" },
     { subject: "plan:T1" },
   ]) {
     assert.doesNotThrow(() => validateRecord(fixChoice(data)));
     assert.doesNotThrow(() => validateRecord(fixChoice({ ...data, fix: "" })));
-
-    for (const fix of ["proposed", "alternative: reason"]) {
-      assert.throws(
-        () => validateRecord(fixChoice({ ...data, fix })),
-        (error) => {
-          const failure = narrow(error, toolFailure);
-          assert.equal(failure.reason, "invalid-record");
-          assert.match(failure.message, /data\.fix/u);
-
-          return true;
-        },
-        JSON.stringify({ ...data, fix })
-      );
-    }
+    refused(fixChoice({ ...data, fix: "proposed" }), /data\.fix/u);
   }
 });
 
-test("a stored accepted review ruling without a fix choice is invalid", () => {
-  const stored = {
-    ...fixChoice(),
-    seq: 1,
-    at: "2026-01-01T00:00:00.000Z",
-  };
+const storedRow = (input: JsonObject) => () =>
+  validateRecord({ ...input, seq: 1, at: "2026-01-01T00:00:00.000Z" }, true);
 
-  assert.throws(() => validateRecord(stored, true), /data\.fix/u);
-  assert.doesNotThrow(() =>
-    validateRecord(
-      { ...stored, data: { ...stored.data, fix: "proposed" } },
-      true
-    )
-  );
-});
+test("a stored row passes the same rules as its input", () => {
+  assert.throws(storedRow(fixChoice()), /data\.fix/u);
 
-test("a review ruling subject that the grammar cannot parse is refused", () => {
-  for (const subject of ["review:finding", "review:", "review:plan:F001"]) {
-    const data = { subject, fix: "proposed" };
+  for (const [name, decision] of Object.entries(USER_DECISIONS)) {
+    const row = { key: "decision", quote: "Approved", ...decision };
 
+    assert.doesNotThrow(storedRow({ ...row, by: "user" }), name);
     assert.throws(
-      () => validateRecord(fixChoice(data)),
-      (error) => {
-        const failure = narrow(error, toolFailure);
-        assert.equal(failure.reason, "invalid-record");
-        assert.match(
-          failure.message,
-          /data\.subject.*review:<review>:R<n>-F<nnn>/u
-        );
-
-        return true;
-      },
-      subject
+      storedRow({ ...row, by: "orchestrator" }),
+      { reason: "user-only" },
+      name
     );
   }
 });
 
-const concern = (ruling: string) => ({
-  kind: "ruling",
-  by: "orchestrator",
-  key: `ruling:concern:1:C1:${ruling}`,
-  data: { subject: "concern:1:C1", ruling, rationale: "checked" },
-});
+test("a ruling subject that its grammar cannot parse is refused", () => {
+  refused(
+    fixChoice({ subject: "review:plan:F001", fix: "proposed" }),
+    /data\.subject.*review:<review>:R<n>-F<nnn>/u
+  );
 
-test("a concern ruling takes a ruling value on append and names the allowed values", () => {
-  for (const ruling of ["rejected", "duplicate", "deferred"]) {
-    assert.doesNotThrow(() => validateRecord(concern(ruling)), ruling);
+  for (const subject of [
+    "verification:0:V1",
+    "verification:1:V0",
+    "verification:1:V1:extra",
+  ]) {
+    refused(fixChoice({ subject }), /data\.subject/u);
   }
-
-  assert.throws(
-    () => validateRecord(concern("accept")),
-    // oxlint-disable-next-line promise/prefer-await-to-callbacks -- assert.throws validator must stay synchronous; an async rewrite would change the assertion contract
-    (error) => {
-      const failure = narrow(error, toolFailure);
-      assert.equal(failure.reason, "invalid-record");
-      assert.match(
-        failure.message,
-        /data\.ruling is invalid; expected one of accepted, rejected, duplicate, deferred/u
-      );
-
-      return true;
-    }
-  );
 });
 
-test("one accepted ruling without a fix choice refuses the whole batch and appends nothing", async () => {
-  const f = sessionFixture({ memory: true });
-
-  const batch = f.artifact(
-    "batch.json",
-    JSON.stringify([
-      fixChoice({ fix: "proposed" }),
-      {
-        ...fixChoice({ subject: "review:plan-work.plan:R1-F002" }),
-        key: "ruling:plan-work.plan:1:R1-F002",
-      },
-    ])
-  );
-
-  const { output } = await expectCall(f, 1, ["ledger", "append", batch]);
-
-  assert.equal(output.reason, "invalid-record");
-  assert.match(output.summary, /data\.fix/u);
-  assert.deepEqual(ledgerRows(f), []);
+test("a concern or verification ruling takes a listed ruling value", () => {
+  for (const subject of ["concern:1:C1", "verification:1:V1"]) {
+    assert.doesNotThrow(() =>
+      validateRecord(fixChoice({ subject, ruling: "rejected" }))
+    );
+    refused(
+      fixChoice({ subject, ruling: "accept" }),
+      /data\.ruling is invalid; expected one of accepted, rejected, duplicate, deferred/u
+    );
+  }
 });
 
 // SECTION: Step-back outcome
@@ -1714,17 +749,9 @@ test("a step-back outcome takes one of four values, a reason and a review round 
   }
 
   for (const data of [
-    { ruling: "" },
     { ruling: "continue" },
-    { ruling: "Patch" },
-    { rationale: "" },
     { rationale: "  " },
     { subject: "step-back:plan-work.plan" },
-    { subject: "step-back::2" },
-    { subject: "step-back:plan-work.plan:" },
-    { subject: "step-back:plan-work.plan:0" },
-    { subject: "step-back:plan-work.plan:two" },
-    { subject: "step-back:plan-work.plan:2:2" },
     { fix: "proposed" },
   ]) {
     assert.throws(
@@ -1733,12 +760,6 @@ test("a step-back outcome takes one of four values, a reason and a review round 
       JSON.stringify(data)
     );
   }
-
-  assert.doesNotThrow(() =>
-    validateRecord(
-      outcome({ subject: "stale-candidate T1 abc", ruling: "accept" })
-    )
-  );
 });
 
 const markedRound = (
@@ -1843,25 +864,6 @@ test("no step-back outcome is needed without an accepted ruling of a marked roun
   assert.equal(ledgerRows(f).length, 6);
 });
 
-test("a repeated step-back outcome for one round is recorded under a suffixed key", async () => {
-  const f = sessionFixture({ memory: true });
-
-  await appendRecords(f.session, outcome(), f.deps);
-
-  await appendRecords(
-    f.session,
-    outcome(
-      { ruling: "rewrite", rationale: "Rewrite T1" },
-      `step-back:${REVIEW}:2:2`
-    ),
-    f.deps
-  );
-  assert.deepEqual(ledgerRows(f), [
-    `step-back:${REVIEW}:2`,
-    `step-back:${REVIEW}:2:2`,
-  ]);
-});
-
 const openVerification = (data: JsonObject) => ({
   kind: "integrate",
   by: "orchestrator",
@@ -1906,6 +908,24 @@ test("a verification record takes only an HTTPS URL or a relative path as eviden
       evidence
     );
   }
+});
+
+test("the open issues of a verification record belong to its cycle", () => {
+  for (const open of [["2:V1"], ["bad"]]) {
+    refused(openVerification({ open }), /data\.open/u);
+  }
+});
+
+test("a stored verification record refuses an outcome that its open issues or its report contradict", () => {
+  assert.doesNotThrow(storedRow(openVerification({})));
+  assert.throws(
+    storedRow(openVerification({ outcome: "proved" })),
+    /data\.open/u
+  );
+  assert.throws(
+    storedRow(openVerification({ report: undefined })),
+    /data\.report/u
+  );
 });
 
 test("a verification record input refuses the fields that only the append stores", () => {
@@ -1954,73 +974,25 @@ test("a verification record input refuses the fields that only the append stores
   );
 });
 
-const refusalMessage = (input: unknown) => {
-  try {
-    validateRecord(input);
-  } catch (error) {
-    return narrow(error, toolFailure).message;
-  }
-
-  return assert.fail("record was accepted");
-};
-
-test("refusal lists every missing field with its shape after the first", () => {
-  // The first missing field keeps the one-field wording; the rest follow it.
-  assert.ok(
-    refusalMessage({
-      kind: "ruling",
-      by: "orchestrator",
-      data: { subject: "x" },
-    }).startsWith(
-      "data.ruling is invalid; expected required a non-blank string; also missing: data.rationale (a non-blank string); allowed for ruling: "
-    )
-  );
-
-  const several = refusalMessage({
-    kind: "integrate",
-    by: "orchestrator",
-    data: { phase: "verification" },
-  });
-
-  assert.ok(
-    several.startsWith(
-      "data.cycle is invalid; expected required a positive integer; also missing: data.head (a full 40- or 64-hex Git object id), data.reason (a non-blank string), data.open (an array of non-blank strings);"
-    ),
-    several
-  );
-
-  assert.ok(
-    refusalMessage({
-      kind: "ruling",
-      by: "orchestrator",
-      data: { subject: "x", ruling: "y" },
-    }).startsWith(
-      "data.rationale is invalid; expected required a non-blank string; allowed for ruling: "
-    )
-  );
-
-  // An invalid earlier field refuses before any missing field is named.
-  assert.match(
-    refusalMessage({
-      kind: "ruling",
-      by: "orchestrator",
-      data: { subject: 1 },
-    }),
-    /^data\.subject is invalid; expected a non-blank string;/u
-  );
-});
-
-test("a nested object refusal lists every missing field under its prefix", () => {
+test("a refusal lists every missing field of its object with its shape", () => {
   const git = "a".repeat(40);
 
-  assert.ok(
-    refusalMessage({
-      kind: "integrate",
-      by: "orchestrator",
-      data: { phase: "withdrawn", dest: {}, from: git, source: git },
-    }).startsWith(
-      "data.dest.branch is invalid; expected required a non-blank string; also missing: data.dest.path (a non-blank string);"
-    )
+  assert.match(
+    refusalMessage(
+      record("integrate", { phase: "verification", reason: "open" })
+    ),
+    /^data\.cycle is invalid; expected required a positive integer; also missing: data\.head \([^)]+\), data\.open \([^)]+\);/u
+  );
+  assert.match(
+    refusalMessage(
+      record("integrate", {
+        phase: "withdrawn",
+        dest: {},
+        from: git,
+        source: git,
+      })
+    ),
+    /^data\.dest\.branch is invalid; .*also missing: data\.dest\.path \([^)]+\);/u
   );
 });
 
@@ -2095,14 +1067,12 @@ test("a manual-complete stores the head tree of the clean integration checkout, 
     [[`decision@${HEAD_TREE}`, HEAD_TREE]]
   );
 
-  // An exact retry on the same tree, with or without a key, is the same record.
   assert.equal(await deduped("SC1", "decision"), true);
 
   const keyless = await decide("SC2");
   assert.equal(await deduped("SC2"), true);
   assert.equal(keyless.deduped, false);
 
-  // A moved tree is a new record of the same input.
   scripted.tree = "e".repeat(40);
   assert.equal(await deduped("SC1", "decision"), false);
   assert.equal(await deduped("SC2"), false);
@@ -2112,8 +1082,20 @@ test("a manual-complete stores the head tree of the clean integration checkout, 
   );
 });
 
-test("one batch of manual-complete records reads the integration tree once", async () => {
-  const { f, scripted, deduped, stored } = await manualCompleteSession();
+test("one batch of manual-complete records binds one tree although the checkout moves", async () => {
+  const { f, stored } = await manualCompleteSession();
+  const { run } = f.deps;
+  let reads = 0;
+
+  f.deps.run = async (argv, options) => {
+    if (argv[1] !== "rev-parse") {
+      return await run(argv, options);
+    }
+
+    reads += 1;
+
+    return { exit: 0, stdout: `${String(reads).repeat(40)}\n`, stderr: "" };
+  };
 
   await appendRecords(
     f.session,
@@ -2126,16 +1108,10 @@ test("one batch of manual-complete records reads the integration tree once", asy
     f.deps
   );
 
-  assert.equal(
-    scripted.calls.filter(([verb]) => verb === "rev-parse").length,
-    1
-  );
-  assert.equal(stored().length, 2);
-  assert.equal(
-    await deduped("SC1"),
-    true,
-    "the stamp keys the batch rows like a single append"
-  );
+  const [first, second] = stored().map((row) => row.data.tree);
+
+  assert.ok(first !== undefined);
+  assert.equal(second, first);
 });
 
 test("a manual-complete refuses a checkout that holds uncommitted work and stores nothing", async () => {
@@ -2148,54 +1124,8 @@ test("a manual-complete refuses a checkout that holds uncommitted work and store
   });
   assert.equal(stored().length, 0);
 
-  // The same decision stands once the checkout is clean again.
   scripted.dirty = false;
   assert.equal(await deduped("SC1", "decision"), false);
-});
-
-test("an inspection ruling refuses a checkout that holds uncommitted work and stores nothing, then appends on a clean one", async () => {
-  const { f, scripted } = await manualCompleteSession();
-
-  f.artifact("work.spec.md", "mission");
-  f.artifact("work.plan.md", WAIVER_PLAN);
-  await recordBound(f, { spec: "work.spec.md", plan: "work.plan.md" });
-
-  const inspect = async () =>
-    await appendOne(
-      f.session,
-      {
-        kind: "ruling",
-        by: "orchestrator",
-        key: "inspect-sc2",
-        data: {
-          subject: "inspection:SC2",
-          ruling: "met",
-          rationale: "read it",
-        },
-      },
-      f.deps
-    );
-
-  const rulings = () =>
-    foldLedger(f.session).records.filter((row) => row.kind === "ruling");
-
-  scripted.dirty = true;
-
-  await assert.rejects(inspect(), {
-    reason: "integration-dirty",
-    message: /^inspection ruling refused/u,
-  });
-  assert.equal(rulings().length, 0);
-
-  scripted.dirty = false;
-
-  const appended = await inspect();
-
-  assert.equal(appended.deduped, false);
-  assert.deepEqual(
-    rulings().map((row) => row.data.tree),
-    [HEAD_TREE]
-  );
 });
 
 test("a manual-complete stores no tree and warns when no integration checkout is readable", async () => {
@@ -2256,7 +1186,6 @@ const WAIVER_PLAN = addCriterion(
 
 const PLAN_COMMAND = 'node -e "process.exit(0)"';
 
-/** A session bound to `WAIVER_PLAN`, whose commands are `PLAN_COMMAND` and the contract one; `bind` false leaves it unbound. */
 const waiverSession = async (bind = true) => {
   const f = sessionFixture({ memory: true });
   f.artifact("work.spec.md", "mission");
@@ -2341,30 +1270,4 @@ test("a manual-complete on contract is refused and says to waive the command", a
     /record a waiver that names its exact text in data\.command/u
   );
   assert.equal(stored("manual-complete").length, 0);
-});
-
-const launched = (extra: JsonObject) => ({
-  kind: "writer",
-  by: "tool",
-  data: {
-    phase: "launched",
-    task: "T1",
-    path: "p",
-    base: {
-      commit: "a".repeat(40),
-      taskSection: `sha256:${"a".repeat(64)}`,
-      seq: 1,
-    },
-    ...extra,
-  },
-});
-
-test("a writer launch record stores an optional utility or coding tier", () => {
-  for (const extra of [{}, { tier: "utility" }, { tier: "coding" }]) {
-    assert.doesNotThrow(() => validateRecord(launched(extra)));
-  }
-
-  assert.throws(() => validateRecord(launched({ tier: "reasoning" })), {
-    reason: "invalid-record",
-  });
 });

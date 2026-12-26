@@ -67,7 +67,7 @@ const countersOf = (cells: OpencodeRow) =>
     TOKEN_COLUMNS
   );
 
-export const opencodeDataDir = (
+const opencodeDataDir = (
   home: string,
   env: (name: string) => string | undefined
 ) => path.join(xdgDir("data", home, env("XDG_DATA_HOME")), "opencode");

@@ -5,25 +5,22 @@ import {
   readSessionTree,
   USAGE_ADAPTERS,
 } from "../../skills/dispatch/scripts/lib/usage/adapters.ts";
-import {
-  foldHostUsage,
-  placeCalls,
-  readHostRaw,
-} from "../../skills/dispatch/scripts/lib/usage/index.ts";
 import type {
   HostUsageAdapter,
   HostUsageFs,
   StoreQuery,
-} from "../../skills/dispatch/scripts/lib/usage/rows.ts";
+} from "../../skills/dispatch/scripts/lib/usage/store.ts";
+import { readHostRaw } from "../../skills/dispatch/scripts/toolkit/diagnostics-host-read.ts";
+import { placeCalls } from "../../skills/dispatch/scripts/toolkit/domain/host-calls.ts";
+import { foldHostUsage } from "../../skills/dispatch/scripts/toolkit/domain/host-usage.ts";
 
-type HostUsageInput = Parameters<typeof readHostRaw>[1];
+type HostReadInput = Parameters<typeof readHostRaw>[1];
 
 type FakeAdapters = Partial<Record<PlatformId, Pick<HostUsageAdapter, "read">>>;
 
-/** `readHostRaw`, with the platform's adapter read replaced when `fakes` holds one. */
 export const readRaw = (
   platform: PlatformId | null,
-  input: HostUsageInput,
+  input: HostReadInput,
   fsPort: HostUsageFs,
   fakes: FakeAdapters = {}
 ) => {
@@ -51,7 +48,7 @@ export const readStore = (
 /** One host session read and folded, as a report does for a single session. */
 export const readHostUsage = (
   platform: PlatformId | null,
-  input: HostUsageInput,
+  input: HostReadInput & Parameters<typeof foldHostUsage>[1],
   fsPort: HostUsageFs,
   fakes?: FakeAdapters
 ) => foldHostUsage(platform, input, readRaw(platform, input, fsPort, fakes));

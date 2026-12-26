@@ -42,7 +42,7 @@ for (const [index, scenario] of scenarios.entries()) {
   });
 }
 
-// A command the model does not hold throws, so a test never passes on an answer Git would not give.
+// A throw keeps a test from passing on an answer that Git would not give.
 test("git-model: unmodelled argv throws", async () => {
   const dir = path.join(base, "unmodelled");
   const model = gitModel();
@@ -178,7 +178,6 @@ test("git-model: fail answers matching argv with the chosen result", async () =>
   const failed = await run("branch", "-D", "keep");
   assert.deepEqual(failed, { exit: 1, stdout: "", stderr: "error: locked\n" });
 
-  // The failed run changed nothing, and the fault is spent after one use.
   const kept = await run("rev-parse", "--verify", "keep");
   assert.equal(kept.stdout, `${first}\n`);
 

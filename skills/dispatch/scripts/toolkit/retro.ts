@@ -79,7 +79,7 @@ export const readRetro = (file: string, skillRoot?: string): RetroRead => {
   }
 };
 
-const EXPLORER_RESULT = resultFilePattern("brief", "explorer");
+const EXPLORER_RESULT = resultFilePattern("brief explorer");
 
 const RETRO_NAMED_MAX = 8;
 

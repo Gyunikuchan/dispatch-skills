@@ -7,10 +7,9 @@ import { errorMessage } from "../lib/fs-ext.ts";
 import { isRecord } from "../lib/json.ts";
 import { readManifest } from "../lib/session.ts";
 import type { Manifest } from "../lib/session.ts";
-import { REFUSALS } from "../lib/tool-error.ts";
+import { REPLY_REASONS } from "../lib/tool-error.ts";
+import type { ReplyReason, StepName } from "../lib/tool-error.ts";
 import { runCall } from "./call.ts";
-import { isToolAction } from "./capture-store.ts";
-import type { ToolAction } from "./capture-store.ts";
 import {
   ACTION_CONTRACTS,
   actionContract,
@@ -23,7 +22,9 @@ import {
   TOOL_ACTIONS,
 } from "./contracts.ts";
 import type { ActionContract } from "./contracts.ts";
-import type { CliDeps } from "./handler.ts";
+import { isToolAction } from "./domain/tool-actions.ts";
+import type { ToolAction } from "./domain/tool-actions.ts";
+import type { ActionRef, CliDeps } from "./handler.ts";
 import { stepHint } from "./hints.ts";
 import {
   assertConfigUsable,
@@ -32,15 +33,16 @@ import {
   phasesOf,
   sessionHostRefusal,
 } from "./host-config.ts";
+import { EDIT_FIELDS } from "./input.ts";
 import { currentHashes, foldLedger } from "./ledger.ts";
 import {
   printReply,
+  refusalReply,
   stepPrefix,
   STRUCTURED_SUMMARY_MAX_BYTES,
   toolFailure,
   writeResult,
 } from "./output.ts";
-import type { ToolResult } from "./output.ts";
 import { binding } from "./records.ts";
 
 const toolkitFlags: ParseArgsConfig["options"] = {
@@ -53,15 +55,15 @@ const toolkitFlags: ParseArgsConfig["options"] = {
   ),
 };
 
-// SECTION: Combined actions
-const stepHelp = (step: string) =>
+const stepHelp = (step: StepName) =>
   TOOL_ACTIONS.find((action) => actionContract(action)?.step === step);
 
-const EDIT_FIELD_FLAG = /^--(?:class|rationale|affects|diff-ref)(?:=|$)/u;
+const isEditField = (arg: string) =>
+  EDIT_FIELDS.some(({ flag }) => arg.split("=", 1)[0] === `--${flag}`);
 
 // parseArgs refuses a negative `--since` and a value-less `--edit`, so the first joins its flag and the second drops beside the edit field flags it adds nothing to.
 const prepareArgs = (argv: readonly string[]) => {
-  const editFields = argv.some((arg) => EDIT_FIELD_FLAG.test(arg));
+  const editFields = argv.some(isEditField);
 
   return argv.flatMap((arg, index) => {
     const next = argv[index + 1];
@@ -75,6 +77,14 @@ const prepareArgs = (argv: readonly string[]) => {
     return dropped ? [] : [joins ? `${arg}=${next}` : arg];
   });
 };
+
+type PrintedReply = {
+  summary: string;
+  path: string | null;
+  step?: StepName;
+  help?: ActionRef;
+  hint?: string;
+} & ({ ok: true; reason?: string } | { ok: false; reason: ReplyReason });
 
 const keyFields = (value: unknown) =>
   Object.fromEntries(
@@ -112,35 +122,34 @@ export const main = async (
 ) => {
   const argvAction = `${argv[0] ?? ""} ${argv[1] ?? ""}`;
 
-  const print = (result: ToolResult, opts?: { summaryMaxBytes: number }) => {
-    const { exit, help: stepOverride, ...output } = result;
+  const print = (
+    reply: PrintedReply,
+    opts: { exit?: 0 | undefined; summaryMaxBytes?: number } = {}
+  ) => {
+    const { help: target, ...output } = reply;
 
     // Raw argv, not parsed positionals, keeps a parse failure on a valid action pointed at its section.
     let help: string | undefined;
 
-    if (!output.ok && output.reason !== "native-pending") {
+    if (!reply.ok && reply.reason !== "native-pending") {
       const action =
-        stepOverride ??
-        (actionContract(argvAction) === undefined ? undefined : argvAction);
+        target ?? (isToolAction(argvAction) ? argvAction : undefined);
 
       help =
         action === undefined
           ? "call table"
           : ((isToolAction(action)
-              ? contracts[action].refusalHelp?.[output.reason ?? ""]
+              ? contracts[action].refusalHelp?.[reply.reason]
               : undefined) ?? action);
     }
 
     printReply(
       deps.stdout,
-      {
-        ...output,
-        ...(help !== undefined && help !== "" && { help }),
-      },
+      { ...output, ...(help !== undefined && { help }) },
       opts
     );
 
-    return exit;
+    return reply.ok ? 0 : (opts.exit ?? REPLY_REASONS[reply.reason].exit);
   };
 
   let parsed: ReturnType<typeof parseArgs>;
@@ -195,28 +204,23 @@ export const main = async (
 
     if (hostRefusal !== undefined) {
       return print({
-        ok: false,
-        summary: hostRefusal,
-        path: null,
-        reason: "invalid-input",
-        exit: REFUSALS["invalid-input"].exit,
+        ...refusalReply({ reason: "invalid-input", message: hostRefusal }),
         help: "session reactivate",
       });
     }
   } catch (error) {
-    const failure = toolFailure(error, "usage");
+    const { reason, message } = toolFailure(error, "usage");
     const synopsis = actionContract(argvAction)?.arguments;
 
-    return print({
-      ok: false,
-      summary:
-        failure.reason === "usage" && synopsis !== undefined
-          ? `${failure.message}\nUsage: ${synopsis}`
-          : failure.message,
-      path: null,
-      reason: failure.reason,
-      exit: failure.exit,
-    });
+    return print(
+      refusalReply({
+        reason,
+        message:
+          reason === "usage" && synopsis !== undefined
+            ? `${message}\nUsage: ${synopsis}`
+            : message,
+      })
+    );
   }
 
   const args = parsed.positionals.slice(2);
@@ -262,9 +266,6 @@ export const main = async (
       outcome.value
     );
 
-    const reason =
-      outcome.reason ?? (outcome.ok ? contract.okReason : undefined);
-
     const hint = stepHint(contract.hint, outcome.ok, () => {
       const fold = outcome.postFold ?? foldLedger(session);
 
@@ -279,7 +280,7 @@ export const main = async (
       };
     });
 
-    const { step } = outcome;
+    const step = outcome.ok ? undefined : outcome.step;
     const stepped = step === undefined ? undefined : stepHelp(step);
 
     const summary =
@@ -295,29 +296,34 @@ export const main = async (
         ? structuredSummary(summary)
         : undefined;
 
+    const written = { summary: structured ?? summary, path: resultPath };
+
     return print(
       {
-        ok: outcome.ok,
-        summary: structured ?? summary,
-        path: resultPath,
-        exit: outcome.exit,
-        ...(reason !== undefined && reason !== "" && { reason }),
+        ...(outcome.ok
+          ? {
+              ok: true,
+              ...written,
+              ...(contract.okReason !== undefined && {
+                reason: contract.okReason,
+              }),
+            }
+          : { ok: false, ...written, reason: outcome.reason }),
         ...(step !== undefined && { step }),
         ...(stepped !== undefined && { help: stepped }),
         ...(hint !== undefined && hint !== "" && { hint }),
         ...keyFields(outcome.value),
       },
-      structured === undefined
-        ? undefined
-        : { summaryMaxBytes: STRUCTURED_SUMMARY_MAX_BYTES }
+      {
+        exit: outcome.ok ? undefined : outcome.exit,
+        ...(structured !== undefined && {
+          summaryMaxBytes: STRUCTURED_SUMMARY_MAX_BYTES,
+        }),
+      }
     );
   } catch (error) {
-    return print({
-      ok: false,
-      summary: errorMessage(error),
-      path: null,
-      reason: "fault",
-      exit: 2,
-    });
+    return print(
+      refusalReply({ reason: "fault", message: errorMessage(error) })
+    );
   }
 };

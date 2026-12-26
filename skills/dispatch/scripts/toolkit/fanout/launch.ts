@@ -219,9 +219,8 @@ export const nativePendingReply = <T>(
   wave: FanoutState["wave"],
   { value, before, after }: { value: T; before: string; after: string }
 ) => ({
-  ok: false,
-  exit: 4,
-  reason: "native-pending",
+  ok: false as const,
+  reason: "native-pending" as const,
   summary: summaryWithItems(
     `${before}${nativePendingNote(native.length, wave)}${after}`,
     nativeSummaryItems(native)

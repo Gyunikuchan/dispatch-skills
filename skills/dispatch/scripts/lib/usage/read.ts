@@ -1,19 +1,17 @@
 import { nodeErrorCode } from "../fs-ext.ts";
 import type { JsonObject, JsonValue } from "../json.ts";
-import { isCount, isRecord, parseJson } from "../json.ts";
-import { BASE_COUNTER_KEYS, BASE_OPTIONAL_COUNTER_KEYS } from "./rows.ts";
+import { isCount, parseJson, row } from "../json.ts";
+import { BASE_COUNTER_KEYS, BASE_OPTIONAL_COUNTER_KEYS } from "./counters.ts";
+import type { Counters } from "./counters.ts";
 import type {
-  Counters,
   HostNote,
   HostNotes,
   HostRole,
   HostUnavailable,
   HostUsageFs,
-  Milestone,
-  PhaseMilestone,
   ReadBudget,
   StoreRead,
-} from "./rows.ts";
+} from "./store.ts";
 
 export const readErrorReason = (error: unknown) => {
   const code = nodeErrorCode(error);
@@ -42,19 +40,16 @@ export type FieldMap = { input: string; output: string } & Partial<
   Record<(typeof BASE_OPTIONAL_COUNTER_KEYS)[number], string>
 >;
 
-type Valid = (value: unknown) => value is number;
-
-/** Undefined when a mapped counter fails `valid`. */
+/** Undefined when a mapped counter is no count. */
 export const mapCounters = (
   value: unknown,
-  names: FieldMap,
-  valid: Valid = isCount
+  names: FieldMap
 ): Counters | undefined => {
   const r = row(value);
   const input = r?.[names.input];
   const output = r?.[names.output];
 
-  if (!r || !valid(input) || !valid(output)) {
+  if (!r || !isCount(input) || !isCount(output)) {
     return undefined;
   }
 
@@ -68,7 +63,7 @@ export const mapCounters = (
       continue;
     }
 
-    if (!valid(n)) {
+    if (!isCount(n)) {
       return undefined;
     }
 
@@ -79,15 +74,10 @@ export const mapCounters = (
 };
 
 /** An invalid split, or one above `cacheWrite`, leaves the total alone. */
-export const cacheSplit = (
-  target: Counters,
-  short: unknown,
-  long: unknown,
-  valid: Valid = isCount
-) => {
+export const cacheSplit = (target: Counters, short: unknown, long: unknown) => {
   if (
-    (short !== undefined && !valid(short)) ||
-    (long !== undefined && !valid(long)) ||
+    (short !== undefined && !isCount(short)) ||
+    (long !== undefined && !isCount(long)) ||
     (short ?? 0) + (long ?? 0) > (target.cacheWrite ?? 0)
   ) {
     return;
@@ -113,11 +103,11 @@ const tryJson = (raw: string): JsonValue | undefined => {
 /**
  * Each non-blank transcript line as its object, or null when the JSON is not one.
  *
- * @yields {Row | null | undefined} `undefined` for a line that does not parse; a caller that returns there stops at the first bad line.
+ * @yields {JsonObject | null | undefined} `undefined` for a line that does not parse; a caller that returns there stops at the first bad line.
  */
 export function* transcriptRows(
   text: string
-): Generator<Row | null | undefined> {
+): Generator<JsonObject | null | undefined> {
   for (const line of text.split(/\r?\n/u)) {
     if (!line.trim()) {
       continue;
@@ -129,12 +119,17 @@ export function* transcriptRows(
   }
 }
 
-/** A time without a fraction can lie up to a second before the real time. */
-export const recordTime = (value: unknown) => {
+export interface RecordTime {
+  atMs: number;
+  /** Set for a time without a fraction, which can lie up to a second before the real time. */
+  wholeSecond?: true;
+}
+
+export const recordTime = (value: unknown): RecordTime | undefined => {
   const atMs = typeof value === "string" ? Date.parse(value) : Number.NaN;
 
   return typeof value === "string" && Number.isFinite(atMs)
-    ? { atMs, ...(!/\.\d+/u.test(value) && { wholeSecond: true as const }) }
+    ? { atMs, ...(!/\.\d+/u.test(value) && { wholeSecond: true }) }
     : undefined;
 };
 
@@ -142,6 +137,27 @@ export const MAX_DESCENDANTS = 256;
 
 export const MAX_FILE_BYTES = 64 * 1024 * 1024;
 export const MAX_TOTAL_BYTES = 256 * 1024 * 1024;
+
+/** Whether the budget still covers `size` bytes; one that does not is spent and noted, so the read stops. */
+export const fitsBudget = (
+  budget: ReadBudget,
+  size: number,
+  notes: HostNotes,
+  role: HostRole
+) => {
+  if (budget.remaining > 0 && size <= budget.remaining) {
+    return true;
+  }
+
+  budget.remaining = 0;
+  note(notes, role, "read budget reached");
+
+  return false;
+};
+
+export const spendBudget = (budget: ReadBudget, bytes: number) => {
+  budget.remaining = Math.max(0, budget.remaining - bytes);
+};
 
 interface TranscriptRead {
   text?: string;
@@ -279,15 +295,16 @@ export const readRoleTranscript = (
     text = readText;
 
     if (text === undefined) {
-      const notes = result.notes ?? {};
-      result.notes = notes;
-
       if (stop === "budget") {
-        note(notes, role, "read budget reached");
+        note((result.notes ??= {}), role, "read budget reached");
       } else if (role === "host") {
         result.unavailable = hostUnavailable(stop);
       } else {
-        note(notes, role, subagentNote(stop, oversizedSubagent));
+        note(
+          (result.notes ??= {}),
+          role,
+          subagentNote(stop, oversizedSubagent)
+        );
       }
     }
   } catch (error) {
@@ -295,33 +312,6 @@ export const readRoleTranscript = (
   }
 
   return text;
-};
-
-export const stageAt = (stages: readonly Milestone[], ms: number) => {
-  let [selected] = stages;
-
-  for (const stage of stages) {
-    if (
-      stage.atMs <= ms &&
-      (!selected || stage.atMs >= selected.atMs || selected.atMs > ms)
-    ) {
-      selected = stage;
-    }
-  }
-
-  return selected?.stage ?? "spec";
-};
-
-export const phaseAt = (phases: readonly PhaseMilestone[], ms: number) => {
-  let selected: PhaseMilestone | undefined;
-
-  for (const phase of phases) {
-    if (phase.atMs <= ms && (!selected || phase.atMs >= selected.atMs)) {
-      selected = phase;
-    }
-  }
-
-  return selected?.phase;
 };
 
 const READ_ERROR_CODES = [
@@ -332,13 +322,6 @@ const READ_ERROR_CODES = [
   "EMFILE",
 ] as const;
 
-export const counter = (value: unknown): value is number =>
-  typeof value === "number" && Number.isFinite(value) && value >= 0;
-
-export type Row = JsonObject;
-
-export const row = (v: unknown) => (isRecord(v) ? v : null);
-
 /** A record that already names its counters as Dispatch does. */
 export const COUNTER_FIELDS: Required<FieldMap> = {
   input: "input",
@@ -348,7 +331,6 @@ export const COUNTER_FIELDS: Required<FieldMap> = {
   reasoning: "reasoning",
 };
 
-/** An invalid split does not invalidate the observed total cache writes. */
 export const baseCounters = (value: unknown): Counters | undefined => {
   const out = mapCounters(value, COUNTER_FIELDS);
   const r = row(value);

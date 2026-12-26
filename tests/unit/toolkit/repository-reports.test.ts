@@ -37,7 +37,6 @@ const putJson = (file: string, value: JsonObject) => {
   fs.writeFileSync(file, JSON.stringify(value));
 };
 
-// The sorted changed paths across one open entry's repository changes.
 const changedPaths = (entry: {
   repositoryChanges?: { paths: string[] }[] | undefined;
 }) =>
@@ -130,7 +129,6 @@ test("checkout reports gate sequences on content and order generations numerical
     "a clean generation keeps the report closed"
   );
 
-  // A newer content report under a reused number reopens; attempts merge.
   s.report(review, "gen-10/checkout-report-2.json", 1000, ["new-path"]);
   s.report(review, "gen-10/checkout-report-10.json", 1001, ["late-path"]);
 
@@ -231,7 +229,6 @@ test("later unavailable checks merge with earlier changed paths", async () => {
     );
   };
 
-  // A finalized unavailable check keeps the earlier attempt paths.
   const first = "demo-merge-check";
   const seqA = s.seq();
 
@@ -249,7 +246,6 @@ test("later unavailable checks merge with earlier changed paths", async () => {
   assert.deepEqual(s.paths(firstOpen), ["a-path"]);
   assert.equal(firstOpen.repositoryCheck?.state, "unavailable");
 
-  // An earlier unavailable attempt survives a later finalized path report.
   const second = "demo-merge-check2";
   const seqC = s.seq();
 
@@ -293,7 +289,7 @@ const siblings = async (
   mode: "full" | "rereview"
 ) => {
   const s = await reportSession();
-  const roster = [{ slot: "claude[0]", provider: "claude", index: 0 }];
+  const roster = [{ slot: "claude[0]", provider: "claude" }];
 
   saveRound(s.f.session, review, 1, {
     metadata: { cap: 1, startSeq: s.seq(), roster, scope: "Full review" },

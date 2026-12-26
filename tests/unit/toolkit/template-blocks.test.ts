@@ -15,8 +15,7 @@ describe("renderTemplate quoted slot names", () => {
 
   test("a template slot with no value refuses", () => {
     assert.throws(
-      () =>
-        renderTemplate("t", "{{missing}}", { slots: { questions: "{{x}}" } }),
+      () => renderTemplate("t", "{{missing}}", { slots: {} }),
       /Unknown t brief slot missing/u
     );
   });

@@ -2,6 +2,7 @@
 
 import path from "node:path";
 
+import type { PhaseName } from "../../lib/config-types.ts";
 import { sha256 } from "../../lib/hash.ts";
 import { ToolError } from "../../lib/tool-error.ts";
 
@@ -33,7 +34,7 @@ export const isTaskId = whole(TASK_ID_SOURCE);
 export const isIncrementId = whole(INCREMENT_ID_SOURCE);
 export const isRequirementId = whole(REQ_ID_SOURCE);
 
-export const wholeWords = (source: string) => {
+const wholeWords = (source: string) => {
   const token = new RegExp(String.raw`(?<![\w-])(?:${source})\b`, "gu");
 
   return (text: string): readonly string[] => text.match(token) ?? [];
@@ -132,22 +133,31 @@ export const reviewId = (
 /** The Git series of a worktree review: its rounds count per HEAD, so a commit starts a new series instead of inheriting the cap of an older change. */
 export const worktreeSeries = (head: string) => `@${head}`;
 
-export const REVIEW_KINDS = ["code", "plan", "design"] as const;
+/** The kinds that review a document; a plan comes before the design. */
+export const ARTIFACT_REVIEW_KINDS = ["plan", "design"] as const;
+
+export type ArtifactReviewKind = (typeof ARTIFACT_REVIEW_KINDS)[number];
+
+export const REVIEW_KINDS = ["code", ...ARTIFACT_REVIEW_KINDS] as const;
 
 export const reviewStageOf = <K extends (typeof REVIEW_KINDS)[number]>(
   kind: K
 ): `${K} review` => `${kind} review`;
 
-/** The configuration phase that staffs a review. */
-export const reviewPhase = (kind: (typeof REVIEW_KINDS)[number]) =>
-  kind === "code" ? "code-review" : "plan-review";
+/** The configuration phase that staffs each review. */
+export const REVIEW_PHASE = {
+  code: "code-review",
+  plan: "plan-review",
+  design: "plan-review",
+} as const satisfies Record<(typeof REVIEW_KINDS)[number], PhaseName>;
 
 export const reviewKindOf = (review: string) =>
   REVIEW_KINDS.find((kind) => review.startsWith(`${kind}-`));
 
 export const isArtifactReviewKind = (
   kind: unknown
-): kind is "plan" | "design" => kind === "plan" || kind === "design";
+): kind is ArtifactReviewKind =>
+  ARTIFACT_REVIEW_KINDS.some((known) => known === kind);
 
 export const isArtifactReview = (review: string) =>
   isArtifactReviewKind(reviewKindOf(review));

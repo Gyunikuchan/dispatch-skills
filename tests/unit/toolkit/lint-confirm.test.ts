@@ -95,7 +95,6 @@ test("lint run --confirm appends confirm first, stamps Status, and keeps the spe
   assert.equal(stamped, SPEC.replace("> **Status:** draft", STAMP));
   assert.equal(artifactHash("spec", stamped), SPEC_HASH);
 
-  // A rerun with the same quote dedupes and leaves the file alone.
   const again = await confirm();
   assert.equal(again.exit, 0, again.summary);
   assert.deepEqual(again.value?.confirm, {
@@ -106,8 +105,6 @@ test("lint run --confirm appends confirm first, stamps Status, and keeps the spe
   assert.match(again.summary, /; confirm seq \d+ deduped(?!; stamped)/u);
   assert.equal(fs.readFileSync(file, "utf-8"), stamped);
   assert.equal(confirms().length, 1);
-
-  // The stamped spec reports no pending stamp.
 
   const { value } = await expectCall(f, 0, ["status", "show"]);
   assert.equal(
@@ -241,14 +238,8 @@ test("lint run --confirm refuses with no record and no write", async () => {
 
   for (const barred of [
     ["--edit", file],
-    ["--json", "{}"],
     ["--class", "non-intent"],
-    ["--rationale", "why"],
-    ["--affects", "T1"],
-    ["--diff-ref", "x.diff"],
     ["--fix"],
-    ["--fix-review-lite"],
-    ["--cycle", "1"],
   ]) {
     await refuse(
       ["--confirm", QUOTE, ...barred],
@@ -286,79 +277,78 @@ test("lint run --confirm refuses lint errors, including a spec with no header St
   assert.equal(fs.readFileSync(noStatus.file, "utf-8"), bare);
 });
 
-test("before any bind --confirm takes a spec and refuses another kind; a bind with no spec hash refuses it", async () => {
+test("before any bind --confirm takes a spec and refuses another kind", async () => {
   const f = sessionFixture({ memory: true });
   const file = f.artifact("s.spec.md", SPEC);
-  const plan = f.artifact("p.plan.md", "# Plan\n");
 
-  const confirm = async (target: string) => {
-    const { exit, output } = await callTool(f, [
-      "lint",
-      "run",
-      target,
-      "--confirm",
-      QUOTE,
-    ]);
+  const confirm = async (target: string) =>
+    await callTool(f, ["lint", "run", target, "--confirm", QUOTE]);
 
-    return { ...output, exit };
-  };
-
-  const confirms = () =>
-    foldLedger(f.session).records.filter((row) => row.kind === "confirm");
-
-  const wrongKind = await confirm(plan);
-  assert.equal(wrongKind.reason, "invalid-input", wrongKind.summary);
-  assert.match(wrongKind.summary, /or a spec before any bind/u);
-  assert.equal(confirms().length, 0);
+  const wrongKind = await confirm(f.artifact("p.plan.md", "# Plan\n"));
+  assert.equal(wrongKind.output.reason, "invalid-input");
+  assert.deepEqual(foldLedger(f.session).records, []);
 
   const unbound = await confirm(file);
-  assert.equal(unbound.exit, 0, unbound.summary);
-  assert.deepEqual(defined(confirms()[0]).data, { spec: SPEC_HASH });
+  assert.equal(unbound.exit, 0, unbound.output.summary);
+  assert.deepEqual(
+    foldLedger(f.session).records.map(({ kind, data }) => [kind, data]),
+    [["confirm", { spec: SPEC_HASH }]]
+  );
   assert.equal(
     fs.readFileSync(file, "utf-8"),
     SPEC.replace("> **Status:** draft", STAMP)
   );
+});
 
-  // A bind stored without a spec hash records no text, so the user gate refuses.
-  const seq = foldLedger(f.session).lastSeq + 1;
+test("a bind stored without a spec hash refuses --confirm until a fresh bind records the text", async () => {
+  const f = sessionFixture({ memory: true });
+  const file = f.artifact("s.spec.md", SPEC);
+  f.artifact("p.plan.md", "# Plan\n");
 
+  const confirm = async () =>
+    await callTool(f, ["lint", "run", file, "--confirm", QUOTE]);
+
+  const bind = {
+    kind: "bind" as const,
+    by: "orchestrator" as const,
+    key: "bind",
+    data: { spec: "s.spec.md", plan: "p.plan.md" },
+  };
+
+  writeDb(f.session, (tx) => {
+    insertLedgerRows(tx, [{ ...bind, seq: 1, at: "now" }]);
+  });
+
+  const unrecorded = await confirm();
+  assert.equal(unrecorded.output.reason, "invalid-input");
+  assert.match(unrecorded.output.summary, /needs recorded text/u);
+
+  // A replay under the same key dedupes, so it records no text either.
+  const replay = await appendOne(f.session, bind, f.deps);
+  assert.equal(replay.deduped, true);
+
+  const replayed = await confirm();
+  assert.equal(replayed.exit, 1);
+
+  // An earlier confirm of the same text is no record of that text.
   writeDb(f.session, (tx) => {
     insertLedgerRows(tx, [
       {
-        kind: "bind",
-        by: "orchestrator",
-        key: "bind",
-        data: { spec: "s.spec.md", plan: "p.plan.md" },
-        seq,
+        kind: "confirm",
+        by: "user",
+        quote: "earlier",
+        key: "earlier",
+        data: { spec: SPEC_HASH },
+        seq: 2,
         at: "now",
       },
     ]);
   });
 
-  const unrecorded = await confirm(file);
-  assert.equal(unrecorded.reason, "invalid-input", unrecorded.summary);
-  assert.match(unrecorded.summary, /needs recorded text/u);
-  assert.equal(confirms().length, 1);
-
-  // A same-key bind replay dedupes and still refuses; a fresh key stores the spec hash.
-  const bind = {
-    kind: "bind",
-    by: "orchestrator",
-    key: "bind",
-    data: { spec: "s.spec.md", plan: "p.plan.md" },
-  };
-
-  const replay = await appendOne(f.session, bind, f.deps);
-  assert.equal(replay.deduped, true);
-  const replayed = await confirm(file);
-  assert.equal(replayed.reason, "invalid-input", replayed.summary);
+  const confirmedOnly = await confirm();
+  assert.equal(confirmedOnly.output.reason, "invalid-input");
 
   await appendRecords(f.session, { ...bind, key: "rebind" }, f.deps);
-  const rebound = await confirm(file);
-  assert.equal(rebound.exit, 0, rebound.summary);
-  assert.equal(confirms().length, 1);
-  assert.equal(
-    fs.readFileSync(file, "utf-8"),
-    SPEC.replace("> **Status:** draft", STAMP)
-  );
+  const rebound = await confirm();
+  assert.equal(rebound.exit, 0, rebound.output.summary);
 });

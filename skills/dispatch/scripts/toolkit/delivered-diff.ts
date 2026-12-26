@@ -2,8 +2,9 @@
 import path from "node:path";
 
 import { findSensitiveMatch } from "../platforms/sensitive-paths.ts";
-import { patchFiles } from "./domain/patch.ts";
+import { numstatRows, withHunks } from "./domain/patch.ts";
 import type { DeliveredFile } from "./domain/patch.ts";
+import { excludeLiteralSpec, literalSpec } from "./domain/pathspec.ts";
 import { CONTENT_DIFF_FLAGS, gitRaw, readOnlyEnv } from "./git.ts";
 import type { GitDeps } from "./git.ts";
 import { isDocPath, testTouchedPaths } from "./late-fix-paths.ts";
@@ -38,7 +39,6 @@ interface DiffRange {
   /** The main repository: a checkout lies inside the session, so it would match no session path. */
   root: string;
   session: string;
-  /** Where Git runs. */
   cwd: string;
   from: string;
   to: string;
@@ -53,14 +53,12 @@ const NAMES_ONLY = { realpath: () => null, readdir: () => [] };
 // NOTE: Windows takes about 32,000 characters per command line, and one call names a path up to twice.
 const PATHSPEC_CHARS = 8000;
 
-const literal = (name: string) => `:(literal)${name}`;
-
 const inBatches = (paths: readonly string[]) => {
   const batches: string[][] = [];
   let room = 0;
 
   for (const name of paths) {
-    const size = literal(name).length;
+    const size = literalSpec(name).length;
 
     if (size > room) {
       batches.push([]);
@@ -74,7 +72,6 @@ const inBatches = (paths: readonly string[]) => {
   return batches;
 };
 
-/** The files of the range that `pathspecs` select. */
 const diffFiles = async (
   deps: GitDeps,
   { root, session, cwd, from, to, generated }: DiffRange,
@@ -93,19 +90,10 @@ const diffFiles = async (
       to,
       "--",
       ...pathspecs,
-      ...excluded.map((name) => `:(exclude,literal)${name}`),
+      ...excluded.map(excludeLiteralSpec),
     ]);
 
-  const listed = await diff(["--numstat", "-z"], []);
-
-  const rows = listed
-    .split("\0")
-    .filter(Boolean)
-    .map((record) => {
-      const [added = "", removed = "", ...rest] = record.split("\t");
-
-      return { added, removed, path: rest.join("\t") };
-    });
+  const rows = numstatRows(await diff(["--numstat", "-z"], []));
 
   const scope = sessionScope(root, session);
   const names = rows.map((row) => row.path);
@@ -127,14 +115,16 @@ const diffFiles = async (
   const leftOut = (name: string) =>
     excluded.some((entry) => name === entry || name.startsWith(`${entry}/`));
 
-  // The k-th patch group belongs to the k-th row that the patch call did not leave out.
-  const groups = patchFiles(await diff(["--submodule=short"], excluded));
-  const patched = rows.filter((row) => !leftOut(row.path));
+  const patched = withHunks(
+    rows.filter((row) => !leftOut(row.path)),
+    await diff(["--submodule=short"], excluded)
+  );
+
+  const hunksOf = new Map(patched.map((row) => [row.path, row.hunks]));
   const files: DeliveredFile[] = [];
 
   for (const row of rows) {
-    const hunks = groups[patched.indexOf(row)] ?? [];
-    const binary = row.added === "-";
+    const hunks = hunksOf.get(row.path) ?? [];
     let kind: DeliveredFile["kind"];
 
     if (
@@ -145,7 +135,7 @@ const diffFiles = async (
       kind = "withheld";
     } else if (skipped.has(row.path)) {
       kind = "generated";
-    } else if (binary) {
+    } else if (row.added === null) {
       kind = "binary";
     } else {
       kind = hunks.length > 0 ? "text" : "empty";
@@ -154,11 +144,9 @@ const diffFiles = async (
     const action = actionOf(statuses.get(row.path));
 
     const file: DeliveredFile = {
-      path: row.path,
+      ...row,
       action,
       kind,
-      added: binary ? null : Number(row.added),
-      removed: binary ? null : Number(row.removed),
       hunks: kind === "text" ? hunks : [],
     };
 
@@ -204,7 +192,12 @@ export const deliveredDiff = async (
 
   for (const batch of inBatches(changed)) {
     // oxlint-disable-next-line eslint/no-await-in-loop -- one batch at a time bounds the diff text in memory.
-    const found = await diffFiles(deps, range, batch.map(literal), statuses);
+    const found = await diffFiles(
+      deps,
+      range,
+      batch.map(literalSpec),
+      statuses
+    );
 
     // NOTE: a literal pathspec also selects what lies below the path, as after a file became a folder.
     files.push(...found.filter((file) => batch.includes(file.path)));
@@ -213,15 +206,10 @@ export const deliveredDiff = async (
   return files;
 };
 
-type FileGroup = "cited" | "source" | "docs" | "tests" | "generated";
+/** In reading order. */
+const GROUPS = ["cited", "source", "docs", "tests", "generated"] as const;
 
-const GROUPS: readonly FileGroup[] = [
-  "cited",
-  "source",
-  "docs",
-  "tests",
-  "generated",
-];
+type FileGroup = (typeof GROUPS)[number];
 
 /** Each file in one group, the cited ones in citation order; an empty group is left out. */
 export const readingOrder = (

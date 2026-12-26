@@ -293,6 +293,7 @@ const diffEntries = (
     const left = Object.hasOwn(baseline, name) ? baseline[name] : undefined;
     const right = Object.hasOwn(current, name) ? current[name] : undefined;
 
+    // A stored baseline can hold session paths that its capture did not exclude.
     if (left !== right && !scope.inSessions(name)) {
       changed.push(name);
     }
@@ -301,7 +302,7 @@ const diffEntries = (
   return changed.toSorted();
 };
 
-// A stored entry ends with ` <exec> <fingerprint>`, both without spaces.
+// A stored entry ends with ` <exec> <fingerprint>`. A symlink target with spaces splits wrongly, but only a dirty submodule reads the parts.
 const splitStored = (stored: string | undefined): StoredEntry => {
   if (stored === undefined) {
     return { raw: "", fingerprint: "" };
@@ -411,25 +412,16 @@ const baselineFileFor = (dir: string, generation: number) =>
 
 // Evidence that cannot be read counts as launched, so a lost baseline is never hidden.
 const generationLaunchedNative = (dir: string, generation: number) => {
-  let read: ReturnType<typeof readFanoutState>;
+  const read = readFanoutState(reviewGenerationDirectory(dir, generation));
 
-  try {
-    read = readFanoutState(reviewGenerationDirectory(dir, generation));
-  } catch {
-    return true;
-  }
-
-  return (
-    read.state === "unreadable" ||
-    (read.state === "ok" &&
-      (read.value.wave !== undefined || read.value.nativeLaunched === true))
-  );
+  return read.state === "ok"
+    ? read.value.wave !== undefined || read.value.nativeLaunched === true
+    : read.state !== "missing";
 };
 
 const taskWorktreeOf = (session: string, task: string) =>
   latestFinishedLaunch(foldLedger(session), task)?.record.data.path;
 
-/** The checkouts of a round without repeats: the caller's, the repository's and, for a task review, the task worktree. */
 export const comparedDirs = ({
   session,
   repositoryRoot,

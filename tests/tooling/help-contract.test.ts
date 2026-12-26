@@ -1,7 +1,10 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { REFUSALS } from "../../skills/dispatch/scripts/lib/tool-error.ts";
+import {
+  REFUSALS,
+  REPLY_REASONS,
+} from "../../skills/dispatch/scripts/lib/tool-error.ts";
 import {
   ACTION_CONTRACTS,
   SESSION_CONTRACTS,
@@ -43,7 +46,6 @@ const readReference = (name: string) =>
 
 const toolkitText = () => stripGeneratedMarkers(readReference("toolkit.md"));
 
-/** The text `help <heading>` serves. */
 const sectionOf = (heading: string) => {
   const found = helpSection(toolkitText(), heading);
 
@@ -58,14 +60,12 @@ const bodyOf = (name: string, title: string) =>
 const spans = (text: string) =>
   [...text.matchAll(/`(?<span>[^`]+)`/gu)].map((match) => defined(match[1]));
 
-/** The cells of each table row whose first cell opens with a backticked value. */
 const codeRows = (text: string) =>
   text
     .split("\n")
     .filter((line) => line.startsWith("| `"))
     .map(splitRow);
 
-/** Every "<heading>: <token>" that the help of the heading lacks. */
 const missing = (tokens: Readonly<Record<string, readonly string[]>>) =>
   Object.entries(tokens).flatMap(([heading, expected]) => {
     const text = sectionOf(heading);
@@ -81,7 +81,7 @@ const SOURCES = new Map(
     .map(({ path, text }) => [path, text])
 );
 
-/** The refusal codes that the calls of `refuse` and `ToolError` in one script state as literals; a script's own `refuse` callback takes no code. */
+/** A script's own `refuse` callback takes no code, so only the imported one counts. */
 const raisedCodes = (source: string) => {
   const shared = /\brefuse\b[^}]*\} from "[^"]*output\.ts"/u.test(source);
 
@@ -104,7 +104,6 @@ const WORD = /[A-Za-z]\w*(?:-[A-Za-z]\w*)*/gu;
 /** Names that the help states and no script holds: a Git hook, and the range forms of `path:start-end` and `path:n-m`. */
 const OUTSIDE_NAMES = new Set(["pre-merge-commit", "start-end", "n-m"]);
 
-/** The camelCase and hyphenated names inside the code spans of `markdown`, without `<placeholders>`. */
 const namesIn = (markdown: string) =>
   [...markdown.matchAll(/`(?<span>[^`\n]+)`/gu)]
     .flatMap(
@@ -113,9 +112,30 @@ const namesIn = (markdown: string) =>
     )
     .filter((name) => /^[a-z]/u.test(name) && /[A-Z-]/u.test(name));
 
+/** The modules that raise the refusals of each action that writes the caller or moves a branch of the session. */
+const RAISED_IN = {
+  "worktree deliver": [
+    "deliver",
+    "delivery-gates",
+    "caller-sync",
+    "caller-write",
+  ],
+  "worktree reopen": ["follow-up"],
+  "worktree drop": ["follow-up", "caller-write"],
+  "worktree squash": ["squash"],
+} as const;
+
+/** Codes that a module raises and that the help of the action leaves out: a drop writes no delivered entry, and `state-unreadable` means damaged session state. */
+const NOT_IN_HELP = new Set([
+  "worktree reopen: state-unreadable",
+  "worktree drop: state-unreadable",
+  "worktree drop: unsupported-entry",
+]);
+
 const contracts: Readonly<Record<string, ActionContract>> = ACTION_CONTRACTS;
 
-const refusalHelpOf = (action: string) => contracts[action]?.refusalHelp ?? {};
+const refusalHelpOf = (action: string): Readonly<Record<string, string>> =>
+  contracts[action]?.refusalHelp ?? {};
 
 /** The reasons that a recovery section names and that the action's own section resolves, so they take no entry. */
 const RESOLVED_BY_ACTION = [
@@ -144,37 +164,46 @@ test("help has one section for the call table, each action, record kind and sess
   );
 });
 
-test("the toolkit reference names every refusal code, and the delivery help every code that delivery raises", () => {
-  const delivery = [...SOURCES].flatMap(([file, source]) =>
-    /\/(?:deliver|delivery-gates|caller-sync)\.ts$/u.test(file)
-      ? raisedCodes(source)
-      : []
-  );
-
-  assert.ok(delivery.length > 0, "delivery codes found");
-
+test("the toolkit reference names every reason of a refused reply", () => {
   const reference = toolkitText();
-  const help = sectionOf("worktree deliver");
-  const entries = refusalHelpOf("worktree deliver");
 
   assert.deepEqual(
-    [
-      ...Object.keys(REFUSALS).filter((code) => !namesCode(reference, code)),
-      ...[...delivery, ...DELIVERY_REASONS].filter((code) => {
-        const heading = entries[code];
-
-        return !namesCode(
-          heading === undefined ? help : sectionOf(heading),
-          code
-        );
-      }),
-    ],
+    Object.keys(REPLY_REASONS).filter((code) => !namesCode(reference, code)),
     []
   );
 });
 
+test("the help of each action that writes the caller or moves a branch names every code that its modules raise", () => {
+  const unnamed = Object.entries(RAISED_IN).flatMap(([action, modules]) => {
+    const entries = refusalHelpOf(action);
+
+    const raised = modules.flatMap((name) => {
+      const codes = raisedCodes(
+        defined(SOURCES.get(`skills/dispatch/scripts/toolkit/${name}.ts`))
+      );
+
+      assert.ok(codes.length > 0, `${name} raises codes`);
+
+      return codes;
+    });
+
+    const codes = new Set([
+      ...raised,
+      ...(action === "worktree deliver" ? DELIVERY_REASONS : []),
+    ]);
+
+    return [...codes].flatMap((code) =>
+      namesCode(sectionOf(entries[code] ?? action), code)
+        ? []
+        : [`${action}: ${code}`]
+    );
+  });
+
+  assert.deepEqual(new Set(unnamed), NOT_IN_HELP);
+});
+
 test("each refusal reason that a recovery section names leads there or is resolved by the action's own section", () => {
-  const codes = new Set([...Object.keys(REFUSALS), "native-pending"]);
+  const codes = [...Object.keys(REFUSALS), "native-pending"];
 
   const unrouted = RESOLVED_BY_ACTION.flatMap(
     ([action, resolved]: readonly [string, readonly string[]]) => {
@@ -182,7 +211,7 @@ test("each refusal reason that a recovery section names leads there or is resolv
       const text = sectionOf(heading);
       const entries = refusalHelpOf(action);
 
-      return [...codes].flatMap((code) =>
+      return codes.flatMap((code) =>
         namesCode(text, code) &&
         entries[code] !== heading &&
         !resolved.includes(code)
@@ -244,24 +273,20 @@ test("help states each subject and key form that the scripts parse, and each rul
 test("help states the rules and forms that a caller must follow and that no script names", () => {
   assert.deepEqual(
     missing({
-      // NOTE: gate: a caller reads these before it records user evidence, discards work or reports a native reply.
+      // A caller reads these before it records user evidence, discards work or reports a native reply.
       approval: ["user only with a nonblank quote", "never the `bind` key"],
       "Ledger records": ["Preserve quotes verbatim", "never invent user"],
       "Native-slot replies": ["unchanged arguments", "do not fabricate"],
       "worktree abandon": ["#user-gate-boundaries"],
       "worktree abort": ["#user-gate-boundaries"],
       "worktree close": ["#user-gate-boundaries"],
-      // NOTE: parity: forms that a caller types.
+      // Forms that a caller types.
       "brief fix-review-lite": [
         "mode=reviewed; hash=sha256:<64 hex>",
         "mode=skipped; hash=sha256:<64 hex>; reason=<text>",
       ],
       escalation: ["`close:`", "`defer:`", "`accept:`", "`grant:`"],
-      ruling: ["alternative: <reason>", "Retry with the key you passed"],
-      // NOTE: parity: how a caller runs a long call and resumes a stopped one.
-      "delegate run": ["as a background command"],
-      "review run": ["as a background command", "at least 90 minutes"],
-      "worktree deliver": ["rerun it until it returns"],
+      ruling: ["alternative: <reason>"],
       "worktree deliver recovery": ["git restore --source=<ref> -- <path>"],
     }),
     []
@@ -310,12 +335,10 @@ test("each ledger kind's help names its fields, authority and key rule", () => {
     }
 
     if (contract.key === "required") {
-      // NOTE: parity: each keyed kind's help section states the key requirement.
       assert.match(text, /Requires a key/u, `${schema.kind} requires a key`);
     }
   }
 
-  // The intro lists the keyed kinds in the sentence that asks for explicit keys.
   const keyRule = bodyOf("toolkit.md", "Ledger records")
     .split(/(?<=\.)\s/u)
     .find((sentence) => sentence.includes("explicit keys"));

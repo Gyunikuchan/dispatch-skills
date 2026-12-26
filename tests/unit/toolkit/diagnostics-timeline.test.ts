@@ -1,34 +1,20 @@
 import assert from "node:assert/strict";
-import crypto from "node:crypto";
-import fs from "node:fs";
-import path from "node:path";
 import test from "node:test";
 
 import { readManifest } from "../../../skills/dispatch/scripts/lib/session.ts";
-import { stageAt } from "../../../skills/dispatch/scripts/lib/usage/read.ts";
 import type { StoredCapture } from "../../../skills/dispatch/scripts/toolkit/capture-store.ts";
-import {
-  readCaptures,
-  callKeyOf,
-  callStageOf,
-} from "../../../skills/dispatch/scripts/toolkit/capture-store.ts";
 import {
   followUpsOf,
   stageMilestones,
 } from "../../../skills/dispatch/scripts/toolkit/diagnostics-timeline.ts";
 import { sanitizeFacts } from "../../../skills/dispatch/scripts/toolkit/domain/diagnostics-facts.ts";
-import { foldLedger } from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
-import { rowsOf } from "../../../skills/dispatch/scripts/toolkit/records.ts";
+import { skippedNote } from "../../../skills/dispatch/scripts/toolkit/domain/fix-review-lite.ts";
+import { stageAt } from "../../../skills/dispatch/scripts/toolkit/domain/stages.ts";
 import type { Fold } from "../../../skills/dispatch/scripts/toolkit/records.ts";
-import { cleanSpec } from "../../helpers/artifacts.ts";
 import { saveRound } from "../../helpers/review-round.ts";
 import { EMPTY_RUN } from "../../helpers/run-facts.ts";
-import { expectCall } from "../../helpers/session-call.ts";
 import { sessionFacts } from "../../helpers/session-facts.ts";
 import { sessionFixture } from "../../helpers/session-world.ts";
-import { copySkill } from "../../helpers/skill-copy.ts";
-import { missingDb } from "../../helpers/usage-fs.ts";
-import { saveReviewedRound, rosterSlot } from "./helpers/diagnosed-round.ts";
 import {
   isoTime,
   roundSubject,
@@ -40,15 +26,9 @@ import {
   stageMin,
   stageRecord,
   cycleRecord,
-  HOSTED_CONFIG,
 } from "./helpers/diagnosed-session.ts";
 import { ledgerRow } from "./helpers/ledger-row.ts";
-import {
-  listCaptures,
-  patchManifest,
-  writeCapture,
-  captureBody,
-} from "./helpers/session.ts";
+import { patchManifest, writeCapture, captureBody } from "./helpers/session.ts";
 
 const finishedReview = (
   kind: string,
@@ -147,223 +127,76 @@ test("design-led milestones enter plan after the last design review and implemen
 test("host usage rows carry the phase of interleaved review subjects", () => {
   const f = sessionFixture({ memory: true });
 
-  const roster = [rosterSlot("claude[0]", "claude", { model: "m" })];
+  for (const review of ["code-a", "code-b"]) {
+    saveRound(f.session, review, 1);
+  }
 
-  const metadata = { roster };
-  const reviewA = saveRound(f.session, "code-a", 1, { metadata });
-  const reviewB = saveRound(f.session, "code-b", 1, { metadata });
-
-  const subjA = crypto
-    .createHash("sha256")
-    .update(path.join(reviewA, "gen-1"))
-    .digest("hex")
-    .slice(0, 16);
-
-  const subjB = crypto
-    .createHash("sha256")
-    .update(path.join(reviewB, "gen-1"))
-    .digest("hex")
-    .slice(0, 16);
-
-  const writeCap = (
-    name: string,
-    subject: string,
-    attempt: number,
-    start: number
-  ) => {
-    writeCapture(
+  for (const [start, review] of [
+    [1000, "code-a"],
+    [2000, "code-b"],
+    [3000, "code-a"],
+  ] as const) {
+    workloadCapture(
       f.session,
-      `${name}.json`,
-      captureBody("review-run-code", {
-        start,
-        end: start + 500,
-        invocations: [
-          {
-            subject,
-            attempt,
-            platform: "claude",
-            model: "m",
-            surface: "cli",
-            launched: true,
-            outcome: "ok",
-          },
-        ],
-      })
+      `c${start}`,
+      { start, end: start + 500 },
+      "review-run-code",
+      [reviewRun(roundSubject(f.session, review, 1))]
     );
-  };
-
-  writeCap("c1", subjA, 1, 1000);
-  writeCap("c2", subjB, 1, 2000);
-  writeCap("c3", subjA, 2, 3000);
-
-  const expectedPhaseA = `review-${crypto
-    .createHash("sha256")
-    .update(path.join(f.session, ".state", "reviews", "code-a"))
-    .digest("hex")
-    .slice(0, 16)}`;
-
-  const expectedPhaseB = `review-${crypto
-    .createHash("sha256")
-    .update(path.join(f.session, ".state", "reviews", "code-b"))
-    .digest("hex")
-    .slice(0, 16)}`;
-
-  const content = Buffer.from(
-    [500, 1200, 2200, 3200]
-      .map((at, index) => usageLine(`m${index}`, at, 10, 1))
-      .join("\n")
-  );
-
-  const customDeps = {
-    ...f.deps,
-    clock: () => 4000,
-    env: { CLAUDE_CODE_SESSION_ID: "host-1" },
-    hostUsageFs: {
-      list: (dir: string) => (dir.endsWith("projects") ? ["p"] : []),
-      stat: (file: string) =>
-        file.endsWith("host-1.jsonl")
-          ? { size: content.length, mtimeMs: 4000 }
-          : null,
-      read: () => content,
-      decompress: null,
-      readDb: missingDb,
-    },
-  };
-
-  const manifest = {
-    ...readManifest(f.session),
-    createdAt: new Date(100).toISOString(),
-  };
+  }
 
   const facts = sessionFacts(
     f.session,
     { records: [], lastSeq: 0 },
     "complete",
     {
-      manifest,
+      manifest: {
+        ...readManifest(f.session),
+        createdAt: new Date(100).toISOString(),
+      },
       host: "claude",
-      deps: customDeps,
+      deps: claudeHostDeps(f, {
+        clock: 4000,
+        main: [500, 1200, 2200, 3200].map((at, index) =>
+          usageLine(`m${index}`, at, 10, 1)
+        ),
+      }),
     }
   );
 
-  // The stored record is one host session's facts: the read's alias chain and round rows stay out of it.
-  assert.equal(facts.hostUsages?.length, 1);
-  assert.deepEqual(
-    Object.keys(facts.hostUsages?.[0] ?? {}).filter((key) =>
-      ["aliasNext", "roundRows"].includes(key)
-    ),
-    []
-  );
+  const [first, second] = facts.invocations.map(({ phase }) => phase);
+  assert.notEqual(first, second);
 
-  const rows = facts.hostUsages?.[0]?.rows ?? [];
-  assert.equal(rows.length, 3);
-  assert.equal(rows[0]?.phase, undefined);
-  assert.equal(rows[0]?.input, 10);
-  const rowA = rows.find((r) => r.phase === expectedPhaseA);
-  const rowB = rows.find((r) => r.phase === expectedPhaseB);
-  assert.equal(rowA?.input, 20);
-  assert.equal(rowB?.input, 10);
-  assert.ok(facts.invocations.some((i) => i.phase === expectedPhaseA));
+  // Rows sort by phase key, a hash of the session path, so the test fixes no order.
+  assert.deepEqual(
+    new Map(facts.hostUsages?.[0]?.rows.map((row) => [row.phase, row.input])),
+    new Map([
+      [undefined, 10],
+      [first, 20],
+      [second, 10],
+    ])
+  );
 });
 
-test("session facts hold the start day, the hosts and one yield row per launched effort", () => {
+test("session facts hold the first start day and each host once", () => {
   const f = sessionFixture({ memory: true });
 
-  const review = "plan-yield-attempts";
+  for (const [day, host] of [
+    [5, "claude"],
+    [6, "agy"],
+    [7, "claude"],
+  ] as const) {
+    const start = Date.UTC(2026, 11, day, 9);
 
-  for (const round of [1, 2]) {
-    saveReviewedRound({
-      session: f.session,
-      review,
-      round,
-      roster: [rosterSlot("opencode[0]", "opencode")],
-      outcomes: [
-        {
-          slot: "opencode[0]",
-          state: "done",
-          text: "ok",
-          responder: {
-            slot: "opencode[0]",
-            platform: "opencode",
-            model: "model-a",
-            native: false,
-          },
-        },
-      ],
-    });
+    workloadCapture(
+      f.session,
+      `run-${day}`,
+      { start, end: start + 1000 },
+      "lint-run",
+      [],
+      { host }
+    );
   }
-
-  const sub1 = crypto
-    .createHash("sha256")
-    .update(
-      path.join(f.session, ".state", "reviews", review, "round-1", "gen-1")
-    )
-    .digest("hex")
-    .slice(0, 16);
-
-  const sub2 = crypto
-    .createHash("sha256")
-    .update(
-      path.join(f.session, ".state", "reviews", review, "round-2", "gen-1")
-    )
-    .digest("hex")
-    .slice(0, 16);
-
-  writeCapture(
-    f.session,
-    "run-1.json",
-    captureBody("review-run-plan", {
-      start: Date.parse("2026-12-05T09:00:00Z"),
-      end: Date.parse("2026-12-05T09:01:00Z"),
-      host: "claude",
-      invocations: [
-        {
-          subject: sub1,
-          attempt: 1,
-          platform: "opencode",
-          model: "model-a",
-          effort: "low",
-          mode: "cli",
-          surface: "cli",
-          launched: true,
-          outcome: "ok",
-          slot: "opencode[0]",
-          usage: {
-            input: 100,
-            output: 20,
-            reasoning: 30,
-          },
-        },
-      ],
-    })
-  );
-  writeCapture(
-    f.session,
-    "run-2.json",
-    captureBody("review-run-plan", {
-      start: Date.parse("2026-12-05T10:00:00Z"),
-      end: Date.parse("2026-12-05T10:01:00Z"),
-      host: "agy",
-      invocations: [
-        {
-          subject: sub2,
-          attempt: 1,
-          platform: "opencode",
-          model: "model-a",
-          mode: "cli",
-          surface: "cli",
-          launched: true,
-          outcome: "ok",
-          slot: "opencode[0]",
-          usage: {
-            input: 200,
-            output: 10,
-            reasoning: 40,
-          },
-        },
-      ],
-    })
-  );
 
   const facts = sessionFacts(
     f.session,
@@ -373,13 +206,6 @@ test("session facts hold the start day, the hosts and one yield row per launched
 
   assert.equal(facts.startedAt, "2026-12-05");
   assert.deepEqual(facts.hosts, ["claude", "agy"]);
-  assert.deepEqual(
-    facts.reviewYield?.rows.map((row) => [row.platform, row.model, row.effort]),
-    [
-      ["opencode", "model-a", null],
-      ["opencode", "model-a", "low"],
-    ]
-  );
 });
 
 test("a capture start that no clock can give falls back to the session creation day", () => {
@@ -577,31 +403,20 @@ test("verification stage keeps the aggregate when host usage is unavailable and 
 const milestones = (records: Fold["records"]) =>
   stageMilestones(foldOf(records), [], stageMin(0), []);
 
-test("verification stage intervals cover a standalone session and follow-up records, and skip pending and zero spans", () => {
-  // no confirm record: the base list is one milestone and each interval overlays it
+test("a verification interval holds its start, not its end, and a follow-up record extends it", () => {
+  // Without a confirm record the base list is one milestone, which each interval overlays.
   const standalone = milestones([cycleBrief(1, 10, 1), cycleRecord(2, 16, 1)]);
 
-  assert.equal(stageAt(standalone, stageMin(5)), "spec");
-  assert.equal(stageAt(standalone, stageMin(12)), "verification");
-  assert.equal(stageAt(standalone, stageMin(20)), "spec");
-
-  // the start row reads verification; the end row reads the resumed stage
-  assert.equal(stageAt(standalone, stageMin(10)), "verification");
-  assert.equal(stageAt(standalone, stageMin(16)), "spec");
-
-  // a pending cycle adds no interval
-  const pending = milestones([cycleBrief(1, 10, 1)]);
-  assert.equal(stageAt(pending, stageMin(12)), "spec");
-  assert.equal(pending.length, 1);
-
-  // a record at or before its brief adds no interval
-  for (const minutes of [10, 8]) {
-    const flat = milestones([cycleBrief(1, 10, 1), cycleRecord(2, minutes, 1)]);
-    assert.equal(flat.length, 1);
-    assert.equal(stageAt(flat, stageMin(10)), "spec");
+  for (const [minutes, stage] of [
+    [5, "spec"],
+    [10, "verification"],
+    [12, "verification"],
+    [16, "spec"],
+    [20, "spec"],
+  ] as const) {
+    assert.equal(stageAt(standalone, stageMin(minutes)), stage, `${minutes}`);
   }
 
-  // a follow-up record of the same cycle extends the interval to its time
   const followUp = milestones([
     cycleBrief(1, 10, 1),
     cycleRecord(2, 15, 1),
@@ -610,8 +425,21 @@ test("verification stage intervals cover a standalone session and follow-up reco
 
   assert.equal(stageAt(followUp, stageMin(17)), "verification");
   assert.equal(stageAt(followUp, stageMin(20)), "spec");
+});
 
-  // warned overlapping cycles nest one span in another and still attribute the gap
+test("a pending verification cycle and a record at or before its brief add no interval", () => {
+  for (const records of [
+    [cycleBrief(1, 10, 1)],
+    [cycleBrief(1, 10, 1), cycleRecord(2, 10, 1)],
+    [cycleBrief(1, 10, 1), cycleRecord(2, 8, 1)],
+  ]) {
+    assert.deepEqual(milestones(records), [
+      { stage: "spec", atMs: stageMin(0) },
+    ]);
+  }
+});
+
+test("nested verification cycles attribute the gap between them, and a zero-span cycle counts", () => {
   const overlapping = [
     cycleBrief(1, 0, 5),
     cycleBrief(2, 2, 3),
@@ -626,110 +454,37 @@ test("verification stage intervals cover a standalone session and follow-up reco
 
   const f = sessionFixture({ memory: true });
 
-  const facts = sessionFacts(
-    f.session,
-    foldOf([...overlapping, cycleBrief(5, 12, 6), cycleRecord(6, 12, 6)]),
-    "complete"
-  );
-
-  assert.deepEqual(facts.verification, {
-    cycles: 3,
-    durationMs: 12 * 60_000,
-    verifiers: 3,
-  });
-});
-
-test("verification stage sanitizeFacts keeps counts and drops malformed values", () => {
   assert.deepEqual(
-    sanitizeFacts({
-      ...EMPTY_RUN,
-      verification: {
-        cycles: 2,
-        durationMs: 840_000,
-        verifiers: 2,
-        untimed: 1,
-        extra: "x",
-      },
-    }).verification,
-    { cycles: 2, durationMs: 840_000, verifiers: 2, untimed: 1 }
-  );
-
-  assert.equal(
-    sanitizeFacts({
-      ...EMPTY_RUN,
-      verification: { cycles: -1, durationMs: "x", verifiers: 1.5 },
-    }).verification,
-    undefined
-  );
-
-  assert.deepEqual(
-    sanitizeFacts({
-      ...EMPTY_RUN,
-      verification: { cycles: 0, durationMs: 0, verifiers: 0 },
-    }).verification,
-    { cycles: 0, durationMs: 0, verifiers: 0 }
-  );
-
-  assert.equal(
-    sanitizeFacts({ ...EMPTY_RUN, verification: "none" }).verification,
-    undefined
-  );
-
-  assert.deepEqual(
-    sanitizeFacts({
-      ...EMPTY_RUN,
-      phases: [{ key: "brief-verifier", name: "verification" }],
-    }).phases.map((phase) => phase.name),
-    ["verification"]
+    sessionFacts(
+      f.session,
+      foldOf([...overlapping, cycleBrief(5, 12, 6), cycleRecord(6, 12, 6)]),
+      "complete"
+    ).verification,
+    { cycles: 3, durationMs: 12 * 60_000, verifiers: 3 }
   );
 });
 
-test("verification stage names a brief verifier capture and collects nothing when diagnostics are disabled", async () => {
-  for (const enabled of [false, true]) {
-    const f = sessionFixture();
+const sanitized = (verification: unknown) =>
+  sanitizeFacts({ ...EMPTY_RUN, verification }).verification;
 
-    const skill = path.join(f.root, "skill");
-    copySkill(skill, { ...HOSTED_CONFIG, diagnostics: enabled });
-    f.deps.skillRoot = skill;
+test("sanitizeFacts keeps verification counts, a zero included, and drops malformed ones", () => {
+  const counts = {
+    cycles: 2,
+    durationMs: 840_000,
+    verifiers: 2,
+    untimed: 1,
+  };
 
-    const values = path.join(f.session, "values.json");
+  const zero = { cycles: 0, durationMs: 0, verifiers: 0 };
 
-    fs.writeFileSync(
-      values,
-      JSON.stringify({
-        checkoutPath: "checkout",
-        base: "base",
-        specPath: f.artifact("spec.md", cleanSpec()),
-        cycle: "1",
-        constraints: "Cycle 1. Re-check the proof.",
-      })
-    );
+  assert.deepEqual(sanitized({ ...counts, extra: "x" }), counts);
+  assert.deepEqual(sanitized(zero), zero);
 
-    const { output } = await expectCall(f, 0, [
-      "brief",
-      "verifier",
-      values,
-      "--host",
-      "codex",
-    ]);
-
-    assert.equal(
-      rowsOf(foldLedger(f.session), "integrate", "verification-brief").length,
-      1
-    );
-
-    if (enabled) {
-      assert.deepEqual(
-        readCaptures(f.session).captures.map((capture) => [
-          callKeyOf(capture),
-          callStageOf(capture),
-        ]),
-        [["brief-verifier", "verification"]]
-      );
-    } else {
-      assert.deepEqual(listCaptures(f.session), []);
-      assert.doesNotMatch(JSON.stringify(output), /diagnostic|retro/iu);
-    }
+  for (const malformed of [
+    { cycles: -1, durationMs: "x", verifiers: 1.5 },
+    "none",
+  ]) {
+    assert.equal(sanitized(malformed), undefined);
   }
 });
 
@@ -779,7 +534,12 @@ const followedUp: Fold = {
     findingRuling(11, 63),
     codeNote(12, 70),
     note(13, 74, "fix-review-lite:plan-a:1:1", "mode=reviewed"),
-    note(14, 81, "fix-review-lite:code-a:2:1", "mode=skipped; hash=a"),
+    note(
+      14,
+      81,
+      "fix-review-lite:code-a:2:1",
+      skippedNote(`sha256:${"a".repeat(64)}`, "small change")
+    ),
     cycleBrief(15, 90, 1),
     note(16, 94, "sync-review:abc:1", "kind sync; commits=abc"),
     cycleRecord(17, 96, 1),

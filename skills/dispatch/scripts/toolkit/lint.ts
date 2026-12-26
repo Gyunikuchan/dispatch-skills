@@ -4,7 +4,7 @@ import path from "node:path";
 import { toPosixPath } from "../lib/fs-ext.ts";
 import { writeAtomic } from "../lib/node-fs-ext.ts";
 import { ToolError } from "../lib/tool-error.ts";
-import { artifactHash, artifactKind } from "./artifacts.ts";
+import { artifactHash, artifactKind, DOCUMENT_SUFFIXES } from "./artifacts.ts";
 import type { ArtifactKind } from "./artifacts.ts";
 import { repositoryFile, repositoryReader } from "./contained-path.ts";
 import { lintCitations } from "./domain/citations.ts";
@@ -20,7 +20,7 @@ import {
   validateApproachRequirements,
   validateIncrementRequirements,
 } from "./domain/design.ts";
-import { partitionFindings } from "./domain/document-lint.ts";
+import { lintLine, partitionFindings } from "./domain/document-lint.ts";
 import type { LintDefect } from "./domain/document-lint.ts";
 import { parsePlan } from "./domain/plan-parse.ts";
 import { advisoryLint, lint } from "./domain/plan-schema.ts";
@@ -245,6 +245,14 @@ const parseFindings = ({
   warnings: readonly LintDefect[];
 }) => [...defects, ...warnings];
 
+const GOVERNED_PARSERS = {
+  plan: parsePlan,
+  design: parseDesign,
+} satisfies Record<
+  Exclude<ArtifactKind, "spec">,
+  typeof parsePlan | typeof parseDesign
+>;
+
 const artifactFindings = (
   kind: ArtifactKind,
   source: string,
@@ -254,7 +262,7 @@ const artifactFindings = (
     return parseFindings(parseSpec(source));
   }
 
-  const result = kind === "plan" ? parsePlan(source) : parseDesign(source);
+  const result = GOVERNED_PARSERS[kind](source);
 
   return [
     ...parseFindings(result),
@@ -280,15 +288,12 @@ export const lintArtifact = (file: string, options: LintArtifactOptions) => {
 
   if (kind === null || kind === "context") {
     return refuse(
-      "artifact must end in .spec.md, .plan.md, .design.md or .context.md"
+      `artifact must end in ${DOCUMENT_SUFFIXES.slice(0, -1).join(", ")} or ${DOCUMENT_SUFFIXES.at(-1)}`
     );
   }
 
   return lintSource(kind, readArtifact(file), options);
 };
-
-export const lintLine = (defect: LintDefect) =>
-  `L${defect.line ?? "-"} ${defect.code}: ${defect.message}`;
 
 export const lintClean = ({
   errors,

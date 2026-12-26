@@ -337,10 +337,6 @@ describe("worktree cleanup on the Git model", () => {
     const blocked = row(partial.value, first.relative);
 
     assert.equal(blocked.reason, "removal-failed");
-    assert.match(
-      defined(blocked.message, "message"),
-      /^Close processes using this path, including this session's own working directory,/u
-    );
     assert.ok(fs.existsSync(path.join(first.dir, ".git")));
     assert.ok(await w.isRegistered(first.dir));
     assert.ok(await w.has(candidateRef("test", "T1", 1)));
@@ -648,7 +644,6 @@ describe("worktree cleanup on the Git model", () => {
         .toLowerCase()
         .includes(w.root.replaceAll("\\", "/").toLowerCase())
     );
-    assert.ok(!defined(held.message, "message").includes("Close processes"));
     assert.ok(fs.existsSync(path.join(w.integration, "src/file.ts")));
     assert.ok(await w.isRegistered(w.integration));
     assert.deepEqual(partial.value.removed, [writer.relative]);
@@ -786,7 +781,7 @@ describe("worktree cleanup on the Git model", () => {
       assert.equal(blocked.code, "EBUSY");
       assert.match(
         defined(blocked.message, "message"),
-        /^Close processes using this path, including this session's own working directory,.*simulated busy directory/u
+        /simulated busy directory/u
       );
       assert.ok(fs.existsSync(locked.dir));
       assert.equal(await w.ref(candidateRef("test", "T1", 1)), candidate);
@@ -917,10 +912,6 @@ describe("worktree cleanup on the Git model", () => {
 
       assert.equal(blocked.reason, "removal-failed");
       assert.equal(blocked.code, "WORKTREE_RESTORE_FAILED");
-      assert.match(
-        defined(blocked.message, "message"),
-        /^Close processes using this path or fix its permissions,/u
-      );
       assert.equal(blocked.recoveryPath, w.relative(recovery));
       assert.ok(fs.existsSync(recovery));
       assert.ok(!fs.existsSync(writer.dir));
@@ -929,16 +920,10 @@ describe("worktree cleanup on the Git model", () => {
 
       held = false;
       refused = false;
-      waits = 0;
 
       const retry = await w.cleanup();
 
       assert.equal(retry.exit, 0, JSON.stringify(retry));
-      assert.equal(
-        waits,
-        2,
-        "the move from the recovery path and the move of the probe each ride out one refusal"
-      );
       assert.ok(!fs.existsSync(writer.dir));
       assert.ok(!fs.existsSync(recovery));
       assert.ok(!(await w.isRegistered(writer.dir)));

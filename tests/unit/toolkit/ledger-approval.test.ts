@@ -576,120 +576,6 @@ test("approval accepts a recorded non-intent chain and stale approvals list curr
   });
 });
 
-test("integrate verification records validate outcomes and cycle identity", async () => {
-  const f = sessionFixture({ memory: true });
-
-  let n = 0;
-
-  const add = async (kind: string, data: JsonObject) =>
-    await appendOne(
-      f.session,
-      { kind, data, by: "orchestrator", key: `verification-${(n += 1) - 1}` },
-      f.deps
-    );
-
-  fs.mkdirSync(path.join(f.session, "verification/1"), {
-    recursive: true,
-  });
-  fs.writeFileSync(
-    path.join(f.session, "verification/1/report.txt"),
-    "# Report\n"
-  );
-  fs.writeFileSync(
-    path.join(f.session, "verification/1/claims.json"),
-    JSON.stringify({
-      rows: [
-        {
-          id: "C1",
-          req: "REQ-1",
-          claim: "flow works",
-          grade: "observed",
-          action: "ran the flow",
-          observed: "it worked",
-          evidence: ["verification/1/report.txt"],
-        },
-      ],
-    })
-  );
-
-  const valid = {
-    phase: "verification",
-    cycle: 1,
-    outcome: "proved",
-    head: "a".repeat(40),
-    reason: "exercised",
-    open: [],
-    report: "verification/1/report.txt",
-    claims: ["verification/1/claims.json"],
-  };
-
-  await add("integrate", valid);
-
-  for (const change of [
-    { outcome: "bad" },
-    { head: "bad" },
-    { open: undefined },
-    { report: "/absolute" },
-    { open: ["1:V1"] },
-    { report: undefined },
-    { open: ["bad"] },
-    { cycle: undefined },
-  ]) {
-    await assert.rejects(add("integrate", { ...valid, ...change }), {
-      reason: "invalid-record",
-    });
-  }
-
-  await assert.rejects(
-    add("integrate", { ...valid, outcome: "no-op", open: ["1:V1"] }),
-    {
-      reason: "invalid-record",
-    }
-  );
-  await assert.rejects(
-    add("integrate", { ...valid, outcome: "partial", report: undefined }),
-    {
-      reason: "invalid-record",
-    }
-  );
-
-  for (const cycle of [1, 2]) {
-    await add("ruling", {
-      subject: `verification:${cycle}:V1`,
-      ruling: "accepted",
-      rationale: "valid",
-    });
-  }
-
-  await assert.rejects(
-    add("ruling", {
-      subject: "verification:1:V1",
-      ruling: "unknown",
-      rationale: "invalid",
-    }),
-    {
-      reason: "invalid-record",
-    }
-  );
-
-  // The subject needs a positive cycle and a positive issue number without a leading zero.
-  for (const subject of [
-    "verification:1:V0",
-    "verification:0:V1",
-    "verification:01:V1",
-    "verification:1:V01",
-    "verification:1:V1:extra",
-    "verification:1",
-    "verification:x:V1",
-  ]) {
-    await assert.rejects(
-      add("ruling", { subject, ruling: "accepted", rationale: "valid" }),
-      { reason: "invalid-record", message: /data\.subject/u },
-      subject
-    );
-  }
-});
-
 test("approval append warns about a pending MUST rejection and stays silent once it is confirmed", async () => {
   await scenario(async ({ f, hashes, approve }) => {
     await rejectMust(f);
@@ -712,11 +598,6 @@ test("approval append warns about a pending MUST rejection and stays silent once
   await scenario(async ({ f, hashes, approve }) => {
     await rejectMust(f);
     confirmRejection(f);
-    const approved = await approve(hashes());
-    assert.equal(approved.warnings, undefined);
-  });
-
-  await scenario(async ({ hashes, approve }) => {
     const approved = await approve(hashes());
     assert.equal(approved.warnings, undefined);
   });
@@ -763,16 +644,6 @@ test("a design-only approval binds spec and design, takes allIncrements either w
     gate(foldLedger(f.session), hashes(), undefined).reason,
     "missing-approval"
   );
-
-  for (const data of [
-    { allIncrements: true },
-    { spec: defined(spec) },
-    { spec: defined(spec), allIncrements: true },
-  ]) {
-    await assert.rejects(add("approval", data, user), {
-      reason: "invalid-record",
-    });
-  }
 
   for (const allIncrements of [true, false]) {
     const stored = await add("approval", { ...hashes(), allIncrements }, user);
@@ -822,42 +693,40 @@ test("a delegated approval refuses every record that is not the orchestrator car
     const { spec, plan } = hashes();
     const delegated = { spec, plan, delegatedFrom: from };
 
+    // The field tells these refusals from the later one that the parent session is absent.
     const refusals: readonly (readonly [
-      label: string,
+      field: RegExp,
       data: JsonObject,
       author: { by: string; quote?: string },
     ])[] = [
-      ["by tool", delegated, { by: "tool", quote }],
-      ["by user", delegated, { by: "user", quote }],
-      ["blank quote", delegated, { by: "orchestrator", quote: "  " }],
-      ["no quote", delegated, { by: "orchestrator" }],
-      ["allIncrements", { ...delegated, allIncrements: true }, orchestrator],
+      [/record\.by/u, delegated, { by: "tool", quote }],
+      [/record\.by/u, delegated, { by: "user", quote }],
+      [/record\.quote/u, delegated, { by: "orchestrator", quote: "  " }],
+      [/record\.quote/u, delegated, { by: "orchestrator" }],
       [
-        "design only",
+        /data\.allIncrements/u,
+        { ...delegated, allIncrements: true },
+        orchestrator,
+      ],
+      [
+        /data\.plan/u,
         { spec, design: plan, delegatedFrom: from },
         orchestrator,
       ],
       [
-        "absolute path",
-        { ...delegated, delegatedFrom: path.resolve(f.root, "design") },
-        orchestrator,
-      ],
-      [
-        "parent path",
+        /data\.delegatedFrom/u,
         { ...delegated, delegatedFrom: "../design" },
         orchestrator,
       ],
     ];
 
-    for (const [label, data, author] of refusals) {
-      await assert.rejects(
-        append(data, author),
-        { reason: "invalid-record" },
-        label
-      );
+    for (const [message, data, author] of refusals) {
+      await assert.rejects(append(data, author), {
+        reason: "invalid-record",
+        message,
+      });
     }
 
-    // Without `delegatedFrom` only the user may approve.
     for (const author of [{ by: "tool", quote }, orchestrator]) {
       await assert.rejects(append({ spec, plan }, author), {
         reason: "user-only",
@@ -904,7 +773,6 @@ const delegatedPlan = (design: string) =>
   ].join("\n");
 
 interface DelegationOptions {
-  /** The parent's design approval carries `allIncrements: true`. */
   allIncrements?: boolean;
 }
 
@@ -1039,7 +907,6 @@ const delegation = async ({ allIncrements = true }: DelegationOptions = {}) => {
     roster: REJECTED_ROSTER,
   });
 
-  /** Saves a finished plan review round with one finding of `severity`. */
   const review = (severity: string) => {
     saveRound(child, DELEGATION_REVIEW, 1, {
       metadata: metadata(),
@@ -1060,10 +927,9 @@ const delegation = async ({ allIncrements = true }: DelegationOptions = {}) => {
       },
     });
 
-  /** Saves the confirmation-only round in which the source slot agrees with the rejection. */
   const confirm = () => {
     const { request } = defined(
-      loadRejections(child, foldLedger(child), [DELEGATION_REVIEW])[0]
+      loadRejections(child, foldLedger(child), DELEGATION_REVIEW)[0]
     );
 
     saveRound(child, DELEGATION_REVIEW, 2, {

@@ -27,7 +27,6 @@ interface Fields {
 
 type WithFields<F extends Fields> = { -readonly [K in keyof F]: Checked<F[K]> };
 
-/** The value a test requires to exist; `what` names it in the failure. */
 export const defined = <T>(value: T | null | undefined, what = "value") => {
   if (value === null || value === undefined) {
     return assert.fail(`missing ${what}`);
@@ -36,7 +35,6 @@ export const defined = <T>(value: T | null | undefined, what = "value") => {
   return value;
 };
 
-/** The cost a test requires to be priced. */
 export const pricedOf = (cost: Cost | undefined) => {
   if (cost?.priced !== true) {
     return assert.fail("unpriced cost");
@@ -131,7 +129,6 @@ export const refusal = withFields({
 
 export const toolFailure = both(isError, withFields({ reason: text }));
 
-/** Returns the same value, typed; a mismatch fails the test and prints what arrived. */
 export const narrow = <T>(value: unknown, check: Check<T>) => {
   if (!check(value)) {
     return assert.fail(`unexpected value: ${JSON.stringify(value)}`);
@@ -146,7 +143,6 @@ export const parseJson = <T>(source: string, check: Check<T>) =>
 export const readJson = <T>(file: string, check: Check<T>) =>
   parseJson(fs.readFileSync(file, "utf-8"), check);
 
-/** The `code` of a thrown value, when it carries one. */
 export const errorCode = (error: unknown) =>
   isObject(error) && "code" in error && text(error.code)
     ? error.code

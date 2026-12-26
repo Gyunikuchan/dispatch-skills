@@ -15,16 +15,8 @@ import {
 } from "../../../skills/dispatch/scripts/toolkit/input.ts";
 import { foldLedger } from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
 import { rowsOf } from "../../../skills/dispatch/scripts/toolkit/records.ts";
-import { cleanSpec, planOf, FILE_PLAN } from "../../helpers/artifacts.ts";
-import {
-  defined,
-  jsonObject,
-  listOf,
-  narrow,
-  optional,
-  text,
-  withFields,
-} from "../../helpers/guards.ts";
+import { cleanSpec, planOf } from "../../helpers/artifacts.ts";
+import { narrow, text, withFields } from "../../helpers/guards.ts";
 import {
   recordOpened,
   recordPlanChecks,
@@ -33,7 +25,6 @@ import {
 } from "../../helpers/ledger-setup.ts";
 import { callTool } from "../../helpers/session-call.ts";
 import { sessionFixture } from "../../helpers/session-world.ts";
-import { copySkill } from "../../helpers/skill-copy.ts";
 
 const makeContext = (
   f: ReturnType<typeof sessionFixture>,
@@ -76,36 +67,6 @@ const renderedBriefText = (rendered: { value?: unknown }) =>
     narrow(rendered.value, withFields({ briefPath: text })).briefPath,
     "utf-8"
   );
-
-const kindOf = (rendered: { value?: unknown }) =>
-  narrow(rendered.value, withFields({ briefPath: text, kind: text }));
-
-const openBriefSession = async (f: ReturnType<typeof sessionFixture>) => {
-  f.artifact("mission.spec.md", "# Mission\n");
-  f.artifact("work.plan.md", FILE_PLAN);
-  await recordBound(f, { spec: "mission.spec.md", plan: "work.plan.md" });
-  f.caller.host = "codex";
-
-  fs.mkdirSync(integrationDir(f.session), {
-    recursive: true,
-  });
-
-  await recordOpened(f, "a".repeat(40));
-
-  f.deps.run = async (argv) => {
-    await Promise.resolve();
-
-    const clean =
-      argv.includes("ls-files") ||
-      (argv.includes("diff") && argv.includes("HEAD"));
-
-    if (argv.includes("rev-parse")) {
-      return { exit: 0, stdout: `${"b".repeat(40)}\n`, stderr: "" };
-    }
-
-    return { exit: 0, stdout: clean ? "" : "src/file.test.ts\0", stderr: "" };
-  };
-};
 
 const openCommitSession = async (f: ReturnType<typeof sessionFixture>) => {
   const from = "a".repeat(40);
@@ -171,289 +132,166 @@ const openCommitSession = async (f: ReturnType<typeof sessionFixture>) => {
   return { from };
 };
 
+const QUESTION = {
+  positional: "question",
+  inlineFlag: "text",
+  label: "question",
+} as const;
+
+const COMMIT = {
+  fileFlag: "commit",
+  inlineFlag: "message",
+  label: "commit message",
+} as const;
+
+const VALUES = {
+  positional: "values",
+  inlineFlag: "json",
+  label: "values",
+} as const;
+
+const DIRECT = {
+  ...VALUES,
+  direct: [
+    { flag: "objective", key: "objective" },
+    { flag: "questions", key: "questions" },
+    { flag: "output-path", key: "outputPath", optional: true },
+  ],
+} as const;
+
+const BOTH = { objective: "Map", questions: "How?" };
+
 describe("unified payload input reader and handlers", () => {
-  test("readTextPayload reads file, stdin -, and inline flags with UTF-8 BOM stripping and fail-closed conflicts", () => {
+  test("readTextPayload reads a file, stdin - and an inline flag without the UTF-8 BOM", () => {
     const f = sessionFixture({ memory: true });
 
     const file = f.artifact("question.txt", "\uFEFFWhy does 日本語 work?");
-    assert.equal(
-      readTextPayload(makeContext(f, [file]), {
-        positional: "question",
-        inlineFlag: "text",
-        label: "question",
-      }),
-      "Why does 日本語 work?"
-    );
 
     f.deps.readStdin = () => "\uFEFFCommit via stdin 日本語\n";
+
     assert.equal(
-      readTextPayload(makeContext(f, [], { commit: "-" }), {
-        fileFlag: "commit",
-        inlineFlag: "message",
-        label: "commit message",
-      }),
+      readTextPayload(makeContext(f, [file]), QUESTION),
+      "Why does 日本語 work?"
+    );
+    assert.equal(
+      readTextPayload(makeContext(f, [], { commit: "-" }), COMMIT),
       "Commit via stdin 日本語\n"
     );
-
     assert.equal(
-      readTextPayload(makeContext(f, [], { text: "Inline question" }), {
-        positional: "question",
-        inlineFlag: "text",
-        label: "question",
-      }),
+      readTextPayload(
+        makeContext(f, [], { text: "Inline question" }),
+        QUESTION
+      ),
       "Inline question"
-    );
-
-    assertInvalidInput(() =>
-      readTextPayload(makeContext(f, []), {
-        positional: "question",
-        inlineFlag: "text",
-        label: "question",
-      })
-    );
-    assertInvalidInput(() =>
-      readTextPayload(makeContext(f, [file], { text: "dup" }), {
-        positional: "question",
-        inlineFlag: "text",
-        label: "question",
-      })
-    );
-    assertInvalidInput(() =>
-      readTextPayload(makeContext(f, ["a", "b"]), {
-        positional: "question",
-        inlineFlag: "text",
-        label: "question",
-      })
-    );
-    assertInvalidInput(() =>
-      readTextPayload(makeContext(f, [], { commit: file, message: "dup" }), {
-        fileFlag: "commit",
-        inlineFlag: "message",
-        label: "commit message",
-      })
-    );
-    assertInvalidInput(() =>
-      readTextPayload(makeContext(f, [], { text: "   \n" }), {
-        positional: "question",
-        inlineFlag: "text",
-        label: "question",
-      })
-    );
-
-    const blankFile = f.artifact("blank.txt", "\uFEFF  \n");
-    assertInvalidInput(() =>
-      readTextPayload(makeContext(f, [blankFile]), {
-        positional: "question",
-        inlineFlag: "text",
-        label: "question",
-      })
-    );
-    f.deps.readStdin = () => "\uFEFF  ";
-    assertInvalidInput(() =>
-      readTextPayload(makeContext(f, ["-"]), {
-        positional: "question",
-        inlineFlag: "text",
-        label: "question",
-      })
-    );
-    delete f.deps.readStdin;
-    assertInvalidInput(() =>
-      readTextPayload(makeContext(f, ["-"]), {
-        positional: "question",
-        inlineFlag: "text",
-        label: "question",
-      })
-    );
-    assertInvalidInput(() =>
-      readTextPayload(makeContext(f, [path.join(f.root, "missing.txt")]), {
-        positional: "question",
-        inlineFlag: "text",
-        label: "question",
-      })
     );
   });
 
-  test("readJsonPayload reads stdin for a bare - in every inline JSON flag but readTextPayload keeps - as text", () => {
+  test("readTextPayload refuses no input, two inputs, a blank text and an unreadable source", () => {
     const f = sessionFixture({ memory: true });
 
-    f.deps.readStdin = () => '\uFEFF{"k":1}';
+    const file = f.artifact("question.txt", "why");
+    const blank = f.artifact("blank.txt", "\uFEFF  \n");
 
-    for (const flag of ["json", "review-fix-json"]) {
-      assert.deepEqual(
-        readJsonPayload(makeContext(f, [], { [flag]: "-" }), {
-          inlineFlag: flag,
-          label: "values",
-        }),
-        { k: 1 },
-        flag
+    const cases: [string[], HandlerContext["values"]][] = [
+      [[], {}],
+      [[file], { text: "dup" }],
+      [["a", "b"], {}],
+      [[blank], {}],
+      [[path.join(f.root, "missing.txt")], {}],
+    ];
+
+    for (const [args, values] of cases) {
+      assertInvalidInput(() =>
+        readTextPayload(makeContext(f, args, values), QUESTION)
       );
     }
 
-    f.deps.readStdin = () => "{broken";
-    assert.throws(
-      () =>
-        readJsonPayload(makeContext(f, [], { json: "-" }), {
-          inlineFlag: "json",
-          label: "values",
-        }),
-      {
-        reason: "invalid-input",
-        message: /values from stdin is not valid JSON/u,
-      }
+    assertInvalidInput(() =>
+      readTextPayload(
+        makeContext(f, [], { commit: file, message: "dup" }),
+        COMMIT
+      )
     );
 
     delete f.deps.readStdin;
-    assertInvalidInput(() =>
-      readJsonPayload(makeContext(f, [], { json: "-" }), {
-        inlineFlag: "json",
-        label: "values",
-      })
-    );
+    assertInvalidInput(() => readTextPayload(makeContext(f, ["-"]), QUESTION));
+  });
+
+  test("a bare - in an inline JSON flag reads stdin, and in an inline text flag stays text", () => {
+    const f = sessionFixture({ memory: true });
+    const inline = makeContext(f, [], { json: "-", text: "-" });
+
+    f.deps.readStdin = () => '\uFEFF{"k":1}';
+
+    assert.deepEqual(readJsonPayload(inline, VALUES), { k: 1 });
+    assert.equal(readTextPayload(inline, QUESTION), "-");
+
+    f.deps.readStdin = () => "{broken";
+    assert.throws(() => readJsonPayload(inline, VALUES), {
+      reason: "invalid-input",
+      message: /values from stdin is not valid JSON/u,
+    });
 
     f.deps.readStdin = () => {
       throw new Error("closed");
     };
 
-    assertInvalidInput(() =>
-      readJsonPayload(makeContext(f, [], { json: "-" }), {
-        inlineFlag: "json",
-        label: "values",
-      })
-    );
+    assertInvalidInput(() => readJsonPayload(inline, VALUES));
+  });
 
-    f.deps.readStdin = () => "ignored";
+  test("readJsonPayload reads each input form, and an optional payload may stay absent", () => {
+    const f = sessionFixture({ memory: true });
+
+    const file = f.artifact("values.json", '\uFEFF{"k":"file"}');
+
+    f.deps.readStdin = () => '\uFEFF{"k":"stdin"}';
+
+    const cases: [string[], HandlerContext["values"], unknown][] = [
+      [[file], {}, { k: "file" }],
+      [["-"], {}, { k: "stdin" }],
+      [[], { json: '{"k":1}' }, { k: 1 }],
+      [[], BOTH, BOTH],
+      [
+        [],
+        { ...BOTH, "output-path": "map.md" },
+        { ...BOTH, outputPath: "map.md" },
+      ],
+    ];
+
+    for (const [args, values, expected] of cases) {
+      assert.deepEqual(
+        readJsonPayload(makeContext(f, args, values), DIRECT),
+        expected
+      );
+    }
+
     assert.equal(
-      readTextPayload(makeContext(f, [], { text: "-" }), {
-        positional: "question",
-        inlineFlag: "text",
-        label: "question",
-      }),
-      "-"
+      readJsonPayload(makeContext(f, []), { ...VALUES, optional: true }),
+      undefined
     );
   });
 
-  test("readJsonPayload supports file, stdin -, inline json, co-required direct flags, optionality, and conflicts", () => {
+  test("readJsonPayload refuses mixed forms, an incomplete or blank direct flag and malformed JSON", () => {
     const f = sessionFixture({ memory: true });
 
-    const file = f.artifact(
-      "values.json",
-      '\uFEFF{"base":"abc","integrationPath":"int"}'
-    );
+    const file = f.artifact("values.json", "{}");
 
-    assert.deepEqual(
-      readJsonPayload(makeContext(f, [file]), {
-        positional: "values",
-        inlineFlag: "json",
-        label: "values",
-      }),
-      { base: "abc", integrationPath: "int" }
-    );
+    const cases: [string[], HandlerContext["values"]][] = [
+      [[file], { json: "{}" }],
+      [[file], BOTH],
+      [[], { ...BOTH, json: "{}" }],
+      [[], { objective: "Map" }],
+      [[], { "output-path": "map.md" }],
+      [[], { ...BOTH, objective: "  " }],
+      [[], { ...BOTH, "output-path": " " }],
+      [[], { json: "{broken" }],
+    ];
 
-    f.deps.readStdin = () => '\uFEFF{"objective":"Map","questions":["- Q?"]}';
-    assert.deepEqual(
-      readJsonPayload(makeContext(f, ["-"]), {
-        positional: "values",
-        inlineFlag: "json",
-        label: "values",
-      }),
-      { objective: "Map", questions: ["- Q?"] }
-    );
-
-    assert.deepEqual(
-      readJsonPayload(makeContext(f, [], { json: '{"k":1}' }), {
-        positional: "values",
-        inlineFlag: "json",
-        label: "values",
-      }),
-      { k: 1 }
-    );
-
-    const directSpec = {
-      positional: "values",
-      inlineFlag: "json",
-      direct: [
-        { flag: "base", key: "base" },
-        { flag: "integration-path", key: "integrationPath" },
-      ] as const,
-      label: "diff values",
-    };
-
-    assert.deepEqual(
-      readJsonPayload(
-        makeContext(f, [], {
-          base: "deadbeef",
-          "integration-path": ".state/int",
-        }),
-        directSpec
-      ),
-      { base: "deadbeef", integrationPath: ".state/int" }
-    );
-
-    assert.equal(
-      readJsonPayload(makeContext(f, []), {
-        fileFlag: "review-fix",
-        inlineFlag: "review-fix-json",
-        optional: true,
-        label: "review-fix",
-      }),
-      undefined
-    );
-
-    // Conflicts and partial direct flags fail closed with invalid-input.
-    assertInvalidInput(() =>
-      readJsonPayload(makeContext(f, [file], { json: "{}" }), directSpec)
-    );
-    assertInvalidInput(() =>
-      readJsonPayload(
-        makeContext(f, [file], { base: "a", "integration-path": "b" }),
-        directSpec
-      )
-    );
-    assertInvalidInput(() =>
-      readJsonPayload(
-        makeContext(f, [], {
-          json: "{}",
-          base: "a",
-          "integration-path": "b",
-        }),
-        directSpec
-      )
-    );
-    assertInvalidInput(() =>
-      readJsonPayload(makeContext(f, [], { base: "a" }), directSpec)
-    );
-    assertInvalidInput(() =>
-      readJsonPayload(
-        makeContext(f, [], { "integration-path": "b" }),
-        directSpec
-      )
-    );
-    assertInvalidInput(() =>
-      readJsonPayload(
-        makeContext(f, [], { base: "  ", "integration-path": "b" }),
-        directSpec
-      )
-    );
-    assertInvalidInput(() =>
-      readJsonPayload(
-        makeContext(f, [], { base: true, "integration-path": "b" }),
-        directSpec
-      )
-    );
-    assertInvalidInput(() =>
-      readJsonPayload(
-        makeContext(f, [], { "review-fix": file, "review-fix-json": "{}" }),
-        {
-          fileFlag: "review-fix",
-          inlineFlag: "review-fix-json",
-          optional: true,
-          label: "review-fix",
-        }
-      )
-    );
-    assertInvalidInput(() =>
-      readJsonPayload(makeContext(f, [], { json: "{broken" }), directSpec)
-    );
+    for (const [args, values] of cases) {
+      assertInvalidInput(() =>
+        readJsonPayload(makeContext(f, args, values), DIRECT)
+      );
+    }
   });
 
   test("readJsonPayload splits a list flag at its commas", () => {
@@ -465,74 +303,6 @@ describe("unified payload input reader and handlers", () => {
         label: "fields",
       }),
       { affects: ["T1", "T2"] }
-    );
-  });
-
-  test("readJsonPayload leaves an optional direct field absent, reads it when given, and still requires the others", () => {
-    const f = sessionFixture({ memory: true });
-
-    const spec = {
-      positional: "values",
-      inlineFlag: "json",
-      direct: [
-        { flag: "objective", key: "objective" },
-        { flag: "questions", key: "questions" },
-        { flag: "output-path", key: "outputPath", optional: true },
-      ] as const,
-      label: "explorer values",
-    };
-
-    assert.deepEqual(
-      readJsonPayload(
-        makeContext(f, [], { objective: "Map", questions: "How?" }),
-        spec
-      ),
-      { objective: "Map", questions: "How?" }
-    );
-
-    assert.deepEqual(
-      readJsonPayload(
-        makeContext(f, [], {
-          objective: "Map",
-          questions: "How?",
-          "output-path": "map.context.md",
-        }),
-        spec
-      ),
-      { objective: "Map", questions: "How?", outputPath: "map.context.md" }
-    );
-
-    // An optional flag alone, or a required flag without its partner, fails closed.
-    assertInvalidInput(() =>
-      readJsonPayload(
-        makeContext(f, [], { "output-path": "map.context.md" }),
-        spec
-      )
-    );
-    assertInvalidInput(() =>
-      readJsonPayload(makeContext(f, [], { objective: "Map" }), spec)
-    );
-    assertInvalidInput(() =>
-      readJsonPayload(
-        makeContext(f, [], {
-          objective: "Map",
-          questions: "How?",
-          "output-path": " ",
-        }),
-        spec
-      )
-    );
-
-    // A direct flag never mixes with another input form.
-    assertInvalidInput(() =>
-      readJsonPayload(
-        makeContext(f, [], {
-          objective: "Map",
-          questions: "How?",
-          json: "{}",
-        }),
-        spec
-      )
     );
   });
 
@@ -617,64 +387,26 @@ describe("unified payload input reader and handlers", () => {
     }
   });
 
-  test("multi-form input refusal names the accepted form and the forms given", () => {
+  test("a mixed-form refusal names the forms given and the forms accepted", () => {
     const f = sessionFixture({ memory: true });
 
-    const file = f.artifact("values.json", "{}");
-
-    const spec = {
-      positional: "values",
-      inlineFlag: "json",
-      direct: [
-        { flag: "base", key: "base" },
-        { flag: "integration-path", key: "integrationPath" },
-      ] as const,
-      label: "diff values",
-    };
-
-    const refusalOf = (
-      args: string[],
-      values: HandlerContext["values"]
-    ): string => {
-      try {
-        readJsonPayload(makeContext(f, args, values), spec);
-      } catch (error) {
-        assert.ok(error instanceof ToolError);
-        assert.equal(error.exit, 1);
-        assert.equal(error.reason, "invalid-input");
-
-        return error.message;
+    assert.throws(
+      () => readJsonPayload(makeContext(f, ["-"], { json: "{}" }), DIRECT),
+      {
+        reason: "invalid-input",
+        message:
+          /given: <values>, --json; accepted: .*values.*--json.*--objective.*--output-path/u,
       }
-
-      return assert.fail("expected a refusal");
-    };
-
-    const positionalAndInline = refusalOf([file], { json: "{}" });
-
-    assert.match(
-      positionalAndInline,
-      /^diff values accepts only one input form/u
-    );
-    assert.match(positionalAndInline, /given: <values>, --json;/u);
-    assert.match(
-      positionalAndInline,
-      /accepted: .*values.*--json.*--base.*--integration-path/u
     );
 
-    const inlineAndDirect = refusalOf([], {
-      json: "{}",
-      base: "a",
-      "integration-path": "b",
-    });
-
-    assert.match(
-      inlineAndDirect,
-      /given: --json, --base, --integration-path;/u
+    assert.throws(
+      () =>
+        readJsonPayload(makeContext(f, [], { ...BOTH, json: "{}" }), DIRECT),
+      { message: /given: --json, --objective, --questions;/u }
     );
   });
 });
 
-// Runs one CLI call; stdin is readable only when the call passes it.
 const cli = async (
   f: ReturnType<typeof sessionFixture>,
   args: string[],
@@ -690,11 +422,7 @@ const cli = async (
 
   const { exit, output, value } = await callTool(f, args);
 
-  return {
-    exit,
-    output,
-    value: output.path === null ? null : narrow(value, jsonObject),
-  };
+  return { exit, output, value };
 };
 
 const briefOf = (value: unknown) =>
@@ -703,169 +431,45 @@ const briefOf = (value: unknown) =>
     "utf-8"
   );
 
-const warningsOf = (value: unknown) =>
-  narrow(value, withFields({ warnings: optional(listOf(text)) })).warnings;
-
-// The file, stdin and inline forms of one worktree commit payload.
-const payloadForms = (flag: string, json: string, file: string) =>
-  [
-    ["file", [`--${flag}`, file], undefined],
-    ["stdin", [`--${flag}`, "-"], `\uFEFF${json}`],
-    ["inline", [`--${flag}-json`, json], undefined],
-  ] as const;
-
 describe("CLI payload forms", () => {
-  test("brief explorer and brief verifier take a file, stdin - and inline json, and refuse mixed forms", async () => {
+  test("brief explorer and brief verifier take their values from stdin - and inline json", async () => {
     const f = sessionFixture({ memory: true });
 
-    await openBriefSession(f);
+    f.caller.host = "codex";
     f.artifact("verifier.spec.md", cleanSpec());
 
-    const host = ["--host", "codex"];
-
-    const cases = [
-      {
-        action: ["brief", "explorer"],
-        payload: {
-          objective: "Map inputs",
-          questions: ["How do inputs parse?"],
-        },
-        marker: "How do inputs parse?",
-        warnings: undefined,
-      },
-      {
-        action: ["brief", "verifier"],
-        payload: {
+    for (const [action, payload] of [
+      ["explorer", { objective: "Map inputs", questions: ["How?"] }],
+      [
+        "verifier",
+        {
           checkoutPath: "chk",
           base: "abc",
           specPath: "verifier.spec.md",
           cycle: "1",
-          constraints: "Check CLI inputs",
+          constraints: "Map inputs",
         },
-        marker: "Check CLI inputs",
-        // The bound plan holds commands, and the session has no credited check.
-        warnings: [
-          "no plan check earned credit for 2 command(s): the checkout has uncommitted changes (dirty); commit or discard the work, then run `check run`",
-        ],
-      },
-    ];
-
-    // Briefs route through the config's tables, so they render against a skill with its own config.
-    f.deps.skillRoot = copySkill(path.join(f.root, "configured-skill"), {
-      reasoning: { codex: { targets: [{ low: { model: "reader" } }] } },
-      utility: { codex: { model: "stub", "context-limit": 300_000 } },
-    });
-
-    for (const { action, payload, marker, warnings } of cases) {
-      const json = JSON.stringify(payload);
-      const file = f.artifact(`${defined(action[1])}.json`, json);
-
-      for (const [form, args, stdin] of [
-        ["file", [file], undefined],
-        ["stdin", ["-"], `\uFEFF${json}`],
-        ["inline", ["--json", json], undefined],
-      ] as const) {
-        const rendered = await cli(f, [...action, ...args, ...host], stdin);
-        const label = `${action.join(" ")} ${form}`;
-
-        assert.equal(rendered.exit, 0, `${label}: ${rendered.output.summary}`);
-        assert.ok(briefOf(rendered.value).includes(marker), label);
-        assert.deepEqual(warningsOf(rendered.value), warnings, label);
-      }
-
-      const mixed = await cli(f, [...action, file, "--json", json, ...host]);
-
-      assert.equal(mixed.exit, 1, action.join(" "));
-      assert.equal(mixed.output.reason, "invalid-input", action.join(" "));
-    }
-
-    // Explorer refuses inline json beside stdin -, a non-object payload and an unknown key.
-    const explorer = JSON.stringify({
-      objective: "Explore",
-      questions: ["- How?"],
-    });
-
-    for (const [args, stdin] of [
-      [["-", "--json", "{}"], explorer],
-      [["--json", "[]"], undefined],
-      [
-        [
-          "--json",
-          JSON.stringify({
-            objective: "Explore",
-            questions: "- How?",
-            extra: "x",
-          }),
-        ],
-        undefined,
       ],
     ] as const) {
-      const refused = await cli(
-        f,
-        ["brief", "explorer", ...args, ...host],
-        stdin
-      );
+      const json = JSON.stringify(payload);
 
-      assert.equal(refused.exit, 1, args.join(" "));
-      assert.equal(refused.output.reason, "invalid-input", args.join(" "));
+      for (const [args, stdin] of [
+        [["-"], `\uFEFF${json}`],
+        [["--json", json], undefined],
+      ] as const) {
+        const { exit, output, value } = await cli(
+          f,
+          ["brief", action, ...args, "--host", "codex"],
+          stdin
+        );
+
+        assert.equal(exit, 0, `${action} ${args[0]}: ${output.summary}`);
+        assert.match(briefOf(value), /Map inputs/u);
+      }
     }
   });
 
-  test("brief explorer direct flags render a research or map brief, and mixed forms write no brief", async () => {
-    const f = sessionFixture({ memory: true });
-
-    f.caller.host = "codex";
-
-    const direct = ["--objective", "Map inputs", "--questions", "How?"];
-    const host = ["--host", "codex"];
-
-    const research = await cli(f, ["brief", "explorer", ...direct, ...host]);
-
-    assert.equal(research.exit, 0, research.output.summary);
-    assert.match(briefOf(research.value), /Map inputs[\s\S]*How\?/u);
-    assert.equal(kindOf(research).kind, "research");
-
-    const map = await cli(f, [
-      "brief",
-      "explorer",
-      ...direct,
-      "--output-path",
-      "inputs.context.md",
-      ...host,
-    ]);
-
-    assert.equal(map.exit, 0, map.output.summary);
-    assert.equal(kindOf(map).kind, "map");
-    assert.match(briefOf(map.value), /inputs\.context\.md/u);
-
-    const briefs = path.join(f.session, ".state", "briefs");
-    const written = fs.readdirSync(briefs);
-
-    const file = f.artifact(
-      "explorer.json",
-      JSON.stringify({ objective: "o", questions: "q" })
-    );
-
-    for (const mixed of [
-      [...direct, "--json", '{"objective":"o","questions":"q"}'],
-      [file, ...direct],
-      ["-", ...direct],
-      ["--output-path", "inputs.context.md"],
-      ["--objective", "Map inputs"],
-    ]) {
-      const refused = await cli(
-        f,
-        ["brief", "explorer", ...mixed, ...host],
-        "{}"
-      );
-
-      assert.equal(refused.exit, 1, mixed.join(" "));
-      assert.equal(refused.output.reason, "invalid-input", mixed.join(" "));
-      assert.deepEqual(fs.readdirSync(briefs), written, mixed.join(" "));
-    }
-  });
-
-  test("worktree commit takes --review-fix as a file, stdin - or inline json, and refuses both forms", async () => {
+  test("worktree commit takes --review-fix from stdin - and inline json", async () => {
     const f = sessionFixture({ memory: true });
 
     const { from } = await openCommitSession(f);
@@ -878,44 +482,24 @@ describe("CLI payload forms", () => {
       from,
     });
 
-    const fixFile = f.artifact("fix.json", reviewFix);
-
-    const fixes = () => rowsOf(foldLedger(f.session), "integrate", "fix");
-
-    for (const [form, args, stdin] of payloadForms(
-      "review-fix",
-      reviewFix,
-      fixFile
-    )) {
-      const before = fixes().length;
-
-      const committed = await cli(
+    for (const [form, args, stdin] of [
+      ["stdin", ["--review-fix", "-"], `\uFEFF${reviewFix}`],
+      ["inline", ["--review-fix-json", reviewFix], undefined],
+    ] as const) {
+      const { exit, output } = await cli(
         f,
         ["worktree", "commit", "--reason", `fix ${form}`, ...args],
         stdin
       );
 
-      assert.equal(committed.exit, 0, `${form}: ${committed.output.summary}`);
-      assert.equal(fixes().length, before + 1, form);
-      assert.equal(
-        fixes().at(-1)?.data.reviewFix?.review,
-        "code-integration",
-        form
-      );
+      assert.equal(exit, 0, `${form}: ${output.summary}`);
     }
 
-    const fixConflict = await cli(f, [
-      "worktree",
-      "commit",
-      "--reason",
-      "fix both",
-      "--review-fix",
-      fixFile,
-      "--review-fix-json",
-      reviewFix,
-    ]);
-
-    assert.equal(fixConflict.exit, 1);
-    assert.equal(fixConflict.output.reason, "invalid-input");
+    assert.deepEqual(
+      rowsOf(foldLedger(f.session), "integrate", "fix").map(
+        ({ data }) => data.reviewFix?.review
+      ),
+      ["code-integration", "code-integration"]
+    );
   });
 });

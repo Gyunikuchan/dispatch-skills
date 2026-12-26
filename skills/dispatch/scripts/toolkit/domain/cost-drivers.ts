@@ -1,5 +1,6 @@
 import { sumCost } from "../../lib/cost.ts";
 import type { Cost } from "../../lib/cost.ts";
+import { knownSourceNotes, rateNotes } from "./cost-coverage.ts";
 import { defined } from "./defined.ts";
 import { LIST_CAPS } from "./diagnostics-types.ts";
 import type {
@@ -12,6 +13,7 @@ import {
   NOT_APPLICABLE_COUNT,
   costPartOf,
   costValueOf,
+  costValueText,
   countOf,
   shareValueOf,
   tokenCountOf,
@@ -122,14 +124,13 @@ const driverOf = (key: string, units: Unit[]) => {
       effort: u.effort,
       configured: u.configured,
       advisor: u.advisor === true,
-      share,
+      share: shareValueOf(share),
     })),
     stages: breakdownOf(units, (u) => u.stage).map(({ first: u, share }) => ({
       stage: u.stage,
-      share,
+      share: shareValueOf(share),
     })),
     units,
-    rebuilds: rebuildTotalOf(units),
     ...costBasisOf(units),
   };
 };
@@ -242,6 +243,44 @@ const partValuesOf = (cost: Cost): CostDriverValues["parts"] => {
   };
 };
 
+/** The row that sums the drivers past the cut has no more fields than this. */
+type PrintedDriver = Pick<
+  CostDriverValues,
+  | "agent"
+  | "platform"
+  | "dispatchRoles"
+  | "tiers"
+  | "models"
+  | "stages"
+  | "cost"
+  | "parts"
+  | "share"
+  | "cumulativeShare"
+  | "rebuilds"
+>;
+
+/** `notes` only feeds the printed notes cell. */
+export interface DriverRow {
+  value: PrintedDriver;
+  notes: string[];
+}
+
+const spendValuesOf = (row: {
+  cost: Cost;
+  share: number | typeof NA | null;
+  cumulative: number | typeof NA | null;
+}) => ({
+  cost: costValueOf(row.cost),
+  parts: partValuesOf(row.cost),
+  share: shareValueOf(row.share),
+  cumulativeShare: shareValueOf(row.cumulative),
+});
+
+const notesOf = (units: readonly Unit[]) => [
+  ...knownSourceNotes(units),
+  ...rateNotes(units),
+];
+
 /** `null` with no priced cost or tokens. */
 export const costDriversOf = (units: readonly Unit[]) => {
   const all = [...Map.groupBy(units, driverKeyOf)].map(([key, own]) =>
@@ -279,66 +318,71 @@ export const costDriversOf = (units: readonly Unit[]) => {
   const restShare = sharesSumOf(rest.map((g) => g.share));
   const unpriced = rest.filter((g) => !g.cost.priced).length;
 
-  const remainder =
+  const byTier = TIERS.flatMap((tier) => {
+    const own = restUnits.filter((u) => tierOf(u) === tier);
+
+    return own.length > 0
+      ? [{ tier, cost: costValueOf(sumCost(costsOf(own))) }]
+      : [];
+  });
+
+  const remainder: DriverRow[] =
     rest.length === 0
       ? []
       : [
           {
-            agent: `${rest.length} more${unpriced > 0 ? ` (${unpriced} unpriced)` : ""}`,
-            platform: NA,
-            dispatchRoles: [],
-            tiers: [],
-            models: [],
-            stages: [],
-            units: restUnits,
-            rebuilds: rebuildTotalOf(restUnits),
-            cost: sumCost(costsOf(restUnits)),
-            share: restShare,
-            cumulative:
-              typeof restShare === "number"
-                ? sharesSumOf(ordered.map((g) => g.share))
-                : restShare,
+            value: {
+              agent: `${rest.length} more${unpriced > 0 ? ` (${unpriced} unpriced)` : ""}`,
+              platform: NA,
+              dispatchRoles: [],
+              tiers: [],
+              models: [],
+              stages: [],
+              ...spendValuesOf({
+                cost: sumCost(costsOf(restUnits)),
+                share: restShare,
+                cumulative:
+                  typeof restShare === "number"
+                    ? sharesSumOf(ordered.map((g) => g.share))
+                    : restShare,
+              }),
+              rebuilds: rebuildValuesOf(rebuildTotalOf(restUnits)),
+            },
+            notes: [
+              ...byTier.map((t) => `${t.tier} ${costValueText(t.cost)}`),
+              ...notesOf(restUnits),
+            ],
           },
         ];
 
   const groups = driverGroupsOf(ordered);
 
-  return {
-    display: [...ordered.slice(0, printed), ...remainder],
-    drivers: ordered.map((g): CostDriverValues => ({
+  const rows = ordered.map((g) => {
+    const value: CostDriverValues = {
       agent: g.agent,
       role: g.role,
       platform: g.platform,
       dispatchRoles: g.dispatchRoles,
       tiers: g.tiers,
       launches: g.launches,
-      cost: costValueOf(g.cost),
-      parts: partValuesOf(g.cost),
-      share: shareValueOf(g.share),
-      cumulativeShare: shareValueOf(g.cumulative),
+      ...spendValuesOf(g),
       tokens: tokenCountOf(g),
       cacheHit: cacheHitOf(g.units),
       llmTurns: unitTurnsOf(g.units),
-      models: g.models.map((m) => ({ ...m, share: shareValueOf(m.share) })),
-      rebuilds: rebuildValuesOf(g.rebuilds),
-      stages: g.stages.map((s) => ({ ...s, share: shareValueOf(s.share) })),
+      models: g.models,
+      rebuilds: rebuildValuesOf(rebuildTotalOf(g.units)),
+      stages: g.stages,
       groups: groups.flatMap((entry) =>
         entry.driver === g.key ? [entry.value] : []
       ),
-    })),
-    more:
-      rest.length > 0
-        ? {
-            count: rest.length,
-            unpriced,
-            byTier: TIERS.flatMap((tier) => {
-              const own = restUnits.filter((u) => tierOf(u) === tier);
+    };
 
-              return own.length > 0
-                ? [{ tier, cost: sumCost(costsOf(own)) }]
-                : [];
-            }),
-          }
-        : undefined,
+    return { value, notes: notesOf(g.units) };
+  });
+
+  return {
+    rows,
+    printed: [...rows.slice(0, printed), ...remainder],
+    more: { count: rest.length, unpriced, byTier },
   };
 };

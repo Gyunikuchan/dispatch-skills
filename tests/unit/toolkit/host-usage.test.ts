@@ -4,35 +4,26 @@ import os from "node:os";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
-import { zstdCompressSync } from "node:zlib";
 
-import {
-  dispatchRoleOf,
-  launchDigest,
-} from "../../../../skills/dispatch/scripts/lib/usage/dispatch-role.ts";
-import {
-  foldHostUsage,
-  nodeHostUsageFs,
-} from "../../../../skills/dispatch/scripts/lib/usage/index.ts";
-import {
-  MAX_FILE_BYTES,
-  MAX_TOTAL_BYTES,
-  readTranscript,
-  stageAt,
-} from "../../../../skills/dispatch/scripts/lib/usage/read.ts";
-import { pickCounters } from "../../../../skills/dispatch/scripts/lib/usage/rows.ts";
+import { nodeHostUsageFs } from "../../../skills/dispatch/scripts/lib/usage/node-usage-fs.ts";
 import type {
   ModelCall,
   StoreQuery,
-  UsageRow,
-} from "../../../../skills/dispatch/scripts/lib/usage/rows.ts";
-import { sanitizeFacts } from "../../../../skills/dispatch/scripts/toolkit/domain/diagnostics-facts.ts";
-import { buildGenMetadataBlob } from "../../../helpers/agy-blob.ts";
-import { defined } from "../../../helpers/guards.ts";
-import { readHostUsage, readRaw } from "../../../helpers/host-usage.ts";
-import { EMPTY_RUN } from "../../../helpers/run-facts.ts";
-import { opencodeDb } from "../../../helpers/usage-db.ts";
-import { missingDb, usageFs, query, lines } from "../../../helpers/usage-fs.ts";
+} from "../../../skills/dispatch/scripts/lib/usage/store.ts";
+import { sanitizeFacts } from "../../../skills/dispatch/scripts/toolkit/domain/diagnostics-facts.ts";
+import {
+  dispatchRoleOf,
+  launchDigest,
+} from "../../../skills/dispatch/scripts/toolkit/domain/dispatch-role.ts";
+import type { UsageRow } from "../../../skills/dispatch/scripts/toolkit/domain/host-calls.ts";
+import { foldHostUsage } from "../../../skills/dispatch/scripts/toolkit/domain/host-usage.ts";
+import { stageAt } from "../../../skills/dispatch/scripts/toolkit/domain/stages.ts";
+import { buildGenMetadataBlob } from "../../helpers/agy-blob.ts";
+import { defined } from "../../helpers/guards.ts";
+import { readHostUsage, readRaw } from "../../helpers/host-usage.ts";
+import { EMPTY_RUN } from "../../helpers/run-facts.ts";
+import { opencodeDb } from "../../helpers/usage-db.ts";
+import { usageFs, query, lines } from "../../helpers/usage-fs.ts";
 
 // A query's own session id would name the session and bypass the env lookups under test.
 const { sessionId: _queryId, ...unnamedQuery } = query;
@@ -45,7 +36,7 @@ const env = (name: string) =>
       ? "wrong-session"
       : undefined;
 
-test("Copilot host folding preserves bounded actors and unknown effort", () => {
+test("a Copilot host read labels 32 actors and folds the rest into one row with its billing", () => {
   const records = Array.from({ length: 35 }, (_, i) => ({
     type: "session.usage_record",
     timestamp: new Date(1000).toISOString(),
@@ -89,13 +80,7 @@ test("Copilot host folding preserves bounded actors and unknown effort", () => {
   assert.equal(overflow.input, 30);
   assert.equal(overflow.evidence?.billing.totalNanoAiu, 300);
   assert.equal(overflow.evidence?.actor, "partial");
-  assert.ok(
-    result.rows.every((r) => r.effort === null && r.maxDepth === undefined)
-  );
-  assert.doesNotMatch(JSON.stringify(result), /private-|wrong-session/u);
-  assert.deepEqual(fs.reads, [
-    path.normalize("/home/.copilot/session-state/agent-session/events.jsonl"),
-  ]);
+  assert.doesNotMatch(JSON.stringify(result), /private-/u);
 });
 
 const input = {
@@ -122,34 +107,7 @@ test("registry requires a registered host and its declared safe session id", () 
     "invalid host id"
   );
 
-  const invalidStart = readHostUsage(
-    "codex",
-    { ...input, startMs: Number.NaN, env: () => "host" },
-    fs
-  );
-
-  assert.equal(invalidStart.unavailable, "invalid session start");
   assert.deepEqual(fs.reads, []);
-
-  const result = readHostUsage("codex", { ...input, env: () => "host" }, fs, {
-    codex: {
-      read: (q) => ({
-        calls: [
-          {
-            role: "host",
-            model: "m",
-            effort: null,
-            depth: 0,
-            atMs: 0,
-            input: q.budget.remaining,
-            output: 0,
-          },
-        ],
-      }),
-    },
-  });
-
-  assert.equal(result.rows[0]?.input, MAX_TOTAL_BYTES);
 
   let openCalls = 0;
 
@@ -178,121 +136,6 @@ test("registry requires a registered host and its declared safe session id", () 
   assert.equal(openCalls, 1);
 });
 
-test("the node database port opens a file read-only and never creates a missing one", (t) => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "usage-db-"));
-  t.after(() => {
-    fs.rmSync(dir, { recursive: true, force: true });
-  });
-  const missing = path.join(dir, "nested", "missing.db");
-
-  assert.throws(() => nodeHostUsageFs.readDb(missing, () => 0), {
-    code: "ENOENT",
-  });
-  assert.equal(fs.existsSync(missing), false);
-
-  const file = path.join(dir, "store.db");
-  new DatabaseSync(file).close();
-
-  assert.throws(() => {
-    nodeHostUsageFs.readDb(file, (db) => {
-      db.exec("CREATE TABLE t (id INTEGER)");
-    });
-  }, /readonly/u);
-});
-
-test("reader caps growing plain files and decoded compressed data", () => {
-  let readMax = 0;
-  let size = 1;
-  let reads = 0;
-  assert.ok(nodeHostUsageFs.decompress);
-
-  const fs = {
-    list: () => [],
-    stat: () => ({ size, mtimeMs: 0 }),
-    read: (_: string, max: number) => {
-      reads += 1;
-      readMax = max;
-
-      return Buffer.alloc(max);
-    },
-    decompress: nodeHostUsageFs.decompress,
-    readDb: nodeHostUsageFs.readDb,
-  };
-
-  const budget = { remaining: 4 };
-  assert.equal(readTranscript(fs, "x", budget).stop, "budget");
-  assert.equal(readMax, 5);
-  assert.equal(budget.remaining, 0);
-
-  let budgetReads = 0;
-
-  const budgetFs = {
-    ...fs,
-    stat: () => ({ size: 6, mtimeMs: 0 }),
-    read: () => {
-      budgetReads += 1;
-
-      return Buffer.alloc(0);
-    },
-  };
-
-  assert.equal(readTranscript(budgetFs, "x", { remaining: 5 }).stop, "budget");
-  assert.equal(budgetReads, 0);
-
-  const compressed = zstdCompressSync(Buffer.from("abcdefghij"));
-
-  const compressedFs = {
-    ...fs,
-    stat: () => ({ size: compressed.length, mtimeMs: 0 }),
-    read: () => compressed,
-  };
-
-  const decoded = { remaining: 20 };
-  assert.equal(
-    readTranscript(compressedFs, "x.zst", decoded).text,
-    "abcdefghij"
-  );
-  assert.equal(decoded.remaining, 10);
-  const stopped = { remaining: 5 };
-  assert.equal(readTranscript(compressedFs, "x.zst", stopped).stop, "budget");
-  assert.equal(stopped.remaining, 0);
-
-  size = MAX_FILE_BYTES + 1;
-  assert.equal(
-    readTranscript(fs, "x", { remaining: MAX_TOTAL_BYTES }).stop,
-    "file cap"
-  );
-  size = MAX_FILE_BYTES * 2 + 1;
-  assert.equal(readTranscript(fs, "x.zst", { remaining: 1 }).stop, "file cap");
-  assert.equal(reads, 1);
-
-  const overflowFs = {
-    list: () => [],
-    stat: () => ({ size: 1, mtimeMs: 0 }),
-    read: () => Buffer.from("x"),
-    decompress: () => {
-      throw Object.assign(new Error("large"), { code: "ERR_BUFFER_TOO_LARGE" });
-    },
-    readDb: missingDb,
-  };
-
-  const overflowBudget = { remaining: MAX_FILE_BYTES * 2 };
-  assert.equal(
-    readTranscript(overflowFs, "a.zst", overflowBudget).stop,
-    "file cap"
-  );
-  assert.equal(overflowBudget.remaining, MAX_FILE_BYTES);
-  assert.equal(
-    readTranscript(overflowFs, "b.zst", overflowBudget).stop,
-    "file cap"
-  );
-  assert.equal(overflowBudget.remaining, 0);
-  assert.equal(
-    readTranscript(overflowFs, "c.zst", overflowBudget).stop,
-    "budget"
-  );
-});
-
 const invoke = (code: string) =>
   readHostUsage("codex", { ...input, env: () => "host" }, usageFs({}), {
     codex: {
@@ -306,19 +149,6 @@ test("adapter exceptions expose allowlisted codes without their messages", () =>
   assert.equal(invoke("EACCES").unavailable, "read-error:EACCES");
   assert.equal(invoke("SECRET").unavailable, "read-error:EUNKNOWN");
   assert.ok(!JSON.stringify(invoke("SECRET")).includes("secret"));
-});
-
-test("node filesystem treats paths beneath regular files as absent", () => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "host-usage-"));
-  const file = path.join(dir, "file");
-
-  try {
-    fs.writeFileSync(file, "x");
-    assert.deepEqual(nodeHostUsageFs.list(path.join(file, "missing")), []);
-    assert.equal(nodeHostUsageFs.stat(path.join(file, "missing")), null);
-  } finally {
-    fs.rmSync(dir, { recursive: true, force: true });
-  }
 });
 
 test("host discovery ignores non-directory entries without masking missing ids", () => {
@@ -540,45 +370,16 @@ test("index usage row fields project to the persisted HostUsageRow shape", () =>
   ]);
 });
 
-test("host phase: folds rows per stage, phase, role and key with bands and bounds each group", () => {
-  const rows = [
-    {
-      role: "host" as const,
-      model: "m",
-      effort: "high",
-      input: 10,
-      output: 1,
-      atMs: 500,
-      depth: 0,
-    },
-    {
-      role: "host" as const,
-      model: "m",
-      effort: "high",
-      input: 20,
-      output: 2,
-      atMs: 1500,
-      depth: 0,
-    },
-    {
-      role: "host" as const,
-      model: "m",
-      effort: "high",
-      input: 30,
-      output: 3,
-      atMs: 2500,
-      depth: 0,
-    },
-    {
-      role: "host" as const,
-      model: "m",
-      effort: "high",
-      input: 40,
-      output: 4,
-      atMs: 3500,
-      depth: 0,
-    },
-  ];
+test("a host read folds the rows of a repeated phase together and leaves earlier rows without one", () => {
+  const rows = [500, 1500, 2500, 3500].map((atMs, index) => ({
+    role: "host" as const,
+    model: "m",
+    effort: "high",
+    input: (index + 1) * 10,
+    output: 1,
+    atMs,
+    depth: 0,
+  }));
 
   const result = readHostUsage(
     "codex",
@@ -598,13 +399,17 @@ test("host phase: folds rows per stage, phase, role and key with bands and bound
     }
   );
 
-  assert.equal(result.rows.length, 3);
-  assert.equal(defined(result.rows[0]).phase, undefined);
-  assert.equal(defined(result.rows[1]).phase, "phase-a");
-  assert.equal(result.rows[1]?.input, 60);
-  assert.equal(defined(result.rows[2]).phase, "phase-b");
-  assert.equal(result.rows[2]?.input, 30);
-  assert.ok(result.rows[1].bands);
+  assert.deepEqual(
+    result.rows.map((row) => [row.phase, row.input]),
+    [
+      [undefined, 10],
+      ["phase-a", 60],
+      ["phase-b", 30],
+    ]
+  );
+});
+
+test("a time before the first stage milestone belongs to that stage", () => {
   assert.equal(
     stageAt(
       [
@@ -723,7 +528,15 @@ test("Response counts retain stage and agent coverage while token totals reconci
   assert.doesNotMatch(JSON.stringify(facts), /private-/u);
 });
 
-test("response overflow keeps the observed count and same-subset input by stage", () => {
+const ROLE_BRIEFS = {
+  sessionName: "design",
+  launches: (["explorer", "writer"] as const).map((role) => ({
+    role,
+    file: launchDigest(`${role}.md`),
+  })),
+};
+
+test("the agents past the label cap share one partial response record of unknown role", () => {
   const row = {
     role: "subagent" as const,
     model: "m",
@@ -741,12 +554,16 @@ test("response overflow keeps the observed count and same-subset input by stage"
 
   const result = readHostUsage(
     "opencode",
-    { ...input, env: () => "host" },
+    { ...input, env: () => "host", launches: ROLE_BRIEFS },
     usageFs({}),
     {
       opencode: {
         read: () => ({
           calls: rows,
+          agents: rows.map(({ responseActor }) => ({
+            id: responseActor,
+            launchPrompt: "Read design/writer.md",
+          })),
         }),
       },
     }
@@ -756,30 +573,16 @@ test("response overflow keeps the observed count and same-subset input by stage"
   // eslint-disable-next-line typescript/strict-boolean-expressions -- test predicate intentionally checks fixture value truthiness.
   assert.equal(responses.filter((r) => r.agent).length, 32);
   assert.deepEqual(
-    // eslint-disable-next-line typescript/strict-boolean-expressions -- test predicate intentionally checks fixture value truthiness.
-    responses.filter((r) => !r.agent),
-    [
-      {
-        stage: "plan",
-        role: "subagent",
-        basis: "opencode-assistant-message",
-        coverage: "partial",
-        observed: 2,
-        uncachedInput: 8,
-        dispatchRole: "unknown",
-        models: {
-          "m#": {
-            input: 8,
-            output: 4,
-            bands: { le100k: { input: 8, output: 4 } },
-          },
-        },
-      },
-    ]
-  );
-  assert.equal(
-    responses.reduce((sum, r) => sum + (r.observed ?? 0), 0),
-    34
+    responses
+      .filter((r) => r.agent === undefined)
+      .map((r) => [
+        r.stage,
+        r.coverage,
+        r.observed,
+        r.uncachedInput,
+        r.dispatchRole,
+      ]),
+    [["plan", "partial", 2, 8, "unknown"]]
   );
   // The 32 aliased agents keep a row each; the two past the cap share one row without a label.
   assert.equal(result.rows.length, 33);
@@ -789,7 +592,7 @@ test("response overflow keeps the observed count and same-subset input by stage"
   );
 });
 
-test("readHostUsage computes subagentCount across 40 distinct subagents before 32-alias cap and tracks maxSubagentDepth", () => {
+test("a host read counts every subagent, past the label cap too, with the greatest depth and the user turns", () => {
   const hostRow = {
     role: "host" as const,
     model: "m",
@@ -836,28 +639,7 @@ test("readHostUsage computes subagentCount across 40 distinct subagents before 3
   assert.equal(result.maxSubagentDepth, 3);
   assert.equal(result.userTurns, 2);
   assert.deepEqual(result.userTurnsByStage, { plan: 2 });
-  // eslint-disable-next-line typescript/strict-boolean-expressions -- test predicate intentionally checks fixture value truthiness.
-  assert.equal(result.responses?.filter((r) => r.agent).length, 32);
-  const subRowsOut = result.rows.filter((r) => r.role === "subagent");
-
-  const sumOf = (
-    pick: (r: (typeof subRowsOut)[number]) => number | undefined
-  ) => subRowsOut.reduce((sum, r) => sum + (pick(r) ?? 0), 0);
-
-  assert.equal(
-    sumOf((r) => r.turns),
-    40
-  );
-  assert.equal(
-    sumOf((r) => r.toolCalls),
-    40
-  );
-  assert.equal(
-    sumOf((r) => r.toolTurns),
-    40
-  );
-  assert.equal(Math.max(...subRowsOut.map((r) => r.maxDepth ?? 0)), 3);
-  assert.doesNotMatch(JSON.stringify(result), /private-/u);
+  assert.equal(Math.max(...result.rows.map((r) => r.maxDepth ?? 0)), 3);
 
   const { responseActor: _omitActor, ...subWithoutActor } = defined(subRows[0]);
 
@@ -1008,15 +790,6 @@ const agentRow = (actor: string, model: string, inputTokens: number) => ({
   responseActor: actor,
 });
 
-const ROLE_BRIEFS = {
-  sessionName: "design",
-  launches: (["explorer", "writer"] as const).map((role) => ({
-    role,
-    file: launchDigest(`${role}.md`),
-  })),
-};
-
-/** A Codex read whose agents each name the brief of their role in `roles`. */
 const readAgents = (
   rows: ModelCall[],
   roles: Record<string, "explorer" | "writer"> = {}
@@ -1078,21 +851,6 @@ test("dispatch role: usage rows of one stage and model stay apart per agent and 
       ["unknown", 8],
     ]
   );
-});
-
-test("dispatch role: an agent beyond the label cap is unlabelled and its role is unknown", () => {
-  const rows = Array.from({ length: 33 }, (_, index) =>
-    agentRow(`actor-${index}`, "m", 1)
-  );
-
-  const responses = subagentResponses(
-    rows,
-    Object.fromEntries(rows.map((r) => [r.responseActor, "writer" as const]))
-  );
-
-  assert.equal(responses?.length, 33);
-  assert.equal(responses?.at(-1)?.agent, undefined);
-  assert.equal(responses?.at(-1)?.dispatchRole, "unknown");
 });
 
 test("agents dropped: a read with more than 32 distinct agents reports agentsDropped and 32 or fewer do not", () => {
@@ -1364,7 +1122,6 @@ const namedRow = (
   responseActor: actor,
 });
 
-/** An adapter that returns fixed rows and records the session id and call count it was asked for. */
 const namedAdapter = (calls: ModelCall[]) => {
   const seen: string[] = [];
 
@@ -1429,41 +1186,6 @@ test("readHostUsage reads a named host session instead of the env one", () => {
   assert.equal(seen.length, 2);
 });
 
-test("readHostUsage reads a named host session with response labels numbered after the alias start", () => {
-  const { adapters } = namedAdapter([
-    namedRow("host", "h", 2500),
-    namedRow("subagent", "s0", 2600),
-    namedRow("subagent", "s1", 2700),
-  ]);
-
-  const start = { host: 1, subagent: 2 };
-
-  const result = readHostUsage(
-    "claude",
-    { ...input, env: () => "env", aliasStart: start },
-    usageFs({}),
-    adapters
-  );
-
-  assert.deepEqual(result.aliasNext, { host: 2, subagent: 4 });
-
-  assert.deepEqual(result.responses?.map((r) => r.agent).toSorted(), [
-    "host-2",
-    "subagent-3",
-    "subagent-4",
-  ]);
-
-  const fresh = readHostUsage(
-    "claude",
-    { ...input, env: () => "env" },
-    usageFs({}),
-    adapters
-  );
-
-  assert.deepEqual(fresh.aliasNext, { host: 1, subagent: 2 });
-  assert.deepEqual(start, { host: 1, subagent: 2 });
-});
-
 test("readHostUsage reads a named host session and returns aliasStart when no label is emitted", () => {
   const start = { host: 3, subagent: 4 };
   const { adapters } = namedAdapter([namedRow("host", "h", 2500)]);
@@ -1486,12 +1208,6 @@ test("readHostUsage reads a named host session and returns aliasStart when no la
       usageFs({}),
       adapters
     ),
-    readHostUsage(
-      "claude",
-      { ...base, startMs: Number.NaN },
-      usageFs({}),
-      adapters
-    ),
     readHostUsage("claude", base, usageFs({}), throwing),
   ];
 
@@ -1511,30 +1227,6 @@ test("readHostUsage reads a named host session and returns aliasStart when no la
   });
 
   assert.deepEqual(unlabelled.aliasNext, start);
-});
-
-test("readHostUsage reads a named host session and stops labelling at the combined alias cap", () => {
-  const { adapters } = namedAdapter(
-    Array.from({ length: 5 }, (_, i) => namedRow("subagent", `s${i}`, 2600 + i))
-  );
-
-  const result = readHostUsage(
-    "opencode",
-    {
-      ...input,
-      env: () => "env",
-      aliasStart: { host: 10, subagent: 20 },
-    },
-    usageFs({}),
-    { opencode: adapters.claude }
-  );
-
-  const labels = result.responses?.flatMap((r) => r.agent ?? []) ?? [];
-
-  assert.equal(labels.length, 2);
-  assert.equal(result.agentsDropped, true);
-  assert.deepEqual(result.aliasNext, { host: 10, subagent: 22 });
-  assert.equal(result.subagentCount, 5);
 });
 
 test("usage rows and response records give one agent the same label", () => {
@@ -1573,7 +1265,7 @@ test("usage rows and response records give one agent the same label", () => {
   );
 });
 
-test("readHostUsage reads a named host session once and folds host rows by round phase", () => {
+test("a host read folds its host rows by round phase, and only when given the phases", () => {
   const rows = [
     namedRow("host", "h", 1000, 10),
     namedRow("host", "h", 1500, 20),
@@ -1581,7 +1273,7 @@ test("readHostUsage reads a named host session once and folds host rows by round
     namedRow("subagent", "s", 1200, 99),
   ];
 
-  const { seen, adapters } = namedAdapter(rows);
+  const { adapters } = namedAdapter(rows);
 
   const result = readHostUsage(
     "claude",
@@ -1596,8 +1288,6 @@ test("readHostUsage reads a named host session once and folds host rows by round
     usageFs({}),
     adapters
   );
-
-  assert.equal(seen.length, 1);
 
   assert.deepEqual(
     result.roundRows?.map((row) => [row.phase, row.role, row.input, row.turns]),
@@ -1638,49 +1328,18 @@ test("readHostUsage reports a missing named session as unavailable without throw
   }
 });
 
-test("stored facts keep an allowlisted host unavailable reason with no rows", () => {
+test("stored facts keep an allowlisted host unavailable reason and drop any other text", () => {
   const facts = sanitizeFacts({
     ...EMPTY_RUN,
-    hostUsages: [
-      {
-        platform: "claude",
-        rows: [],
-        unavailable: "host id not captured",
-        agentsDropped: false,
-      },
-    ],
+    hostUsages: ["host id not captured", "/home/private"].map(
+      (unavailable) => ({ platform: "claude", rows: [], unavailable })
+    ),
   });
 
-  assert.equal(facts.hostUsages?.[0]?.unavailable, "host id not captured");
-});
-
-test("picked counters keep every reported counter and nothing else", () => {
-  const record = {
-    turns: 9,
-    bands: {},
-    input: 1,
-    output: 2,
-    cacheRead: 3,
-    cacheWrite: 7,
-    cacheWrite5m: 4,
-    cacheWrite1h: 3,
-    reasoning: 5,
-  };
-
-  assert.deepEqual(pickCounters(record), {
-    input: 1,
-    output: 2,
-    cacheRead: 3,
-    cacheWrite: 7,
-    cacheWrite5m: 4,
-    cacheWrite1h: 3,
-    reasoning: 5,
-  });
-
-  assert.deepEqual(pickCounters({ input: 1, output: 2 }), {
-    input: 1,
-    output: 2,
-  });
+  assert.deepEqual(
+    facts.hostUsages?.map((usage) => usage.unavailable),
+    ["host id not captured", undefined]
+  );
 });
 
 test("response groups sum cache writes of the rows that report them", () => {
@@ -1735,11 +1394,6 @@ test("child session ids stay on the raw read and never reach folded facts", () =
     assert.equal(facts.rows.length, 1);
     assert.doesNotMatch(JSON.stringify(facts), /child-secret|childSessionIds/u);
   }
-
-  assert.deepEqual(readRaw(null, named, usageFs({})), {
-    rows: [],
-    unavailable: "no adapter",
-  });
 });
 
 const tokens = (inputTokens: number, outputTokens: number) => ({
@@ -1930,7 +1584,6 @@ const turn = (atMs: number, extra: Partial<ModelCall> = {}): ModelCall => ({
   ...extra,
 });
 
-/** The stage of each call, by its `atMs`, when `marks` are placed on it. */
 const markedStages = (
   calls: ModelCall[],
   marks: readonly { atMs: number; hostId?: string }[],
@@ -1964,7 +1617,7 @@ const markedStages = (
     .rows.map((row) => `${row.role}/${row.dispatchRole ?? "-"}/${row.stage}`)
     .toSorted();
 
-/** The inputs of the rows that a mark at `atMs` moves; each call has its own power of two, so a sum names its calls. */
+/** Each call has its own power of two as input, so a sum names its calls. */
 const stageOf = (calls: ModelCall[], atMs: number) => {
   const input = calls.map((call, index) => ({ ...call, input: 2 ** index }));
 

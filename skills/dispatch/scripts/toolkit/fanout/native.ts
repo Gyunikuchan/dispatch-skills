@@ -1,4 +1,3 @@
-import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 
@@ -9,14 +8,15 @@ import { formatSafetyPrompt } from "../../platforms/sensitive-paths.ts";
 import type { RosterSlot } from "../../policy/roster.ts";
 import {
   BLOCKED_MARKER,
-  failureReasonEvidence,
+  blockedRejection,
   parseBlockedReply,
 } from "../domain/blocker.ts";
 import { replyEvidence } from "./step.ts";
-import type { NativeReply, Step } from "./step.ts";
+import type { Step } from "./step.ts";
 import {
   attemptId,
   firstModelOf,
+  makeNonce,
   mergeBlocked,
   nativeLaunchAs,
   nativePromptName,
@@ -31,14 +31,13 @@ import type {
   FanOutInput,
   NativeOutcome,
   SlotOutcome,
+  Validation,
 } from "./store.ts";
 
 type StepFields<K extends Step["do"]> = Omit<Extract<Step, { do: K }>, "do">;
 
 const newNativeReply = (cwd: string, replyPath: string) =>
   `\n\n## Native reply\n\nWork in \`${cwd}\` for reads and Git commands.\n\nWrite the reply that the instructions above require, in their exact format, to \`${replyPath}\`; do not return it inline. Then reply only \`wrote ${replyPath}\`, or \`${BLOCKED_MARKER} <reason>\` when you cannot write it.\n`;
-
-const makeNonce = () => crypto.randomUUID().replaceAll("-", "").slice(0, 6);
 
 // Native events name the voice that launched: a reserve attempt reports the reserve's platform and model under the logical slot.
 const attemptOf = (
@@ -106,10 +105,7 @@ export const nativeVoice = (
   };
 
   const promptText = (logical: RosterSlot, replyPath: string) => {
-    const text =
-      typeof input.prompt === "string" ? input.prompt : input.prompt(logical);
-
-    const guarded = formatSafetyPrompt(text, nodeRunnerFs, {
+    const guarded = formatSafetyPrompt(input.prompt(logical), nodeRunnerFs, {
       workspaceRoot: cwd,
       sessionRoot: input.sessionRoot,
     });
@@ -168,7 +164,7 @@ export const nativeVoice = (
       return native;
     },
     /** Undefined while the reply file is missing. */
-    replyOf: (native: NativeOutcome): NativeReply | undefined => {
+    replyOf: (native: NativeOutcome): Validation | undefined => {
       const text = readTextIfPresent(native.replyPath);
 
       if (text === null) {
@@ -177,20 +173,9 @@ export const nativeVoice = (
 
       const { isBlocked, raw } = parseBlockedReply(text);
 
-      if (isBlocked) {
-        const blocked = failureReasonEvidence(raw);
-
-        return {
-          ok: false,
-          cls: "blocked",
-          reason: `blocked: ${blocked.reason}`,
-          blocked,
-        };
-      }
-
-      const checked = input.validate(text, native.slot);
-
-      return checked.ok ? { ok: true, text: checked.text ?? text } : checked;
+      return isBlocked
+        ? blockedRejection(raw)
+        : input.validate(text, native.slot);
     },
     settle: (
       slot: RosterSlot,

@@ -90,7 +90,6 @@ const problemsOf = (value: unknown, given: StoryFacts = facts) => {
   return "problems" in result ? result.problems.map(({ part }) => part) : [];
 };
 
-/** A story that differs from the valid one by one edit. */
 const edited = (edit: (draft: Story) => void) => {
   const draft = story();
   edit(draft);

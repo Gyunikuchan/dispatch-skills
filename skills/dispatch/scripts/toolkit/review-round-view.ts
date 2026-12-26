@@ -7,7 +7,6 @@ import { ToolError } from "../lib/tool-error.ts";
 import type { Pins, Roster, Overrides } from "../policy/roster.ts";
 import { contextMapOf } from "./artifacts.ts";
 import { loadRejections } from "./confirmations.ts";
-import type { ConfirmationRound } from "./confirmations.ts";
 import { ceilingId } from "./domain/ids.ts";
 import type { Settled } from "./domain/prompt.ts";
 import {
@@ -32,6 +31,7 @@ import type { CodeTarget } from "./review-capture.ts";
 import { comparedDirs } from "./review-checkout.ts";
 import type { CheckoutCheck } from "./review-checkout.ts";
 import {
+  finishedRounds,
   readRound,
   reviewPendingFile,
   reviewRoundDirectory,
@@ -39,7 +39,7 @@ import {
   reviewRulingSnapshot,
   savedRounds,
 } from "./review-state.ts";
-import { valueOrRefuse } from "./stored-file.ts";
+import type { FinishedRound } from "./review-state.ts";
 
 type Rejections = ReturnType<typeof loadRejections>;
 
@@ -82,7 +82,7 @@ export const createReviewCache = (
       if (rejected?.seq !== current.lastSeq) {
         rejected = {
           seq: current.lastSeq,
-          states: loadRejections(session, current, [review]),
+          states: loadRejections(session, current, review),
         };
       }
 
@@ -128,9 +128,9 @@ export interface RoundView extends AdmittedFacts {
   roundFile: string;
   pendingFile: string;
   /** The finished rounds before this one, oldest first. */
-  earlier: ConfirmationRound[];
+  earlier: FinishedRound[];
   /** Round n - 1, when it finished. */
-  previous: ConfirmationRound | undefined;
+  previous: FinishedRound | undefined;
   settled: Settled[];
   contextMapFile: string | undefined;
 }
@@ -212,19 +212,16 @@ export const admit = async (env: ReviewRoundEnv) => {
 
   const n = admitted.nextRound;
 
-  // A fresh review may skip at a zero-round level; an existing review runs the saved-cap checks below.
   if (!cap && !rounds) {
     return {
       skipped: {
         ok: true,
-        exit: 0,
         value: { skipped: true },
         summary: `review skipped at ${level}`,
       },
     } as const;
   }
 
-  // An open ceiling keeps its resolution skeleton on every later refusal.
   if (admitted.state === "escalation-open") {
     refuse(
       "escalation-open",
@@ -278,7 +275,6 @@ export const admit = async (env: ReviewRoundEnv) => {
     );
   }
 
-  // A zero-round level reuses an incomplete round or pending rejection's saved source slots, but refuses a new unstaffed round.
   const existingRound = readRound(reviewRoundDirectory(directory, n));
 
   if (
@@ -301,15 +297,8 @@ export const readRoundView = (
   const n = admitted.nextRound;
   const dir = reviewRoundDirectory(directory, n);
 
-  const earlier = savedRounds(directory).flatMap(
-    ({ number, round, findings }): ConfirmationRound[] => {
-      const metadata = number < n ? valueOrRefuse(round) : null;
-      const reported = number < n ? valueOrRefuse(findings) : null;
-
-      return metadata && reported
-        ? [{ review, metadata, findings: reported }]
-        : [];
-    }
+  const earlier = finishedRounds(
+    savedRounds(directory).filter(({ number }) => number < n)
   );
 
   const settledRulings = rulingRows(env);

@@ -1,24 +1,20 @@
-// Claude Code: headless `acceptEdits` with unanswerable prompts denied (needs 2.1.259+);
-// sandbox via `--settings`; native Windows reports the sandbox inactive → `sandbox-unsupported`.
+// Claude Code: headless `acceptEdits`, with unanswerable prompts denied.
 
-import { hasText, isCount, isRecord, parseJson } from "../lib/json.ts";
+import { hasText, isCount, isRecord, parseJson, row } from "../lib/json.ts";
 import type { JsonObject, JsonValue } from "../lib/json.ts";
 import type { OsEnv } from "../lib/platform.ts";
 import { validSessionId } from "../lib/session-id.ts";
 import { boundModels } from "../lib/usage/bands.ts";
 import {
-  CLAUDE_FIELDS,
   claudeCacheSplit,
+  claudeCounters,
   ownCacheSplit,
 } from "../lib/usage/claude.ts";
-import { cacheSplit, mapCounters, row } from "../lib/usage/read.ts";
+import { addCounters, pickCounters } from "../lib/usage/counters.ts";
+import { MAX_ACTUAL_MODELS } from "../lib/usage/launch-usage.ts";
+import type { MeasuredUsage } from "../lib/usage/launch-usage.ts";
+import { cacheSplit, mapCounters } from "../lib/usage/read.ts";
 import type { FieldMap } from "../lib/usage/read.ts";
-import {
-  addCounters,
-  MAX_ACTUAL_MODELS,
-  pickCounters,
-} from "../lib/usage/rows.ts";
-import type { MeasuredUsage } from "../lib/usage/rows.ts";
 import { flag, sessionFlags } from "./flags.ts";
 import { inEditorExtensions, osJoin } from "./os-path.ts";
 import {
@@ -36,7 +32,13 @@ import type {
 
 const SANDBOX_SETTINGS = JSON.stringify({ sandbox: { enabled: true } });
 
-/** Headless tool set, comma-joined as one `--allowedTools` value; the work brief, not argv, carries any no-subagent rule. */
+/** The flags that a refusal of `SANDBOX_SETTINGS` can name. */
+const SANDBOX_FLAGS = ["settings", "sandbox"];
+
+/** The words of a refused option; a run that exits 0 may use the milder default words in a mere warning. */
+const OPTION_REJECTED = ["unknown", "unrecognized", "unsupported", "invalid"];
+
+/** The work brief, not argv, carries any no-subagent rule. */
 const ALLOWED_TOOLS = "Bash,Read,Edit,Write,NotebookEdit";
 
 // Web tools bypass the sandbox Bash network allowlist, so only unsandboxed runs get them.
@@ -119,7 +121,7 @@ const sessionUsage = (
       );
     }
 
-    claudeCacheSplit(part, value, isCount);
+    claudeCacheSplit(part, value);
 
     return [{ name, part }];
   });
@@ -167,15 +169,9 @@ const stdoutUsage = (result: JsonObject): StdoutUsage | undefined => {
     return counters && { counters, covers: "session" };
   }
 
-  const counters = mapCounters(result["usage"], CLAUDE_FIELDS);
+  const counters = claudeCounters(result["usage"]);
 
-  if (!counters) {
-    return undefined;
-  }
-
-  claudeCacheSplit(counters, result["usage"], isCount);
-
-  return { counters, covers: "launch" };
+  return counters && { counters, covers: "launch" };
 };
 
 const parseEnvelope = (stdout: string) => {
@@ -228,7 +224,7 @@ const parseEnvelope = (stdout: string) => {
 };
 
 const earlyClaudeFailure = (diagnostics: string) =>
-  isSandboxUnsupported(diagnostics, { includeSettings: true, strict: true })
+  isSandboxUnsupported(diagnostics, SANDBOX_FLAGS, OPTION_REJECTED)
     ? "sandbox-unsupported"
     : null;
 
@@ -273,7 +269,7 @@ const claudeOutcome = (
     hasText(envelope?.text) ? envelope.text : out.stderrTail
   );
 
-  if (isSandboxUnsupported(diagnostics, { includeSettings: true })) {
+  if (isSandboxUnsupported(diagnostics, SANDBOX_FLAGS)) {
     return failOutcome("sandbox-unsupported", detail);
   }
 
@@ -332,35 +328,32 @@ export const claude: SpecOf<"claude"> = {
 
   // NOTE: claude never idle-stops, so a stopped launch resumes the preset session id.
   presetsSession: true,
-  argv(req) {
-    const argv = [
-      req.binary,
-      "-p",
-      req.prompt,
-      "--output-format",
-      "json",
-      "--permission-mode",
-      "acceptEdits",
-      "--permission-prompts",
-      "none",
-      "--allowedTools",
-      req.sandbox ? ALLOWED_TOOLS : ALLOWED_TOOLS + WEB_TOOLS,
-      ...sessionFlags(req),
-      ...flag("--model", req.model),
-      ...flag("--effort", req.effort),
-      ...(req.sandbox ? ["--settings", SANDBOX_SETTINGS] : []),
-    ];
-
-    return { argv, env: {}, cwd: req.cwd };
-  },
+  argv: (req) => [
+    req.binary,
+    "-p",
+    req.prompt,
+    "--output-format",
+    "json",
+    "--permission-mode",
+    "acceptEdits",
+    "--permission-prompts",
+    "none",
+    "--allowedTools",
+    req.sandbox ? ALLOWED_TOOLS : ALLOWED_TOOLS + WEB_TOOLS,
+    ...sessionFlags(req),
+    ...flag("--model", req.model),
+    ...flag("--effort", req.effort),
+    ...(req.sandbox ? ["--settings", SANDBOX_SETTINGS] : []),
+  ],
   report(stdout) {
     const envelope = parseEnvelope(stdout);
 
     return {
       usage: envelope?.usage,
+      // An unsafe id is no id here, so a stopped launch still falls back to its preset.
       session: (ids) =>
-        validSessionId(envelope?.sessionId ?? null) ??
-        (ids.wrapUpStop ? validSessionId(ids.sessionPreset) : null),
+        validSessionId(envelope?.sessionId) ??
+        (ids.wrapUpStop ? (ids.sessionPreset ?? null) : null),
       outcome: (out) => claudeOutcome(out, envelope),
     };
   },

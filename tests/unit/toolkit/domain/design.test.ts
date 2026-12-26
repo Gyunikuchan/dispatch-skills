@@ -255,7 +255,7 @@ test("design: parses graph and details", () => {
     ]
   );
   assert.deepEqual(design.increments[1]?.paths, ["src/load.ts", "src/db.ts"]);
-  assert.equal(design.increments[1]?.contract["Scope"], "src/I02.ts");
+  assert.equal(design.increments[1]?.contract.Scope, "src/I02.ts");
 
   const quoted = parseDesign(
     DESIGN.replace("| src/parse.ts |", "| `src/parse.ts`, `src/util/` |")
@@ -335,7 +335,6 @@ const makePlan = (overrides: Partial<ParsedPlan>) => ({
   tasks: [],
   changes: [],
   checks: [],
-  seams: [],
   traceability: null,
   sharedContext: "",
   taskMapHead: "",
@@ -553,25 +552,25 @@ test("increment requirements read only the REQ ids before the arrow", () => {
   );
 });
 
-test("increment requirements take Scope line REQs when no bullet names the increment", () => {
-  const source = approachDesign(
-    "## Approach\n- REQ-1 → Lint in `I01`."
-  ).replace("- Scope: src/I02.ts", "- Scope: `REQ-7`, applicable `REQ-9` docs");
+test("increment requirements join the REQs of the Approach bullets and of the Scope line", () => {
+  for (const [approach, scope, expected] of [
+    [
+      "REQ-1 → Lint in `I01`.",
+      "`REQ-7`, applicable `REQ-9` docs",
+      ["REQ-7", "REQ-9"],
+    ],
+    ["REQ-2 → Review in `I02`.", "`REQ-5` docs", ["REQ-2", "REQ-5"]],
+  ] as const) {
+    const parsed = parseDesign(
+      approachDesign(`## Approach\n- ${approach}`).replace(
+        "- Scope: src/I02.ts",
+        `- Scope: ${scope}`
+      )
+    );
 
-  const parsed = parseDesign(source);
-  assert.ok(parsed.ok, JSON.stringify(parsed));
-  assert.deepEqual(requirementsOf(parsed.design, "I02"), ["REQ-7", "REQ-9"]);
-  assert.deepEqual(requirementsOf(parsed.design, "I01"), ["REQ-1"]);
-});
-
-test("increment requirements union Approach bullet REQs with Scope line REQs", () => {
-  const source = approachDesign(
-    "## Approach\n- REQ-2 → Review lifecycle in `I02`."
-  ).replace("- Scope: src/I02.ts", "- Scope: `REQ-5` docs");
-
-  const parsed = parseDesign(source);
-  assert.ok(parsed.ok, JSON.stringify(parsed));
-  assert.deepEqual(requirementsOf(parsed.design, "I02"), ["REQ-2", "REQ-5"]);
+    assert.ok(parsed.ok, JSON.stringify(parsed));
+    assert.deepEqual(requirementsOf(parsed.design, "I02"), expected);
+  }
 });
 
 test("graph Paths split on top-level commas so brace groups stay whole", () => {
@@ -688,7 +687,6 @@ test("design traceability needs the increment ID and a summary, not a copy of th
   ]);
 });
 
-/** `DESIGN` with the two increments' `Parallel with` and `Conflicts with` values. */
 const withRelations = (
   first: readonly [string, string],
   second: readonly [string, string]
@@ -929,7 +927,7 @@ test("increment contract parses folded, open and unwrapped, warning only when un
   ]) {
     const result = parseDesign(source);
     assert.ok(result.ok, JSON.stringify(result));
-    assert.equal(result.design.increments[0]?.contract["Scope"], "src/I01.ts");
+    assert.equal(result.design.increments[0]?.contract.Scope, "src/I01.ts");
     assert.deepEqual(result.design.increments[0]?.behaviour, [
       "I01 behaviour is implemented.",
     ]);

@@ -6,15 +6,13 @@ import type { DeliveredFile } from "../../skills/dispatch/scripts/toolkit/domain
 import { numberedRows } from "../../skills/dispatch/scripts/toolkit/domain/patch.ts";
 import type { Story } from "../../skills/dispatch/scripts/toolkit/domain/story.ts";
 import type { CliDeps } from "../../skills/dispatch/scripts/toolkit/handler.ts";
-import {
-  integrationCheckout,
-  workHistory,
-} from "../../skills/dispatch/scripts/toolkit/integration-state.ts";
+import { integrationCheckout } from "../../skills/dispatch/scripts/toolkit/integration-state.ts";
 import { foldLedger } from "../../skills/dispatch/scripts/toolkit/ledger.ts";
-import { proofView } from "../../skills/dispatch/scripts/toolkit/proof-view.ts";
-import { storyState } from "../../skills/dispatch/scripts/toolkit/story-state.ts";
+import {
+  storyState,
+  workState,
+} from "../../skills/dispatch/scripts/toolkit/story-state.ts";
 
-/** Cites the first changed line that the delivered diff shows, else the first file without one. */
 const citations = (files: readonly DeliveredFile[]) => {
   for (const file of files) {
     for (const hunk of file.hunks) {
@@ -41,8 +39,9 @@ export const writeStory = async (
   const ctx = { session, deps, manifest: readManifest(session) };
   const fold = foldLedger(session);
   const checkout = integrationCheckout(session, fold);
-  const { path: file, files } = await storyState(ctx, fold, checkout);
-  const claim = proofView(fold, "integration")?.rows[0]?.id;
+  const work = await workState(ctx, fold, checkout);
+  const { path: file, files, proofs } = await storyState(ctx, work);
+  const claim = proofs.integration?.rows[0]?.id;
 
   const story: Story = {
     title: "The file now holds the new work",
@@ -65,7 +64,7 @@ export const writeStory = async (
     undo: { text: "Revert the commit." },
     checks: [{ title: "Read the file", why: "It shows the new text." }],
     updates: Array.from(
-      { length: workHistory(fold).followUps },
+      { length: work.history?.followUps ?? 0 },
       (_, index) => `Update ${index + 1} corrects the text.`
     ),
     ...overrides,

@@ -16,19 +16,19 @@ import {
   refused,
   rows,
   tree,
+  succeeds,
+  resume,
+  callerCommit,
 } from "./helpers/delivery-run.ts";
 import {
   REOPEN,
   DROP,
-  succeeds,
   reopen,
-  resume,
   resumesAt,
   rejects,
   stopAt,
   delivered,
   finished,
-  callerCommit,
   tweak,
   read,
   settle,
@@ -46,7 +46,7 @@ describe("follow-up of a delivered session", { concurrency: true }, () => {
       "reopen-required"
     );
 
-    const other = callerCommit(r, "unrelated work", { "other.txt": "other\n" });
+    const other = callerCommit(r, { "other.txt": "other\n" }, "unrelated work");
 
     writeFiles(r.root, { "keep.txt": "caller edit\n", ignored: "ignored\n" });
 
@@ -64,6 +64,7 @@ describe("follow-up of a delivered session", { concurrency: true }, () => {
     assert.deepEqual(caller(r), before);
     assert.equal(tree(r, "HEAD", r.integration), tree(r, other));
     assert.deepEqual(await resume(r), {
+      next: "continue",
       reason: "follow-up-empty",
       action: "worktree commit",
       guide: "references/follow-up.md",
@@ -73,6 +74,7 @@ describe("follow-up of a delivered session", { concurrency: true }, () => {
 
     await tweak(r, "tweaked\n");
     assert.deepEqual(await resume(r), {
+      next: "continue",
       reason: "checks-pending",
       action: "check run",
       guide: "references/follow-up.md",
@@ -86,10 +88,14 @@ describe("follow-up of a delivered session", { concurrency: true }, () => {
   it("lands as one commit on top of an unrelated one, and keeps the caller's own edits", async () => {
     const { r } = await finished();
 
-    const other = callerCommit(r, "unrelated work", {
-      "other.txt": "other\n",
-      "src/file.ts": "delivered\nand theirs\n",
-    });
+    const other = callerCommit(
+      r,
+      {
+        "other.txt": "other\n",
+        "src/file.ts": "delivered\nand theirs\n",
+      },
+      "unrelated work"
+    );
 
     writeFiles(r.root, { "keep.txt": "caller edit\n", ignored: "ignored\n" });
 
@@ -134,13 +140,17 @@ describe("follow-up of a delivered session", { concurrency: true }, () => {
     const first = head(r);
     const older = r.git(["rev-parse", "HEAD^"]);
 
-    const named = callerCommit(r, "fix by hand", {
-      "src/file.ts": "by hand\n",
-    });
+    const named = callerCommit(
+      r,
+      {
+        "src/file.ts": "by hand\n",
+      },
+      "fix by hand"
+    );
 
-    const later = callerCommit(r, "unrelated work", { "other.txt": "other\n" });
+    const later = callerCommit(r, { "other.txt": "other\n" }, "unrelated work");
     r.git(["switch", "-q", "-c", "side", first]);
-    const side = callerCommit(r, "side work", { "side.txt": "side\n" });
+    const side = callerCommit(r, { "side.txt": "side\n" }, "side work");
     r.git(["switch", "-q", "main"]);
 
     for (const [name, commit] of [
@@ -228,6 +238,7 @@ describe("follow-up of a delivered session", { concurrency: true }, () => {
         point === "after-save"
           ? before
           : {
+              next: "continue",
               reason: "move-pending",
               action: "worktree reopen",
               guide: "references/follow-up.md",
@@ -243,7 +254,7 @@ describe("follow-up of a delivered session", { concurrency: true }, () => {
         );
       }
 
-      const moved = callerCommit(r, "in between", { "other.txt": "other\n" });
+      const moved = callerCommit(r, { "other.txt": "other\n" }, "in between");
       const { base, followUp } = await reopen(r);
 
       // A branch that had moved keeps its base; the ordinary caller sync then brings the new commit in.

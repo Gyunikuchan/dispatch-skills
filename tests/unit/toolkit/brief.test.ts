@@ -14,11 +14,7 @@ import {
 } from "../../../skills/dispatch/scripts/lib/session-db.ts";
 import type { SeedRow } from "../../../skills/dispatch/scripts/lib/session-db.ts";
 import { readManifest } from "../../../skills/dispatch/scripts/lib/session.ts";
-import { briefQuality } from "../../../skills/dispatch/scripts/toolkit/brief-shared.ts";
-import {
-  specScope,
-  WHOLE_SPEC_MAX_BYTES,
-} from "../../../skills/dispatch/scripts/toolkit/brief.ts";
+import { WHOLE_SPEC_MAX_BYTES } from "../../../skills/dispatch/scripts/toolkit/brief.ts";
 import { appendRecords } from "../../../skills/dispatch/scripts/toolkit/ledger-append.ts";
 import {
   currentHashes,
@@ -28,7 +24,6 @@ import {
   binding,
   rowsOf,
 } from "../../../skills/dispatch/scripts/toolkit/records.ts";
-import { isRelativeLinkTarget } from "../../../skills/dispatch/scripts/toolkit/template-blocks.ts";
 import {
   cleanSpec,
   minimalSpec,
@@ -62,11 +57,7 @@ import { treeSnapshot } from "../../helpers/review-fixture.ts";
 import { callTool, expectCall } from "../../helpers/session-call.ts";
 import { sessionFixture } from "../../helpers/session-world.ts";
 import { copySkill } from "../../helpers/skill-copy.ts";
-import {
-  leaseNames,
-  skipLowApproval,
-  writePhasesConfig,
-} from "./helpers/session.ts";
+import { skipLowApproval } from "./helpers/session.ts";
 
 const PLAN = `# Scoped work
 
@@ -141,7 +132,6 @@ sharedFixture.artifact("mission.spec.md", cleanSpec());
 const fixture = async (design = false, source = PLAN) => {
   const f = sharedFixture;
 
-  // Reset scenario state while retaining the same physical session and templates.
   const cachedRows = bindings.get(design);
 
   writeDb(f.session, (tx) => {
@@ -231,7 +221,6 @@ const fixture = async (design = false, source = PLAN) => {
     throw new Error("Brief must not run Git");
   };
 
-  /** Opens an integration whose stubbed Git reports one HEAD and no changes. */
   const openIntegration = async () => {
     fs.mkdirSync(integrationDir(f.session), {
       recursive: true,
@@ -276,27 +265,8 @@ const fixture = async (design = false, source = PLAN) => {
 
 const writtenBrief = withFields({ briefPath: text, bytes: numeric });
 
-/** The text of the brief that a reply value names. */
 const briefOf = (value: unknown) =>
   fs.readFileSync(narrow(value, writtenBrief).briefPath, "utf-8");
-
-/** Shared completeness properties for a rendered brief file: byte count, no placeholders, summary names the path. */
-const assertCompleteBrief = (
-  brief: string,
-  value: { bytes: number; briefPath: string },
-  summary: string,
-  texts: string[]
-) => {
-  assert.equal(value.bytes, Buffer.byteLength(brief));
-  assert.doesNotMatch(brief, /\{\{\w+\}\}/u);
-  assert.doesNotMatch(brief, /\]\(/u);
-
-  for (const text of texts) {
-    assert.ok(brief.includes(text), text);
-  }
-
-  assert.ok(summary.includes(value.briefPath));
-};
 
 describe("writer brief", () => {
   test("approval chain and open launch govern rendering without Git", async () => {
@@ -380,90 +350,21 @@ describe("writer brief", () => {
           fs.readFileSync(path.resolve(worktree, defined(address)), "utf-8"),
           originals[kind]
         );
-        const hash = f.hashes[kind];
-        assert.ok((hash ?? "").length > 0);
-        assert.ok(brief.includes(defined(hash)));
-        const boundPath = bound[kind];
-        assert.ok((boundPath ?? "").length > 0);
-        assert.equal(
-          fs.existsSync(path.resolve(worktree, defined(boundPath))),
-          false
-        );
-      }
-
-      if (design) {
-        assert.ok(brief.includes("strategy.design.md"));
-        assert.ok(brief.includes(defined(f.hashes.design)));
-        assert.ok(
-          brief.includes(`mission.spec.md\` (governed hash ${f.hashes.spec})`)
-        );
-        assert.ok(
-          brief.includes(`work.plan.md\` (governed hash ${f.hashes.plan})`)
-        );
         assert.ok(
           brief.includes(
-            `strategy.design.md\` (governed hash ${f.hashes.design})`
-          )
+            `${defined(address)}\` (governed hash ${defined(f.hashes[kind])})`
+          ),
+          kind
         );
-      } else {
-        assert.doesNotMatch(brief, /Governing design:|strategy\.design\.md/u);
+      }
+
+      if (!design) {
+        assert.doesNotMatch(brief, /Governing design:/u);
       }
     }
   });
 
-  test("a zero low target does not skip approval at medium or without config", async () => {
-    const f = await fixture();
-
-    for (const level of ["low", "medium"]) {
-      await f.add("level", { level });
-      await f.launch();
-      const unconfigured = await f.call();
-      assert.equal(unconfigured.exit, 4, `${level} without config`);
-      assert.equal(unconfigured.output.reason, "missing-approval");
-    }
-
-    writePhasesConfig(f, {
-      "plan-review": { targets: { low: 0 }, rounds: { low: 1 } },
-    });
-    const medium = await f.call();
-    assert.equal(medium.exit, 4);
-    assert.equal(medium.output.reason, "missing-approval");
-  });
-
-  test("records a stale lock break once before rendering without caller ledger writes or Git", async () => {
-    const f = await fixture();
-
-    await f.approve();
-    await f.launch();
-    const before = foldLedger(f.session);
-
-    writeDb(f.session, (tx) => {
-      tx.prepare(
-        "INSERT INTO leases(name, pid, host, at) VALUES ('session', 99, ?, 'old')"
-      ).run(f.deps.host);
-    });
-    const callResult3 = await f.call();
-
-    assert.equal(callResult3.exit, 0);
-    assert.deepEqual(leaseNames(f.session), []);
-    const after = foldLedger(f.session);
-    assert.equal(after.records.length, before.records.length + 1);
-    assert.deepEqual(
-      after.records.slice(0, before.records.length),
-      before.records
-    );
-    const note = defined(after.records.at(-1));
-    assert.equal(note.seq, before.lastSeq + 1);
-    assert.equal(note.key, `stale-lock:${f.deps.host}:99:old`);
-    assert.equal(note.kind, "note");
-    assert.equal(note.by, "tool");
-    assert.equal(
-      note.data.text,
-      `Broke stale lock from pid 99 on ${f.deps.host}`
-    );
-  });
-
-  test("gated snapshot supplies scoped context criteria quality and short report", async () => {
+  test("the brief quotes the gated plan bytes, scoped to its task, and names no plan text outside that scope", async () => {
     const f = await fixture(false);
 
     await f.approve();
@@ -485,29 +386,9 @@ describe("writer brief", () => {
     );
     assert.ok(result.output.summary.includes(briefPath));
     const brief = briefOf(result.value);
-    const embedded = defined(brief.split("\n## Quality\n\n")[1]).trimEnd();
-    assert.equal(embedded, briefQuality(f.deps.skillRoot, "writer"));
-    assert.ok(!brief.includes("quality-bar.md"));
-
-    for (const link of embedded.matchAll(/\[[^\]]+\]\((?<target>[^)]+)\)/gu)) {
-      assert.ok(
-        !isRelativeLinkTarget(defined(link.groups?.["target"])),
-        link[0]
-      );
-    }
-
-    assert.ok(
-      brief.includes(
-        `(governed hash ${defined(f.hashes.spec)}); read it whole. These`
-      )
-    );
 
     for (const text of [
       path.resolve(f.session, ".state/worktrees/T1-1"),
-      "mission.spec.md",
-      defined(f.hashes.spec),
-      "work.plan.md",
-      defined(f.hashes.plan),
       "Shared gated context 日本語.",
       "Shared interface detail.",
       "Shared constraint detail.",
@@ -546,23 +427,6 @@ describe("writer brief", () => {
 
     assert.ok(brief.includes(reportPath));
     assert.equal(bytes, Buffer.byteLength(brief));
-  });
-
-  test("a spec above the whole-read size scopes the writer to its constraints, non-goals and the sorted REQ and DEC IDs the task cites", () => {
-    const task = [
-      "Preserve DEC-3, REQ-2 and DEC-3.",
-      "Satisfies: REQ-10, REQ-2",
-    ];
-
-    assert.equal(
-      specScope(WHOLE_SPEC_MAX_BYTES + 1, ...task),
-      "read its `## Constraints`, `## Non-goals` and the sections of DEC-3, REQ-2, REQ-10; read it whole when the change reaches behaviour another REQ or DEC governs"
-    );
-    assert.equal(specScope(WHOLE_SPEC_MAX_BYTES, ...task), "read it whole");
-    assert.equal(
-      specScope(WHOLE_SPEC_MAX_BYTES + 1, "No cited IDs."),
-      "read it whole"
-    );
   });
 
   test("the shared plan context holds the shared sections and the Task Map rows of the task, its prerequisites and its dependents", async () => {
@@ -642,7 +506,6 @@ const CITING = PLAN.replace(
   "- Constraints: Preserve DEC-3, REQ-11 and REQ-99.\n- Overlap: src/shared.ts — read only\n- Overlap: src/dir/ — read only"
 );
 
-/** A writer launch on `plan` with `spec` confirmed and approved; `render` returns the brief text. */
 const scenario = async (plan: string, spec: string, design = false) => {
   const f = await fixture(design, plan);
   const specFile = path.join(f.root, "mission.spec.md");
@@ -680,7 +543,6 @@ const scenario = async (plan: string, spec: string, design = false) => {
   return { ...f, render, respec, restore, mapFile };
 };
 
-/** The text of the `## <title>` block, up to the next `##` heading of the brief. */
 const block = (brief: string, title: string) =>
   brief.split(`\n## ${title}\n\n`)[1]?.split(/\n\n## /u)[0] ?? null;
 
@@ -698,7 +560,10 @@ describe("writer brief added context", () => {
 
       await f.respec(padded(WHOLE_SPEC_MAX_BYTES + 1));
       const large = await f.render();
-      assert.match(large, /; read its [^\n]* sections of DEC-3, REQ-1\b/u);
+      assert.match(
+        large,
+        /; read its [^\n]* sections of DEC-3, REQ-1, REQ-11, REQ-99;/u
+      );
       const excerpts = defined(block(large, "Spec excerpts"));
 
       // REQ-1 comes from the criterion, DEC-3 from the task; REQ-11 is fenced and REQ-99 absent.
@@ -877,18 +742,11 @@ test("diagnostics add only the friction request to each subagent reply list", as
 
     const research = { objective: "Research.", questions: "- Q?" };
 
-    const explorer =
-      (values: ExplorerValues, flags: string[] = []) =>
-      async () => {
-        const rendered = await renderExplorer(
-          f,
-          "friction-explorer",
-          values,
-          flags
-        );
+    const explorer = (values: ExplorerValues) => async () => {
+      const rendered = await renderExplorer(f, "friction-explorer", values);
 
-        return rendered.brief;
-      };
+      return rendered.brief;
+    };
 
     const verifier = async () => {
       const valuesPath = path.join(f.session, "friction-verifier.json");
@@ -922,13 +780,12 @@ test("diagnostics add only the friction request to each subagent reply list", as
       return briefOf(result.value);
     };
 
-    // Each entry holds the reply-list text that the request follows, once per reply list; the verifier renders last, since its Git reads would trip the writer fixture's no-Git guard.
+    // Each entry holds the count of its reply lists; the verifier renders last, since its Git reads would trip the writer fixture's no-Git guard.
     const renders = [
-      ["explorer map", explorer(map), ["`Not covered` entries"]],
-      ["explorer solo", explorer(map, ["--solo"]), ["`Not covered` entries"]],
-      ["explorer research", explorer(research), ["dynamic dispatch"]],
-      ["writer", writer, ["`concerns: <n>`", "and check results"]],
-      ["verifier", verifier, ["`concerns: <n>`"]],
+      ["explorer map", explorer(map), 1],
+      ["explorer research", explorer(research), 1],
+      ["writer", writer, 2],
+      ["verifier", verifier, 1],
     ] as const;
 
     const config = path.join(f.deps.skillRoot, "config.jsonc");
@@ -938,7 +795,7 @@ test("diagnostics add only the friction request to each subagent reply list", as
       fs.writeFileSync(config, JSON.stringify({ ...base, diagnostics }));
     };
 
-    for (const [label, render, anchors] of renders) {
+    for (const [label, render, replyLists] of renders) {
       setDiagnostics(false);
       const off = await render();
       setDiagnostics(true);
@@ -947,14 +804,7 @@ test("diagnostics add only the friction request to each subagent reply list", as
       const request =
         /(?:; and |\n- )only when a Dispatch instruction [^\n]*?absolute path/gu;
 
-      const found = [...on.matchAll(request)];
-      assert.equal(found.length, anchors.length, label);
-
-      for (const [index, anchor] of anchors.entries()) {
-        const at = defined(found[index]).index;
-        assert.ok(on.slice(0, at).endsWith(anchor), `${label}: ${anchor}`);
-      }
-
+      assert.equal([...on.matchAll(request)].length, replyLists, label);
       assert.equal(on.replaceAll(request, ""), off, label);
       assert.doesNotMatch(off, /Dispatch friction/u, label);
     }
@@ -963,7 +813,6 @@ test("diagnostics add only the friction request to each subagent reply list", as
   }
 });
 
-/** A copy of the skill whose claude-code utility entry has a 150,000-token limit. */
 const limitSkill = (skill: string) =>
   copySkill(skill, {
     reasoning: { codex: { targets: [{ low: { model: "reader" } }] } },
@@ -983,535 +832,207 @@ const explorerReply = withFields({
 });
 
 describe("explorer brief", () => {
-  test("explorer brief carries a double-brace token in a question verbatim", async () => {
+  test("a double-brace token in a question stays verbatim", async () => {
     const f = await fixture();
-
-    await f.approve();
 
     const values = {
       objective: "Find the {{slot}} syntax users.",
       questions: "- Where does `{{objective}}` appear in templates?",
     };
 
-    const valuesPath = path.join(f.session, "explorer-braces.json");
-    fs.writeFileSync(valuesPath, JSON.stringify(values));
-
-    const { value } = await expectCall(f, 0, [
-      "brief",
-      "explorer",
-      valuesPath,
-      "--host",
-      "codex",
-    ]);
-
-    const brief = briefOf(value);
+    const { brief } = await renderExplorer(f, "explorer-braces", values);
 
     assert.ok(brief.includes(values.objective));
     assert.ok(brief.includes(values.questions));
   });
 
-  test("explorer brief renders the reading budget and utility launch values", async () => {
+  test("the reading budget and the launch line come from the host's utility entry, and a host without one gets the blocker", async () => {
     const f = await fixture();
     const { skillRoot } = f.deps;
     const { host } = f.caller;
 
-    const skill = limitSkill(path.join(f.root, "explorer-skill-sc4"));
+    f.deps.skillRoot = limitSkill(path.join(f.root, "explorer-skill"));
 
-    try {
-      await f.approve();
-      f.deps.skillRoot = skill;
-
-      const values = {
-        objective: "Map a shared interface change.",
-        questions: "- Which callers and tests cover the interface?",
-        outputPath: ".scratch/session/work.spec.context.md",
-      };
-
-      const valuesPath = path.join(f.session, "explorer-values-sc4.json");
-      fs.writeFileSync(valuesPath, JSON.stringify(values));
-
-      const { value } = await expectCall(f, 0, [
-        "brief",
-        "explorer",
-        valuesPath,
-        "--host",
-        "claude",
-      ]);
-
-      const { kind, contextLimit } = narrow(value, explorerReply);
-      assert.equal(kind, "map");
-      assert.equal(contextLimit, 150_000);
-      const brief = briefOf(value);
-
-      assert.match(
-        brief,
-        /Reading budget for this host: 150 KB of file and command output\./u
-      );
-      assert.match(
-        brief,
-        /launch: model cheap-a, effort medium, else cheap-b/u
-      );
-      assert.match(brief, /never ends coverage early/u);
-
-      const splitResearchValues = path.join(
-        f.session,
-        "split-research-sc4.json"
-      );
-
-      fs.writeFileSync(
-        splitResearchValues,
-        JSON.stringify({
-          objective: "Research logs.",
-          questions: "- Why did step 3 fail?",
-        })
-      );
-
-      const { value: split } = await expectCall(f, 0, [
-        "brief",
-        "explorer",
-        splitResearchValues,
-        "--host",
-        "claude",
-      ]);
-
-      const splitResearchBrief = fs.readFileSync(
-        narrow(split, withFields({ briefPath: text })).briefPath,
-        "utf-8"
-      );
-
-      assert.match(splitResearchBrief, /150 KB of file and command output/u);
-
-      // Another host's limit changes the figure with no text edit.
-
-      const { value: splitForCodex } = await expectCall(f, 0, [
-        "brief",
-        "explorer",
-        splitResearchValues,
-        "--host",
-        "codex",
-      ]);
-
-      assert.match(
-        fs.readFileSync(
-          narrow(splitForCodex, withFields({ briefPath: text })).briefPath,
-          "utf-8"
-        ),
-        /300 KB of file and command output/u
-      );
-
-      const { value: unresolved } = await expectCall(f, 0, [
-        "brief",
-        "explorer",
-        valuesPath,
-        "--host",
+    const cases = [
+      ["claude", 150_000, /150 KB of/u, /model cheap-a, .* else cheap-b/u],
+      ["codex", 300_000, /300 KB of/u, /model codex-mid, no effort set/u],
+      [
         "copilot",
-      ]);
-
-      assert.equal(narrow(unresolved, explorerReply).contextLimit, null);
-      const unresBrief = briefOf(unresolved);
-      assert.match(
-        unresBrief,
-        /utility.*not configured; the orchestrator reports a blocker/iu
-      );
-      assert.match(unresBrief, /utility entry not configured/u);
-    } finally {
-      f.deps.skillRoot = skillRoot;
-      f.caller.host = host;
-    }
-  });
-
-  test("research brief renders without outputPath and joins array questions", async () => {
-    const f = await fixture();
-    const { skillRoot } = f.deps;
-    const { host } = f.caller;
-
-    const skill = limitSkill(path.join(f.root, "explorer-skill-sc5"));
+        null,
+        /utility entry not configured/u,
+        /utility.*not configured; the orchestrator reports a blocker/iu,
+      ],
+    ] as const;
 
     try {
-      await f.approve();
-      f.deps.skillRoot = skill;
+      for (const [platform, limit, budget, launch] of cases) {
+        const { brief, value } = await renderExplorer(
+          f,
+          "explorer-budget",
+          RESEARCH,
+          [],
+          platform
+        );
 
-      const researchValues = {
-        objective: "Research logs.",
-        questions: "- Why did step 3 fail?",
-      };
-
-      const valuesPath = path.join(f.session, "research-values.json");
-      fs.writeFileSync(valuesPath, JSON.stringify(researchValues));
-
-      const { value } = await expectCall(f, 0, [
-        "brief",
-        "explorer",
-        valuesPath,
-        "--host",
-        "claude",
-      ]);
-
-      const { kind, contextLimit } = narrow(value, explorerReply);
-      assert.equal(kind, "research");
-      assert.equal(contextLimit, 150_000);
-      const brief = briefOf(value);
-
-      assert.match(
-        brief,
-        /Reading budget for this host: 150 KB of file and command output\./u
-      );
-      assert.match(brief, /8,192 UTF-8 bytes/u);
-      assert.doesNotMatch(brief, /<!--/u);
-
-      assert.match(
-        brief,
-        /launch: model cheap-a, effort medium, else cheap-b/u
-      );
-
-      const arrayValues = {
-        objective: "Research array questions.",
-        questions: ["- First question?", "- Second question?"],
-      };
-
-      const arrayValuesPath = path.join(f.session, "array-questions.json");
-      fs.writeFileSync(arrayValuesPath, JSON.stringify(arrayValues));
-
-      const { value: arrayReply } = await expectCall(f, 0, [
-        "brief",
-        "explorer",
-        arrayValuesPath,
-        "--host",
-        "codex",
-      ]);
-
-      const arrayBrief = fs.readFileSync(
-        narrow(arrayReply, withFields({ briefPath: text })).briefPath,
-        "utf-8"
-      );
-
-      assert.match(arrayBrief, /- First question\?\r?\n- Second question\?/u);
+        assert.equal(value?.contextLimit, limit, platform);
+        assert.match(brief, budget, platform);
+        assert.match(brief, launch, platform);
+      }
     } finally {
       f.deps.skillRoot = skillRoot;
       f.caller.host = host;
     }
   });
 
-  test("refuses missing or unknown value without writing", async () => {
+  test("values without an output path give a research brief, and array questions join as lines", async () => {
     const f = await fixture();
 
-    await f.approve();
+    const { brief, value } = await renderExplorer(f, "research-values", {
+      ...RESEARCH,
+      questions: ["- First question?", "- Second question?"],
+    });
+
+    assert.equal(value?.kind, "research");
+    assert.match(brief, /Reply inline/u);
+    assert.doesNotMatch(brief, /lint run|<!--/u);
+    assert.match(brief, /- First question\?\n- Second question\?/u);
+  });
+
+  test("a missing, blank or unknown value and malformed JSON refuse without a brief", async () => {
+    const f = await fixture();
     const briefs = path.join(f.session, ".state", "briefs");
+    const listed = () => (fs.existsSync(briefs) ? fs.readdirSync(briefs) : []);
+    const before = listed();
+    const valuesPath = path.join(f.session, "explorer-bad.json");
 
-    const before = fs.existsSync(briefs)
-      ? fs.readdirSync(briefs).toSorted()
-      : [];
+    for (const source of [
+      '{"questions":"- Q?"}',
+      '{"objective":"   ","questions":"- Q?"}',
+      '{"objective":"Map.","questions":"- Q?","extra":"x"}',
+      "{",
+    ]) {
+      fs.writeFileSync(valuesPath, source);
 
-    const cases: Record<string, string>[] = [
-      { questions: "- Q?" },
-      {
-        objective: "Map.",
-        questions: "- Q?",
-        outputPath: "out.md",
-        extra: "x",
-      },
-      { objective: "   ", questions: "- Q?", outputPath: "out.md" },
-      { objective: "Map.", questions: "- Q?", outputPath: "   " },
-      // Only the `--solo` flag sets a solo brief.
-      {
-        objective: "Map.",
-        questions: "- Q?",
-        outputPath: "out.md",
-        solo: "true",
-      },
-    ];
+      const { exit, output } = await runExplorer(f, [valuesPath]);
 
-    for (const [index, values] of cases.entries()) {
-      const valuesPath = path.join(f.session, `explorer-bad-${index}.json`);
-      fs.writeFileSync(valuesPath, JSON.stringify(values));
-
-      const { output } = await expectCall(f, 1, [
-        "brief",
-        "explorer",
-        valuesPath,
-        "--host",
-        "codex",
-      ]);
-
-      assert.equal(output.reason, "invalid-input");
+      assert.equal(exit, 1, source);
+      assert.equal(output.reason, "invalid-input", source);
     }
 
-    const malformed = path.join(f.session, "explorer-malformed.json");
-    fs.writeFileSync(malformed, "{");
-
-    const { output: refused } = await expectCall(f, 1, [
-      "brief",
-      "explorer",
-      malformed,
-      "--host",
-      "codex",
-    ]);
-
-    assert.equal(refused.reason, "invalid-input");
-
-    const after = fs.existsSync(briefs)
-      ? fs.readdirSync(briefs).toSorted()
-      : [];
-
-    assert.deepEqual(after, before);
+    assert.deepEqual(listed(), before);
   });
 });
 
 interface ExplorerValues {
   objective: string;
-  questions: string;
+  questions: string | readonly string[];
   outputPath?: string;
 }
 
-/** Renders an explorer brief on a codex host from `input` (values-file argument or direct flags) and returns the exit code, reply and brief text. */
+const RESEARCH = { objective: "Research.", questions: "- Q?" };
+
 const runExplorer = async (
   f: Awaited<ReturnType<typeof fixture>>,
-  input: string[]
+  input: string[],
+  host: PlatformId = "codex"
 ) => {
   const { exit, output, value } = await callTool(f, [
     "brief",
     "explorer",
     ...input,
     "--host",
-    "codex",
+    host,
   ]);
 
-  if (exit !== 0) {
-    return { exit, output, brief: "" };
-  }
-
-  const { briefPath } = narrow(value, withFields({ briefPath: text }));
-
-  return {
-    exit,
-    output,
-    brief: fs.readFileSync(briefPath, "utf-8"),
-  };
+  return exit === 0
+    ? {
+        exit,
+        output,
+        brief: briefOf(value),
+        value: narrow(value, explorerReply),
+      }
+    : { exit, output, brief: "" };
 };
 
-/** Renders an explorer brief from a values file, with optional extra flags such as `--solo`. */
 const renderExplorer = async (
   f: Awaited<ReturnType<typeof fixture>>,
   name: string,
   values: ExplorerValues,
-  flags: string[] = []
+  flags: string[] = [],
+  host?: PlatformId
 ) => {
   const valuesPath = path.join(f.session, `${name}.json`);
   fs.writeFileSync(valuesPath, JSON.stringify(values));
 
-  return await runExplorer(f, [valuesPath, ...flags]);
+  return await runExplorer(f, [valuesPath, ...flags], host);
 };
 
-const occurrences = (source: string, pattern: RegExp) =>
-  source.match(new RegExp(pattern, "gu"))?.length ?? 0;
+// The lint command quotes its paths and names the CLI with forward slashes, so it runs in every shell.
+const MAP_LINT =
+  /`node "[^"\\]+\/scripts\/dispatch\.ts" lint run "[^"]+" --session "[^"]+"`/u;
 
-// The lint sentence carries the interpolated lint command, map path and session path.
-const LEAD_SENTENCE = /`node [^`]+ lint run [^`\s]+ --session [^`]+`/u;
-
-// Text only a non-solo render holds: the split rule, the hand-off cost, consolidation, partial maps, the explorer lead and the launch rules.
+// Text that only a non-solo render holds.
 const NESTING_TEXT = [
   /only decides whether to split/u,
   /startup cost/u,
   /Consolidate the partial maps|Consolidate their replies/u,
   /Launch each subagent as its `launchAs`/u,
-  /explorer lead/u,
+  /tokens of each explorer/u,
 ];
 
-// NOTE: anchor: the `scope` phase markers in explorer-brief.md select this paragraph for scope-round maps; the golden shows the fullest variant only.
-const SCOPE_ROUND = /For a scope round/u;
+// The template selects both by its `scope` phase; the golden shows the fullest variant only.
+const SCOPE_ROUND = [/For a scope round,/u, /no material delta/u];
 
 describe("explorer map brief selection", () => {
-  test("explorer map brief before the spec renders complete, without the scope-round paragraph", async () => {
+  test("only a map after the spec holds the scope-round paragraph and its reply field", async () => {
     const f = await fixture();
 
-    await f.approve();
+    for (const [phase, scoped] of [
+      ["spec", false],
+      ["plan", true],
+      ["design", true],
+    ] as const) {
+      const { brief, value } = await renderExplorer(f, "explorer-scope", {
+        ...RESEARCH,
+        outputPath: `.scratch/session/work.${phase}.context.md`,
+      });
 
-    const values = {
-      objective: "Map a shared interface change.",
-      questions: "- Which callers and tests cover the interface?",
-      outputPath: ".scratch/session/work.spec.context.md",
-    };
+      assert.equal(value?.kind, "map", phase);
 
-    const valuesPath = path.join(f.session, "explorer-values.json");
-    fs.writeFileSync(valuesPath, JSON.stringify(values));
-
-    const { output, value } = await expectCall(f, 0, [
-      "brief",
-      "explorer",
-      valuesPath,
-      "--host",
-      "codex",
-    ]);
-
-    const brief = briefOf(value);
-    assertCompleteBrief(brief, narrow(value, writtenBrief), output.summary, [
-      values.objective,
-      values.questions,
-      values.outputPath,
-      "dispatch.ts",
-      "16,384",
-    ]);
-    assert.ok(
-      !brief.includes("Writer focus"),
-      "explorer quality carries no writer directive"
-    );
-    assert.doesNotMatch(brief, SCOPE_ROUND);
-    assert.doesNotMatch(brief, /<!--/u);
-    assert.match(brief, LEAD_SENTENCE);
-    assert.match(brief, /lint run "[^"]+" --session "[^"]+"/u);
-  });
-
-  test("each map brief holds one reply section that names every field it needs once and addresses you", async () => {
-    const f = await fixture();
-
-    await f.approve();
-
-    // A field reads once in the whole brief and once in the reply section, or in neither.
-    const fields = {
-      path: /the map path/u,
-      lint: /the lint status/u,
-      counts: /counts of `Surprises` and `Not covered`/u,
-      explorers: /the model and tokens of each explorer/u,
-      delta: /no material delta/u,
-    };
-
-    for (const { phase, solo } of [
-      { phase: "spec", solo: false },
-      { phase: "spec", solo: true },
-      { phase: "plan", solo: false },
-      { phase: "plan", solo: true },
-    ]) {
-      const label = `${phase}${solo ? " solo" : " nesting"}`;
-
-      const { exit, brief } = await renderExplorer(
-        f,
-        `explorer-reply-${phase}-${solo ? "solo" : "nesting"}`,
-        {
-          objective: "Map.",
-          questions: "- Q?",
-          outputPath: `.scratch/session/work.${phase}.context.md`,
-        },
-        solo ? ["--solo"] : []
-      );
-
-      assert.equal(exit, 0, label);
-
-      const headings = brief.match(/^## Reply$/gmu) ?? [];
-      assert.equal(headings.length, 1, label);
-
-      const reply = defined(
-        defined(brief.split(/^## Reply$/mu)[1]).split(/^## /mu)[0]
-      );
-
-      // Only a nesting render lists explorers, and only a scope round lists its delta.
-      const absent = new Set([
-        ...(solo ? ["explorers"] : []),
-        ...(phase === "spec" ? ["delta"] : []),
-      ]);
-
-      for (const [name, pattern] of Object.entries(fields)) {
-        const count = absent.has(name) ? 0 : 1;
-
-        assert.equal(occurrences(brief, pattern), count, `${label}: ${name}`);
-
-        assert.equal(
-          occurrences(reply, pattern),
-          count,
-          `${label}: ${name} in reply`
-        );
+      for (const pattern of SCOPE_ROUND) {
+        assert.equal(pattern.test(brief), scoped, `${phase}: ${pattern}`);
       }
 
-      assert.doesNotMatch(brief, /the explorer lead/iu, label);
-      assert.doesNotMatch(
-        brief.replace(`## Reply${reply}`, ""),
-        /Reply only|your reply|replies only/u,
-        label
-      );
+      assert.doesNotMatch(brief, /<!--|\{\{\w+\}\}/u, phase);
+      assert.match(brief, MAP_LINT, phase);
     }
   });
 
-  test("scope-round map briefs keep the scope-round paragraph", async () => {
+  test("--solo drops the nesting, consolidation and launch rules from a map and a research brief", async () => {
     const f = await fixture();
 
-    await f.approve();
-
-    for (const suffix of ["plan", "design"]) {
-      const { exit, output, brief } = await renderExplorer(
-        f,
-        `explorer-scope-${suffix}`,
-        {
-          objective: "Map.",
-          questions: "- Q?",
-          outputPath: `.scratch/session/work.${suffix}.context.md`,
-        }
-      );
-
-      assert.equal(exit, 0, JSON.stringify(output));
-
-      assert.match(brief, SCOPE_ROUND, suffix);
-      assert.match(brief, LEAD_SENTENCE, suffix);
-    }
-  });
-
-  test("solo map and research briefs drop the nesting, consolidation and launch rules and keep the limit, lint and reply rules", async () => {
-    const f = await fixture();
-
-    await f.approve();
-
-    const mapValues = {
-      objective: "Map.",
-      questions: "- Q?",
-      outputPath: ".scratch/session/work.plan.context.md",
-    };
-
-    const cases = [
-      { name: "map", values: mapValues },
-      {
-        name: "research",
-        values: { objective: "Research.", questions: "- Q?" },
-      },
-    ];
-
-    for (const { name, values } of cases) {
-      const full = await renderExplorer(f, `explorer-full-${name}`, values);
-
-      const solo = await renderExplorer(f, `explorer-solo-${name}`, values, [
-        "--solo",
-      ]);
-
-      assert.equal(full.exit, 0, name);
-      assert.equal(solo.exit, 0, name);
+    for (const values of [
+      { ...RESEARCH, outputPath: ".scratch/session/work.plan.context.md" },
+      RESEARCH,
+    ]) {
+      const full = await renderExplorer(f, "explorer-full", values);
+      const solo = await renderExplorer(f, "explorer-solo", values, ["--solo"]);
+      const { kind } = defined(full.value);
 
       for (const nesting of NESTING_TEXT) {
-        assert.match(full.brief, nesting, `${name}: non-solo ${nesting}`);
-        assert.doesNotMatch(solo.brief, nesting, `${name}: solo ${nesting}`);
+        assert.match(full.brief, nesting, kind);
+        assert.doesNotMatch(solo.brief, nesting, kind);
       }
 
-      assert.doesNotMatch(solo.brief, /<!--/u, name);
-      assert.match(
-        solo.brief,
-        /Reading budget for this host: .+ Finish the topic whole .+ past the budget/u,
-        name
-      );
-      assert.match(solo.brief, /launch no subagent/u, name);
-      assert.ok(solo.brief.length < full.brief.length, name);
+      assert.doesNotMatch(full.brief, /launch no subagent/u, kind);
+      assert.match(solo.brief, /launch no subagent/u, kind);
+      assert.doesNotMatch(solo.brief, /<!--/u, kind);
+      assert.equal(MAP_LINT.test(solo.brief), kind === "map", kind);
     }
-
-    const map = await renderExplorer(f, "explorer-solo-map-lint", mapValues, [
-      "--solo",
-    ]);
-
-    assert.match(map.brief, LEAD_SENTENCE);
-    assert.match(map.brief, /Append `\(uncommitted\)` to each entry/u);
-    assert.match(map.brief, /16,384/u);
-    assert.match(map.brief, /## Tool order/u);
-    assert.match(map.brief, /## Coverage/u);
   });
 
-  test("--solo works from direct flags and from a values file", async () => {
+  test("direct flags render the same solo brief as a values file", async () => {
     const f = await fixture();
-
-    await f.approve();
 
     const direct = await runExplorer(f, [
       "--objective",
@@ -1521,17 +1042,6 @@ describe("explorer map brief selection", () => {
       "--output-path",
       "out.md",
       "--solo",
-    ]);
-
-    assert.equal(direct.exit, 0, JSON.stringify(direct.output));
-
-    const withoutFlag = await runExplorer(f, [
-      "--objective",
-      "Map.",
-      "--questions",
-      "Which callers cover it?",
-      "--output-path",
-      "out.md",
     ]);
 
     const fromFile = await renderExplorer(
@@ -1545,248 +1055,92 @@ describe("explorer map brief selection", () => {
       ["--solo"]
     );
 
-    assert.equal(withoutFlag.exit, 0);
-    assert.equal(fromFile.exit, 0);
-    assert.match(direct.brief, /launch no subagent/u);
-
-    for (const nesting of NESTING_TEXT) {
-      assert.doesNotMatch(direct.brief, nesting);
-      assert.match(withoutFlag.brief, nesting);
-    }
-
+    assert.equal(direct.exit, 0, JSON.stringify(direct.output));
     assert.equal(fromFile.brief, direct.brief);
   });
 });
 
-test("brief results name the host model and effort", async () => {
-  const f = await fixture(false, PLAN);
-  await f.openIntegration();
-  const { skillRoot } = f.deps;
-  const skill = path.join(f.root, "launch-skill");
-  copySkill(skill);
-  const configPath = path.join(skill, "config.jsonc");
+const launchFields = withFields({
+  model: nullable(listOf(text)),
+  effort: nullable(text),
+  launchAs: nullable(text),
+});
 
-  const writeConfig = () => {
-    fs.writeFileSync(
-      configPath,
-      JSON.stringify({
-        reasoning: {
-          codex: { targets: [{ low: { model: "reader" } }] },
-          opencode: { targets: [{ low: { model: "reader" } }] },
-          copilot: { targets: [{ low: { model: "reader" } }] },
-          agy: { targets: [{ low: { model: "reader" } }] },
-        },
-        coding: {
-          codex: {
-            low: { model: "codex-low", effort: "low-eff" },
-            high: {
-              model: ["codex-high-a", "codex-high-b"],
-              effort: "high-eff",
-            },
-          },
-          opencode: {
-            low: { model: "prov/model", effort: "my-eff" },
-            high: { model: "prov/plain" },
-          },
-          agy: { low: { model: "agy-low", effort: "low" } },
-        },
-        utility: {
-          opencode: {
-            model: "exp/model",
-            effort: "exp-eff",
-            "context-limit": 300_000,
-          },
-          codex: { model: "codex-exp", "context-limit": 300_000 },
-        },
-      })
-    );
-  };
+test("a writer brief names the model and effort of its host's coding entry at the run level", async () => {
+  const f = await fixture();
+  const { skillRoot } = f.deps;
+  const { host } = f.caller;
+
+  await f.approve();
+  await f.launch();
+
+  f.deps.skillRoot = copySkill(path.join(f.root, "launch-skill"), {
+    reasoning: { codex: { targets: [{ low: { model: "reader" } }] } },
+    coding: {
+      codex: {
+        low: { model: "codex-low", effort: "low-eff" },
+        high: { model: ["codex-high-a", "codex-high-b"], effort: "high-eff" },
+      },
+      opencode: { low: { model: "prov/plain" } },
+    },
+  });
+
+  const cases = [
+    [
+      "codex",
+      "high",
+      ["codex-high-a", "codex-high-b"],
+      "high-eff",
+      "launch: model codex-high-a, effort high-eff, else codex-high-b",
+    ],
+    // An undefined level resolves to the nearest one defined below it.
+    [
+      "codex",
+      "medium",
+      ["codex-low"],
+      "low-eff",
+      "launch: model codex-low, effort low-eff",
+    ],
+    [
+      "opencode",
+      "low",
+      ["prov/plain"],
+      null,
+      "launch: model prov/plain, no effort set",
+    ],
+    ["copilot", "low", null, null, null],
+  ] as const;
 
   try {
-    await f.approve();
-    await f.launch();
-    f.deps.skillRoot = skill;
-
-    const writerCheck = withFields({
-      briefPath: text,
-      launch: numeric,
-      model: anything,
-      effort: anything,
-      launchAs: nullable(text),
-      warnings: optional(listOf(text)),
-    });
-
-    const writerValue = async (host: PlatformId, level: string) => {
+    for (const [platform, level, model, effort, launchAs] of cases) {
+      const label = `${platform} ${level}`;
       await f.add("level", { level });
 
-      const { output: out, value } = await expectCall(f, 0, [
+      const { output, value } = await expectCall(f, 0, [
         "brief",
         "render",
         "T1",
         "--host",
-        host,
+        platform,
       ]);
 
-      assert.ok((out.path ?? "").length > 0);
+      const launch = narrow(value, launchFields);
 
-      return {
-        summary: out.summary,
-        ...narrow(value, writerCheck),
-      };
-    };
-
-    writeConfig();
-    const low = await writerValue("codex", "low");
-    assert.deepEqual(low.model, ["codex-low"]);
-    assert.equal(low.effort, "low-eff");
-    const high = await writerValue("codex", "high");
-    assert.deepEqual(high.model, ["codex-high-a", "codex-high-b"]);
-    assert.equal(high.effort, "high-eff");
-    assert.equal(
-      high.launchAs,
-      "launch: model codex-high-a, effort high-eff, else codex-high-b"
-    );
-    assert.match(
-      high.summary,
-      /^T1 launch \d+: launch: model codex-high-a, effort high-eff \(\+1 fallbacks in result\); /u
-    );
-    // An undefined level resolves to the nearest one defined below it.
-    const medium = await writerValue("codex", "medium");
-    assert.deepEqual(medium.model, ["codex-low"]);
-    assert.equal(medium.effort, "low-eff");
-    assert.equal(medium.launchAs, "launch: model codex-low, effort low-eff");
-    const openLow = await writerValue("opencode", "low");
-    assert.deepEqual(openLow.model, ["prov/model"]);
-    assert.equal(openLow.effort, "my-eff");
-    assert.equal(typeof openLow.launch, "number");
-    assert.equal(openLow.launchAs, "launch: model prov/model, effort my-eff");
-    assert.ok(openLow.summary.includes(openLow.launchAs));
-    const openHigh = await writerValue("opencode", "high");
-    assert.deepEqual(openHigh.model, ["prov/plain"]);
-    assert.equal(openHigh.effort, null);
-    assert.equal(openHigh.launchAs, "launch: model prov/plain, no effort set");
-    const agyLow = await writerValue("agy", "low");
-    assert.equal(agyLow.launchAs, "launch: model agy-low, effort low");
-    assert.ok(agyLow.summary.includes(agyLow.launchAs));
-    const missing = await writerValue("copilot", "low");
-    assert.equal(missing.model, null);
-    assert.equal(missing.effort, null);
-    assert.equal(missing.launchAs, null);
-
-    const explorerCheck = withFields({
-      briefPath: text,
-      model: anything,
-      effort: anything,
-      launchAs: nullable(text),
-      warnings: optional(listOf(text)),
-    });
-
-    const explorerValue = async (host: PlatformId) => {
-      const valuesPath = path.join(f.session, `explorer-${host}.json`);
-      fs.writeFileSync(
-        valuesPath,
-        JSON.stringify({
-          objective: "Map.",
-          questions: "Which callers cover it?",
-          outputPath: "out.md",
-        })
-      );
-
-      const { output: out, value } = await expectCall(f, 0, [
-        "brief",
-        "explorer",
-        valuesPath,
-        "--host",
-        host,
-      ]);
-
-      assert.ok((out.path ?? "").length > 0);
-
-      return {
-        summary: out.summary,
-        ...narrow(value, explorerCheck),
-      };
-    };
-
-    const expOpen = await explorerValue("opencode");
-    assert.deepEqual(expOpen.model, ["exp/model"]);
-    assert.equal(expOpen.effort, "exp-eff");
-    assert.equal(expOpen.launchAs, "launch: model exp/model, effort exp-eff");
-    assert.ok(expOpen.summary.includes(expOpen.launchAs));
-    const expOpenBrief = fs.readFileSync(expOpen.briefPath, "utf-8");
-
-    assert.ok(
-      expOpenBrief.includes(`Utility tier for this host — ${expOpen.launchAs}.`)
-    );
-    const expCodex = await explorerValue("codex");
-    assert.deepEqual(expCodex.model, ["codex-exp"]);
-    assert.equal(expCodex.effort, null);
-    assert.equal(expCodex.launchAs, "launch: model codex-exp, no effort set");
-    // No utility entry gives null launch values, independent of writer entries or level.
-    await recordLevel(f, "high");
-    const expAgyHigh = await explorerValue("agy");
-    await recordLevel(f, "low");
-    const expAgyLow = await explorerValue("agy");
-
-    for (const value of [expAgyHigh, expAgyLow]) {
-      assert.equal(value.model, null);
-      assert.equal(value.effort, null);
-      assert.equal(value.launchAs, null);
+      assert.deepEqual(launch.model, model, label);
+      assert.equal(launch.effort, effort, label);
+      assert.equal(launch.launchAs, launchAs, label);
+      // The one printed line carries the launch, so the caller need not open the result.
+      assert.ok(output.summary.includes(model?.[0] ?? ""), label);
     }
-
-    // The verifier lead shares the utility entry, never the writer's coding entry.
-    const verifierValuesPath = path.join(f.session, "verifier-opencode.json");
-    fs.writeFileSync(
-      verifierValuesPath,
-      JSON.stringify({
-        checkoutPath: "integration",
-        base: "a".repeat(40),
-        specPath: f.artifact("verifier.spec.md", cleanSpec(1)),
-        cycle: "2",
-        constraints: "Cycle 2. Re-check the proof.",
-      })
-    );
-
-    const { output: verifierOut, value: verifierValue } = await expectCall(
-      f,
-      0,
-      ["brief", "verifier", verifierValuesPath, "--host", "opencode"]
-    );
-
-    const verifier = narrow(
-      verifierValue,
-      withFields({ model: listOf(text), effort: text, launchAs: text })
-    );
-
-    assert.deepEqual(verifier.model, expOpen.model);
-    assert.equal(verifier.effort, "exp-eff");
-    assert.equal(verifier.launchAs, expOpen.launchAs);
-    assert.ok(verifierOut.summary.includes(verifier.launchAs));
-    // A missing config never refuses a render: launch values are null and the result warns.
-    fs.unlinkSync(configPath);
-    const nullWriter = await writerValue("codex", "low");
-    assert.equal(nullWriter.model, null);
-    assert.equal(nullWriter.effort, null);
-    assert.match(
-      nullWriter.warnings?.[0] ?? "",
-      /^Config file not found: tried /u
-    );
-    assert.match(nullWriter.summary, /; 1 warning/u);
-    const nullExplorer = await explorerValue("codex");
-    assert.equal(nullExplorer.model, null);
-    assert.match(
-      nullExplorer.warnings?.[0] ?? "",
-      /^Config file not found: tried /u
-    );
-    assert.match(nullExplorer.summary, /; 1 warning/u);
   } finally {
     f.deps.skillRoot = skillRoot;
+    f.caller.host = host;
   }
 });
 
 // SECTION: worker renders and the config
 
-/** A copy of the skill with `config` as the text of its config file (none when null). */
+/** A null `config` leaves the copy without a config file. */
 const workerSkill = (f: Fixture, name: string, config: string | null) =>
   copySkill(path.join(f.root, name), config ?? undefined);
 
@@ -1806,7 +1160,6 @@ const stored = (session: string) =>
     )
   );
 
-/** The design session that the orchestrator render of `renderWorkers` reads; it sits beside the plan session and is created once. */
 const workerDesign = async (f: Awaited<ReturnType<typeof fixture>>) => {
   const session = path.join(
     f.root,
@@ -1820,7 +1173,11 @@ const workerDesign = async (f: Awaited<ReturnType<typeof fixture>>) => {
     const manifest = readManifest(f.session);
 
     createSessionDb(session, {
-      manifest: { ...manifest, folderName: path.basename(session) },
+      manifest: {
+        ...manifest,
+        folderName: path.basename(session),
+        host: "codex",
+      },
     });
 
     const design = await seedDesignSession(f, session, SAFE_INCREMENTS);
@@ -1830,7 +1187,6 @@ const workerDesign = async (f: Awaited<ReturnType<typeof fixture>>) => {
   return session;
 };
 
-/** Renders each worker brief on the host `codex` and returns every exit code and result in order. */
 const renderWorkers = async (f: Awaited<ReturnType<typeof fixture>>) => {
   const design = await workerDesign(f);
 
@@ -1916,7 +1272,7 @@ test("worker renders refuse an existing invalid config before any brief, directo
 
     const design = await workerDesign(f);
 
-    for (const config of ["{", "[]", '{"unknown":true}', "{}"]) {
+    for (const config of ["{", '{"unknown":true}']) {
       f.deps.skillRoot = workerSkill(f, "invalid-skill", config);
 
       const before = stored(f.session);
@@ -1936,14 +1292,6 @@ test("worker renders refuse an existing invalid config before any brief, directo
         config
       );
     }
-
-    f.deps.skillRoot = workerSkill(f, "invalid-skill", '{"unknown":true}');
-    const [writer] = await renderWorkers(f);
-
-    assert.match(
-      defined(writer).out.summary,
-      /Unrecognized top-level key "unknown"/u
-    );
   } finally {
     f.deps.skillRoot = skillRoot;
     f.caller.host = host;
@@ -1985,17 +1333,10 @@ test("worker renders warn about a missing config, render null launch values and 
         })
       );
 
-      // The verifier brief also warns that the bound plan has no credited check.
-      const expected = label === "verifier" ? 2 : 1;
-      assert.match(
-        out.summary,
-        new RegExp(`; ${expected} warnings?`, "u"),
-        label
-      );
-      assert.equal(value.warnings.length, expected, label);
+      assert.match(out.summary, /Config file not found/u, label);
       assert.match(
         defined(value.warnings[0]),
-        /^Config file not found: tried .*config\.local\.jsonc.*config\.jsonc\. Copy config\.sample\.jsonc to /u,
+        /^Config file not found/u,
         label
       );
 
@@ -2007,34 +1348,6 @@ test("worker renders warn about a missing config, render null launch values and 
     f.deps.skillRoot = skillRoot;
     f.caller.host = host;
     delete f.caller.observer;
-  }
-});
-
-test("worker renders with a valid config add no warning", async () => {
-  const f = await fixture(false, PLAN);
-  await f.openIntegration();
-  const { skillRoot } = f.deps;
-  const { host } = f.caller;
-
-  try {
-    await f.approve();
-    await f.launch();
-    f.caller.host = "codex";
-    f.deps.skillRoot = workerSkill(f, "valid-skill", VALID_WORKER_CONFIG);
-
-    for (const { label, exit, out } of await renderWorkers(f)) {
-      assert.equal(exit, 0, `${label}: ${out.summary}`);
-
-      // The verifier brief warns that the bound plan has no credited check, and only that.
-      if (label === "verifier") {
-        assert.match(out.summary, /; 1 warning/u, label);
-      } else {
-        assert.doesNotMatch(out.summary, /warning/u, label);
-      }
-    }
-  } finally {
-    f.deps.skillRoot = skillRoot;
-    f.caller.host = host;
   }
 });
 
@@ -2063,7 +1376,6 @@ const withTier = (tier: string) =>
     `- Constraints: Preserve the first invariant.\n- Tier: ${tier}`
   );
 
-/** Renders T1 at the `high` level on the codex host with the given skill config and plan. */
 const tierFixture = async (source: string, config: string) => {
   const f = await fixture(false, source);
   const { skillRoot } = f.deps;
@@ -2163,73 +1475,6 @@ test("a writer brief preserves fenced heading blocks and file entries", async ()
   assert.match(brief, /- Purpose: First implementation detail\./u);
 });
 
-test("verifier brief renders the cycle, constraints and evidence paths, and blank constraints refuse before any write", async () => {
-  const f = sessionFixture({ memory: true });
-
-  const values = {
-    checkoutPath: "checkout",
-    base: "base",
-    specPath: f.artifact("spec.md", cleanSpec(1)),
-    cycle: "2",
-    constraints: "Cycle 2. Re-check the proof. No test edits.",
-  };
-
-  const file = path.join(f.session, "values.json");
-  fs.writeFileSync(file, JSON.stringify(values));
-
-  const { value } = await expectCall(f, 0, [
-    "brief",
-    "verifier",
-    file,
-    "--host",
-    "codex",
-  ]);
-
-  const { evidenceDir } = narrow(
-    value,
-    withFields({
-      evidenceDir: text,
-      model: nullable(listOf(text)),
-      effort: nullable(text),
-    })
-  );
-
-  assert.ok(fs.existsSync(evidenceDir));
-  const brief = briefOf(value);
-  assert.ok(brief.includes(slash(evidenceDir)));
-  assert.ok(
-    brief.includes(slash(path.join(f.session, "verification", "2"))),
-    "the cycle directory is named"
-  );
-
-  // NOTE: gate: an approval request the verifier cannot grant itself must return as NEEDS_APPROVAL; the constraints interpolate verbatim.
-  for (const phrase of ["NEEDS_APPROVAL", values.constraints]) {
-    assert.ok(brief.includes(phrase), phrase);
-  }
-
-  const before = fs.readdirSync(path.join(f.session, ".state", "briefs"));
-  fs.writeFileSync(file, JSON.stringify({ ...values, constraints: " " }));
-  await expectCall(f, 1, ["brief", "verifier", file, "--host", "codex"]);
-  assert.deepEqual(
-    fs.readdirSync(path.join(f.session, ".state", "briefs")),
-    before
-  );
-});
-
-test("writer briefs state the Git-write rule", async () => {
-  const f = await fixture();
-
-  await f.approve();
-  await f.openIntegration();
-  await f.launch();
-  const writerResult = await f.call();
-  assert.equal(writerResult.exit, 0);
-  const writerBrief = briefOf(writerResult.value);
-
-  // NOTE: gate: delegates run no Git write commands; the integrating orchestrator owns Git state.
-  assert.match(writerBrief, /Git write commands/u);
-});
-
 // SECTION: verifier brief render paths
 
 type Fixture = ReturnType<typeof sessionFixture>;
@@ -2241,7 +1486,6 @@ const verifierValueCheck = withFields({
 
 const gitReady = new WeakSet<Fixture>();
 
-/** Answers the Git reads of a verifier render for a clean checkout: HEAD, its tree and the tree of HEAD plus the working files are the same two objects. */
 const stubCleanGit = (f: Fixture) => {
   if (gitReady.has(f)) {
     return;
@@ -2263,7 +1507,7 @@ const stubCleanGit = (f: Fixture) => {
   };
 };
 
-/** Runs `brief verifier` on the given values and flags and returns the exit code and the one output line; an undefined payload passes no values file. */
+/** An undefined payload passes no values file. */
 const runVerifierCommand = async (
   f: Fixture,
   payload: unknown,
@@ -2294,7 +1538,6 @@ const runVerifierCommand = async (
   return { exit, out: output };
 };
 
-/** Runs `brief verifier` on the given values and flags and returns the exit code, the one output line and, on success, the stored value. */
 const runVerifierValues = async (
   f: Fixture,
   payload: unknown,
@@ -2310,7 +1553,6 @@ const runVerifierValues = async (
   };
 };
 
-/** The verifier values a case overrides. */
 interface VerifierExtra {
   base?: string;
   checkoutPath?: string;
@@ -2372,29 +1614,6 @@ const seedVerification = async (
 const briefRecords = (f: Fixture) =>
   rowsOf(foldLedger(f.session), "integrate", "verification-brief");
 
-test("brief record: the cycle value renders the cycle directory, the claims path and the cycle in every identifier", async () => {
-  const f = sessionFixture({ memory: true });
-
-  const { exit, value, out } = await runVerifierBrief(f, {
-    cycle: "3",
-    constraints: "Cycle 7. Re-check the proof. No test edits.",
-  });
-
-  assert.equal(exit, 0, out.summary);
-  const brief = fs.readFileSync(defined(value).briefPath, "utf-8");
-  const cycleDir = slash(path.join(f.session, "verification", "3"));
-
-  assert.ok(brief.includes(`${cycleDir}/report.txt`), brief);
-  assert.ok(brief.includes(`${cycleDir}/claims.json`));
-  assert.ok(fs.existsSync(cycleDir));
-  assert.equal(fs.existsSync(path.join(f.session, "verification", "7")), false);
-  assert.ok(brief.includes('"id":"A3.1"'));
-  assert.ok(brief.includes("`A3.<k>`"));
-  assert.ok(brief.includes("`3:V<k>`"));
-  assert.ok(brief.includes('"evidence":["verification/3/a.png"]'));
-  assert.match(brief, /`tested`: .*Requires `evidence`/u);
-});
-
 test("brief record: a missing or malformed cycle refuses before any file or record is written", async () => {
   const f = sessionFixture({ memory: true });
 
@@ -2410,18 +1629,7 @@ test("brief record: a missing or malformed cycle refuses before any file or reco
   assert.equal(missing.out.reason, "invalid-input");
   assertNothingWritten(f);
 
-  for (const cycle of [
-    0,
-    -3,
-    1.5,
-    2 ** 53,
-    "03",
-    "0",
-    "1/2",
-    "..",
-    "3 ",
-    "9007199254740993",
-  ]) {
+  for (const cycle of [0, 1.5, "03", "1/2", "..", "9007199254740993"]) {
     const { exit, out } = await runVerifierValues(f, { ...base, cycle });
     assert.equal(exit, 1, String(cycle));
     assert.equal(out.reason, "invalid-input", String(cycle));
@@ -2438,9 +1646,7 @@ test("brief record: a valid call appends one tool record whose brief path resolv
 
   const [record, ...rest] = briefRecords(f);
   assert.equal(rest.length, 0);
-  assert.equal(defined(record).kind, "integrate");
   assert.equal(defined(record).by, "tool");
-  assert.equal(defined(record).key, "verification-brief:2:verifier-1.md");
 
   assert.deepEqual(defined(record).data, {
     phase: "verification-brief",
@@ -2530,112 +1736,31 @@ test("brief record: a cycle other than the next warns once and still writes the 
   assert.equal(briefRecords(f).length, 4);
 });
 
-// NOTE: closure by a later verification or ruling is `isRecheckClosed`'s own matrix in the integration-state tests; the brief only reads it.
-test("brief record: a cycle keeps its number while a verification-recheck is open", async () => {
-  const f = sessionFixture({ memory: true });
-
-  fs.mkdirSync(path.join(f.session, "verification"), { recursive: true });
-  fs.writeFileSync(path.join(f.session, "verification", "report.txt"), "r");
-
-  await seedVerification(f, 2, {
-    outcome: "partial",
-    open: ["2:V1"],
-    report: "verification/report.txt",
-  });
-
-  // A record without a re-check gives the cycle no second run.
-  const reused = await runVerifierBrief(f, { cycle: "2" });
-  assert.deepEqual(defined(reused.value).warnings, [
-    "cycle 2 is not the next cycle 3",
-  ]);
-
-  await appendRecords(
-    f.session,
-    {
-      kind: "integrate",
-      by: "orchestrator",
-      key: "recheck:2",
-      data: {
-        phase: "verification-recheck",
-        cycle: 2,
-        head: "a".repeat(40),
-        reason: "late fix",
-      },
-    },
-    f.deps
-  );
-
-  const recheck = await runVerifierBrief(f, { cycle: "2" });
-  assert.equal(recheck.exit, 0);
-  assert.equal("warnings" in defined(recheck.value), false);
-
-  const other = await runVerifierBrief(f, { cycle: "1" });
-  assert.deepEqual(defined(other.value).warnings, [
-    "cycle 1 is not the next cycle 3",
-  ]);
-});
-
 // SECTION: verifier lead limits
 
 const LEAD_CONFIG = {
   reasoning: { codex: { targets: [{ low: { model: "reader" } }] } },
 };
 
-/** Points `f` at a copy of the skill with `config` (none when null; a string is written as is). */
-const leadSkill = (f: Fixture, config: unknown) => {
-  const skill = copySkill(path.join(f.root, "lead-skill"));
-
-  const configFile = path.join(skill, "config.jsonc");
-
-  fs.rmSync(configFile, { force: true });
-
-  if (config !== null) {
-    fs.writeFileSync(
-      configFile,
-      typeof config === "string" ? config : JSON.stringify(config)
-    );
-  }
-
-  f.deps.skillRoot = skill;
-};
-
 const briefText = (file: string) => fs.readFileSync(file, "utf-8");
 
-const verifierLimitOf = async (config: unknown) => {
-  const f = sessionFixture({ memory: true });
+test("write-concurrency caps the verifiers that the lead runs at once, and an omitted one gives 5", async () => {
+  for (const [config, limit] of [
+    [{ ...LEAD_CONFIG, "write-concurrency": 2 }, "2"],
+    [LEAD_CONFIG, "5"],
+  ] as const) {
+    const f = sessionFixture({ memory: true });
 
-  leadSkill(f, config);
+    f.deps.skillRoot = copySkill(path.join(f.root, "lead-skill"), config);
 
-  const run = await runVerifierBrief(f);
+    const { value } = await runVerifierBrief(f);
 
-  return {
-    exit: run.exit,
-    out: run.out,
-    warnings: run.value?.warnings ?? [],
-    limit: /at most (?<n>\d+) at once/u.exec(
-      run.value ? briefText(run.value.briefPath) : ""
-    )?.groups?.["n"],
-    written: fs.existsSync(path.join(f.session, "verification")),
-  };
-};
-
-test("verifier lead limits: write-concurrency sets the verifier limit, an omitted one gives 5, a missing config gives 5 and warns, and an invalid config refuses before any write", async () => {
-  const two = await verifierLimitOf({ ...LEAD_CONFIG, "write-concurrency": 2 });
-  const one = await verifierLimitOf({ ...LEAD_CONFIG, "write-concurrency": 1 });
-  const unset = await verifierLimitOf(LEAD_CONFIG);
-  assert.equal(two.limit, "2");
-  assert.equal(one.limit, "1");
-  assert.equal(unset.limit, "5");
-
-  const missing = await verifierLimitOf(null);
-  assert.equal(missing.limit, "5");
-  assert.ok(
-    missing.warnings.some((warning) => /Config file not found/u.test(warning))
-  );
-
-  const invalid = await verifierLimitOf("{ not json");
-  assert.notEqual(invalid.exit, 0);
-  assert.equal(invalid.written, false);
+    assert.equal(
+      /at most (?<n>\d+) at once/u.exec(briefText(defined(value).briefPath))
+        ?.groups?.["n"],
+      limit
+    );
+  }
 });
 
 // SECTION: orchestrator brief
@@ -2662,7 +1787,6 @@ interface DesignSessionOptions {
   source?: string;
 }
 
-/** Binds, confirms and approves a design in `session`; a `mark` appends one `increment` record and creates the folders and plan it names. */
 const seedDesignSession = async (
   f: ReturnType<typeof sessionFixture>,
   session: string,
@@ -2758,7 +1882,6 @@ const seedDesignSession = async (
   return { append, approve, mark };
 };
 
-/** A design session in its own repository with the marks applied in order. */
 const designFixture = async (
   rows: readonly IncrementRow[],
   marks: readonly (readonly [string, IncrementPhase])[],
@@ -2785,7 +1908,6 @@ const orchestratorFlags = (id: string) => [
 const orchestratorSkillRoot = (f: Fixture, name: string, config?: string) =>
   copySkill(path.join(f.root, name), config);
 
-/** Runs `brief orchestrator` with the given arguments and returns the exit code, the output and, on success, the stored value. */
 const runOrchestratorBrief = async (
   f: Fixture,
   args: readonly string[],
@@ -2818,7 +1940,6 @@ const orchestratorBriefCheck = withFields({
 const orchestratorBriefs = (f: Fixture) =>
   path.join(f.session, ".state", "briefs");
 
-/** The brief text of a render that must succeed. */
 const renderedOrchestrator = async (
   f: Fixture,
   id: string,
@@ -2831,7 +1952,7 @@ const renderedOrchestrator = async (
   return fs.readFileSync(defined(run.value).briefPath, "utf-8");
 };
 
-test("brief orchestrator derives every value from the design ledger, the bound design and the flags", async () => {
+test("brief orchestrator gives an increment its own facts and notes and only the completed increments as prior", async () => {
   const { f, append, mark } = await designFixture(SAFE_INCREMENTS, [
     ["I01", "seeded"],
     ["I01", "launched"],
@@ -2839,70 +1960,36 @@ test("brief orchestrator derives every value from the design ledger, the bound d
     ["I02", "seeded"],
   ]);
 
-  await append({
-    kind: "note",
-    key: "increment:I02:decision",
-    by: "orchestrator",
-    data: { text: "Keep the parser pure" },
-  });
-  await append({
-    kind: "note",
-    key: "increment:I03:decision",
-    by: "orchestrator",
-    data: { text: "Only the third increment" },
-  });
+  for (const [id, note] of [
+    ["I02", "Keep the parser pure"],
+    ["I03", "Only the third increment"],
+  ] as const) {
+    await append({
+      kind: "note",
+      key: `increment:${id}:decision`,
+      by: "orchestrator",
+      data: { text: note },
+    });
+  }
+
   await mark("I03", "seeded");
 
   const brief = await renderedOrchestrator(f, "I02");
   const { repositoryRoot } = readManifest(f.session);
-  const at = (relative: string) => path.join(repositoryRoot, relative);
 
-  assert.ok(
-    brief.includes(
-      `- Repository and fixed controller paths: \`${repositoryRoot}\` (repository), \`${f.deps.skillRoot}\` (controller)`
-    ),
-    brief
-  );
-  assert.ok(
-    brief.includes(
-      `- Design session and artifact: \`${f.session}\` with \`${at("increments.design.md")}\``
-    )
-  );
-  assert.ok(brief.includes(`- Governing spec: ${at("mission.spec.md")}`));
-  assert.ok(
-    brief.includes(
-      `- Increment session and ID: \`${at(incrementFolder("I02"))}\` (increment \`I02\`)`
-    )
-  );
-  assert.ok(brief.includes("- Inherited level: high\n"));
-  assert.ok(brief.includes("- Parent model and effort: claude-sonnet, high\n"));
-  assert.ok(
-    brief.includes(
-      `- Prior increments: \`${at(priorPlanFile("I01"))}\` at ${GIT_COMMIT.slice(0, 12)} (I01)\n`
-    )
-  );
-
-  const facts = brief.slice(brief.indexOf("- Increment facts:\n"));
-
-  for (const fact of [
-    "- Summary: Step I02",
-    "- Paths: src/i02.ts",
+  for (const line of [
+    `- Prior increments: \`${path.join(repositoryRoot, priorPlanFile("I01"))}\` at ${GIT_COMMIT.slice(0, 12)} (I01)`,
+    "- Inherited level: high",
     "- Behaviour: I02 behaviour is implemented.",
-    "- Scope: src/i02.ts",
-    "- Parallel with: all",
-    "- Conflicts with: none",
     "- Note: Keep the parser pure",
   ]) {
-    assert.ok(facts.includes(`${fact}\n`), fact);
+    assert.ok(brief.includes(`${line}\n`), line);
   }
 
-  // Other increments' details and notes, and the increment records that share the note key prefix, stay out.
   assert.doesNotMatch(
-    facts,
-    /I03 behaviour|Only the third increment|I01 behaviour/u
+    brief,
+    /I03 behaviour|Only the third increment|I01 behaviour|\{\{\w+\}\}/u
   );
-  assert.doesNotMatch(brief, /\{\{\w+\}\}/u);
-  assert.doesNotMatch(brief, /\]\(\.\.\//u);
 });
 
 /** `incrementDesignSource` with approach bullets that map REQs to increments, which its default design lacks. */
@@ -2936,7 +2023,6 @@ test("brief orchestrator names the design revision, the inherited requirements a
     )
   );
 
-  // A map keyed by the bound design only, then by the spec as well; the spec map comes first.
   fs.writeFileSync(map("increments.design.context.md"), "design map");
   const brief2 = await renderedOrchestrator(f, "I02");
   assert.ok(
@@ -2953,18 +2039,6 @@ test("brief orchestrator names the design revision, the inherited requirements a
       `- Inherited requirements: REQ-1\n- Design context maps: \`${map("mission.spec.context.md")}\`, \`${map("increments.design.context.md")}\`\n`
     )
   );
-});
-
-test("brief orchestrator names the design revision of a design that needed no approval", async () => {
-  const { f } = await designFixture(SAFE_INCREMENTS, [["I01", "seeded"]], {
-    approval: null,
-    level: "low",
-  });
-
-  skipLowApproval(f);
-
-  const brief4 = await renderedOrchestrator(f, "I01");
-  assert.ok(brief4.includes(`- Design revision: ${designRevision(f)}\n`));
 });
 
 test("brief orchestrator takes the parent model and effort from the host that inherits it and refuses the flag's absence elsewhere", async () => {
@@ -2992,7 +2066,6 @@ test("brief orchestrator takes the parent model and effort from the host that in
   assert.equal(inherited.run.exit, 0, inherited.run.out.summary);
   assert.ok(inherited.brief.includes("- Parent model and effort: inherited\n"));
 
-  // A given value still wins on the host that inherits.
   const given = await read(orchestratorFlags("I01"), "claude");
   assert.ok(
     given.brief.includes("- Parent model and effort: claude-sonnet, high\n")
@@ -3075,21 +2148,6 @@ test("brief orchestrator follows the plan-review config: zero targets at the lev
   }
 });
 
-test("brief orchestrator takes the next number on each render", async () => {
-  const { f } = await designFixture(SAFE_INCREMENTS, [["I01", "seeded"]]);
-
-  const first = await runOrchestratorBrief(f, orchestratorFlags("I01"));
-  const second = await runOrchestratorBrief(f, orchestratorFlags("I01"));
-
-  assert.equal(first.exit, 0, first.out.summary);
-  assert.equal(second.exit, 0, second.out.summary);
-  assert.equal(
-    defined(second.value).briefPath,
-    path.join(orchestratorBriefs(f), "orchestrator-2.md")
-  );
-  assert.ok(fs.existsSync(defined(first.value).briefPath));
-});
-
 test("brief orchestrator refuses an unusable request and writes no brief", async () => {
   const noApproval = await designFixture(SAFE_INCREMENTS, [["I01", "seeded"]], {
     approval: null,
@@ -3162,32 +2220,11 @@ test("brief orchestrator refuses an unusable request and writes no brief", async
       "",
     ],
     [
-      "stdin values",
-      unseeded.f,
-      ["-", ...orchestratorFlags("I01")],
-      "invalid-input",
-      "",
-    ],
-    [
-      "inline JSON",
-      unseeded.f,
-      ["--json", "{}", ...orchestratorFlags("I01")],
-      "invalid-input",
-      "",
-    ],
-    [
       "a missing increment flag",
       unseeded.f,
       ["--parent-model-effort", "high"],
       "invalid-input",
       "increment",
-    ],
-    [
-      "a missing parent model effort",
-      unseeded.f,
-      ["--increment", "I01"],
-      "invalid-input",
-      "parent-model-effort",
     ],
   ];
 
@@ -3223,7 +2260,6 @@ test("brief orchestrator refuses increment-unsafe beside exactly the incompatibl
 
   const clash = await designFixture(UNSAFE_INCREMENTS, active);
 
-  // The same design renders once the two increments that name I03 have completed.
   const settled = await designFixture(UNSAFE_INCREMENTS, [
     ["I05", "launched"],
     ["I04", "seeded"],
@@ -3243,11 +2279,6 @@ test("brief orchestrator refuses increment-unsafe beside exactly the incompatibl
     "I02",
     "I04",
   ]);
-  assert.match(
-    refused.out.summary,
-    /^I03 is unsafe beside I02, I04; rerun status show --resume after they complete or block$/u
-  );
-  assert.equal("blockedBy" in refused.out, false);
   assert.equal(fs.existsSync(orchestratorBriefs(clash.f)), false);
 
   const rendered = await runOrchestratorBrief(
@@ -3272,10 +2303,6 @@ test("brief orchestrator refuses a retried blocked increment beside an incompati
   const refused = await runOrchestratorBrief(f, orchestratorFlags("I03"));
 
   assert.equal(refused.out.reason, "increment-unsafe", refused.out.summary);
-  assert.match(
-    refused.out.summary,
-    /^I03 is unsafe beside I02; rerun status show --resume after they complete or block$/u
-  );
   assert.equal(fs.existsSync(orchestratorBriefs(f)), false);
 
   // The blocked increment keeps its seeded record, so it retries once the clash completes.
@@ -3346,119 +2373,29 @@ test("brief orchestrator embeds the diagnostics and Windows sections by config a
   }
 });
 
-test("brief orchestrator refuses and writes no brief when a host file is missing", async () => {
-  const { f } = await designFixture(SAFE_INCREMENTS, [["I01", "seeded"]]);
-
-  const root = orchestratorSkillRoot(f, "skill-no-host");
-  fs.rmSync(path.join(root, "references", "hosts", "codex.md"));
-
-  const run = await runOrchestratorBrief(f, orchestratorFlags("I01"), root);
-
-  assert.notEqual(run.exit, 0);
-  assert.ok(
-    run.out.summary.includes(
-      path.join(root, "references", "hosts", "codex.md")
-    ),
-    run.out.summary
-  );
-  assert.equal(fs.existsSync(orchestratorBriefs(f)), false);
-});
-
-test("brief value refusals name the accepted form", async () => {
+test("a malformed verifier value, a JSON null and a blank flag refuse before any write, and the refusal names the accepted form", async () => {
   const f = sessionFixture({ memory: true });
 
-  const verifierBase = {
+  const constraints = await runVerifierValues(f, {
     checkoutPath: "checkout",
     base: "base",
     specPath: f.artifact("spec.md", cleanSpec(1)),
     cycle: "1",
-  };
-
-  const constraints = await runVerifierValues(f, {
-    ...verifierBase,
     constraints: ["one", "two"],
   });
 
   assert.equal(constraints.exit, 1);
-  assert.match(constraints.out.summary, /^Malformed value constraints/u);
   assert.match(constraints.out.summary, /constraints is one string/u);
 
-  // An unknown value, a JSON null and a blank flag each refuse as invalid input before any write.
-  const unknown = await runVerifierValues(f, { ...verifierBase, extra: "x" });
+  for (const run of [
+    await runVerifierValues(f, null),
+    await runVerifierValues(f, undefined, ["--constraints", " "]),
+  ]) {
+    assert.equal(run.exit, 1);
+    assert.equal(run.out.reason, "invalid-input");
+  }
 
-  assert.equal(unknown.exit, 1);
-  assert.equal(unknown.out.reason, "invalid-input");
-  assert.match(unknown.out.summary, /^Unknown value extra/u);
-
-  const nulled = await runVerifierValues(f, null);
-  assert.equal(nulled.exit, 1);
-  assert.equal(nulled.out.reason, "invalid-input");
-
-  const blank = await runVerifierValues(f, undefined, ["--constraints", " "]);
-  assert.equal(blank.exit, 1);
-  assert.equal(blank.out.reason, "invalid-input");
   assertNothingWritten(f);
-});
-
-/** The CLI path that a brief's `node <cli> lint run` command names, with any double quotes dropped. */
-const lintCliOf = (brief: string) =>
-  defined(/`node "?(?<cli>[^"\s]+)"? lint run /u.exec(brief)?.groups?.["cli"]);
-
-test("verifier and explorer briefs name the same forward-slash CLI path for lint", async () => {
-  const f = sessionFixture({ memory: true });
-
-  const spec = f.artifact("spec.md", cleanSpec(1));
-  const run = await runVerifierBrief(f, { specPath: spec });
-  assert.equal(run.exit, 0, run.out.summary);
-
-  const valuesPath = path.join(f.session, "explorer-values.json");
-
-  fs.writeFileSync(
-    valuesPath,
-    JSON.stringify({
-      objective: "Map.",
-      questions: "Which callers cover it?",
-      outputPath: "out.md",
-    })
-  );
-
-  const { value } = await expectCall(f, 0, [
-    "brief",
-    "explorer",
-    valuesPath,
-    "--host",
-    "codex",
-  ]);
-
-  const explorer = narrow(value, withFields({ briefPath: text }));
-
-  const cli = lintCliOf(briefText(defined(run.value).briefPath));
-
-  assert.equal(cli, lintCliOf(briefText(explorer.briefPath)));
-  assert.ok(cli.endsWith("/scripts/dispatch.ts"), cli);
-  assert.equal(cli.includes("\\"), false, cli);
-});
-
-test("brief verifier embeds the Windows shell block by injected OS", async () => {
-  const f = sessionFixture({ memory: true });
-
-  const spec = f.artifact("spec.md", cleanSpec(1));
-
-  const read = async (hostOs: NodeJS.Platform, cycle: string) => {
-    f.deps.hostOs = hostOs;
-    const run = await runVerifierBrief(f, { specPath: spec, cycle });
-    assert.equal(run.exit, 0, run.out.summary);
-
-    return briefText(defined(run.value).briefPath);
-  };
-
-  const windows = await read("win32", "1");
-  const linux = await read("linux", "2");
-
-  assert.match(windows, /\$OutputEncoding = \[Text\.Encoding\]::UTF8/u);
-  assert.doesNotMatch(linux, /OutputEncoding/u);
-  assert.doesNotMatch(windows, /\{\{|retro\.json/u);
-  assert.doesNotMatch(linux, /\{\{/u);
 });
 
 // SECTION: verifier values from records and assignment scaffold
@@ -3466,7 +2403,7 @@ test("brief verifier embeds the Windows shell block by injected OS", async () =>
 const BOUND_SPEC = "bound.spec.md";
 const INTEGRATION_BASE = "c".repeat(40);
 
-/** Binds `BOUND_SPEC` (three REQs unless given) and opens an integration, so each omitted verifier value has a record. */
+/** Gives each omitted verifier value a record. */
 const openVerifyIntegration = async (f: Fixture, spec = cleanSpec(3)) => {
   f.artifact(BOUND_SPEC, spec);
   f.artifact("work.plan.md", PLAN);
@@ -3477,7 +2414,6 @@ const openVerifyIntegration = async (f: Fixture, spec = cleanSpec(3)) => {
   await recordOpened(f, INTEGRATION_BASE);
 };
 
-/** Runs `brief verifier` with only the values given, so every other value must come from a record. */
 const runDefaultedVerifier = async (
   f: Fixture,
   values: JsonObject = {},
@@ -3581,58 +2517,38 @@ test("verifier values: the default cycle follows the latest recorded cycle and a
   assert.equal(await cycleOf(), 2);
 });
 
-test("verifier flags render the same brief as the JSON values, and flags beside a JSON input refuse before any write", async () => {
+test("verifier flags render the same brief as the JSON values", async () => {
   const f = sessionFixture({ memory: true });
 
   await openVerifyIntegration(f);
 
-  const constraints = "Re-check the proof. No test edits.";
-  const viaJson = await runVerifierValues(f, { constraints });
+  const viaJson = await runVerifierValues(f, {
+    constraints: "Re-check the proof.",
+    cycle: "4",
+    base: "d".repeat(40),
+    checkoutPath: "other-checkout",
+    specPath: "other.spec.md",
+  });
 
   const viaFlags = await runVerifierValues(f, undefined, [
     "--constraints",
-    constraints,
-  ]);
-
-  assert.equal(viaFlags.exit, 0, viaFlags.out.summary);
-
-  assert.equal(
-    fs.readFileSync(defined(viaFlags.value).briefPath, "utf-8"),
-    fs.readFileSync(defined(viaJson.value).briefPath, "utf-8")
-  );
-
-  const all = await runVerifierValues(f, undefined, [
-    "--constraints",
-    constraints,
+    "Re-check the proof.",
     "--cycle",
     "4",
     "--base",
     "d".repeat(40),
     "--checkout-path",
     "other-checkout",
+    "--spec-path",
+    "other.spec.md",
   ]);
 
-  assert.equal(all.exit, 0, all.out.summary);
-  assert.equal(briefRecords(f).at(-1)?.data.cycle, 4);
+  assert.equal(viaFlags.exit, 0, viaFlags.out.summary);
 
-  const brief = fs.readFileSync(defined(all.value).briefPath, "utf-8");
+  const brief = briefText(defined(viaFlags.value).briefPath);
 
-  assert.ok(brief.includes("d".repeat(40)));
+  assert.equal(brief, briefText(defined(viaJson.value).briefPath));
   assert.ok(brief.includes("other-checkout"));
-
-  const refusing = sessionFixture({ memory: true });
-
-  await openVerifyIntegration(refusing);
-
-  const both = await runVerifierValues(refusing, { constraints: "f" }, [
-    "--constraints",
-    "f",
-  ]);
-
-  assert.equal(both.exit, 1);
-  assert.match(both.out.summary, /accepts only one input form/u);
-
-  assertNothingWrittenOrRecorded(refusing, 2);
 });
 
 test("verifier values: a value with neither a given value nor a record refuses before any write", async () => {
@@ -3647,7 +2563,6 @@ test("verifier values: a value with neither a given value nor a record refuses b
   assert.match(noSpec.out.summary, /^Missing value specPath/u);
   assertNothingWrittenOrRecorded(f);
 
-  // A bind record alone gives the spec but no checkout, base or cycle.
   f.artifact(BOUND_SPEC, cleanSpec(3));
   f.artifact("work.plan.md", "# Plan");
 

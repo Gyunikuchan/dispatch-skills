@@ -25,9 +25,15 @@ import {
 } from "./markdown-structure.ts";
 import type { StructuralLine } from "./markdown-structure.ts";
 import { prerequisiteGraph } from "./prerequisite-graph.ts";
-import type { DesignIncrement, ParsedDesign, SkippableText } from "./types.ts";
+import { CONTRACT_FIELDS, INCREMENT_FIELDS } from "./types.ts";
+import type {
+  ContractField,
+  DesignIncrement,
+  ParsedDesign,
+  SkippableText,
+} from "./types.ts";
 
-// NOTE: every design code blocks except these presentation notices, so a bad design is withheld.
+// Only a presentation notice warns: any other fault must withhold the design.
 const lint = linter({
   "missing-section": "defect",
   "missing-requirement-ref": "defect",
@@ -63,11 +69,12 @@ const DESIGN_HEADINGS = {
   integration: "## Final Integration",
 } as const;
 
-const GROUNDING_LEADS = "Grounding leads";
-
 export const DESIGN_SKIPPABLE: SkippableText = {
   sections: [DESIGN_HEADINGS.glance],
-  field: { section: DESIGN_HEADINGS.details, name: GROUNDING_LEADS },
+  field: {
+    section: DESIGN_HEADINGS.details,
+    name: "Grounding leads" satisfies ContractField,
+  },
 };
 
 const DESIGN_SCHEMA = {
@@ -77,24 +84,7 @@ const DESIGN_SCHEMA = {
 
 const GRAPH_COLUMNS = ["ID", "Summary", "Prerequisites", "Paths"];
 
-// NOTE: visible behaviour bullets above `<details>` are the single home for an increment's outcome and observable behaviour.
-const INCREMENT_FIELDS = [
-  "Scope",
-  "Non-scope",
-  "Affected contracts",
-  "Validation",
-  "Rollback boundary",
-];
-
-/** The relation fields and `Grounding leads` are optional; an omitted relation reads as `none`. */
-const CONTRACT_FIELDS = [
-  ...INCREMENT_FIELDS,
-  "Parallel with",
-  "Conflicts with",
-  GROUNDING_LEADS,
-];
-
-const CONTRACT_KEYS = new Set(
+const CONTRACT_KEYS = new Set<string>(
   CONTRACT_FIELDS.map((field) => field.toLowerCase())
 );
 
@@ -348,7 +338,7 @@ const approachMappings = (lines: readonly StructuralLine[]) => {
 
 // SECTION: Parallel contract
 
-/** Bare comma-separated IDs; `none` or an omitted value names none, and anything else is null. */
+/** `null` for a value that is not a list of increment IDs. */
 const relationIds = (value = "") => {
   if (value === "" || value === "none") {
     return [];
@@ -464,7 +454,7 @@ export const incompatibleIncrements = (
   );
 };
 
-// SECTION: Public API
+// SECTION: Parse
 
 const incrementCountNote = (value: string, count: number) => {
   if (!/^[1-9]\d*$/u.test(value)) {
@@ -476,9 +466,9 @@ const incrementCountNote = (value: string, count: number) => {
     : `Summary Increments ${value} must equal the graph increment count ${count}.`;
 };
 
-/** A restored or changed contract is a backticked token, so reviewers see it exactly; `none` needs none. */
+/** A restored or changed contract is a backticked token, so reviewers see it exactly. */
 const boundaryTokenDefects = ({ id, contract }: DesignIncrement) =>
-  ["Rollback boundary", "Affected contracts"].flatMap((field) => {
+  (["Rollback boundary", "Affected contracts"] as const).flatMap((field) => {
     const value = contract[field] ?? "";
 
     return value === "" ||

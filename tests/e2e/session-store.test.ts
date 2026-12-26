@@ -48,7 +48,6 @@ const note = (key: string) => ({
   data: { text: key },
 });
 
-/** Every row of one store view, parsed, in key order. */
 const viewRows = (session: string, view: string) =>
   readDb(session, (db) => db.prepare(`SELECT key, body FROM ${view}`).all())
     .map((row) => ({
@@ -251,7 +250,6 @@ describe("session store across processes", () => {
       expectedKeys.toSorted()
     );
 
-    // Each batch holds consecutive seqs in its own order.
     for (const [writer] of sizes.entries()) {
       const seqs = batchKeys(writer).map(
         (key) => final.find((row) => row.key === key)?.seq
@@ -286,7 +284,6 @@ describe("session store across processes", () => {
       }
     }
 
-    // Each breaker store holds 1..n with one body per publish.
     const deadCli = sequenceRows(
       session,
       "dead_cli",
@@ -324,7 +321,6 @@ describe("session store across processes", () => {
       publishes
     );
 
-    // Each quota key holds its generation marker and exactly one failure row.
     const quotaRows = viewRows(session, "quota");
 
     assert.equal(quotaRows.length, quotaModels.length * 2);

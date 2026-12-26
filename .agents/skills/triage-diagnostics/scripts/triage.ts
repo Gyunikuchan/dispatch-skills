@@ -3,17 +3,22 @@ import fs from "node:fs";
 import { parseArgs } from "node:util";
 
 import { formatCost } from "../../../../skills/dispatch/scripts/lib/cost.ts";
+import type { CostRange } from "../../../../skills/dispatch/scripts/lib/cost.ts";
 import { errorMessage } from "../../../../skills/dispatch/scripts/lib/fs-ext.ts";
 import { isRecord } from "../../../../skills/dispatch/scripts/lib/json.ts";
 import type {
   JsonObject,
   JsonValue,
 } from "../../../../skills/dispatch/scripts/lib/json.ts";
-import { isEntry } from "../../../../skills/dispatch/scripts/lib/node-fs-ext.ts";
+import {
+  isEntry,
+  readTextIfPresent,
+} from "../../../../skills/dispatch/scripts/lib/node-fs-ext.ts";
 import {
   DIAGNOSTICS_FILE,
   SESSION_ROOT,
 } from "../../../../skills/dispatch/scripts/lib/session-paths.ts";
+import { folderTime } from "../../../../skills/dispatch/scripts/lib/session.ts";
 import { parseDiagnostics } from "../../../../skills/dispatch/scripts/toolkit/domain/diagnostics-json.ts";
 import type {
   Stored,
@@ -45,6 +50,7 @@ import {
   readSessionFile,
   sessionDirs,
   skippedLines,
+  skippedReason,
   tableRow,
 } from "./session-files.ts";
 import type {
@@ -52,6 +58,7 @@ import type {
   ChangedState,
   Ports,
   Skipped,
+  SkippedReason,
 } from "./session-files.ts";
 
 type StoredSummary = NonNullable<StoredReport["summary"]>;
@@ -88,16 +95,11 @@ interface Group {
 
 interface Triage {
   sessions: number;
-  skipped: { folder: string; reason: string }[];
+  skipped: SkippedReason[];
   groups: Group[];
 }
 
-interface CostRange {
-  low: number;
-  high: number;
-}
-
-/** One session of `--view runs`; `null` marks an unmeasured value. */
+/** `null` marks an unmeasured value. */
 interface RunRow {
   date: string | null;
   session: string;
@@ -136,31 +138,12 @@ const SECTION_MAP = new Map<string, (report: JsonObject) => JsonValue>([
   ["timing", (report) => report["roundTiming"] ?? null],
 ]);
 
-const FOLDER_TIME_RE =
-  /^(?<year>\d{4})(?<month>\d{2})(?<day>\d{2})T(?<hour>\d{2})(?<minute>\d{2})Z/u;
-
-const folderStart = (folder: string) => {
-  const parts = FOLDER_TIME_RE.exec(folder)?.groups;
-
-  if (parts === undefined) {
-    return null;
-  }
-
-  return Date.UTC(
-    Number(parts["year"]),
-    Number(parts["month"]) - 1,
-    Number(parts["day"]),
-    Number(parts["hour"]),
-    Number(parts["minute"])
-  );
-};
-
 const runEnd = (
   folder: string,
   spanMs: number | null,
   startMs: number | null
 ) => {
-  const start = startMs ?? folderStart(folder);
+  const start = startMs ?? folderTime(folder)?.ms ?? null;
 
   return start === null ? null : new Date(start + (spanMs ?? 0));
 };
@@ -297,7 +280,6 @@ const costOf = (cost: Stored<CostValue> | undefined): CostRange | null =>
     ? { low: cost.low, high: cost.high }
     : null;
 
-/** A measured rebuild count of 0 costs 0, also when no cost is stored for it. */
 const rebuildCostOf = ({ cost, count }: StoredRebuilds) =>
   costOf(cost) ??
   (count?.state === "exact" && count.value === 0 ? { low: 0, high: 0 } : null);
@@ -351,7 +333,8 @@ const parseRunRow = (
   }
 
   try {
-    const startMs = parseStartMs(report.provenance) ?? folderStart(folder);
+    const startMs =
+      parseStartMs(report.provenance) ?? folderTime(folder)?.ms ?? null;
 
     return { startMs, row: runRowOf(folder, startMs, summary, report) };
   } catch (error) {
@@ -374,9 +357,7 @@ const runsOf = (entries: ReportEntry[]) => {
       )
       .map((entry) => entry.row),
     skipped: parsed.flatMap((entry) =>
-      "skipped" in entry
-        ? [{ folder: entry.folder, reason: entry.skipped }]
-        : []
+      "skipped" in entry ? [skippedReason(entry)] : []
     ),
   };
 };
@@ -392,7 +373,7 @@ interface Bucket {
 const findingKey = (item: TriageFinding) =>
   JSON.stringify([item.code, item.component, item.evidence]);
 
-/** Maps each run-1 finding to the sessions that hold it; a design report's copy of an increment finding has `run` above 1. */
+/** Holds run-1 findings only: a design report's copy of an increment finding has `run` above 1. */
 const originalHolders = (sessions: Session[]) => {
   const holders = new Map<string, Set<string>>();
 
@@ -427,7 +408,7 @@ export const aggregate = (
 
   for (const session of sessions) {
     if ("skipped" in session) {
-      skipped.push({ folder: session.folder, reason: session.skipped });
+      skipped.push(skippedReason(session));
       continue;
     }
 
@@ -491,8 +472,7 @@ export const aggregate = (
   return { sessions: counted, skipped, groups };
 };
 
-const sessionLabel = (folder: string) =>
-  FOLDER_TIME_RE.exec(folder)?.[0] ?? folder;
+const sessionLabel = (folder: string) => folderTime(folder)?.text ?? folder;
 
 const sessionsLabel = (folders: string[]) => {
   const shown = folders.slice(0, SESSIONS_SHOWN).map(sessionLabel);
@@ -622,21 +602,7 @@ const defaultPorts: Ports = {
       .readdirSync(dir, { withFileTypes: true })
       .filter((entry) => entry.isDirectory())
       .map((entry) => entry.name),
-  readText: (file) => {
-    try {
-      return fs.readFileSync(file, "utf-8");
-    } catch (error) {
-      if (
-        error instanceof Error &&
-        "code" in error &&
-        error.code === "ENOENT"
-      ) {
-        return null;
-      }
-
-      throw error;
-    }
-  },
+  readText: readTextIfPresent,
   gitLog: (args) => {
     const result = spawnSync("git", args, { encoding: "utf-8" });
 

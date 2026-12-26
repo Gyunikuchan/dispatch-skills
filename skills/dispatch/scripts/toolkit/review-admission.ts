@@ -223,7 +223,7 @@ export const admission = (
   review: string,
   {
     cap = 0,
-    rejections = loadRejections(session, fold, [review]),
+    rejections = loadRejections(session, fold, review),
   }: {
     /** The cap for a review that has no round yet; round 1 saves it for every later round. */
     cap?: number;

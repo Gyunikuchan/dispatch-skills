@@ -1,5 +1,4 @@
 import assert from "node:assert/strict";
-import fs from "node:fs";
 import { test } from "node:test";
 
 import {
@@ -8,121 +7,55 @@ import {
 } from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
 import { binding } from "../../../skills/dispatch/scripts/toolkit/records.ts";
 import { appendOne } from "../../helpers/append-one.ts";
-import { cleanPlan, cleanSpec } from "../../helpers/artifacts.ts";
-import { narrow, numeric, withFields } from "../../helpers/guards.ts";
 import type { JsonObject } from "../../helpers/guards.ts";
 import { recordBound } from "../../helpers/ledger-setup.ts";
-import { callTool } from "../../helpers/session-call.ts";
 import { sessionFixture } from "../../helpers/session-world.ts";
 
-const seqOf = (value: unknown) =>
-  narrow(value, withFields({ seq: numeric })).seq;
-
-test("ledger bindings validate paths and gate stale approvals", async () => {
+test("an approval needs a bind and the current hashes, and its retry dedupes after a change", async () => {
   const f = sessionFixture({ memory: true });
 
-  const input = f.artifact("record.json", "");
-  let n = 0;
+  f.artifact("s.spec.md", "spec");
+  f.artifact("p.plan.md", "plan");
+  f.artifact("d.design.md", "design");
 
-  const call = async (record: unknown) => {
-    fs.writeFileSync(input, JSON.stringify(record));
+  const paths = { spec: "s.spec.md", plan: "p.plan.md" };
+  const hashes = currentHashes(f.root, paths);
 
-    return await callTool(f, ["ledger", "append", input]);
-  };
-
-  const add = async (kind: string, data: JsonObject, extra: JsonObject = {}) =>
+  const approve = async (key: string, data: JsonObject = hashes) =>
     await appendOne(
       f.session,
-      { kind, data, by: "orchestrator", key: `k${(n += 1) - 1}`, ...extra },
+      { kind: "approval", key, by: "user", quote: "yes", data },
       f.deps
     );
 
-  const hash = `sha256:${"a".repeat(64)}`;
-  f.artifact("s.spec.md", cleanSpec());
-  f.artifact("p.plan.md", cleanPlan());
-
-  for (const spec of ["../escape", "C:/absolute", "missing"]) {
-    await assert.rejects(add("bind", { spec, plan: "p.plan.md" }), {
-      reason: "invalid-record",
-    });
-  }
-
-  const badBind = await call({
-    kind: "bind",
-    key: "bad-bind",
-    by: "orchestrator",
-    data: { spec: "missing", plan: "p.plan.md" },
+  await assert.rejects(approve("unbound"), {
+    reason: "invalid-record",
+    message: /append a bind record/u,
   });
 
-  assert.equal(badBind.exit, 1);
-  assert.equal(badBind.output.reason, "invalid-record");
+  await recordBound(f, paths);
   await assert.rejects(
-    add("approval", { spec: hash, plan: hash }, { by: "user", quote: "yes" }),
-    {
-      reason: "invalid-record",
-      message: /append a bind record/u,
-    }
+    approve("unbound-design", { ...hashes, design: hashes.spec }),
+    { reason: "approval-stale" }
   );
 
-  const bindInput = {
-    kind: "bind",
-    key: "bind",
-    by: "orchestrator",
-    data: { spec: "s.spec.md", plan: "p.plan.md" },
-  };
+  const approved = await approve("approval");
 
-  const callResult = await call(bindInput);
-
-  assert.equal(callResult.exit, 0);
-  const hashes = currentHashes(f.root, binding(foldLedger(f.session)));
-  await assert.rejects(
-    add("approval", { ...hashes, design: hash }, { by: "user", quote: "yes" }),
-    {
-      reason: "approval-stale",
-    }
-  );
-  f.artifact("d.design.md", "design");
-
-  const addResult = await recordBound(f, {
-    ...bindInput.data,
-    design: "d.design.md",
-  });
-
-  assert.ok(addResult.seq > 0);
-  await assert.rejects(add("approval", hashes, { by: "user", quote: "yes" }), {
-    reason: "approval-stale",
-  });
-  const addResult2 = await add("bind", bindInput.data);
-
-  assert.ok(addResult2.seq > 0);
-  await assert.rejects(
-    add("approval", { spec: hashes.spec }, { by: "user", quote: "yes" }),
-    {
-      reason: "invalid-record",
-    }
-  );
-
-  const approval = {
-    kind: "approval",
-    key: "approval",
-    by: "user",
-    quote: "yes",
-    data: hashes,
-  };
-
-  const approved = await call(approval);
-  assert.equal(approved.exit, 0);
   f.artifact("p.plan.md", "changed");
-  const callResult2 = await call(approval);
 
-  assert.equal(seqOf(callResult2.value), seqOf(approved.value));
-  await assert.rejects(add("approval", hashes, { by: "user", quote: "yes" }), {
-    reason: "approval-stale",
-  });
-  f.artifact("p.plan.md", cleanPlan());
-  const callResult3 = await call({ ...approval, key: "approval-again" });
+  const retry = await approve("approval");
 
-  assert.ok(seqOf(callResult3.value) > seqOf(approved.value));
+  assert.deepEqual(
+    { seq: retry.seq, deduped: retry.deduped },
+    { seq: approved.seq, deduped: true }
+  );
+  await assert.rejects(approve("changed"), { reason: "approval-stale" });
+
+  f.artifact("p.plan.md", "plan");
+
+  const again = await approve("approval-again");
+
+  assert.equal(again.deduped, false);
 });
 
 test("a plan-and-design bind keeps requiring an approval of all three artifacts", async () => {

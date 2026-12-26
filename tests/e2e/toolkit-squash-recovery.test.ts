@@ -1,11 +1,15 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
-import { each, refused, rows } from "./helpers/delivery-run.ts";
 import {
+  each,
+  refused,
+  rows,
   callerCommit,
-  DROP,
   resume,
+} from "./helpers/delivery-run.ts";
+import {
+  DROP,
   resumesAt,
   SQUASH,
   squash,
@@ -26,6 +30,7 @@ describe("recovery of a stopped squash", { concurrency: true }, () => {
         point === "after-ref"
           ? before
           : {
+              next: "continue",
               reason: "move-pending",
               action: "worktree squash",
               guide: "references/follow-up.md",
@@ -36,7 +41,7 @@ describe("recovery of a stopped squash", { concurrency: true }, () => {
 
       if (point === "after-move") {
         refused(await r.run(DROP), "move-pending");
-        top = callerCommit(r, "on top", { "other.txt": "other\n" });
+        top = callerCommit(r, { "other.txt": "other\n" }, "on top");
         r.git(["switch", "-q", "-c", "elsewhere", first]);
       }
 

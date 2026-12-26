@@ -7,22 +7,19 @@ import { assertHandWritten, withPostFold } from "./ledger-append.ts";
 import { foldLedger, queryLedger } from "./ledger.ts";
 import { assertLintClean } from "./lint.ts";
 import { present } from "./narrow.ts";
-import { summaryWithItems, warningCount } from "./output.ts";
+import { warnedSummary } from "./output.ts";
 import { isPhase, toolWrittenPhase } from "./records.ts";
 import type { LedgerRecord } from "./records.ts";
 import { boundReviews } from "./review-binding.ts";
 import { refreshFindingsSection, rulingReview } from "./review-findings.ts";
 import { reviewDirectory } from "./review-state.ts";
 
-const warnedSummary = (outcome: string, warnings: string[]) =>
-  summaryWithItems(`${outcome}${warningCount(warnings)}`, warnings);
-
 const refreshedReviews = (
   session: string,
   repositoryRoot: string,
   record: LedgerRecord
 ) => {
-  // A bind that follows a review renders the rounds its refreshes skipped; a bind before any review leaves the artifact alone.
+  // A bind that follows a review renders the rounds its refreshes skipped.
   if (record.kind === "bind") {
     return boundReviews(record.data, repositoryRoot).flatMap(({ review }) =>
       fs.existsSync(reviewDirectory(session, review)) ? [review] : []
@@ -134,13 +131,12 @@ export const ledgerAppend = async ({
     : "";
 
   return {
-    ok: true,
+    ok: true as const,
     value,
     summary: warnedSummary(`${outcome}${verified}`, [
       ...warnings,
       ...lintWarnings,
     ]),
-    exit: 0,
     postFold,
   };
 };
@@ -156,10 +152,9 @@ export const ledgerQuery = async ({ session, values }: HandlerContext) => {
   });
 
   return {
-    ok: true,
+    ok: true as const,
     value,
     summary: `${value.length} records; last ${JSON.stringify(value.at(-1) ?? null)}`,
-    exit: 0,
     postFold: fold,
   };
 };

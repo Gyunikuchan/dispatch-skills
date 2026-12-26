@@ -12,7 +12,8 @@ import type { drop, reopen } from "./follow-up.ts";
 import { confirmGate, gate, levelGate } from "./gates.ts";
 import type { Handler } from "./handler.ts";
 import {
-  completionNote,
+  completionRecorded,
+  integrationClosed,
   integrationRecord,
   landedDelivery,
   pendingIntegration,
@@ -205,7 +206,7 @@ const runningIntegration = (view: HintView) => {
   const { fold } = view;
 
   return approvedBinding(view)?.plan === undefined ||
-    latest(fold, "integrate")?.data.phase === "closed" ||
+    integrationClosed(fold) ||
     pendingIntegration(fold) ||
     pendingSync(fold)
     ? undefined
@@ -301,7 +302,7 @@ export const reviewRunHint: HintRule<typeof reviewRun> = (view) => {
 const startsScopeRound = (fold: Fold) => {
   const last = fold.records.at(-1);
 
-  return last?.kind === "confirm" && last.by === "user" && !binding(fold);
+  return last?.kind === "confirm" && !binding(fold);
 };
 
 export const lintRunHint: HintRule<typeof lintRun> = (view) => {
@@ -407,13 +408,8 @@ export const worktreeReopenHint: HintRule<typeof reopen> = ({ value }) =>
   );
 
 /** A drop returns the session to its delivered state, completed or not. */
-export const worktreeDropHint: HintRule<typeof drop> = ({ fold }) => {
-  const { key } = completionNote(fold);
-
-  return fold.records.some((row) => row.key === key)
-    ? CLEAN_UP
-    : COMPLETE_REPORT;
-};
+export const worktreeDropHint: HintRule<typeof drop> = ({ fold }) =>
+  completionRecorded(fold) ? CLEAN_UP : COMPLETE_REPORT;
 
 /** The page names the replaced commits until the report is complete again. */
 export const worktreeSquashHint: HintRule<typeof squash> = () =>

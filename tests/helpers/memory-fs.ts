@@ -70,7 +70,6 @@ export const memoryFs = (root: string) => {
 
   const entry = (file: string) => entries.get(key(file));
 
-  // The case each entry was created with, so listings read names back as a case-preserving FS does.
   const names = new Map<string, string>();
 
   const remember = (file: string) => {

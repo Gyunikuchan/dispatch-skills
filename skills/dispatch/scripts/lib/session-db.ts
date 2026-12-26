@@ -11,10 +11,8 @@ import { ToolError } from "./tool-error.ts";
 export const SESSION_DB = "session.db";
 export const SESSION_DB_VERSION = 4;
 
-/** Milliseconds a connection waits on a lock held by another process before the call refuses `lock-held`. */
 const BUSY_TIMEOUT_MS = 2000;
 
-/** SQLite's `SQLITE_BUSY` result code; extended codes keep it in their low byte. */
 const SQLITE_BUSY = 5;
 
 /** Tests swap in an in-memory factory. */
@@ -99,7 +97,6 @@ export const sessionDbExists = (session: string) => factory.exists(session);
 
 // SECTION: error mapping
 
-/** Reads the message only when the error carries no `errcode`. */
 export const isBusy = (error: unknown) => {
   if (!isRecord(error)) {
     return false;

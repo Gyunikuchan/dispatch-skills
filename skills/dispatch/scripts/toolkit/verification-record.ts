@@ -364,7 +364,6 @@ export const prepareVerification = (
     refuseRecord("no-op names no claims file and holds no rows");
   }
 
-  // SECTION: carry and merge
   const { assembled, scope } = carryAndMerge(
     session,
     fold,
@@ -385,7 +384,6 @@ export const prepareVerification = (
     }
   }
 
-  // SECTION: derived outcome
   // Rows outside the verified scope stay stored and visible; only the in-scope rows and issues derive the outcome.
   const scoped = {
     rows: table.rows.filter((row) => gradesScope(scope.reqs, row)),

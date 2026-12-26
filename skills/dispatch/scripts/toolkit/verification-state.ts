@@ -117,7 +117,7 @@ export const testedHeadSeq = (fold: Fold, proof: VerificationRow) => {
 };
 
 // SECTION: Late fixes
-export interface LateFix {
+interface LateFix {
   commit: string;
   reason: string;
   seq: number;

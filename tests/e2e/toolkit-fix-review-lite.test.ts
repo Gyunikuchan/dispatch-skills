@@ -26,13 +26,12 @@ import {
 } from "../helpers/guards.ts";
 import { saveIntegrationRound } from "../helpers/review-round.ts";
 import { copySkill } from "../helpers/skill-copy.ts";
-import { refused } from "./helpers/delivery-run.ts";
+import { refused, callerCommit } from "./helpers/delivery-run.ts";
 import { runRepoCli } from "./helpers/repo-cli.ts";
 import { cleanReviewer } from "./helpers/review-run.ts";
 import {
   prepared,
   base,
-  callerCommit,
   integrationHead,
   parentsOf,
   repair,
@@ -63,7 +62,6 @@ const REPORT = JSON.stringify({
 // Names a naive pathspec or grep would mishandle: a leading dash, a glob class, and a bare paren.
 const LISTED = ["-x", "foo(", "a.b[1].txt"];
 
-// The hit file names from `git grep -n` output, one per matching line.
 const hitFiles = (stdout: string) =>
   new Set(
     stdout
@@ -146,7 +144,6 @@ const reviewAndAccept = async (f: Repo, g: Second) => {
   );
 };
 
-// SECTION: bookkeeping flags
 const planFile = (f: Repo) => path.join(f.root, "work.plan.md");
 
 const fixPlan = (f: Repo, g: Second) => {
@@ -217,7 +214,6 @@ const reviewedIntegration = async (files?: Record<string, string>) => {
   return r;
 };
 
-// Commits a fix of round 1 in the integration; a null content removes the file.
 const reviewFix = async (r: Repo, files: Record<string, string | null>) => {
   const from = r.git(["rev-parse", "HEAD"], r.integration);
 
@@ -563,7 +559,6 @@ test("brief fix-review-lite without a target renders the owed sync merge with it
     assert.ok(synced.brief.includes(fact), fact);
   }
 
-  // The path has three side sections and the repair one section.
   const sides = sectionTitles(synced.diff);
 
   assert.equal(sides.length, 4, sides.join("\n"));

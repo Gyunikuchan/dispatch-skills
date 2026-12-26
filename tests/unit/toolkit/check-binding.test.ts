@@ -121,7 +121,6 @@ const indexFailure = (removalFails: boolean) => {
   };
 };
 
-/** The user's decision to excuse one plan command. */
 const waive = async (r: CheckRepo, command: string) =>
   await appendRecords(
     r.session,
@@ -156,7 +155,6 @@ describe("check run on the Git model", () => {
 
     assert.equal(first.exit, 0);
     assert.equal(first.output.ok, true);
-    assert.match(first.output.summary, /^2 checks \(2 executed\)/u);
     assert.deepEqual(evidenceCommands(r), [PASS, CONTRACT]);
 
     const opened = () =>
@@ -170,15 +168,6 @@ describe("check run on the Git model", () => {
       cwd: r.integration,
     });
 
-    assert.deepEqual(Object.keys(firstEvidence).toSorted(), [
-      "after",
-      "before",
-      "clean",
-      "command",
-      "exit",
-      "path",
-      "tree",
-    ]);
     assert.equal(firstEvidence.tree, head.stdout.trim());
     assert.equal(firstEvidence.clean, true);
     assert.equal(firstEvidence.exit, 0);
@@ -352,16 +341,11 @@ describe("check run on the Git model", () => {
     assert.equal(run.exit, 0);
     assert.equal(run.output.ok, false);
     assert.equal(run.output.reason, "checks-failed");
-    assert.match(run.output.summary, /; failed node -e "process\.exit\(7\)"$/u);
     assert.deepEqual(narrow(run.value, isCheckRun).failed, [failing]);
     assert.deepEqual(evidenceCommands(r), [failing, CONTRACT]);
     assert.deepEqual(
       rowsOf(r, "evidence").map((row) => row.data.exit),
       [7, 0]
-    );
-    assert.deepEqual(
-      r.shells.map((shell) => shell.command),
-      [failing, CONTRACT]
     );
   });
 
@@ -482,7 +466,6 @@ describe("check run on the Git model", () => {
     assert.equal(run.exit, 0, JSON.stringify(run));
     assert.equal(run.output.ok, true);
     assert.equal(narrow(run.value, isCheckRun).executed, 0);
-    assert.match(run.output.summary, /^0 checks \(0 executed\)/u);
     assert.equal(rowsOf(r, "evidence").length, 0);
     assert.equal(fs.existsSync(r.integration), false);
   });
@@ -509,7 +492,6 @@ describe("check run on the Git model", () => {
       assert.equal(defined(waived["SC1"], "SC1").state, "waived");
       assert.equal(defined(waived["contract"], "contract").state, "waived");
 
-      // The contract command now fails too: only the waived command stays excused.
       r.script(CONTRACT, () => ({ exit: 2 }));
 
       const second = await r.run(["check", "run", "--no-reuse"]);

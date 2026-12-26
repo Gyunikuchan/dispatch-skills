@@ -1,7 +1,7 @@
 import { escalationReview } from "./domain/ids.ts";
 import type { StepBack } from "./domain/types.ts";
 import type { BlockedAttempt } from "./fanout/store.ts";
-import { isSlotOutcome, slotFile } from "./fanout/store.ts";
+import { savedOutcome } from "./fanout/store.ts";
 import { clipBytes, SUMMARY_MAX_BYTES } from "./output.ts";
 import { isQuotedByUser } from "./records.ts";
 import type { LedgerRecord } from "./records.ts";
@@ -11,7 +11,6 @@ import {
   reviewRoundDirectory,
   savedRounds,
 } from "./review-state.ts";
-import { readStoredAs, valueOrRefuse } from "./stored-file.ts";
 
 type BlockedEntry = { slot: string } & BlockedAttempt;
 
@@ -37,11 +36,7 @@ const blockedEntries = (directory: string, number: number) => {
   const generation = reviewGenerationDirectory(root, metadata.generation);
 
   return metadata.roster.flatMap((slot) =>
-    (
-      valueOrRefuse(
-        readStoredAs(slotFile(generation, slot.slot), isSlotOutcome)
-      )?.blocked ?? []
-    ).map((entry) => ({
+    (savedOutcome(generation, slot.slot)?.blocked ?? []).map((entry) => ({
       slot: slot.slot,
       ...entry,
     }))
@@ -89,7 +84,6 @@ const blockersFor = (
   return blockers;
 };
 
-/** Blockers first, then blocked attempts, within the summary budget; the result keeps every entry. */
 const blockedNotice = (
   blocked: readonly BlockedEntry[],
   blockers: readonly BlockerEntry[]

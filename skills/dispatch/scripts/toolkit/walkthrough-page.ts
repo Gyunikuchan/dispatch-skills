@@ -1,15 +1,18 @@
 // The walkthrough page of a delivered change: pure markup from a prepared view, safe to pass on.
 import { escapeRegExp } from "../lib/escape-regexp.ts";
 import { toPosixPath } from "../lib/fs-ext.ts";
+import { STATE_DIR } from "../lib/session-paths.ts";
 import type { Coverage } from "./coverage.ts";
 import { readingOrder } from "./delivered-diff.ts";
-import { includeSpec } from "./domain/fix-review-lite.ts";
 import { el, styleElement } from "./domain/html.ts";
 import type { HtmlElement, HtmlNode } from "./domain/html.ts";
 import type { DeliveredFile } from "./domain/patch.ts";
-import { HTTPS_LINK } from "./domain/relative-path.ts";
+import { includeSpec } from "./domain/pathspec.ts";
+import { HTTPS_LINK, imageType, isScreenshot } from "./domain/relative-path.ts";
 import { plural, stripControls } from "./domain/sanitize.ts";
+import type { FindingRuling } from "./domain/severity.ts";
 import {
+  citedRecord,
   criterionName,
   excerptRows,
   internalIdPattern,
@@ -21,6 +24,7 @@ import type { Story, StoryProblem } from "./domain/story.ts";
 import type { ClaimRow, CriterionStatus } from "./domain/types.ts";
 import type { LateFixScope } from "./late-fix-paths.ts";
 import type { ProofView } from "./proof-view.ts";
+import { VERIFICATION_DIR } from "./verification-layout.ts";
 import { WALKTHROUGH_CSS } from "./walkthrough-style.ts";
 
 export const FILE_DIFF_BYTES = 65_536;
@@ -43,7 +47,6 @@ export interface WalkthroughView {
   commits: readonly string[];
   /** The commits of each change after the first delivery, oldest first; the last one is open while `followUpOpen`. */
   updates: readonly (readonly string[])[];
-  /** A change after a delivery is under way and not delivered yet. */
   followUpOpen: boolean;
   /** The revisions of `files`, for the command that prints a diff left out for size. */
   diffRange: { base: string; commit: string };
@@ -62,6 +65,10 @@ export interface WalkthroughView {
   proof?: ProofView;
   /** False when a proof exists but issues are open or a later change needs new proof. */
   proofFinal: boolean;
+  /** Why each repeat verification that the proof still owes is needed. */
+  owedRechecks: readonly string[];
+  /** The fixes after the proof that no verification covers. */
+  uncoveredFixes: readonly { commit: string; reason: string }[];
   /** The bytes behind each session evidence entry that `isScreenshot` accepts; null when unreadable. */
   screenshots: ReadonlyMap<string, Uint8Array | null>;
   openEscalations: readonly { summary: string }[];
@@ -78,16 +85,19 @@ export interface WalkthroughView {
     escalated?: boolean;
     summary: string;
     severity: string;
-    ruling: string | null;
+    ruling: FindingRuling | null;
     rationale: string;
     /** True once the reviewer confirmed the rejection of a `MUST` finding. */
     confirmed?: boolean;
     downgradedFrom?: string;
   }[];
-  /** The review records or their confirmations cannot be read. */
   reviewsUnreadable: boolean;
-  coverage?: Coverage;
-  reviewFixes: readonly { commit: string; reason: string; status: string }[];
+  coverage: Coverage;
+  reviewFixes: readonly {
+    commit: string;
+    reason: string;
+    status: "re-reviewed" | "verified but not re-reviewed" | "not verified";
+  }[];
   /** Delivered paths that no plan task owns. */
   unplanned: readonly string[];
   edits: readonly { artifact: string; class: string; rationale: string }[];
@@ -96,22 +106,6 @@ export interface WalkthroughView {
   /** Decisions that the user put off. */
   deferred: readonly string[];
 }
-
-const IMAGE_TYPES = new Map([
-  ["png", "png"],
-  ["jpg", "jpeg"],
-  ["jpeg", "jpeg"],
-  ["gif", "gif"],
-  ["webp", "webp"],
-  ["svg", "svg+xml"],
-]);
-
-const imageType = (entry: string) =>
-  IMAGE_TYPES.get(entry.slice(entry.lastIndexOf(".") + 1).toLowerCase());
-
-/** Only a session file embeds; an HTTPS evidence address stays text. */
-export const isScreenshot = (entry: string) =>
-  !HTTPS_LINK.test(entry) && imageType(entry) !== undefined;
 
 // SECTION: cleaning
 
@@ -156,7 +150,7 @@ const PRIVATE_PATH = new RegExp(
 
 /** Records name session files relative to the session folder. */
 const SESSION_FILE = new RegExp(
-  String.raw`(?<![\w.~)\]}/\\-])(?:\.state|verification[\\/]+\d+)[\\/]${PATH_END}(?<![.,;:!?])`,
+  String.raw`(?<![\w.~)\]}/\\-])(?:${escapeRegExp(STATE_DIR)}|${escapeRegExp(VERIFICATION_DIR)}[\\/]+\d+)[\\/]${PATH_END}(?<![.,;:!?])`,
   "gu"
 );
 
@@ -290,7 +284,6 @@ const list = (items: readonly HtmlNode[], attributes = {}) =>
 const fold = (summary: string, ...children: HtmlNode[]) =>
   el("details", { class: "fold" }, el("summary", {}, summary), ...children);
 
-/** A counted fold that is left out when it would hold nothing. */
 const countedFold = (summary: string, items: readonly HtmlNode[]) =>
   items.length > 0 ? [fold(summary, list(items))] : [];
 
@@ -316,17 +309,8 @@ const command = (text: string) =>
 
 const baseName = (file: string) => file.slice(file.lastIndexOf("/") + 1);
 
-type Label =
-  | "Failed"
-  | "Not proved"
-  | "Waived by the user"
-  | "Read, not run"
-  | "Automated test"
-  | "Confirmed by the user"
-  | "Tried live";
-
 /** Weakest first: a line with several proofs shows the weakest one. */
-const LABELS: readonly Label[] = [
+const LABELS = [
   "Failed",
   "Not proved",
   "Waived by the user",
@@ -334,7 +318,9 @@ const LABELS: readonly Label[] = [
   "Automated test",
   "Confirmed by the user",
   "Tried live",
-];
+] as const;
+
+type Label = (typeof LABELS)[number];
 
 const CHIP_CLASS: Readonly<Record<Label, string>> = {
   Failed: "n",
@@ -375,20 +361,35 @@ const waiverReasons = (row: Criterion) => [
   ),
 ];
 
-/** The record that a story reference names; a claim ID wins over a criterion ID. */
-const refProof = (view: WalkthroughView, ref: string) => {
-  const claim = view.proof?.rows.find((row) => row.id === ref);
+interface RefProof {
+  ref: string;
+  words: ReturnType<typeof recordedWords>;
+  label: Label;
+  reasons: ReturnType<typeof waiverReasons>;
+}
 
-  if (claim) {
-    return { ref, label: CLAIM_LABELS[claim.grade], reasons: [] };
+const refProof = (view: WalkthroughView, ref: string): RefProof => {
+  const record = citedRecord(
+    { claims: view.proof?.rows ?? [], criteria: view.criteria },
+    ref
+  );
+
+  const cited = { ref, words: recordedWords(record) };
+
+  if (!record) {
+    return { ...cited, label: "Not proved", reasons: [] };
   }
 
-  const row = view.criteria.find((entry) => entry.criterion === ref);
+  if ("claim" in record) {
+    return { ...cited, label: CLAIM_LABELS[record.claim.grade], reasons: [] };
+  }
+
+  const { criterion } = record;
 
   return {
-    ref,
-    label: row ? CRITERION_LABELS[row.state] : "Not proved",
-    reasons: row?.state === "waived" ? waiverReasons(row) : [],
+    ...cited,
+    label: CRITERION_LABELS[criterion.state],
+    reasons: criterion.state === "waived" ? waiverReasons(criterion) : [],
   };
 };
 
@@ -465,15 +466,7 @@ const proofLines = (
   idea: Story["ideas"][number],
   figuresOf: Figures
 ) => {
-  const records = {
-    claims: view.proof?.rows ?? [],
-    criteria: view.criteria,
-  };
-
-  const line = (
-    proofs: readonly ReturnType<typeof refProof>[],
-    words: readonly HtmlNode[]
-  ) => {
+  const line = (proofs: readonly RefProof[], words: readonly HtmlNode[]) => {
     const reasons = proofs.flatMap((item) => item.reasons);
 
     return el(
@@ -505,7 +498,7 @@ const proofLines = (
         ? proofs.map((item) =>
             line(
               [item],
-              recordedWords(records, item.ref).map(({ lead, words }) =>
+              item.words.map(({ lead, words }) =>
                 lead === undefined
                   ? p(words)
                   : p(el("b", {}, lead), ` ${words}`)
@@ -595,7 +588,7 @@ interface FileContent {
   body?: HtmlElement[];
 }
 
-/** Why a file shows no diff; `spent` collects the page's diff bytes in reading order. */
+/** `spent` collects the page's diff bytes in reading order. */
 const fileContent = (
   view: WalkthroughView,
   file: DeliveredFile,
@@ -699,7 +692,6 @@ const groupHeading = (title: string, files: readonly DeliveredFile[]) => [
   el("small", {}, plural(files.length, "file")),
 ];
 
-/** The changed files in reading order, by plan task when there are several, and the anchor of each. */
 const changedFiles = (view: WalkthroughView) => {
   const cited =
     view.story?.ideas.flatMap((idea) => idea.code.map((item) => item.path)) ??
@@ -776,7 +768,6 @@ const changedFiles = (view: WalkthroughView) => {
 const risk = (...children: HtmlNode[]) =>
   el("div", { class: "risk" }, ...children);
 
-/** A problem line; a plain wording from the story keeps the recorded one behind a fold. */
 const problem = (kind: string, recorded: string, plain?: string) =>
   risk(
     p(el("b", {}, `${kind}: `), plain ?? recorded),
@@ -799,7 +790,7 @@ const isOpenFinding = (finding: WalkthroughView["findings"][number]) =>
     finding.confirmed !== true);
 
 const reviewsUnreadable = (view: WalkthroughView) =>
-  view.reviewsUnreadable || view.coverage?.state === "unreadable";
+  view.reviewsUnreadable || view.coverage.state === "unreadable";
 
 const plainGaps = ({ story }: WalkthroughView) =>
   new Map(story?.gaps?.map(({ ref, text }) => [ref, text]));
@@ -861,23 +852,18 @@ const unprovedLines = (view: WalkthroughView) => {
   ];
 };
 
-const uncoveredFixes = ({ proof }: WalkthroughView) =>
-  proof?.fixes.filter((fix) => fix.state === "unaddressed") ?? [];
-
 const verificationLines = (view: WalkthroughView) => {
-  const { proof, proofFinal } = view;
+  const { proof, proofFinal, owedRechecks, uncoveredFixes } = view;
 
   if (!proof) {
     return [];
   }
 
-  const uncovered = uncoveredFixes(view);
-
   // Each of these already says why the proof is not final.
   const explained =
     proof.rows.some((row) => row.grade === "failed") ||
-    proof.rechecks.length > 0 ||
-    uncovered.length > 0;
+    owedRechecks.length > 0 ||
+    uncoveredFixes.length > 0;
 
   return [
     ...proof.concerns
@@ -894,10 +880,10 @@ const verificationLines = (view: WalkthroughView) => {
           })
         )
       ),
-    ...proof.rechecks.map((recheck) =>
-      problem("A repeat verification is still owed", recheck.reason)
+    ...owedRechecks.map((reason) =>
+      problem("A repeat verification is still owed", reason)
     ),
-    ...uncovered.map((fix) =>
+    ...uncoveredFixes.map((fix) =>
       problem("A later fix is not covered by any verification", fix.reason)
     ),
     ...(proofFinal || explained
@@ -933,8 +919,8 @@ const waivedItems = ({ criteria }: WalkthroughView) => {
   return [...items.values()];
 };
 
-const coverageItems = (coverage: Coverage | undefined) =>
-  coverage?.state === "readable"
+const coverageItems = (coverage: Coverage) =>
+  coverage.state === "readable"
     ? [
         ...coverage.open.map(
           (slot) =>
@@ -949,7 +935,7 @@ const coverageItems = (coverage: Coverage | undefined) =>
 
 /** Every unsettled item once, as the lines and folds under the risks, so that the status count cannot differ from them. */
 const unsettled = (view: WalkthroughView) => {
-  const uncovered = new Set(uncoveredFixes(view).map((fix) => fix.commit));
+  const uncovered = new Set(view.uncoveredFixes.map((fix) => fix.commit));
 
   const lines = [
     ...blockers(view),
@@ -1155,7 +1141,6 @@ const COUNT_WORDS: Readonly<Record<Label, string>> = {
   Failed: "failed",
 };
 
-/** The count of each label among the claims, or the criteria when the verification holds no claim. */
 const proofCounts = (view: WalkthroughView) => {
   const claims = view.proof?.rows ?? [];
 
@@ -1494,7 +1479,7 @@ const head = (title: string) =>
     styleElement(WALKTHROUGH_CSS)
   );
 
-/** The `html` element of the page; the writer of the file adds the doctype. */
+/** The writer of the file adds the doctype. */
 export const walkthroughPage = (view: WalkthroughView): HtmlElement => {
   const files = changedFiles(view);
   const figuresOf = claimFigures(view);

@@ -11,7 +11,7 @@ import {
   parseLiteNoteKey,
   REVIEW_KINDS,
   reviewId,
-  reviewPhase,
+  REVIEW_PHASE,
   worktreeSeries,
 } from "./domain/ids.ts";
 import type { ReviewKind } from "./domain/types.ts";
@@ -22,6 +22,7 @@ import {
 } from "./fanout/launch.ts";
 import { confirmGate, levelGate, selectedLevel } from "./gates.ts";
 import type { HandlerContext } from "./handler.ts";
+import { phasesOf } from "./host-config.ts";
 import { readJsonPayload, readNativeFailures } from "./input.ts";
 import { assertHandWritten, withLedger } from "./ledger-append.ts";
 import { foldLedger } from "./ledger.ts";
@@ -205,7 +206,7 @@ const runReview = async (ctx: HandlerContext, noted: NoteOutcome) => {
   if (!kind) {
     throw new ToolError(
       "invalid-input",
-      "Review kind must be code, plan or design"
+      `Review kind must be one of ${REVIEW_KINDS.join(", ")}`
     );
   }
 
@@ -269,7 +270,7 @@ const runReview = async (ctx: HandlerContext, noted: NoteOutcome) => {
 
   const { pins, overrides, modelPlatform, roster } = resolveLaunch(
     ctx,
-    { level, policy: ctx.phases[reviewPhase(kind)] },
+    { level, policy: phasesOf(ctx.config)[REVIEW_PHASE[kind]] },
     { overridesShapeRoster: false }
   );
 

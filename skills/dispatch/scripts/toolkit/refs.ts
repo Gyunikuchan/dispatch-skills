@@ -1,6 +1,5 @@
 export const integrationBranch = (sid: string) => `dispatch/${sid}/integration`;
 
-/** Holds the submitted candidate of a writer launch. */
 export const candidateRef = (sid: string, task: string, launch: number) =>
   `refs/dispatch/${sid}/candidates/${task}-${launch}`;
 

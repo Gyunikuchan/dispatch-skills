@@ -2,11 +2,13 @@ import fs from "node:fs";
 import path from "node:path";
 
 import { isNonBlank } from "../lib/json.ts";
+import { isSpecContextMap } from "./artifacts.ts";
 import {
   briefQuality,
   cliPathFor,
   dispatchRulesFor,
   frictionRequest,
+  nextBriefPath,
   publishBrief,
   readingBudget,
   renderBriefTemplate,
@@ -18,11 +20,11 @@ import { readBriefValues, TEXT } from "./brief-values.ts";
 import { DEFAULT_MAP_BUDGET } from "./domain/context.ts";
 import type { HandlerContext } from "./handler.ts";
 
-/** A `.spec.context.md` map has no spec to scope against. */
-const explorerRender = (values: { outputPath?: string }) =>
+/** The map for a spec precedes it, so no spec exists to scope against. */
+const explorerRender = ({ outputPath }: { outputPath?: string }) =>
   ({
-    kind: values.outputPath === undefined ? "research" : "map",
-    preSpec: values.outputPath?.endsWith(".spec.context.md") ?? false,
+    kind: outputPath === undefined ? "research" : "map",
+    preSpec: outputPath !== undefined && isSpecContextMap(outputPath),
   }) as const;
 
 const explorerBlocks = (
@@ -98,7 +100,8 @@ export const renderExplorerBrief = async (ctx: HandlerContext) => {
   });
 
   return publishBrief(ctx, {
-    kind: "explorer",
+    file: nextBriefPath(ctx.session, "explorer"),
+    title: "explorer brief",
     role: "explorer",
     text,
     resolved,

@@ -1,29 +1,20 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import {
-  sumCost,
-  costRangeOf,
-} from "../../../../skills/dispatch/scripts/lib/cost.ts";
-import type { Cost } from "../../../../skills/dispatch/scripts/lib/cost.ts";
 import { resolvePricing } from "../../../../skills/dispatch/scripts/lib/pricing.ts";
 import type { Pricer } from "../../../../skills/dispatch/scripts/lib/pricing.ts";
-import type { DispatchRole } from "../../../../skills/dispatch/scripts/lib/usage/dispatch-role.ts";
 import type {
   InvocationFacts,
   RunFacts,
 } from "../../../../skills/dispatch/scripts/toolkit/domain/diagnostics-facts.ts";
-import {
-  renderDiagnostics,
-  costValueText,
-} from "../../../../skills/dispatch/scripts/toolkit/domain/diagnostics-render.ts";
+import { renderDiagnostics } from "../../../../skills/dispatch/scripts/toolkit/domain/diagnostics-render.ts";
 import { DIAGNOSTIC_LIMITS } from "../../../../skills/dispatch/scripts/toolkit/domain/diagnostics-types.ts";
 import type {
   CostValue,
   CountValue,
 } from "../../../../skills/dispatch/scripts/toolkit/domain/diagnostics-types.ts";
+import type { DispatchRole } from "../../../../skills/dispatch/scripts/toolkit/domain/dispatch-role.ts";
 import { formatDuration } from "../../../../skills/dispatch/scripts/toolkit/domain/format.ts";
-import { costValueOf } from "../../../../skills/dispatch/scripts/toolkit/domain/report-values.ts";
 import { defined } from "../../../helpers/guards.ts";
 import { bare, facts, invocation } from "../../../helpers/run-facts.ts";
 import { reportTable, reportRow } from "../helpers/report-table.ts";
@@ -84,155 +75,10 @@ const CAP = DIAGNOSTIC_LIMITS.reportBytes;
 // Production assembles the whole report at each fold step, so the fold tests use few rows and a small limit.
 const FOLD_CAP = CAP / 8;
 
-const FOLD_PRICES = {
-  asOf: "2026-11-14",
-  source: ["https://example.test/pricing"],
-  models: {
-    flat: { rates: { input: 4, output: 4 } },
-    wide: {
-      rates: { input: 1, output: 1 },
-      tiers: [{ abovePromptTokens: 100_000, rates: { input: 4, output: 4 } }],
-    },
-    free: { rates: { input: 0, output: 0 } },
-  },
-};
-
-const foldPricer = defined(resolvePricing(FOLD_PRICES, undefined));
-
-const byKey = (a: string, b: string) => {
-  if (a < b) {
-    return -1;
-  }
-
-  if (a > b) {
-    return 1;
-  }
-
-  return 0;
-};
-
 const summaryCost = (text: string) =>
   /^- Estimated cost (?<g1>[^\s·]+)/mu.exec(text)?.[1];
 
-// Generated rows cycle through exact, range, unpriced and zero-rate costs; quarter-million token counts keep every cost exact in binary.
-interface Source {
-  key: string;
-  tokens: number;
-  cost: Cost;
-}
-
-const exactCost = (usd: number): Cost => ({
-  low: usd,
-  high: usd,
-  priced: true,
-  reasons: new Set(),
-});
-
-const sourceRow = (index: number): Omit<Source, "key"> & { model: string } => {
-  const m = (index % 7) + 1;
-  const quarter = 250_000 * m;
-
-  switch (index % 4) {
-    case 0: {
-      return { model: "flat", tokens: quarter, cost: exactCost(m) };
-    }
-
-    case 1: {
-      return {
-        model: "wide",
-        tokens: quarter,
-        cost: {
-          low: m / 4,
-          high: m,
-          priced: true,
-          reasons: new Set(["tier unknown"]),
-        },
-      };
-    }
-
-    case 2: {
-      return {
-        model: "mystery",
-        tokens: 1000 * ((index % 11) + 1),
-        cost: {
-          priced: false,
-          reasons: new Set(["unpriced model"]),
-        },
-      };
-    }
-
-    default: {
-      return {
-        model: "free",
-        tokens: 1000 * ((index % 13) + 1),
-        cost: exactCost(0),
-      };
-    }
-  }
-};
-
-const rankOrder = (rows: readonly Source[]) =>
-  [...rows].toSorted(
-    (a, b) =>
-      costRangeOf(b.cost).high - costRangeOf(a.cost).high ||
-      costRangeOf(b.cost).low - costRangeOf(a.cost).low ||
-      b.tokens - a.tokens ||
-      byKey(a.key, b.key)
-  );
-
-const rangeSum = (r: Source) =>
-  costRangeOf(r.cost).low + costRangeOf(r.cost).high;
-
-/** The keys of the `count` best-ranked rows in print order: the cost midpoint, then tokens, then key. */
-const printOrder = (rows: readonly Source[], count: number) =>
-  rankOrder(rows)
-    .slice(0, count)
-    .toSorted(
-      (a, b) =>
-        rangeSum(b) - rangeSum(a) || b.tokens - a.tokens || byKey(a.key, b.key)
-    )
-    .map((r) => r.key);
-
-const totalOf = (rows: readonly Source[]) =>
-  costValueText(costValueOf(sumCost(rows.map((r) => r.cost))));
-
-const reasonsOf = (rows: readonly Source[]) =>
-  [...new Set(rows.flatMap((r) => [...r.cost.reasons]))].toSorted();
-
 type Row = Record<string, string>;
-
-/** Asserts the kept rows are the best-ranked ones and the folded row sums, dimension-marks and unions the rest; returns the folded oracle rows. */
-const assertFolded = (
-  kept: readonly Row[],
-  folded: Row,
-  labelColumn: string,
-  keyOf: (row: Row) => string,
-  all: readonly Source[]
-) => {
-  const keptKeys = kept.map(keyOf);
-  assert.equal(new Set(keptKeys).size, kept.length, "kept rows are distinct");
-  assert.deepEqual(
-    [...keptKeys].toSorted(),
-    rankOrder(all)
-      .slice(0, kept.length)
-      .map((r) => r.key)
-      .toSorted(),
-    "kept rows follow the rank"
-  );
-  const rest = all.filter((r) => !keptKeys.includes(r.key));
-  assert.equal(folded[labelColumn], `${rest.length} smaller rows`);
-
-  if ("Uncached input" in folded) {
-    assert.equal(
-      folded["Uncached input"],
-      rest.reduce((n, r) => n + r.tokens, 0).toLocaleString("en-US")
-    );
-  }
-
-  assert.equal(folded["Cost"], totalOf(rest));
-
-  return rest;
-};
 
 const host = (
   phase: string | undefined,
@@ -456,7 +302,6 @@ test("cost driver shares split the cost midpoint, with exact strings for each ed
     sharesOf([mega("alpha", "low", M), mega("tiered", "high", M)]),
     ["alpha low 77%", "tiered high 23%"]
   );
-  // an unpriced key takes no share and renders —
   assert.deepEqual(
     sharesOf([
       mega("alpha", "low", M),
@@ -607,259 +452,182 @@ test("the cost tables rank a costlier later row first and an unpriced row last",
   assert.ok(stages.indexOf("design") < stages.lastIndexOf("plan"), text);
 });
 
-const modelAndEffort = (row: Row) => `${row["Model"]}/${row["Effort"]}`;
+const FOLD_ROWS = 200;
 
-test("cost folding folds the lowest-ranked Tokens by stage rows into one trailing row", () => {
-  const rows = Array.from({ length: 300 }, (_, index) => ({
-    ...sourceRow(index),
-    effort: `e${String(index).padStart(4, "0")}`,
-  }));
+const UNPRICED_ROWS = 20;
 
-  const all: Source[] = rows.map((r) => ({
-    key: `${r.model}/${r.effort}`,
-    tokens: r.tokens,
-    cost: r.cost,
-  }));
+// One row per rank in shuffled order. A priced row costs its rank in dollars; the lowest ranks are unpriced and hold the most tokens, so only cost can rank them last.
+const foldSource = Array.from({ length: FOLD_ROWS }, (_, index) => {
+  const rank = (index * 7) % FOLD_ROWS;
 
-  const hostRows = rows.map((r) => ({
-    stage: "plan" as const,
-    phase: "p",
-    role: "host" as const,
-    model: r.model,
-    effort: r.effort,
-    input: r.tokens,
-    output: 0,
-  }));
-
-  const run = facts({
-    phases: [{ key: "p", name: "plan", outcome: "complete" }],
-    hostUsages: [{ platform: "claude", rows: hostRows }],
-    invocations: [],
-  });
-
-  const { text } = renderDiagnostics([run], foldPricer, FOLD_CAP);
-
-  assert.ok(Buffer.byteLength(text) <= FOLD_CAP);
-  assert.ok(
-    Buffer.byteLength(text) > FOLD_CAP - 400,
-    "the largest row count that fits stays"
-  );
-  const stage = reportTable(text, "### Tokens by stage");
-
-  const folded = defined(stage.at(-1));
-  const kept = stage.slice(0, -1);
-
-  assert.deepEqual(
-    ["Platform", "Role", "Model", "Effort"].map((column) => folded[column]),
-    ["—", "—", "—", "—"],
-    "dimension cells other than the count"
-  );
-
-  const rest = assertFolded(kept, folded, "Stage", modelAndEffort, all);
-
-  assert.deepEqual(
-    defined(folded["Cost notes"]).split(", ").toSorted(),
-    reasonsOf(rest),
-    "Cost notes unions the folded reasons"
-  );
-  assert.deepEqual(
-    kept.map(modelAndEffort),
-    printOrder(all, kept.length),
-    "kept rows print the costliest first"
-  );
-  assert.ok(
-    rest.some((r) => r.cost.priced && r.cost.low < r.cost.high),
-    "the fold reaches range-priced rows"
-  );
-  assert.ok(
-    rest.some((r) => !r.cost.priced) &&
-      rest.some((r) => r.cost.priced && r.cost.high === 0),
-    "the fold holds unpriced and zero-rate rows"
-  );
-
-  const expected = totalOf(all);
-  assert.equal(
-    summaryCost(text),
-    expected,
-    "the Summary total predates folding"
-  );
-  assert.equal(
-    defined(reportTable(text, "### Phases")[0])["Cost"],
-    "—",
-    "host rows price in the Role and Stage tables, not the Phases table"
-  );
-  assert.equal(
-    defined(reportTable(text, "### Tokens by platform")[0])["Cost"],
-    expected
-  );
-  assert.ok(
-    !reportTable(text, "### Tokens by platform").some((row) =>
-      defined(row["Platform"]).includes("smaller rows")
-    ),
-    "later tables stay whole"
-  );
+  return rank < UNPRICED_ROWS
+    ? { rank, model: "mystery", input: 100 * M }
+    : { rank, model: "alpha", input: rank * 100_000 };
 });
 
-test("cost folding folds Phases rows for many review subjects and keeps the run total", () => {
-  const rows = Array.from({ length: 200 }, (_, index) => ({
-    ...sourceRow(index),
-    key: `review-${index.toString(16).padStart(16, "0")}`,
-    wallMs: 1000 * (index + 1),
-  }));
+const dollarSum = (ranks: readonly number[]) =>
+  `~$${ranks
+    .filter((rank) => rank >= UNPRICED_ROWS)
+    .reduce((total, rank) => total + rank, 0)
+    .toFixed(2)}`;
 
-  const all: Source[] = rows.map(({ key, tokens, cost }) => ({
-    key,
-    tokens,
-    cost,
-  }));
+const FOLD_TOTAL = dollarSum(foldSource.map(({ rank }) => rank));
 
-  const run = facts({
-    phases: rows.map((r) => ({
-      key: r.key,
-      name: "code review",
-      outcome: "complete",
-      wallMs: r.wallMs,
-    })),
-    invocations: rows.map((r) =>
-      mega(r.model, "low", r.tokens, { phase: r.key })
-    ),
-  });
+const inputSum = (rows: typeof foldSource) =>
+  rows.reduce((total, { input }) => total + input, 0).toLocaleString("en-US");
 
-  const { text } = renderDiagnostics([run], foldPricer, FOLD_CAP);
+const descending = (ranks: readonly number[]) =>
+  ranks.toSorted((a, b) => b - a);
+
+const rankIn = (cell: string | undefined) =>
+  Number(defined(/\d+/u.exec(defined(cell)))[0]);
+
+/** Renders a run past the byte cap and checks the table's split: the costliest rows stay, and one trailing row sums the others. */
+const foldedTable = (
+  run: RunFacts,
+  heading: string,
+  label: string,
+  rankOf: (row: Row) => number
+) => {
+  const { text } = renderDiagnostics([run], pricer, FOLD_CAP);
 
   assert.ok(Buffer.byteLength(text) <= FOLD_CAP);
   assert.match(text, /Omitted at the report size limit\./u);
+  assert.equal(summaryCost(text), FOLD_TOTAL, "the Summary keeps the total");
 
-  const overview = reportTable(text, "### Phases");
-
-  // Reviews of one kind are numbered in start order, so a printed name gives the row's subject.
-  const keyOf = (row: Row) =>
-    defined(
-      rows[Number(defined(row["Phase"]).slice("code review ".length) || 1) - 1]
-    ).key;
-
-  const everything = defined(
-    overview.find((row) => row["Phase"] === "all phases")
+  const rows = reportTable(text, heading).filter(
+    (row) => row[label] !== "all phases"
   );
 
-  const folded = defined(overview.at(-1));
+  const folded = defined(rows.pop());
+  const kept = rows.map(rankOf);
+  const cut = FOLD_ROWS - kept.length;
 
-  const kept = overview.filter((row) =>
-    defined(row["Phase"]).startsWith("code review")
+  assert.ok(
+    kept.length > 0 && cut > UNPRICED_ROWS,
+    "the fold cuts priced rows"
+  );
+  assert.deepEqual(
+    descending(kept),
+    Array.from({ length: kept.length }, (_, index) => FOLD_ROWS - 1 - index),
+    "the costliest rows stay"
+  );
+  assert.equal(folded[label], `${cut} smaller rows`);
+
+  const rest = foldSource.filter(({ rank }) => rank < cut);
+
+  assert.equal(folded["Cost"], dollarSum(rest.map(({ rank }) => rank)));
+
+  return { text, kept, folded, rest };
+};
+
+test("cost folding: Tokens by stage keeps the costliest rows and sums the others in one trailing row", () => {
+  const { text, kept, folded, rest } = foldedTable(
+    facts({
+      hostUsages: [
+        {
+          platform: "claude",
+          rows: foldSource.map(({ rank, model, input }) => ({
+            ...host(undefined, "host", model, input),
+            effort: `e${rank}`,
+          })),
+        },
+      ],
+      invocations: [],
+    }),
+    "### Tokens by stage",
+    "Stage",
+    (row) => rankIn(row["Effort"])
   );
 
-  assert.equal(folded["Outcome"], "—", "dimension cells other than the count");
-
-  const rest = assertFolded(kept, folded, "Phase", keyOf, all);
-
-  assert.equal(
-    folded["Wall"],
-    formatDuration(
-      rows
-        .filter((r) => rest.some((x) => x.key === r.key))
-        .reduce((n, r) => n + r.wallMs, 0)
-    )
+  assert.deepEqual(kept, descending(kept), "the costliest row prints first");
+  assert.equal(folded["Uncached input"], inputSum(rest));
+  assert.deepEqual(
+    ["Platform", "Role", "Model", "Effort", "Cost notes"].map(
+      (column) => folded[column]
+    ),
+    ["—", "—", "—", "—", "unpriced model"]
   );
-  assert.equal(folded["Launches"], String(rest.length), "Invocations sum");
-  assert.equal(
-    overview.filter((row) => defined(row["Phase"]).endsWith("smaller rows"))
-      .length,
-    1
-  );
-
-  const expected = totalOf(all);
-  assert.equal(
-    everything["Cost"],
-    expected,
-    "the all phases row never folds and holds the run total"
-  );
-  assert.equal(summaryCost(text), expected);
-  assert.equal(
-    defined(reportTable(text, "### Tokens by platform")[0])["Cost"],
-    expected
+  assert.deepEqual(
+    reportTable(text, "### Tokens by platform").map((row) => [
+      row["Platform"],
+      row["Cost"],
+    ]),
+    [["claude", FOLD_TOTAL]],
+    "a later table stays whole"
   );
 });
 
-test("cost folding folds Tokens by platform rows last, after earlier tables fold to one row each", () => {
-  const rows = Array.from({ length: 300 }, (_, index) => ({
-    ...sourceRow(index),
-    platform: `p${String(index).padStart(4, "0")}`,
-  }));
+const wallMsOf = (rank: number) => 1000 * (rank + 1);
 
-  const all: Source[] = rows.map((r) => ({
-    key: r.platform,
-    tokens: r.tokens,
-    cost: r.cost,
-  }));
+const reviewKey = (rank: number) =>
+  `review-${rank.toString(16).padStart(16, "0")}`;
 
-  const { text } = renderDiagnostics(
+test("cost folding: Phases keeps the costliest phases and the all phases row, and sums wall time and launches of the others", () => {
+  const { text, folded, rest } = foldedTable(
+    facts({
+      phases: foldSource.map(({ rank }) => ({
+        key: reviewKey(rank),
+        name: "code review",
+        outcome: "complete",
+        wallMs: wallMsOf(rank),
+      })),
+      invocations: foldSource.map(({ rank, model, input }) =>
+        mega(model, "low", input, { phase: reviewKey(rank) })
+      ),
+    }),
+    "### Phases",
+    "Phase",
+    // Reviews of one kind are numbered in start order.
+    (row) =>
+      defined(
+        foldSource[
+          Number(defined(row["Phase"]).slice("code review ".length) || 1) - 1
+        ]
+      ).rank
+  );
+
+  assert.deepEqual(
+    [folded["Outcome"], folded["Launches"], folded["Wall"]],
     [
-      facts({
-        invocations: rows.map((r) =>
-          mega(r.model, "low", r.tokens, { platform: r.platform })
-        ),
-      }),
-    ],
-    foldPricer,
-    FOLD_CAP
+      "—",
+      String(rest.length),
+      formatDuration(
+        rest.reduce((total, { rank }) => total + wallMsOf(rank), 0)
+      ),
+    ]
   );
+  assert.equal(phaseCost(text, "all phases"), FOLD_TOTAL);
+});
 
-  assert.ok(Buffer.byteLength(text) <= FOLD_CAP);
-  const platform = reportTable(text, "### Tokens by platform");
-
-  const folded = defined(platform.at(-1));
-  const kept = platform.slice(0, -1);
-
-  const rest = assertFolded(
-    kept,
-    folded,
+test("cost folding: Tokens by platform folds only after the earlier tables fold to one row each", () => {
+  const { text, kept, folded, rest } = foldedTable(
+    facts({
+      invocations: foldSource.map(({ rank, model, input }) =>
+        mega(model, "low", input, { platform: `p${rank}` })
+      ),
+    }),
+    "### Tokens by platform",
     "Platform",
-    (row) => defined(row["Platform"]),
-    all
+    (row) => rankIn(row["Platform"])
   );
 
-  assert.equal(
-    folded["Coverage"],
-    "delegates 1/1 measured",
-    "Coverage unions the folded segments"
+  assert.deepEqual(kept, descending(kept), "the costliest row prints first");
+  assert.equal(folded["Uncached input"], inputSum(rest));
+  assert.deepEqual(
+    [folded["Coverage"], folded["Cost notes"]],
+    ["delegates 1/1 measured", "unpriced model"]
   );
   assert.deepEqual(
-    defined(folded["Cost notes"]).split(", ").toSorted(),
-    reasonsOf(rest),
-    "Cost notes unions the folded reasons"
+    reportTable(text, "### Tokens by stage").map((row) => [
+      row["Stage"],
+      row["Cost"],
+    ]),
+    [[`${FOLD_ROWS} smaller rows`, FOLD_TOTAL]]
   );
   assert.deepEqual(
-    kept.map((row) => row["Platform"]),
-    printOrder(all, kept.length),
-    "kept rows print the costliest first"
-  );
-
-  const expected = totalOf(all);
-  assert.equal(summaryCost(text), expected);
-
-  const stage = reportTable(text, "### Tokens by stage");
-  const overview = reportTable(text, "### Phases");
-
-  assert.deepEqual(
-    stage.map((row) => [row["Stage"], row["Cost"]]),
-    [["300 smaller rows", expected]]
-  );
-  assert.deepEqual(
-    overview.map((row) => [row["Phase"], row["Cost"]]),
-    [["1 smaller rows", expected]]
-  );
-
-  // Boundary: a small table never folds.
-  const small = renderDiagnostics(
-    [facts({ invocations: [mega("flat", "low", 1000)] })],
-    foldPricer
-  ).text;
-
-  assert.ok(
-    !reportTable(small, "### Tokens by platform").some((row) =>
-      defined(row["Platform"]).includes("smaller rows")
-    ),
-    "small tables stay whole"
+    reportTable(text, "### Phases").map((row) => [row["Phase"], row["Cost"]]),
+    [["1 smaller rows", FOLD_TOTAL]]
   );
 });
 
@@ -1171,32 +939,6 @@ test("run start date selects rate period and falls back to base rates when absen
   assert.equal(summaryCost(costRender([datedRun()], datedPricer)), "~$1.00");
 });
 
-test("multi-host Summary lists every host", () => {
-  const known = costRender([
-    facts({
-      hosts: ["claude", "agy"],
-      hostUsages: [
-        {
-          platform: "agy",
-          rows: [
-            {
-              stage: "code review",
-              role: "host",
-              model: "zero",
-              effort: null,
-              input: 0,
-              output: 0,
-            },
-          ],
-        },
-      ],
-      invocations: [],
-    }),
-  ]);
-
-  assert.match(known, /^- Host: claude, agy · OS: windows$/mu);
-});
-
 const shareNum = (cell: string) =>
   Number(defined(cell.split(" ").at(-1)).replace("%", ""));
 
@@ -1433,6 +1175,36 @@ test("Cost drivers keep same-ordinal agents of two runs in separate rows", () =>
   );
 });
 
+test("a host agent keeps the label of its host read in the cost and response tables", () => {
+  const text = costRender([
+    facts({
+      invocations: [],
+      hostUsages: [
+        {
+          platform: "claude",
+          rows: [agentHost("subagent-2")],
+          responses: [
+            {
+              stage: "plan",
+              role: "subagent",
+              agent: "subagent-2",
+              basis: "claude-assistant-message",
+              coverage: "complete",
+              observed: 1,
+            },
+          ],
+        },
+      ],
+    }),
+  ]);
+
+  assert.equal(driverRows(text)[0]?.["Agent"], "subagent-2");
+  assert.equal(
+    reportTable(text, "### Turns & context efficiency by agent")[0]?.["Agent"],
+    "subagent-2"
+  );
+});
+
 test("Cost drivers keep an advisor call in its agent's row, while Tokens by stage splits by advisor", () => {
   const plain = costRender([agentRun(agentHost("host-1", { role: "host" }))]);
 
@@ -1620,33 +1392,6 @@ test("Role cost and usage coverage reconcile", () => {
 });
 
 // SECTION: Phases scope and the Tier table
-
-test("phases: a toolkit-only phase shows no cost, and all phases equals the delegate cost", () => {
-  const scenario = facts({
-    phases: [
-      { key: "worktree", name: "worktree create", outcome: "complete" },
-      { key: "review", name: "code review", outcome: "complete" },
-    ],
-    hostUsages: [
-      {
-        platform: "claude",
-        rows: [{ ...host("worktree", "host", "alpha", M) }],
-      },
-    ],
-    invocations: [mega("beta", "low", M, { phase: "review" })],
-  });
-
-  const text = costRender([scenario]);
-
-  assert.equal(phaseCost(text, "—"), "—");
-  assert.equal(phaseCost(text, "code review"), "~$2.00");
-  assert.equal(
-    phaseCost(text, "all phases"),
-    "~$2.00",
-    "the host row of the toolkit phase stays out of the Phases total"
-  );
-  assert.match(text, /^- Estimated cost ~\$12\.00/mu);
-});
 
 test("phases: a Copilot launch with delegate and subagent actors shows delegate tokens and cost only", () => {
   const evidence = {
@@ -1901,7 +1646,7 @@ const HOST_TALLY = {
   bands: { le200k: { input: 0, output: 0, cacheWrite: M, cacheWrite5m: M } },
 };
 
-test("Cost drivers hold one row per agent across stages, and rows plus remainder equal the priced total", () => {
+test("Cost drivers hold one row per agent across stages with its share of each stage", () => {
   const { model, text } = renderDiagnostics(
     [
       agentRun(

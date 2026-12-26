@@ -9,8 +9,9 @@ import { ToolError } from "../lib/tool-error.ts";
 import { artifactHash } from "./artifacts.ts";
 import { governedText } from "./domain/document-lint.ts";
 import { isArtifactReviewKind } from "./domain/ids.ts";
-import { sectionBodies } from "./domain/markdown-structure.ts";
+import { literalSpec } from "./domain/pathspec.ts";
 import { taskMarkdown } from "./domain/plan-views.ts";
+import { specIntent } from "./domain/spec.ts";
 import type { ReviewKind } from "./domain/types.ts";
 import { diffPaths, git, gitOk, withTempIndex, headCommit } from "./git.ts";
 import type { GitDeps } from "./git.ts";
@@ -32,11 +33,9 @@ import {
 import type { ReviewSnapshot } from "./review-state.ts";
 import { latestFinishedLaunch } from "./writer-state.ts";
 
-// NOTE: shared by every target rejection so the host can correct its target in one turn.
 export const CODE_TARGETS =
   "code targets are integration, a bound-plan task ID, worktree, <a>..<b> or <rev>";
 
-/** The code-review target form; plan and design reviews have none. */
 export type CodeTarget =
   | "integration"
   | "task"
@@ -44,7 +43,7 @@ export type CodeTarget =
   | "range"
   | "revision";
 
-/** Classifies a code-review target; `isTask` runs only for a name that no other form claims. */
+/** `isTask` runs only for a name that no other form claims. */
 export const classifyCodeTarget = (
   requested: string,
   isTask: (id: string) => boolean
@@ -78,7 +77,6 @@ const writeSpecSnapshot = (file: string, text: string) => {
     writeAtomic(file, text);
   } catch {
     void 0;
-    /* advisory evidence only */
   }
 };
 
@@ -87,7 +85,6 @@ export const writeReviewerInput = (
   roundNumber: number,
   source: string
 ) => {
-  // A write failure refuses the round before any launch.
   const file = reviewerInputPath(reviewDir, roundNumber);
 
   try {
@@ -185,7 +182,7 @@ export const worktreeSnapshot = async (
       await gitOk(
         deps,
         cwd,
-        ["reset", "-q", base, "--", `:(top,literal)${relative}`],
+        ["reset", "-q", base, "--", literalSpec(relative)],
         env
       );
     }
@@ -234,8 +231,7 @@ export const captureReviewTarget = async (
 
   const intent =
     // oxlint-disable-next-line typescript/prefer-nullish-coalescing, typescript/strict-boolean-expressions -- an empty Intent section falls back to the default review text.
-    sectionBodies(specText).get("Intent & Problem") ||
-    "Review the selected changes.";
+    specIntent(specText) || "Review the selected changes.";
 
   if (kind !== "code") {
     const source = fs.readFileSync(artifact, "utf-8");

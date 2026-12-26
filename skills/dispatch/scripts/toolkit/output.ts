@@ -7,23 +7,26 @@ import { isRecord } from "../lib/json.ts";
 import { writeAtomic } from "../lib/node-fs-ext.ts";
 import { statePath } from "../lib/session-paths.ts";
 import { ToolError } from "../lib/tool-error.ts";
-import type { RefusalReason } from "../lib/tool-error.ts";
-
-export interface ToolResult {
-  ok: boolean;
-  summary: string;
-  path: string | null;
-  reason?: string;
-  step?: string;
-  help?: string;
-  hint?: string;
-  exit: number;
-}
+import type {
+  RefusalReason,
+  ReplyReason,
+  StepName,
+} from "../lib/tool-error.ts";
+import type { ToolAction } from "./domain/tool-actions.ts";
 
 export const toolFailure = (error: unknown, reason: "fault" | "usage") =>
   error instanceof ToolError
     ? error
     : new ToolError(reason, errorMessage(error));
+
+/** The reply of a call that no handler answered, so it names no result file. */
+export const refusalReply = ({
+  reason,
+  message,
+}: {
+  reason: ReplyReason;
+  message: string;
+}) => ({ ok: false as const, summary: message, path: null, reason });
 
 export const printReply = (
   stdout: (line: string) => void,
@@ -49,11 +52,10 @@ export const printReply = (
 export const result = <T>(value: T) => ({
   ok: true as const,
   value,
-  exit: 0,
   summary: JSON.stringify(value),
 });
 
-export const inStep = (error: unknown, step: string, detail?: string) => {
+export const inStep = (error: unknown, step: StepName, detail?: string) => {
   if (error instanceof ToolError && error.step !== undefined) {
     return error;
   }
@@ -80,7 +82,6 @@ export function refuse(
   throw new ToolError(reason, message, undefined, skeleton);
 }
 
-// Counts stay in `head` so a truncated list never hides totals; the omission notice is budgeted before any item.
 export const SUMMARY_ITEM_LIMIT = 5;
 const SUMMARY_ITEM_BYTES = 200;
 
@@ -113,14 +114,23 @@ export const STRUCTURED_SUMMARY_MAX_BYTES = 4096;
 
 export const capSummary = (text: string) => clipBytes(text, SUMMARY_MAX_BYTES);
 
-/** Clips only the message so the record stays whole; `reserve` leaves room for a step prefix. */
+export const stepPrefix = (step: StepName) => `${step}: `;
+
+/** The CLI prints the prefix before the summary, and the cap covers both. */
+const prefixBytes = (step: StepName | undefined) =>
+  step === undefined ? 0 : Buffer.byteLength(stepPrefix(step), "utf-8");
+
+/** Clips only the message so the record stays whole. */
 export const skeletonSummary = (
   message: string,
   skeleton: JsonObject,
-  reserve = 0
+  step?: StepName
 ) => {
   const tail = `; skeleton ${JSON.stringify(skeleton)}`;
-  const room = SUMMARY_MAX_BYTES - reserve - Buffer.byteLength(tail, "utf-8");
+
+  const room =
+    SUMMARY_MAX_BYTES - prefixBytes(step) - Buffer.byteLength(tail, "utf-8");
+
   const head = clipBytes(message, room);
 
   return Buffer.byteLength(head, "utf-8") <= room
@@ -128,14 +138,12 @@ export const skeletonSummary = (
     : capSummary(`${message}${tail}`);
 };
 
-export const stepPrefix = (step: string) => `${step}: `;
-
 export const warningCount = (warnings: readonly string[]) =>
   warnings.length > 0
     ? `; ${warnings.length} warning${warnings.length === 1 ? "" : "s"}`
     : "";
 
-/** `reserve` leaves room for text the caller adds before the summary cap applies. */
+/** Put counts in `head`, because a clipped list drops items. `reserve` leaves room for text the caller adds before the summary cap applies. */
 export const summaryWithItems = (
   head: string,
   items: readonly string[],
@@ -166,9 +174,21 @@ export const summaryWithItems = (
   return head;
 };
 
-export const resultFilePattern = (tool: string, action: string) =>
+export const warnedSummary = (
+  outcome: string,
+  warnings: readonly string[],
+  reserve?: number
+) => summaryWithItems(`${outcome}${warningCount(warnings)}`, warnings, reserve);
+
+export const steppedSummary = (
+  step: StepName,
+  head: string,
+  items: readonly string[]
+) => summaryWithItems(head, items, prefixBytes(step));
+
+export const resultFilePattern = (name: ToolAction) =>
   new RegExp(
-    String.raw`^${tool}-${action}-[\da-f]{8}-[\da-f]{4}-[\da-f]{4}-[\da-f]{4}-[\da-f]{12}\.json$`,
+    String.raw`^${name.replace(" ", "-")}-[\da-f]{8}-[\da-f]{4}-[\da-f]{4}-[\da-f]{4}-[\da-f]{12}\.json$`,
     "iu"
   );
 

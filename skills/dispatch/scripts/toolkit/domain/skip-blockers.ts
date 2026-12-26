@@ -1,17 +1,18 @@
 import { DESIGN_SKIPPABLE } from "./design.ts";
+import type { ArtifactReviewKind } from "./ids.ts";
 import { splitSections, structuralLines } from "./markdown-structure.ts";
 import type { StructuralLine } from "./markdown-structure.ts";
 import { PLAN_SKIPPABLE } from "./plan-schema.ts";
 import type { SkippableText } from "./types.ts";
 
-const SKIPPABLE: Record<"plan" | "design", SkippableText> = {
+const SKIPPABLE: Record<ArtifactReviewKind, SkippableText> = {
   plan: PLAN_SKIPPABLE,
   design: DESIGN_SKIPPABLE,
 };
 
 const PREAMBLE = "(preamble)";
 
-const requiredSections = (kind: "plan" | "design", source: string) => {
+const requiredSections = (kind: ArtifactReviewKind, source: string) => {
   const { sections: dropped, field } = SKIPPABLE[kind];
   const { lead, sections } = splitSections(structuralLines(source), 2);
 
@@ -44,7 +45,7 @@ const requiredSections = (kind: "plan" | "design", source: string) => {
 
 /** The `##` sections that differ outside the skippable text; empty means a skip proof. */
 export const skipBlockers = (
-  kind: "plan" | "design",
+  kind: ArtifactReviewKind,
   input: string,
   current: string
 ) => {

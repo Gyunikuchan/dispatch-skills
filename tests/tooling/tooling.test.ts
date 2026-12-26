@@ -10,6 +10,7 @@ import {
 } from "../../scripts/check-terms.ts";
 import { hashes, toolingRoot } from "../../scripts/generate-hashes.ts";
 import { validateConfigs } from "../../scripts/validate-configs.ts";
+import { readVersion } from "../../skills/dispatch/scripts/lib/integrity.ts";
 import { defined } from "../helpers/guards.ts";
 
 const tempDir = () => fs.mkdtempSync(path.join(os.tmpdir(), "tooling-"));
@@ -46,27 +47,20 @@ const writeTerminologyFixture = (
 
 // SECTION: Hashes
 
-test("root-aware hash fixture recognizes contract and catches drift", () => {
+test("the hash manifest of a root holds its package version, reports drift and is refreshed", () => {
   const root = tempDir();
   const skill = path.join(root, "skills/dispatch");
 
   fs.mkdirSync(skill, { recursive: true });
   fs.writeFileSync(path.join(skill, "SKILL.md"), "contract");
+  fs.writeFileSync(path.join(root, "package.json"), '{"version":"0.7.1"}');
   hashes(root);
   assert.deepEqual(hashes(root, true), []);
   fs.writeFileSync(path.join(skill, "SKILL.md"), "changed");
   assert.match(hashes(root, true).join(","), /SKILL\.md/u);
   hashes(root);
   assert.deepEqual(hashes(root, true), []);
-  assert.deepEqual(
-    Object.keys(
-      // eslint-disable-next-line typescript/no-unsafe-argument -- fixture/mock boundary: values are validated by helpers before use.
-      JSON.parse(
-        fs.readFileSync(path.join(skill, "skill-hashes.json"), "utf-8")
-      )
-    ),
-    ["SKILL.md"]
-  );
+  assert.equal(readVersion(skill), "0.7.1");
 });
 
 test("a corrupt package.json fails hash generation instead of dropping the version", () => {
@@ -82,16 +76,11 @@ test("a corrupt package.json fails hash generation instead of dropping the versi
 
 // SECTION: Root resolution
 
-test("toolingRoot defaults and requires a directory value", () => {
-  assert.equal(toolingRoot([]), ".");
+test("toolingRoot reads --root, defaults to the working directory and refuses a missing value", () => {
   assert.equal(toolingRoot(["--check"]), ".");
-  assert.equal(toolingRoot(["--check", "--root", "."]), ".");
+  assert.equal(toolingRoot(["--check", "--root", "staged"]), "staged");
 
-  for (const args of [
-    ["--root"],
-    ["--root", "--check"],
-    ["--check", "--root"],
-  ]) {
+  for (const args of [["--root"], ["--root", "--check"]]) {
     assert.throws(
       () => toolingRoot(args),
       /--root requires a directory value/u

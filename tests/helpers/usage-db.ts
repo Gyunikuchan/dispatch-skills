@@ -2,7 +2,7 @@ import type { DatabaseSync } from "node:sqlite";
 
 import { getSqlite } from "../../skills/dispatch/scripts/lib/sqlite.ts";
 import type { OpencodeMessage } from "../../skills/dispatch/scripts/lib/usage/opencode-db.ts";
-import type { HostUsageFs } from "../../skills/dispatch/scripts/lib/usage/rows.ts";
+import type { HostUsageFs } from "../../skills/dispatch/scripts/lib/usage/store.ts";
 
 /** A `readDb` port over an in-memory database that `seed` fills on each open. */
 const seededDb =
@@ -20,7 +20,6 @@ const seededDb =
     }
   };
 
-/** Agy conversation databases that hold the generation blobs `blobsOf` gives for a file. */
 export const agyDb = (blobsOf: (file: string) => readonly Uint8Array[]) =>
   seededDb((db, file) => {
     db.exec("CREATE TABLE gen_metadata (idx INTEGER, data BLOB)");
@@ -44,7 +43,6 @@ export interface MessageSeed {
   id?: string;
 }
 
-/** Creates OpenCode's session tables in `db` with these rows. */
 export const seedOpencodeDb = (
   db: DatabaseSync,
   sessions: readonly SessionSeed[],
@@ -113,7 +111,6 @@ const modelOf = (model: string | null, effort: string | null) => {
   };
 };
 
-/** An OpenCode database whose root session `root` and its descendants hold `storeOf()`. */
 export const opencodeDb = (
   root: string,
   storeOf: (file: string) => OpencodeStore

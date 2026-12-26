@@ -12,20 +12,22 @@ export type ArtifactKind = (typeof ARTIFACT_KINDS)[number];
 export const isArtifactKind = (value: string): value is ArtifactKind =>
   ARTIFACT_KINDS.some((kind) => kind === value);
 
-type DocumentKind = ArtifactKind | "context";
+const DOCUMENT_KINDS = [...ARTIFACT_KINDS, "context"] as const;
 
-export const artifactKind = (file: string) => {
-  for (const kind of [...ARTIFACT_KINDS, "context"] as const) {
-    if (file.endsWith(`.${kind}.md`)) {
-      return kind;
-    }
-  }
+type DocumentKind = (typeof DOCUMENT_KINDS)[number];
 
-  return null;
-};
+const suffixOf = (kind: DocumentKind) => `.${kind}.md`;
+
+export const DOCUMENT_SUFFIXES = DOCUMENT_KINDS.map(suffixOf);
+
+export const artifactKind = (file: string) =>
+  DOCUMENT_KINDS.find((kind) => file.endsWith(suffixOf(kind))) ?? null;
 
 export const contextMapOf = (artifact: string) =>
-  artifact.replace(/\.md$/u, ".context.md");
+  artifact.replace(/\.md$/u, suffixOf("context"));
+
+export const isSpecContextMap = (file: string) =>
+  file.endsWith(contextMapOf(suffixOf("spec")));
 
 export const defaultReviewKind = (target: string) => {
   const kind = artifactKind(target);
@@ -43,11 +45,10 @@ const specWithoutStatus = (source: string) => {
 };
 
 export const artifactHash = (kind: DocumentKind, source: string) => {
-  // Only plans and designs carry review history; a context map is fully governed, and a spec is governed except its Status line.
+  // Only plans and designs carry review history.
   const text = kind === "spec" ? specWithoutStatus(source) : source;
 
-  const governed =
-    kind === "plan" || kind === "design" ? governedText(text) : text;
+  const governed = isArtifactReviewKind(kind) ? governedText(text) : text;
 
   return `sha256:${sha256(canonicalMarkdown(governed))}`;
 };

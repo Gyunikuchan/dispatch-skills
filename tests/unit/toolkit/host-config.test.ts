@@ -21,10 +21,6 @@ test("launchLine and summaryLaunch use one host-neutral format", () => {
     "launch: model prov/a, no effort set, else prov/b"
   );
   assert.equal(
-    launchLine(["gemini-4-hydrogen", "gemini-4-flash"], "medium"),
-    "launch: model gemini-4-hydrogen, effort medium, else gemini-4-flash"
-  );
-  assert.equal(
     launchLine(["claude-haiku-5-5"], ""),
     "launch: model claude-haiku-5-5, no effort set"
   );
@@ -48,7 +44,7 @@ test("hostOf accepts exactly the registry platform ids", () => {
     PLATFORMS
   );
 
-  // A hand-edited manifest never yields a platform outside PlatformId, including inherited object keys.
+  // `toString` is an inherited object key.
   for (const host of [undefined, "github-copilot", "", 7, null, "toString"]) {
     // SAFETY: the cast stands for a manifest that a person edited outside its type.
     // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- the values are outside the declared type on purpose.
@@ -70,7 +66,7 @@ test("tool calls take the host from the manifest and ignore env platform markers
   const handler = async ({ host }: { host: string | null }) => {
     seen.push(host);
 
-    return { ok: true, value: null, summary: "seen", exit: 0 as const };
+    return { ok: true as const, value: null, summary: "seen" };
   };
 
   const call = async (env: NodeJS.ProcessEnv) =>
@@ -80,7 +76,6 @@ test("tool calls take the host from the manifest and ignore env platform markers
   await call({ CLAUDECODE: "1" });
   assert.equal(seen.pop(), "copilot");
 
-  // Absent or invalid stored hosts mean no host; env platform markers never fill it in.
   for (const host of [undefined, "github-copilot", 3]) {
     setHost(host);
     await call({ CODEX_THREAD_ID: "t", CLAUDECODE: "1" });

@@ -64,11 +64,7 @@ export const slotCascade = (
     }
 
     writeJsonAtomic(slotFile(dir, outcome.slot), outcome);
-    emit(slot, {
-      kind: "slot",
-      state: outcome.state,
-      ...(outcome.state === "failed" && { cls: outcome.cls }),
-    });
+    emit(slot, { kind: "slot", state: outcome.state });
     await deps.hook?.("fanout:after-slot");
 
     return outcome;
@@ -81,16 +77,23 @@ export const slotCascade = (
   ) => {
     const promptPath = path.join(dir, PROMPTS_DIR, `${logical.slot}.md`);
 
-    fs.writeFileSync(
+    fs.writeFileSync(promptPath, input.prompt(logical), { mode: 0o600 });
+
+    const outcome = await voice(
+      physical,
+      logical.slot,
       promptPath,
-      typeof input.prompt === "string" ? input.prompt : input.prompt(logical),
-      { mode: 0o600 }
+      nativeFallback
     );
 
-    return {
-      ...(await voice(physical, logical.slot, promptPath, nativeFallback)),
-      slot: logical.slot,
-    };
+    emit(physical, {
+      kind: "slot",
+      state: outcome.state,
+      ...(physical.slot !== logical.slot && { targetSlot: logical.slot }),
+      ...(outcome.state === "failed" && { cls: outcome.cls }),
+    });
+
+    return { ...outcome, slot: logical.slot };
   };
 
   /** A native voice that failed spends the reserve; a CLI voice frees it again when the reserve fails too. */
@@ -122,13 +125,6 @@ export const slotCascade = (
     }
 
     const substitute = await runCli(logical, reserve, false);
-
-    emit(reserve, {
-      kind: "slot",
-      state: substitute.state,
-      targetSlot: logical.slot,
-      ...(substitute.state === "failed" && { cls: substitute.cls }),
-    });
 
     if (substitute.state === "failed") {
       if (afterNative) {

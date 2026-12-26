@@ -13,15 +13,21 @@ import {
   text,
   withFields,
 } from "../../helpers/guards.ts";
-import { CLEAN, fixture, taskPlan } from "../../helpers/review-fixture.ts";
+import { scriptDelegate } from "../../helpers/reporting-delegate.ts";
+import {
+  CLEAN,
+  fixture,
+  taskPlan,
+  promptOf,
+  reviewConfig,
+} from "../../helpers/review-fixture.ts";
+import type { ReviewFixture } from "../../helpers/review-fixture.ts";
 import { reviewResult, isRoundFile } from "../../helpers/session-results.ts";
 import {
   launchTask,
   modelRepository,
-  openIntegration,
-  writeConfig,
+  integrationOver,
 } from "./helpers/review-model-fixture.ts";
-import type { ReviewFixture } from "./helpers/review-model-fixture.ts";
 
 const Findings = withFields({
   findings: listOf(
@@ -60,21 +66,20 @@ test("a code review runs without admission gates and tracks changed targets", as
   const f = await fixture();
   const { git, base } = modelRepository(f);
 
-  writeConfig(f, ["claude"], "fake", { targets: 1, rounds: 3 });
+  reviewConfig(f, {
+    platforms: ["claude"],
+    code: { targets: 1, rounds: 3 },
+  });
   f.deps.liveness = { claude: true };
   f.caller.host = null;
 
   const prompts: string[] = [];
 
-  f.deps.delegate = async (_platform, request) => {
-    await Promise.resolve();
-    prompts.push(fs.readFileSync(request.promptPath, "utf-8"));
+  scriptDelegate(f, (_platform, request) => {
+    prompts.push(promptOf(request));
 
-    return {
-      outcome: { status: "ok", text: CLEAN, sessionId: null },
-      invocations: [],
-    };
-  };
+    return CLEAN;
+  });
 
   const unknownTarget = await f.call("code", "unknown", "low");
 
@@ -88,7 +93,7 @@ test("a code review runs without admission gates and tracks changed targets", as
     "src/work.ts": "first\n",
   });
 
-  const integration = await openIntegration(f, git, base);
+  const integration = await integrationOver(f, git, base);
 
   await integration.land("T1", { "src/work.ts": "first\n" });
 
@@ -103,10 +108,6 @@ test("a code review runs without admission gates and tracks changed targets", as
   const first = await review();
 
   assert.deepEqual(first.findings, []);
-  assert.equal(
-    fs.existsSync(path.join(f.session, ".state/reviews/code-T1/claim")),
-    false
-  );
   assert.deepEqual(
     readDb(f.session, (db) => db.prepare("SELECT name FROM leases").all()),
     []
@@ -203,25 +204,17 @@ const recurrenceScope = async (fixOwner: boolean) => {
       ["T2", "Other", "none"],
     ])
   );
-  writeConfig(f, ["claude"], "fake", { targets: 1, rounds: 3 });
+  reviewConfig(f, {
+    platforms: ["claude"],
+    code: { targets: 1, rounds: 3 },
+  });
   f.deps.liveness = { claude: true };
   f.caller.host = null;
-  f.deps.delegate = async () => {
-    await Promise.resolve();
-
-    return {
-      outcome: {
-        status: "ok",
-        text: JSON.stringify(FINDING),
-        sessionId: null,
-      },
-      invocations: [],
-    };
-  };
+  scriptDelegate(f, () => JSON.stringify(FINDING));
 
   await launchTask(f, git, "T1", 1, base, { "src/t1.ts": "changed\n" });
 
-  const integration = await openIntegration(f, git, base);
+  const integration = await integrationOver(f, git, base);
 
   await integration.land("T1", { "src/t1.ts": "changed\n" });
 

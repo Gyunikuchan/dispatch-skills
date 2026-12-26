@@ -14,14 +14,11 @@ const proof = (overrides: Partial<ProofView> = {}): ProofView => ({
   head: HEAD,
   reason: "exercised",
   reports: [],
-  rechecks: [],
   artifacts: [],
   rows: [],
   limits: [],
   concerns: [],
-  warnings: [],
   laterNoOps: [],
-  fixes: [],
   cycles: [],
   ...overrides,
 });
@@ -51,9 +48,9 @@ const bareRow = (overrides: Partial<ClaimRow>): ClaimRow => ({
   ...overrides,
 });
 
-const proofSection = (value: ProofView) => renderVerificationSummary(value);
+const proofSection = (value: ProofView, warnings: readonly string[] = []) =>
+  renderVerificationSummary(value, warnings);
 
-// The data rows of the claim table, in stored order.
 const proofRows = (...rows: ClaimRow[]) =>
   proofSection(proof({ rows }))
     .split("\n")
@@ -63,7 +60,7 @@ const proofRows = (...rows: ClaimRow[]) =>
 // A table row splits on pipes that no backslash escapes.
 const cellCount = (text: string) => text.split(/(?<!\\)\|/u).length - 2;
 
-test("proof section renders the header, claim table, limits and fix lines in order", () => {
+test("proof section renders the header, claim table and limits in order", () => {
   const rendered = proofSection(
     proof({
       dirty: true,
@@ -98,15 +95,6 @@ test("proof section renders the header, claim table, limits and fix lines in ord
         }),
       ],
       limits: [{ cycle: 1, text: "no browser tooling for REQ-5" }],
-      fixes: [
-        {
-          commit: "f".repeat(40),
-          reason: "repair",
-          state: "re-checked",
-          cycle: 2,
-        },
-        { commit: "e".repeat(40), reason: "late", state: "unaddressed" },
-      ],
     })
   );
 
@@ -155,14 +143,6 @@ test("proof section renders the header, claim table, limits and fix lines in ord
       "</details>",
       "",
       "<details>",
-      "<summary>Fixes & no-ops</summary>",
-      "",
-      `- Fix \`${"e".repeat(40)}\`: late — unaddressed`,
-      `- Fix \`${"f".repeat(40)}\`: repair — re-checked in cycle 2`,
-      "",
-      "</details>",
-      "",
-      "<details>",
       "<summary>Artifacts (1)</summary>",
       "",
       "- [verification/2/a.json](verification/2/a.json)",
@@ -173,7 +153,7 @@ test("proof section renders the header, claim table, limits and fix lines in ord
   );
 });
 
-test("cycle metrics: proof section renders one line per cycle after the header and omits the block without cycles", () => {
+test("cycle metrics: proof section renders one line per cycle after the header", () => {
   const rendered = proofSection(
     proof({
       report: "verification/report.txt",
@@ -200,7 +180,6 @@ test("cycle metrics: proof section renders one line per cycle after the header a
     ),
     rendered
   );
-  assert.ok(!proofSection(proof()).includes("- **Cycles:**"));
 });
 
 test("proof section links every report besides the proof report", () => {
@@ -222,28 +201,6 @@ test("proof section links every report besides the proof report", () => {
     ),
     rendered
   );
-  assert.ok(!proofSection(proof()).includes("- **Reports:**"));
-});
-
-test("proof section lists each open re-check with its cycle, head and reason", () => {
-  const rendered = proofSection(
-    proof({
-      rechecks: [
-        { cycle: 3, head: HEAD, reason: "repair changed *behaviour*" },
-      ],
-    })
-  );
-
-  assert.ok(
-    rendered.includes(
-      [
-        "- **Re-check open:**",
-        `  - cycle 3 at \`${HEAD}\`: repair changed \\*behaviour\\*`,
-      ].join("\n")
-    ),
-    rendered
-  );
-  assert.ok(!proofSection(proof()).includes("Re-check open"));
 });
 
 test("proof section details a tested row by its check output when it has no action or observation", () => {
@@ -266,50 +223,6 @@ test("proof section details a tested row by its check output when it has no acti
   );
 });
 
-test("proof section renders each late fix state and escapes its reason and rationale", () => {
-  const rendered = proofSection(
-    proof({
-      fixes: [
-        {
-          commit: "a".repeat(40),
-          reason: "see [x](https://example.com) | cell",
-          state: "unaffected",
-          rationale: "docs only [y](https://example.com) | cell",
-        },
-        { commit: "b".repeat(40), reason: "repair", state: "unaddressed" },
-        {
-          commit: "c".repeat(40),
-          reason: "repair",
-          state: "re-checked",
-          cycle: 3,
-        },
-      ],
-    })
-  );
-
-  const lines = rendered.split("\n").filter((text) => text.startsWith("- Fix"));
-
-  // An unaddressed fix leads the fold ahead of the settled fixes, and none shows outside a fold.
-  const outside = rendered.slice(0, rendered.indexOf("<details"));
-
-  assert.doesNotMatch(outside, /Fix/u);
-  assert.ok(
-    rendered.indexOf(lines[0] ?? "") >
-      rendered.indexOf("<summary>Fixes & no-ops</summary>")
-  );
-  assert.deepEqual(
-    [lines[0], lines[2]],
-    [
-      `- Fix \`${"b".repeat(40)}\`: repair — unaddressed`,
-      `- Fix \`${"c".repeat(40)}\`: repair — re-checked in cycle 3`,
-    ]
-  );
-  assert.match(lines[1] ?? "", /^- Fix `a{40}`: .+ — unaffected: .+$/u);
-  assert.ok(rendered.includes("<summary>Fixes & no-ops</summary>"));
-  assert.doesNotMatch(rendered, /(?<!\\)\]\(https:/u);
-});
-
-// The opening tag of the claim block, or undefined without one.
 const claimsTag = (rows: ClaimRow[]) => {
   const lines = proofSection(proof({ rows })).split("\n");
 
@@ -322,33 +235,21 @@ test("proof section counts every grade, whatever the stored order", () => {
   const rendered = proofSection(
     proof({
       rows: [
-        bareRow({ id: "A0", grade: "observed" }),
-        bareRow({ id: "A1", grade: "tested" }),
-        bareRow({ id: "A6", grade: "inspected" }),
-        bareRow({ id: "A7", grade: "failed", issue: "2:V1" }),
-        bareRow({ id: "A2", grade: "not proved", reason: "owed" }),
-        bareRow({ id: "A3", grade: "tested" }),
-        bareRow({ id: "A4", grade: "not proved", reason: "owed" }),
-        bareRow({ id: "A5", grade: "not proved", reason: "owed" }),
+        bareRow({ id: "A1", grade: "failed", issue: "2:V1" }),
+        bareRow({ id: "A2", grade: "tested" }),
+        bareRow({ id: "A3", grade: "not proved", reason: "owed" }),
+        bareRow({ id: "A4", grade: "observed" }),
+        bareRow({ id: "A5", grade: "inspected" }),
+        bareRow({ id: "A6", grade: "tested" }),
       ],
     })
   );
 
   assert.ok(
     rendered.includes(
-      [
-        "- **How it was tested:**",
-        "  - Runtime claims (8): observed 1 · tested 2 · inspected 1 · not proved 3 · failed 1",
-        "  - Coverage limits: none",
-      ].join("\n")
+      "  - Runtime claims (6): observed 1 · tested 2 · inspected 1 · not proved 1 · failed 1\n"
     ),
     rendered
-  );
-  assert.ok(
-    !rendered
-      .slice(0, rendered.indexOf("<details"))
-      .includes("Unproved claims"),
-    "the unproved rows stay in the grade line and the Claims fold"
   );
 });
 
@@ -382,56 +283,6 @@ test("proof section states no claims or limits for an empty record", () => {
       "",
     ].join("\n")
   );
-});
-
-test("proof section renders a summary file with the target line and the same body", () => {
-  const rendered = renderVerificationSummary(proof({ rows: [claimRow()] }));
-
-  assert.ok(
-    rendered.startsWith(
-      "# Verification summary\n\n- **Target:** other tree (working tree or named revision)\n- **Outcome:** partial (cycle 2)\n"
-    )
-  );
-  assert.ok(rendered.includes("| A1 | REQ-1 | Login reaches dashboard |"));
-  assert.ok(rendered.endsWith("\n"));
-  assert.ok(!rendered.endsWith("\n\n"));
-});
-
-test("the verification summary file keeps raw run metadata inline instead of folding it", () => {
-  const rendered = renderVerificationSummary(
-    proof({
-      spec: { path: "docs/x.spec.md", hash: `sha256:${"c".repeat(64)}` },
-      report: "verification/report.txt",
-      reports: ["verification/1/report.txt"],
-      rechecks: [{ cycle: 3, head: HEAD, reason: "repair" }],
-      cycles: [{ cycle: 1, span: "pending", verifiers: 0, briefs: 1 }],
-    })
-  );
-
-  assert.ok(
-    rendered.includes(
-      [
-        "- **Outcome:** partial (cycle 2)",
-        `- **HEAD:** \`${HEAD}\``,
-        "- **Reason:** exercised",
-        `- **Spec:** \`docs/x.spec.md\` · sha256:${"c".repeat(12)}`,
-        "- **Report:** [verification/report.txt](verification/report.txt)",
-        "- **Reports:**",
-        "  - [verification/1/report.txt](verification/1/report.txt)",
-        "- **Cycles:**",
-        "  - cycle 1: pending · reports returned 0 · briefs rendered 1",
-        "- **How it was tested:**",
-        "  - Runtime claims: none recorded",
-        "  - Coverage limits: none",
-        "- **Re-check open:**",
-        `  - cycle 3 at \`${HEAD}\`: repair`,
-      ].join("\n")
-    ),
-    rendered
-  );
-  // Another tree's record carries no plan checks, so the summary names no automated check.
-  assert.doesNotMatch(rendered, /Checks run|Declared but not run/u);
-  assert.doesNotMatch(rendered, /Run metadata/u);
 });
 
 // SECTION: proof images
@@ -610,12 +461,9 @@ test("proof warnings list limits, concerns with dispositions, warnings and later
           alternative: "one lane...",
         },
       ],
-      warnings: [
-        "REQ-6 has no row (gap)",
-        "spec my_spec.md has no readable REQ list",
-      ],
       laterNoOps: [{ cycle: 3, reason: "no verifier launched" }],
-    })
+    }),
+    ["REQ-6 has no row (gap)", "spec my_spec.md has no readable REQ list"]
   );
 
   assert.ok(
@@ -642,7 +490,7 @@ test("proof warnings list limits, concerns with dispositions, warnings and later
         "</details>",
         "",
         "<details>",
-        "<summary>Fixes & no-ops</summary>",
+        "<summary>Later no-ops</summary>",
         "",
         "- No-op, cycle 3: no verifier launched",
       ].join("\n")

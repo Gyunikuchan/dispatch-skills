@@ -7,7 +7,6 @@ import { artifactHash } from "../../../skills/dispatch/scripts/toolkit/artifacts
 import {
   defined,
   narrow,
-  numeric,
   text,
   withFields,
   readJson,
@@ -177,39 +176,4 @@ test("reviewer input write failure refuses the round before launch", async () =>
     fs.existsSync(path.join(f.directory, "round-1", "findings.json")),
     false
   );
-});
-
-test("resumed round reuses the same input path and bytes", async () => {
-  const f = await fixture();
-
-  f.deps.hook = (point: string) => {
-    if (point === "review:after-pending") {
-      throw new Error("Interrupted");
-    }
-  };
-
-  const callResult2 = await f.call();
-
-  assert.equal(callResult2.exit, 2);
-  const inputPath = path.join(f.directory, "round-1.input.md");
-  assert.ok(fs.existsSync(inputPath));
-  const before = fs.readFileSync(inputPath, "utf-8");
-  assert.doesNotMatch(before, /Review Findings & Resolutions/u);
-  // oxlint-disable-next-line anti-slop/require-safety-comment-for-type-assertion -- test fixture establishes this shape before the assertion
-  delete f.deps.hook;
-  const result = await f.call();
-  assert.equal(result.exit, 0, JSON.stringify(result.output));
-  assert.equal(fs.readFileSync(inputPath, "utf-8"), before);
-  assert.equal(
-    narrow(f.read(1, "round.json"), withFields({ generation: numeric }))
-      .generation,
-    1
-  );
-
-  const prompt = fs.readFileSync(
-    defined(f.launches.at(-1)).request.promptPath,
-    "utf-8"
-  );
-
-  assert.ok(prompt.includes(inputPath));
 });

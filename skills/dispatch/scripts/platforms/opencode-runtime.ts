@@ -3,19 +3,17 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { setTimeout as delay } from "node:timers/promises";
 import { types } from "node:util";
 
 import { nodeErrorCode } from "../lib/fs-ext.ts";
-import {
-  hasText,
-  isNonBlank,
-  isPositiveInteger,
-  isRecord,
-  parseJson,
-} from "../lib/json.ts";
+import { hasText, isNonBlank, isRecord, parseJson, row } from "../lib/json.ts";
 import type { JsonObject, JsonValue } from "../lib/json.ts";
-import { row } from "../lib/usage/read.ts";
+import {
+  acquireLockFile,
+  nodeLockPorts,
+  pidState,
+  waiter,
+} from "../lib/lock-file.ts";
 import { killLogPath, startOwned } from "./owned-process.ts";
 import { sanitizeEnv } from "./process-policy.ts";
 import type {
@@ -98,8 +96,9 @@ const endpointOf = (config: JsonObject, providerId: string | undefined) => {
   return endpoint;
 };
 
-export const effectiveOpencodeLaunch = (
-  req: DelegateRequest,
+/** The model and endpoint that a launch asking for `requested` uses under the CLI's own configuration. */
+export const effectiveOpencodeSettings = (
+  requested: string | null,
   sources: JsonValue
 ) => {
   if (!Array.isArray(sources)) {
@@ -128,9 +127,9 @@ export const effectiveOpencodeLaunch = (
   }
 
   const model =
-    req.model ?? (typeof config["model"] === "string" ? config["model"] : null);
+    requested ?? (typeof config["model"] === "string" ? config["model"] : null);
 
-  return { ...req, model, endpoint: endpointOf(config, model?.split("/")[0]) };
+  return { model, endpoint: endpointOf(config, model?.split("/")[0]) };
 };
 
 export const readNativeOpencodeConfig = async (
@@ -222,7 +221,7 @@ export const readNativeOpencodeConfig = async (
       try {
         ports.unlink(file);
       } catch {
-        /* no credential-bearing introspection capture retained */
+        /* most runs write no kill log */
       }
     }
   }
@@ -299,12 +298,6 @@ const fetchModels = async (endpoint: string, timeoutMs: number) => {
   }
 };
 
-interface Owner {
-  host: string;
-  pid: number;
-  token: string;
-}
-
 const gpuLockPath = () =>
   path.join(
     fs.realpathSync(os.tmpdir()),
@@ -313,160 +306,39 @@ const gpuLockPath = () =>
     "opencode-local-gpu.lock"
   );
 
-/** Removes the lock of a dead process, and throws when its owner cannot be checked. */
-const lockIsFree = (file: string, host: string) => {
-  let saved: JsonValue;
+const GPU_LOCK_WAIT_MS = 30_000;
+const GPU_LOCK_POLL_MS = 25;
 
-  try {
-    saved = parseJson(fs.readFileSync(file, "utf-8"));
-  } catch (error) {
-    if (nodeErrorCode(error) === "ENOENT") {
-      return true;
-    }
-
-    throw new Error("gpu-lock-unverifiable", { cause: error });
-  }
-
-  const held = row(saved);
-  const pid = held?.["pid"];
-
-  if (
-    held?.["host"] !== host ||
-    !isPositiveInteger(pid) ||
-    typeof held["token"] !== "string" ||
-    !held["token"]
-  ) {
-    throw new Error("gpu-lock-foreign-or-unverifiable");
-  }
-
-  try {
-    process.kill(pid, 0);
-
-    return false;
-  } catch (error) {
-    if (nodeErrorCode(error) !== "ESRCH") {
-      throw new Error("gpu-lock-owner-unverifiable", { cause: error });
-    }
-
-    fs.unlinkSync(file);
-
-    return true;
-  }
-};
-
+/** Resolves to the release of the one lock that every local-model launch of this machine takes. */
 export const acquireGpuLock = async (
-  timeoutMs = 30_000,
+  timeoutMs: number,
   file = gpuLockPath()
 ) => {
-  fs.mkdirSync(path.dirname(file), { recursive: true });
+  const ports = nodeLockPorts();
+  const { host } = ports;
 
-  const owner: Owner = {
-    host: os.hostname(),
-    pid: process.pid,
-    token: crypto.randomUUID(),
-  };
+  const wait = waiter(
+    ports,
+    Math.min(GPU_LOCK_WAIT_MS, timeoutMs),
+    GPU_LOCK_POLL_MS
+  );
 
-  const guard = `${file}.guard`;
-  const deadline = Date.now() + Math.max(0, Math.min(30_000, timeoutMs));
+  // The token separates two launches of one process.
+  const ours = { host, pid: process.pid, token: crypto.randomUUID() };
 
-  const guardOnce = () => {
-    try {
-      return fs.openSync(guard, "wx", 0o600);
-    } catch (error) {
-      if (nodeErrorCode(error) === "EEXIST") {
-        return null;
-      }
-
-      throw error;
-    }
-  };
-
-  for (;;) {
-    const fd = guardOnce();
-    let acquired = false;
-
-    if (fd !== null) {
-      try {
-        if (lockIsFree(file, owner.host)) {
-          fs.writeFileSync(file, JSON.stringify(owner), {
-            flag: "wx",
-            mode: 0o600,
-          });
-          acquired = true;
-        }
-      } finally {
-        fs.closeSync(fd);
-        fs.unlinkSync(guard);
-      }
+  return await acquireLockFile(file, ours, ports, async ({ bytes, owner }) => {
+    if (hasText(bytes) && owner?.host !== host) {
+      throw new Error("gpu-lock-foreign-or-unverifiable");
     }
 
-    if (acquired) {
-      let released = false;
-      let pending: Promise<void> | null = null;
-
-      return async () => {
-        if (released) {
-          return;
-        }
-
-        pending ??= (async () => {
-          const until = Date.now() + 30_000;
-          let releaseFd: number | null = null;
-
-          while (releaseFd === null) {
-            releaseFd = guardOnce();
-
-            if (releaseFd !== null) {
-              break;
-            }
-
-            if (Date.now() >= until) {
-              throw new Error("gpu-lock-release-guard-unavailable");
-            }
-
-            // oxlint-disable-next-line eslint/no-await-in-loop -- release retries are a bounded sequential poll.
-            await delay(Math.min(25, until - Date.now()));
-          }
-
-          try {
-            try {
-              const current = parseJson(fs.readFileSync(file, "utf-8"));
-
-              if (current === null) {
-                throw new Error("gpu-lock-unverifiable");
-              }
-
-              if (isRecord(current) && current["token"] === owner.token) {
-                fs.unlinkSync(file);
-              }
-            } catch (error) {
-              if (nodeErrorCode(error) !== "ENOENT") {
-                throw error;
-              }
-            }
-
-            released = true;
-          } finally {
-            fs.closeSync(releaseFd);
-            fs.unlinkSync(guard);
-          }
-          // oxlint-disable-next-line promise/prefer-await-to-callbacks -- catch clears the cached pending slot before rethrow; await alone cannot reset it.
-        })().catch((error: unknown) => {
-          pending = null;
-          throw error;
-        });
-
-        await pending;
-      };
+    if (owner && pidState(owner.pid) === "other-user") {
+      throw new Error("gpu-lock-owner-unverifiable");
     }
 
-    if (Date.now() >= deadline) {
+    if (!(await wait())) {
       throw new Error("gpu-lock-timeout");
     }
-
-    // oxlint-disable-next-line eslint/no-await-in-loop -- lock acquisition is a bounded sequential poll.
-    await delay(Math.min(25, deadline - Date.now()));
-  }
+  });
 };
 
 export interface PreparePorts {

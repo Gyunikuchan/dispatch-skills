@@ -46,7 +46,7 @@ test("toolkit stays within the structural size limits", () => {
     .reduce((total, { text }) => total + text.split("\n").length - 1, 0);
 
   const sizes: [string, number, number][] = [
-    ["toolkit source lines", lines, 78_074],
+    ["toolkit source lines", lines, 77_780],
     ["ledger kinds", KINDS.length, 14],
     ["SKILL.md bytes", Buffer.byteLength(readSkill("SKILL.md")), 6800],
     // Every run reads `hostRules` at its start.
@@ -62,7 +62,7 @@ test("toolkit stays within the structural size limits", () => {
   );
 });
 
-// NOTE: about 1% above the largest pair, and under 75% of `SKILL.md` plus the implement guide before its split by phase (16,512 B).
+// About 1% above the largest pair when set.
 const GUIDE_LIMIT = 16_100;
 
 test("SKILL.md plus any one verb guide file stays within the guide limit", () => {
@@ -82,7 +82,6 @@ test("SKILL.md plus any one verb guide file stays within the guide limit", () =>
   );
 });
 
-// Split dense prose first; raise this cap only with the reason beside it.
 test("reference prose lines stay within the line byte cap", () => {
   const files = [
     "skills/dispatch/SKILL.md",
@@ -110,7 +109,7 @@ test("reference prose lines stay within the line byte cap", () => {
   );
 });
 
-// NOTE: the prose rule alone let the file double, so one ceiling holds every section that `help` serves; a `##` group prints all its sections and is exempt.
+// One ceiling holds every section that `help` serves; a `##` group prints all its sections and is exempt.
 const HELP_SECTION_CEILING = 6750;
 
 test("every help section stays within the section ceiling", () => {

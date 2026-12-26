@@ -184,7 +184,6 @@ const inlineSpan = (s: string, open: number, later: string) => {
   return { out, open: pending };
 };
 
-// True when the next non-blank line at `level` is indented by 4 or more (indented code continues).
 const nextIndentedAt = (
   full: { level: number; rest: string }[],
   from: number,
@@ -498,8 +497,6 @@ const startsBlock = (content: string, width: number) => {
   );
 };
 
-// SECTION: inline
-
 // Keeps code spans, escapes, autolinks, inline HTML and link destinations verbatim;
 // rewrites flanking `_`/`__` emphasis to `*`/`**`, collapses whitespace and trims the end.
 const inline = (s: string) => inlineSpan(s, 0, "").out;
@@ -634,7 +631,6 @@ const renderProse = (b: Block, open: number, later: string) => {
   };
 };
 
-// Index of the first block of the paragraph run containing blocks[index] (same blockquote level).
 const paragraphRunStart = (blocks: Block[], index: number) => {
   const level = blocks[index]?.level;
   let j = index;

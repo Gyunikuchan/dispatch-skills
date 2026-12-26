@@ -1,10 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import type {
-  MeasuredUsage,
-  Generation,
-} from "../../../skills/dispatch/scripts/lib/usage/rows.ts";
+import type { MeasuredUsage } from "../../../skills/dispatch/scripts/lib/usage/launch-usage.ts";
+import type { Generation } from "../../../skills/dispatch/scripts/lib/usage/store.ts";
 import {
   measureLaunch,
   savedBaseline,

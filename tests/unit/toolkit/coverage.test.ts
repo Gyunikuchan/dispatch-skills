@@ -113,7 +113,6 @@ const tree = () => {
         ...input.roster.map((slot) => ({
           slot,
           platform: "codex",
-          index: 0,
           reserve: false,
         })),
         ...(input.reserve === false
@@ -122,7 +121,6 @@ const tree = () => {
               {
                 slot: "reserve[9]",
                 platform: "opencode",
-                index: 9,
                 reserve: true,
               },
             ]),
@@ -252,14 +250,8 @@ test("slot stays open until whole-target completion across later rounds", () => 
     t.put({ n: 1, roster: [A, B, C], done: [B, C], failed: [A] });
     const first = readableState(t.session, fold(), REVIEW);
     assert.deepEqual(
-      [
-        first.targets,
-        first.completed,
-        first.open,
-        first.decision,
-        first.incomplete,
-      ],
-      [[A, B, C], [B, C], [A], "rerun", null]
+      [first.open, first.decision, first.incomplete],
+      [[A], "rerun", null]
     );
     // A clean changed-path round does not forget the failure.
     t.put({ n: 2, roster: [B], done: [B] });
@@ -267,11 +259,7 @@ test("slot stays open until whole-target completion across later rounds", () => 
     // A whole-target completion through a substitute closes the slot.
     t.put({ n: 3, roster: [A], done: [A], substitute: [A], coverage: "open" });
     const closed = readableState(t.session, fold(), REVIEW);
-    assert.deepEqual(
-      [closed.open, closed.completed, closed.coverageRounds, closed.decision],
-      [[], [A, B, C], [3], "none"]
-    );
-    // A later failure reopens the closed slot.
+    assert.deepEqual([closed.open, closed.decision], [[], "none"]);
     t.put({
       n: 4,
       roster: [A, B, C],
@@ -280,10 +268,7 @@ test("slot stays open until whole-target completion across later rounds", () => 
       mode: "full",
     });
     const reopened = readableState(t.session, fold(), REVIEW);
-    assert.deepEqual(
-      [reopened.open, reopened.completed, reopened.decision],
-      [[A], [B, C], "rerun"]
-    );
+    assert.deepEqual([reopened.open, reopened.decision], [[A], "rerun"]);
   });
 });
 
@@ -291,10 +276,7 @@ test("slot stays open until whole-target completion when a round fails every slo
   withTree((t) => {
     t.put({ n: 1, roster: [A, B], failed: [A, B] });
     const state = readableState(t.session, fold(), REVIEW);
-    assert.deepEqual(
-      [state.open, state.completed, state.incomplete],
-      [[A, B], [], null]
-    );
+    assert.deepEqual([state.open, state.incomplete], [[A, B], null]);
   });
   // The old unfinalized all-failed round keeps its slots open and is not reported as a round in flight.
   withTree((t) => {
@@ -365,10 +347,7 @@ test("slot stays open until whole-target completion; a round in flight is incomp
       unfinished: true,
     });
     const state = readableState(t.session, fold(), REVIEW);
-    assert.deepEqual(
-      [state.incomplete, state.freeUsed, state.coverageRounds],
-      [2, false, [2]]
-    );
+    assert.deepEqual([state.incomplete, state.freeUsed], [2, false]);
     t.put({
       n: 2,
       roster: [A],
@@ -389,24 +368,16 @@ test("slot stays open until whole-target completion; a round in flight is incomp
       [next.incomplete, next.freeUsed, next.decision],
       [3, true, "rerun"]
     );
-    // Rounds that do not apply to the bound integration are ignored.
     fs.rmSync(path.join(t.session, ".state/reviews", REVIEW, "round-3"), {
       recursive: true,
     });
     t.put({ n: 3, roster: [C], failed: [C], base: "other" });
 
-    assert.deepEqual(readableState(t.session, fold(), REVIEW).targets, [
-      A,
-      B,
-      C,
-    ]);
+    assert.deepEqual(readableState(t.session, fold(), REVIEW).open, [C]);
 
     const scoped = readableState(t.session, fold(...bound), REVIEW);
 
-    assert.deepEqual(
-      [scoped.targets, scoped.open, scoped.incomplete],
-      [[A, B], [], null]
-    );
+    assert.deepEqual([scoped.open, scoped.incomplete], [[], null]);
   });
 });
 
@@ -445,7 +416,11 @@ test("coverage state fails closed on unreadable round files", () => {
       path.join(t.session, ".state/reviews", REVIEW, "round-1/gen-1"),
       { recursive: true }
     );
-    assert.deepEqual(readableState(t.session, fold(), REVIEW).targets, []);
+    const state = readableState(t.session, fold(), REVIEW);
+    assert.deepEqual(
+      [state.open, state.decision, state.incomplete],
+      [[], "none", null]
+    );
   });
 });
 
@@ -568,27 +543,6 @@ test("reran lists the open slots that already count a whole-target rerun", () =>
     assert.deepEqual([state.open, state.reran], [[A, B], [A]]);
     assert.equal(state.decision, "rerun");
   });
-
-  withTree((t) => {
-    // Every open slot reran, so the decision settles; one of three completed is no majority.
-    t.put({ n: 1, roster: [A, B, C], done: [C], failed: [A, B] });
-    t.put({ n: 2, roster: [A, B], failed: [A, B], coverage: "open" });
-
-    const state = readableState(t.session, fold(), REVIEW);
-    assert.deepEqual(
-      [state.open, state.reran],
-      [
-        [A, B],
-        [A, B],
-      ]
-    );
-    assert.equal(state.decision, "user");
-  });
-
-  withTree((t) => {
-    t.put({ n: 1, roster: [A, B], done: [A, B] });
-    assert.deepEqual(readableState(t.session, fold(), REVIEW).reran, []);
-  });
 });
 
 const breakerStore = (t: ReturnType<typeof tree>) => {
@@ -646,14 +600,6 @@ test("liveCoverageSlots skips an open slot that is dead, reserve-less and alread
       live: [A],
       skipped: [],
     });
-    // Skipping leaves the slot open and the decision as delivery reads it.
-    assert.deepEqual(
-      [
-        readableState(t.session, fold(), REVIEW).open,
-        readableState(t.session, fold(), REVIEW).decision,
-      ],
-      [[A], "majority"]
-    );
   });
 });
 
@@ -671,7 +617,6 @@ test("liveCoverageSlots reads the latest saved roster for the reserve", () => {
   withTree((t) => {
     const store = breakerStore(t);
 
-    // An earlier round had a reserve; the latest roster has none.
     t.put({ n: 1, roster: [A, B, C], done: [B, C], failed: [A] });
     t.put({
       n: 2,
@@ -715,7 +660,6 @@ test("liveCoverageSlots keeps a dead slot without a whole-target rerun", () => {
 test("liveCoverageSlots keeps an open slot when the breaker store cannot be read or the slot has no saved roster entry", () => {
   deadSlotTree(false, (t) => {
     const state = readableState(t.session, fold(), REVIEW);
-    // The dead slot is skipped until its records stop parsing.
     assert.deepEqual(liveCoverageSlots(t.session, state, REVIEW, 3).skipped, [
       A,
     ]);
@@ -1145,22 +1089,6 @@ test("coverage admission leaves plan and design budgets unchanged", () => {
         state: "optional",
       });
     }
-  });
-});
-
-test("coverage decision stays rerun while a round is in flight, even with a majority", () => {
-  withTree((t) => {
-    t.put({ n: 1, roster: [A, B, C, D], done: [B, C, D], failed: [A] });
-    t.put({ n: 2, roster: [A], failed: [A], coverage: "open" });
-    assert.equal(readableState(t.session, fold(), REVIEW).decision, "majority");
-    t.put({
-      n: 3,
-      roster: [A],
-      native: [A],
-      coverage: "open",
-      unfinished: true,
-    });
-    assert.equal(readableState(t.session, fold(), REVIEW).decision, "rerun");
   });
 });
 

@@ -22,6 +22,7 @@ import {
 import { writeJson } from "./files.ts";
 import { defined } from "./guards.ts";
 import type { JsonObject } from "./guards.ts";
+import { CLEAN } from "./review-fixture.ts";
 
 // SECTION: One stored round
 
@@ -120,12 +121,10 @@ export const saveRound = (
 
 // SECTION: The rows of a round
 
-const CLEAN_REPLY = JSON.stringify({ status: "CLEAN", findings: [] });
-
 export const doneSlot = (slot: string, over: JsonObject = {}) => ({
   slot,
   state: "done",
-  text: CLEAN_REPLY,
+  text: CLEAN,
   ...over,
 });
 

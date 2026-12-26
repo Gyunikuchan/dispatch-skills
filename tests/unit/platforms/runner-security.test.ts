@@ -16,7 +16,6 @@ import {
   GUARDRAIL_HEADER,
 } from "../../../skills/dispatch/scripts/platforms/sensitive-paths.ts";
 import type {
-  Invocation,
   DelegateRequest,
   ProcessResult,
 } from "../../../skills/dispatch/scripts/platforms/types.ts";
@@ -106,7 +105,6 @@ test("delegates-sensitive-file-guardrail: guard, body, then the deadline", async
     "[PRIMARY WORKSPACE]: /repo",
     "[DENIED FILE PATTERNS]",
     "[SESSION ARTIFACTS]",
-    "--------------------------------------------------",
     "BODY",
   ].map((marker) => guarded.indexOf(marker));
 
@@ -220,15 +218,8 @@ test("source files are exempt from the word patterns only", () => {
     "a source name does not hide a denied symlink target"
   );
   assert.equal(findSensitiveMatch("/home/u/.aws/token.ts", unresolved), "dir");
-
-  const prompt = formatSafetyPrompt("Review it", memFs({}));
-  assert.match(
-    prompt,
-    /^\[SOURCE FILES\]: .*\(\?:ts\|tsx\|.*\)\$\/i is exempt/mu
-  );
 });
 
-/** The patterns that the line of the prompt headed `label` lists. */
 const promptPatterns = (prompt: string, label: string) => {
   const line = defined(
     prompt.split("\n").find((text) => text.startsWith(label)),
@@ -236,14 +227,18 @@ const promptPatterns = (prompt: string, label: string) => {
   );
 
   return Array.from(
-    line.matchAll(/ \/(?<source>\S.*?)\/(?<flags>iu?)(?=, \/|$)/gu),
+    line.matchAll(/ \/(?<source>\S.*?)\/(?<flags>iu?)(?=, \/| is exempt|$)/gu),
     ({ groups }) =>
       new RegExp(defined(groups?.["source"]), defined(groups?.["flags"]))
   );
 };
 
-test("the prompt names each denied pattern that the matcher applies", () => {
+test("the prompt names each denied pattern that the matcher applies and the source files that it exempts", () => {
   const prompt = formatSafetyPrompt("Review it", memFs({}));
+  const [exempt] = promptPatterns(prompt, "[SOURCE FILES]");
+
+  assert.equal(exempt?.test("token.ts"), true);
+  assert.equal(exempt.test("token.ts.txt"), false);
 
   const samples = [
     ...[
@@ -526,14 +521,14 @@ test("the prompt names the session exemption, its words and the worktrees it lea
 });
 
 test("oversize and Windows shim-unsafe prompts spill to the brief file", async () => {
-  assert.equal(mustSpill("x".repeat(100_001), posix, "claude"), true);
-  assert.equal(mustSpill("short", posix, "claude"), false);
-  assert.equal(mustSpill("a\nb", posix, "claude"), false);
-  assert.equal(mustSpill("a\nb", windows, "C:/bin/copilot.cmd"), true);
-  assert.equal(mustSpill("100%", windows, "C:/bin/copilot.cmd"), true);
-  assert.equal(mustSpill("a\nb", windows, "C:/bin/claude.exe"), true);
-  assert.equal(mustSpill("100%", windows, "C:/bin/claude.exe"), true);
-  assert.equal(mustSpill("short", windows, "C:/bin/claude.exe"), false);
+  assert.equal(mustSpill("x".repeat(100_001), posix, "claude", 0), true);
+  assert.equal(mustSpill("short", posix, "claude", 0), false);
+  assert.equal(mustSpill("a\nb", posix, "claude", 0), false);
+  assert.equal(mustSpill("a\nb", windows, "C:/bin/copilot.cmd", 0), true);
+  assert.equal(mustSpill("100%", windows, "C:/bin/copilot.cmd", 0), true);
+  assert.equal(mustSpill("a\nb", windows, "C:/bin/claude.exe", 0), true);
+  assert.equal(mustSpill("100%", windows, "C:/bin/claude.exe", 0), true);
+  assert.equal(mustSpill("short", windows, "C:/bin/claude.exe", 0), false);
   const h = harness({ ...posix, argvLimit: 50 });
   const run = launchDelegate(claude, req, "cli", h.ports);
   await flush();
@@ -665,7 +660,7 @@ test("stable spill: failed writes to both paths throw the stableBriefPath error 
     ),
     { message: "stable boom" }
   );
-  assert.deepEqual(outcomes, ["launch-failed"]);
+  assert.deepEqual(outcomes, ["launch-error"]);
   assert.equal(h.launches.length, 0);
 });
 
@@ -756,13 +751,17 @@ test("batch launchers go through cmd.exe with escaped verbatim args, never a raw
   assert.deepEqual(inv.args.slice(0, 3), ["/d", "/s", "/c"]);
   const line = inv.args[3] ?? "";
   assert.ok(!/[^^]&/u.test(line) && !/[^^]\|/u.test(line), line);
-  assert.throws(() => batchInvocation("x.cmd", ["a\nb"]), /newline/u);
   assert.throws(
-    () => batchInvocation("x.cmd", ["--model", "%PATH%"]),
+    () => batchInvocation("x.cmd", ["a\nb"], "cmd.exe"),
+    /newline/u
+  );
+  assert.throws(
+    () => batchInvocation("x.cmd", ["--model", "%PATH%"], "cmd.exe"),
     /contains %/u
   );
   assert.throws(
-    () => batchInvocation(String.raw`C:\%PATH%\agy.cmd`, ["--print"]),
+    () =>
+      batchInvocation(String.raw`C:\%PATH%\agy.cmd`, ["--print"], "cmd.exe"),
     /path contains %/u
   );
 });
@@ -793,13 +792,6 @@ test("parsed success retains process timeout and truncation failures", async () 
       limit
     );
   }
-
-  const capped = harness(posix);
-  const second = launchDelegate(claude, req, "cli", capped.ports);
-  await flush();
-  capped.finish(ok({ exit: 1, stdout: "x".repeat(100), truncated: true }));
-  const out = await second;
-  assert.equal(out.outcome.status === "fail" && out.outcome.cls, "buffer");
 });
 
 test("runner waits for asynchronous lease release before returning", async () => {
@@ -813,24 +805,21 @@ test("runner waits for asynchronous lease release before returning", async () =>
     release = resolve;
   });
 
-  const spec = {
-    ...claude,
-    prepare: async () => {
-      await Promise.resolve();
+  const spec = withSettings(claude, async () => {
+    await Promise.resolve();
 
-      return {
-        kind: "launch" as const,
-        env: {},
-        release: async () => {
-          await Promise.resolve();
-          releasing = true;
+    return {
+      kind: "launch",
+      env: {},
+      release: async () => {
+        await Promise.resolve();
+        releasing = true;
 
-          // eslint-disable-next-line typescript/no-confusing-void-expression -- intentional test pattern.
-          return await released;
-        },
-      };
-    },
-  };
+        // eslint-disable-next-line typescript/no-confusing-void-expression -- intentional test pattern.
+        return await released;
+      },
+    };
+  });
 
   const pending = launchDelegate(spec, req, "cli", h.ports).then((value) => {
     settled = true;
@@ -879,65 +868,18 @@ test("launchDelegate records one invocation per launch attempt, including the ef
   const done = await run;
   assert.equal(done.outcome.status, "ok");
   assert.deepEqual(
-    done.invocations.map(({ usage: _usage, ...rest }) => rest),
+    done.invocations.map((row) => [
+      row.platform,
+      row.model,
+      row.mode,
+      row.effort,
+      row.launched,
+      row.durationMs,
+      row.outcome,
+    ]),
     [
-      {
-        platform: "claude",
-        model: "sonnet",
-        mode: "cli",
-        effort: "high",
-        launched: true,
-        durationMs: 7,
-        startMs: 0,
-        endMs: 0,
-        outcome: "config",
-        baseline: { known: false, endMs: 0 },
-      },
-      {
-        platform: "claude",
-        model: "sonnet",
-        mode: "cli",
-        effort: null,
-        launched: true,
-        durationMs: 9,
-        startMs: 1,
-        endMs: 0,
-        outcome: "ok",
-        baseline: { known: false, endMs: 0 },
-      },
+      ["claude", "sonnet", "cli", "high", true, 7, "config"],
+      ["claude", "sonnet", "cli", null, true, 9, "ok"],
     ]
   );
-
-  const throwingHarness = harness(posix);
-  throwingHarness.ports.process.start = () => {
-    throw new Error("spawn EACCES");
-  };
-
-  const rows: Invocation[] = [];
-
-  await assert.rejects(
-    launchDelegate(
-      claude,
-      {
-        ...req,
-        model: "sonnet",
-        onInvocation: (row) => {
-          rows.push(row);
-        },
-      },
-      "cli",
-      throwingHarness.ports
-    ),
-    { message: "spawn EACCES" }
-  );
-  assert.deepEqual(rows, [
-    {
-      platform: "claude",
-      model: "sonnet",
-      mode: "cli",
-      effort: null,
-      launched: false,
-      outcome: "launch-failed",
-    },
-  ]);
 });

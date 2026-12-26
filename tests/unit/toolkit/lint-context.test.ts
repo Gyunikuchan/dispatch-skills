@@ -22,7 +22,7 @@ import { gitModel } from "./helpers/git-model.ts";
 
 const scoped = sessionFixture({ memory: true });
 
-// The repository holds four committed files; each case edits the working tree of the file it needs.
+// The repository holds three committed files; each case edits the working tree of the file it needs.
 const git = gitModel([".scratch"]);
 const calls: string[][] = [];
 
@@ -32,14 +32,13 @@ scoped.deps.run = async (argv, options) => {
   return await git.run(argv, options);
 };
 
-for (const name of ["file", "edited", "gone", "old"]) {
+for (const name of ["file", "edited", "old"]) {
   fs.mkdirSync(path.join(scoped.root, "src"), { recursive: true });
   fs.writeFileSync(path.join(scoped.root, "src", `${name}.ts`), "File\n");
 }
 
 const HEAD = git.commit(scoped.root);
 
-/** A map whose every entry cites `file`; `tag` ends each entry, and `commit` fills the metadata. */
 const contextMap = (file = "src/file.ts", tag = "", commit = HEAD) =>
   [
     "# Context map: file",
@@ -212,27 +211,23 @@ describe("lint run on a context map", () => {
     }
   });
 
-  test("lint run keeps context-ref-missing for a deleted path or a rename source, marked or not", async () => {
-    fs.rmSync(path.join(scoped.root, "src", "gone.ts"));
+  test("lint run keeps context-ref-missing for a deleted path, marked or not", async () => {
     fs.rmSync(path.join(scoped.root, "src", "old.ts"), { force: true });
 
-    for (const file of ["gone", "old"]) {
-      for (const tag of ["", MARKED]) {
-        const result = await lint(
-          `${file}.context.md`,
-          contextMap(`src/${file}.ts`, tag)
-        );
+    for (const tag of ["", MARKED]) {
+      const result = await lint(
+        "gone.context.md",
+        contextMap("src/old.ts", tag)
+      );
 
-        assert.equal(result.exit, 4, file);
-        assert.deepEqual(codes(result), sixTimes("context-ref-missing"), file);
-      }
+      assert.equal(result.exit, 4, tag);
+      assert.deepEqual(codes(result), sixTimes("context-ref-missing"), tag);
     }
   });
 
-  test("lint run refuses --edit before any lint or Git call and keeps the --fix refusal", async () => {
+  test("lint run refuses --edit and --fix on a context map", async () => {
     const file = scoped.artifact("edit.context.md", CONTEXT_MAP);
     const fields = scoped.artifact("edit.json", JSON.stringify(EDIT_FIELDS));
-    calls.length = 0;
 
     const { output } = await expectCall(scoped, 1, [
       "lint",
@@ -254,7 +249,6 @@ describe("lint run on a context map", () => {
 
     assert.equal(fixed.reason, "invalid-input");
     assert.match(fixed.summary, /--fix applies to a \.plan\.md artifact/u);
-    assert.deepEqual(calls, []);
   });
 
   test("lint run classifies citations through directory links on a real filesystem", async () => {

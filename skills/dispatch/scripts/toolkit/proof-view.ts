@@ -11,13 +11,11 @@ import { rowsOf } from "./records.ts";
 import type { Fold } from "./records.ts";
 import {
   lateFixes,
-  openRechecks,
   proofOf,
   verificationCycles,
   verificationRows,
 } from "./verification-state.ts";
 import type {
-  LateFix,
   VerificationCycle,
   VerificationRow,
   VerificationTarget,
@@ -44,14 +42,12 @@ export interface ProofView {
   report?: string;
   /** The other cycle and lane reports of the selected records. */
   reports: string[];
-  rechecks: { cycle: number; head: string; reason: string }[];
   artifacts: string[];
   rows: ClaimRow[];
   limits: LimitEntry[];
   concerns: ProofConcern[];
   /** The requirements of the spec that no claim names. */
   gaps?: string[];
-  warnings: string[];
   cycles: {
     cycle: number;
     span: VerificationCycle["span"];
@@ -59,13 +55,6 @@ export interface ProofView {
     briefs: number;
   }[];
   laterNoOps: { cycle: number; reason: string }[];
-  fixes: {
-    commit: string;
-    reason: string;
-    state: LateFix["state"];
-    cycle?: number;
-    rationale?: string;
-  }[];
 }
 
 // SECTION: Warnings
@@ -215,14 +204,6 @@ export const proofView = (
       specHash !== undefined && { spec: { path: spec, hash: specHash } }),
     ...(report !== undefined && { report }),
     reports,
-    rechecks:
-      target === "integration"
-        ? openRechecks(fold).map(({ data }) => ({
-            cycle: data.cycle,
-            head: data.head,
-            reason: data.reason,
-          }))
-        : [],
     artifacts: artifacts ?? [],
     rows: table.rows,
     limits: table.limits,
@@ -244,7 +225,6 @@ export const proofView = (
       };
     }),
     ...(gaps !== undefined && { gaps }),
-    warnings: proofWarnings(fold, target),
     cycles: verificationCycles(fold)
       .filter((entry) => viewSeqs.has(entry.record?.seq ?? 0))
       .map(({ cycle, span, verifiers, briefs }) => ({
@@ -259,17 +239,5 @@ export const proofView = (
         cycle: record.data.cycle,
         reason: record.data.reason,
       })),
-    fixes:
-      target === "integration"
-        ? lateFixes(fold).fixes.map(
-            ({ commit, reason, state, cycle, rationale }) => ({
-              commit,
-              reason,
-              state,
-              ...(cycle !== undefined && { cycle }),
-              ...(rationale !== undefined && { rationale }),
-            })
-          )
-        : [],
   };
 };

@@ -1,5 +1,4 @@
 import assert from "node:assert/strict";
-import fs from "node:fs";
 import path from "node:path";
 
 import { readManifest } from "../../../../skills/dispatch/scripts/lib/session.ts";
@@ -12,9 +11,7 @@ import { jsonObject, narrow } from "../../../helpers/guards.ts";
 import type { JsonObject } from "../../../helpers/guards.ts";
 import {
   integrationDir,
-  recordFinished,
   recordLaunched,
-  recordOpened,
   recordPlanChecks,
   recordBound,
   recordLevel,
@@ -24,6 +21,12 @@ import {
 import { expectCall } from "../../../helpers/session-call.ts";
 import { sessionFixture } from "../../../helpers/session-world.ts";
 import { gitModel } from "./git-model.ts";
+import {
+  landTask,
+  launchWriter,
+  openCheckout,
+  submitWriter,
+} from "./integration-git.ts";
 import { skipLowApproval } from "./session.ts";
 
 export const PLAN = planOf([
@@ -42,7 +45,6 @@ export const PLAN = planOf([
   },
 ]);
 
-// Comparisons that are not about the guide drop it.
 export const withoutGuide = (value: unknown) => {
   assert.ok(jsonObject(value));
 
@@ -54,10 +56,9 @@ export const withoutGuide = (value: unknown) => {
 // A session of PLAN whose integration and writer checkouts live in the Git model; each helper appends the records that the toolkit writes between two resumes.
 export const resumeSession = async (
   source = PLAN,
-  files: Record<string, string> = {},
-  memory = true
+  files: Record<string, string> = {}
 ) => {
-  const f = sessionFixture({ memory });
+  const f = sessionFixture({ memory: true });
   const git = gitModel([".scratch"]);
   f.deps.run = git.run;
   // The session runs at `low`, where plan approval is skipped only by config.
@@ -119,39 +120,26 @@ export const resumeSession = async (
     tree,
     plan,
     open: async () => {
-      git.worktree(integration, base);
-      await recordOpened(f, base);
+      await openCheckout(f, git, base);
     },
-    // Launch `task`; `checkedOut: false` leaves the recorded worktree absent.
+    // `checkedOut: false` leaves the recorded worktree absent.
     launch: async (task: string, launch = 1, checkedOut = true) => {
-      const dir = path.join(f.session, writerPath(task, launch));
-
       if (checkedOut) {
-        git.worktree(dir, base);
+        return await launchWriter(f, git, task, launch, base);
       }
 
       await recordLaunched(f, task, base, launch);
 
-      return dir;
+      return path.join(f.session, writerPath(task, launch));
     },
-    finish: async (task: string, launch = 1) => {
-      const dir = path.join(f.session, writerPath(task, launch));
-      fs.writeFileSync(path.join(dir, "src/file.ts"), `${task} candidate\n`);
-      const candidate = git.commit(dir, `${task} candidate`);
-
-      await recordFinished(f, task, candidate, launch);
-
-      return candidate;
-    },
+    finish: async (task: string, launch = 1) =>
+      await submitWriter(f, git, task, launch, {
+        "src/file.ts": `${task} candidate\n`,
+      }),
     integrate: async (task: string, candidate: string) => {
       await add("integrate", { phase: "started", task, candidate });
-      await add("integrate", {
-        phase: "done",
-        task,
-        commit: git.commit(integration, `integrate ${task}`),
-      });
+      await landTask(f, git, task);
     },
-    // One evidence row per plan command (all by default), recorded at `at`.
     evidence: async (at: string, exit = 0, commands?: string[]) => {
       await recordPlanChecks(f, at, {
         run: `run-${rows().records.length}`,

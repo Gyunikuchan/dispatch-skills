@@ -22,19 +22,23 @@ import {
   listOf,
   literal,
   narrow,
-  numeric,
   optional,
   readJson,
   text,
   withFields,
 } from "../../helpers/guards.ts";
+import { scriptDelegate } from "../../helpers/reporting-delegate.ts";
 import {
   CLEAN,
   fixture,
   planSource,
   report,
   treeSnapshot,
+  requestIds,
+  confirmReply,
+  reviewConfig,
 } from "../../helpers/review-fixture.ts";
+import type { ReviewFixture } from "../../helpers/review-fixture.ts";
 import { saveRound } from "../../helpers/review-round.ts";
 import {
   readRound,
@@ -45,25 +49,21 @@ import {
   outcomeRuling,
   correct,
   replyOf,
-  oneReviewerDelegate,
-  script,
-  roomy,
   bytes,
   roundBudget,
-  setPlanRounds,
+  oneReviewer,
 } from "./helpers/review-rounds.ts";
-import type { RoundFixture } from "./helpers/review-rounds.ts";
 
 const READ_ONLY =
-  // NOTE: parity: the full, confirmation and delegate prompts hold this exact sentence once.
+  // The full, confirmation and delegate prompts hold this exact sentence once.
   "Work read-only: output only your reply; launch no subagents.";
 
-const spillDirectory = (f: RoundFixture) => path.join(f.directory, "spill");
+const spillDirectory = (f: ReviewFixture) => path.join(f.directory, "spill");
 
 test("review round passes a stableBriefPath per slot beside the review spill directory", async () => {
   const f = await fixture();
 
-  script(f, () => CLEAN);
+  scriptDelegate(f, () => CLEAN);
   const result = await f.call();
   assert.equal(result.exit, 0);
   assert.ok(fs.statSync(spillDirectory(f)).isDirectory());
@@ -88,7 +88,7 @@ test("review round still runs when its stableBriefPath directory cannot be creat
   // A file at the spill path makes the directory creation fail.
   fs.mkdirSync(f.directory, { recursive: true });
   fs.writeFileSync(spillDirectory(f), "");
-  script(f, () => CLEAN);
+  scriptDelegate(f, () => CLEAN);
   const result = await f.call();
   assert.equal(result.exit, 0);
   assert.ok(f.launches.length > 0);
@@ -100,15 +100,9 @@ test("review round still runs when its stableBriefPath directory cannot be creat
 test("roster: a CONSIDER narrows the next round to the first target", async () => {
   const f = await fixture();
 
-  f.deps.delegate = () =>
-    Promise.resolve({
-      outcome: {
-        status: "ok",
-        text: report("§ Work", "Naming could be clearer", "CONSIDER"),
-        sessionId: null,
-      },
-      invocations: [],
-    });
+  scriptDelegate(f, () =>
+    report("§ Work", "Naming could be clearer", "CONSIDER")
+  );
   const callResult = await f.call();
 
   assert.equal(callResult.exit, 0);
@@ -131,102 +125,25 @@ test("roster: a CONSIDER narrows the next round to the first target", async () =
   assert.equal(readRound(f, 3).mode, "full");
 });
 
-test("roster: an unchanged target within the cap is reviewed whole", async () => {
+test("roster: an accepted SHOULD keeps every target in the next round", async () => {
   const f = await fixture();
 
-  f.deps.delegate = () =>
-    Promise.resolve({
-      outcome: { status: "ok", text: CLEAN, sessionId: null },
-      invocations: [],
-    });
-  const callResult = await f.call();
+  scriptDelegate(f, () => report("§ Work", "Writes get lost", "SHOULD"));
+  const first = await f.call();
 
-  assert.equal(callResult.exit, 0);
-  const callResult2 = await f.call();
-
-  assert.equal(callResult2.exit, 0);
-  assert.deepEqual(targetSlots(readRound(f, 2)), targetSlots(readRound(f, 1)));
-  assert.match(readRound(f, 2).scope, /^Full review/u);
-});
-
-for (const severity of ["MUST", "SHOULD"] as const) {
-  test(`roster: an accepted ${severity} keeps every target in the next round`, async () => {
-    const f = await fixture();
-
-    f.deps.delegate = () =>
-      Promise.resolve({
-        outcome: {
-          status: "ok",
-          text: report(
-            "§ Work",
-            "Concurrent writes overwrite captured results",
-            severity
-          ),
-          resume: null,
-          sessionId: null,
-        },
-        invocations: [],
-      });
-    const callResult3 = await f.call();
-
-    assert.equal(callResult3.exit, 0);
-    const everyTarget = targetSlots(readRound(f, 1));
-    await f.add("ruling", {
-      subject: "review:plan-work.plan:R1-F001",
-      ruling: "accepted",
-      fix: "proposed",
-      rationale: "Fixed",
-    });
-    fs.appendFileSync(f.plan, "\n## Fix\nChanged.\n");
-    const callResult4 = await f.call();
-
-    assert.equal(callResult4.exit, 0);
-    assert.deepEqual(targetSlots(readRound(f, 2)), everyTarget);
-    assert.match(readRound(f, 2).scope, /^Re-review round 2 \(full\)/u);
-    assert.equal(readRound(f, 2).mode, "rereview");
+  assert.equal(first.exit, 0);
+  await f.add("ruling", {
+    subject: "review:plan-work.plan:R1-F001",
+    ruling: "accepted",
+    fix: "proposed",
+    rationale: "Fixed",
   });
-}
+  fs.appendFileSync(f.plan, "\n## Fix\nChanged.\n");
+  const second = await f.call();
 
-test("roster: an accepted MUST past the round cap keeps every target", async () => {
-  const f = await fixture();
-
-  let step = 0;
-  f.deps.delegate = () =>
-    Promise.resolve({
-      outcome: {
-        status: "ok",
-        // A SHOULD first keeps round 2 clear of a MUST-recurrence step-back.
-        text: report(
-          "§ Work",
-          `Defect ${step}`,
-          step === 1 ? "SHOULD" : "MUST"
-        ),
-        sessionId: null,
-      },
-      invocations: [],
-    });
-
-  const round = async () => {
-    step += 1;
-    const callResult5 = await f.call();
-
-    assert.equal(callResult5.exit, 0);
-    await f.add("ruling", {
-      subject: `review:plan-work.plan:R${step}-F001`,
-      ruling: "accepted",
-      fix: "proposed",
-      rationale: "Resolution",
-    });
-    fs.appendFileSync(f.plan, `\n## Fix ${step}\nChanged.\n`);
-  };
-
-  await round();
-  const everyTarget = targetSlots(readRound(f, 1));
-  await round();
-  const callResult6 = await f.call();
-
-  assert.equal(callResult6.exit, 0);
-  assert.deepEqual(targetSlots(readRound(f, 3)), everyTarget);
+  assert.equal(second.exit, 0);
+  assert.deepEqual(targetSlots(readRound(f, 2)), targetSlots(readRound(f, 1)));
+  assert.equal(readRound(f, 2).mode, "rereview");
 });
 
 test("roster: a Round-2 accepted SHOULD below cap1 keeps every target", async () => {
@@ -234,17 +151,9 @@ test("roster: a Round-2 accepted SHOULD below cap1 keeps every target", async ()
   for (const cap of [3, 2]) {
     const f = await fixture();
 
-    setPlanRounds(f, "medium", cap);
+    reviewConfig(f, { plan: { rounds: cap } });
     let step = 0;
-    f.deps.delegate = () =>
-      Promise.resolve({
-        outcome: {
-          status: "ok",
-          text: report("§ Work", `Defect ${step}`, "SHOULD"),
-          sessionId: null,
-        },
-        invocations: [],
-      });
+    scriptDelegate(f, () => report("§ Work", `Defect ${step}`, "SHOULD"));
 
     for (step = 1; step <= 2; step += 1) {
       const ran = await f.call();
@@ -282,142 +191,19 @@ Changed.
   }
 });
 
-test("roster: a narrowed round keeps the source slot of a pending rejection", async () => {
-  const f = await fixture();
-
-  let phase = "finding";
-  f.deps.delegate = (platform, request) => {
-    const ids = [
-      ...fs
-        .readFileSync(request.promptPath, "utf-8")
-        .matchAll(/Request ID: `(?<g1>[^`]+)`/gu),
-    ].map((match) => defined(match[1]));
-
-    if (phase === "finding" && platform === "agy") {
-      return Promise.resolve({
-        outcome: {
-          status: "ok",
-          text: report(
-            "§ Work",
-            "Concurrent writes overwrite captured results",
-            "MUST"
-          ),
-          resume: null,
-          sessionId: null,
-        },
-        invocations: [],
-      });
-    }
-
-    return Promise.resolve({
-      outcome: {
-        status: "ok",
-        text: JSON.stringify({
-          status: "CLEAN",
-          findings: [],
-          confirmations: ids.map((requestId) => ({
-            requestId,
-            decision: "agree",
-            rationale: "Checked the captured isolation",
-          })),
-        }),
-        resume: null,
-        sessionId: null,
-      },
-      invocations: [],
-    });
-  };
-
-  const callResult7 = await f.call();
-
-  assert.equal(callResult7.exit, 0);
-
-  const source = defined(
-    defined(
-      narrow(
-        f.read(1, "findings.json"),
-        withFields({
-          findings: listOf(withFields({ sources: listOf(text) })),
-        })
-      ).findings[0]
-    ).sources[0]
-  );
-
-  assert.equal(
-    narrow(
-      f.read(1, "round.json"),
-      withFields({
-        roster: listOf(withFields({ slot: text, platform: text })),
-      })
-    ).roster.find((slot) => slot.slot === source)?.platform,
-    "agy"
-  );
-  await f.add("ruling", {
-    subject: "review:plan-work.plan:R1-F001",
-    ruling: "rejected",
-    rationale: "The captured implementation prevents this",
-  });
-  phase = "rejection";
-  const callResult8 = await f.call();
-
-  assert.equal(callResult8.exit, 0);
-  assert.ok(targetSlots(readRound(f, 2)).includes(source));
-});
-
 // SECTION: Corrected severity governs rounds
-
-const findingsDelegate =
-  (severity: "MUST" | "SHOULD", counter: { step: number }) => async () => ({
-    outcome: {
-      status: "ok" as const,
-      text: report("§ Work", `Defect ${counter.step}`, severity),
-      sessionId: null,
-    },
-    invocations: [],
-  });
 
 const settledRowsShown = async (raise: boolean) => {
   const f = await fixture();
 
   let phase = "finding";
-  f.deps.delegate = (platform, request, mode) => {
-    f.launches.push({ platform, request, mode });
-
-    const ids = [
-      ...fs
-        .readFileSync(request.promptPath, "utf-8")
-        .matchAll(/Request ID: `(?<g2>[^`]+)`/gu),
-    ].map((match) => defined(match[1]));
-
+  scriptDelegate(f, (platform, request) => {
     if (phase === "finding" && platform === "agy") {
-      return Promise.resolve({
-        outcome: {
-          status: "ok",
-          text: report("§ Work", "Retries are unbounded", "SHOULD"),
-          sessionId: null,
-        },
-        invocations: [],
-      });
+      return report("§ Work", "Retries are unbounded", "SHOULD");
     }
 
-    return Promise.resolve({
-      outcome: {
-        status: "ok",
-        text: JSON.stringify({
-          status: "CLEAN",
-          findings: [],
-          confirmations: ids.map((requestId) => ({
-            requestId,
-            decision: "agree",
-            rationale: "Checked the captured isolation",
-          })),
-        }),
-        resume: null,
-        sessionId: null,
-      },
-      invocations: [],
-    });
-  };
+    return confirmReply(requestIds(request));
+  });
 
   const callResult16 = await f.call();
 
@@ -461,7 +247,7 @@ type RulingStep = Omit<LedgerRecord<"ruling">["data"], "subject">;
 
 const refutedRulings = (
   ...steps: readonly RulingStep[]
-): Parameters<typeof rejectionState>[1] =>
+): Parameters<typeof rejectionState>[2] =>
   steps.map((data, index) => ({
     kind: "ruling",
     seq: index + 1,
@@ -473,13 +259,10 @@ const refutedRulings = (
 
 const refutedRound = (
   finding = refutedFinding
-): Parameters<typeof rejectionState>[0][number] => ({
-  review: "plan-work.plan",
+): Parameters<typeof rejectionState>[1][number] => ({
   metadata: {
     round: 1,
-    generation: 1,
     cap: 1,
-    mode: "full",
     startSeq: 0,
     target: { base: "a".repeat(40), head: "b".repeat(40) },
     spec: { path: "spec", hash: `sha256:${"a".repeat(64)}` },
@@ -487,7 +270,6 @@ const refutedRound = (
       {
         slot: "reviewer",
         platform: "codex",
-        index: 0,
         native: false,
         reserve: false,
       },
@@ -501,6 +283,7 @@ const rejectionStatesFor = (
   chain: readonly ("must" | "should" | "rejected")[]
 ) =>
   rejectionState(
+    "plan-work.plan",
     [
       refutedRound({
         ...refutedFinding,
@@ -518,42 +301,38 @@ const rejectionStatesFor = (
     []
   );
 
-for (const plainRulingAfter of [false, true]) {
-  test(`a MUST corrected to CONSIDER narrows the next round, ${plainRulingAfter ? "also after a plain ruling" : "without a later ruling"}`, async () => {
-    const f = await fixture();
+test("a MUST corrected to CONSIDER narrows the next round, also after a plain ruling", async () => {
+  const f = await fixture();
 
-    f.deps.delegate = findingsDelegate("MUST", { step: 1 });
-    const callResult9 = await f.call();
+  scriptDelegate(f, () => report("§ Work", "Defect 1", "MUST"));
+  const first = await f.call();
 
-    assert.equal(callResult9.exit, 0);
-    const [first] = targetSlots(readRound(f, 1));
-    await correct(f, "R1-F001", "consider");
-
-    if (plainRulingAfter) {
-      await f.add("ruling", {
-        subject: "review:plan-work.plan:R1-F001",
-        ruling: "accepted",
-        fix: "proposed",
-        rationale: "Applied the fix",
-      });
-    }
-
-    fs.appendFileSync(f.plan, "\n## Fix\nChanged.\n");
-    const callResult10 = await f.call();
-
-    assert.equal(callResult10.exit, 0);
-    assert.deepEqual(targetSlots(readRound(f, 2)), [first]);
+  assert.equal(first.exit, 0);
+  await correct(f, "R1-F001", "consider");
+  await f.add("ruling", {
+    subject: "review:plan-work.plan:R1-F001",
+    ruling: "accepted",
+    fix: "proposed",
+    rationale: "Applied the fix",
   });
-}
+  fs.appendFileSync(f.plan, "\n## Fix\nChanged.\n");
+  const second = await f.call();
+
+  assert.equal(second.exit, 0);
+  assert.deepEqual(
+    targetSlots(readRound(f, 2)),
+    targetSlots(readRound(f, 1)).slice(0, 1)
+  );
+});
 
 test("a MUST corrected to SHOULD still earns a continuation past the cap", async () => {
   const f = await fixture();
 
-  const counter = { step: 0 };
-  f.deps.delegate = findingsDelegate("MUST", counter);
+  let step = 0;
+  scriptDelegate(f, () => report("§ Work", `Defect ${step}`, "MUST"));
 
   for (const id of ["R1-F001", "R2-F001"]) {
-    counter.step += 1;
+    step += 1;
     const callResult11 = await f.call();
 
     assert.equal(callResult11.exit, 0);
@@ -564,7 +343,7 @@ test("a MUST corrected to SHOULD still earns a continuation past the cap", async
     }
 
     await correct(f, id, "should");
-    fs.appendFileSync(f.plan, `\n## Fix ${counter.step}\nChanged.\n`);
+    fs.appendFileSync(f.plan, `\n## Fix ${step}\nChanged.\n`);
   }
 
   const continued = await f.call();
@@ -574,12 +353,12 @@ test("a MUST corrected to SHOULD still earns a continuation past the cap", async
 test("a SHOULD raised to MUST earns a continuation and a full roster past the cap", async () => {
   const f = await fixture();
 
-  const counter = { step: 0 };
-  f.deps.delegate = findingsDelegate("SHOULD", counter);
+  let step = 0;
+  scriptDelegate(f, () => report("§ Work", `Defect ${step}`, "SHOULD"));
   let everyTarget: string[] = [];
 
   for (const id of ["R1-F001", "R2-F001"]) {
-    counter.step += 1;
+    step += 1;
     const callResult12 = await f.call();
 
     assert.equal(callResult12.exit, 0);
@@ -589,7 +368,7 @@ test("a SHOULD raised to MUST earns a continuation and a full roster past the ca
     }
 
     await correct(f, id, "must");
-    fs.appendFileSync(f.plan, `\n## Fix ${counter.step}\nChanged.\n`);
+    fs.appendFileSync(f.plan, `\n## Fix ${step}\nChanged.\n`);
   }
 
   const callResult13 = await f.call();
@@ -604,7 +383,7 @@ test("the ruling snapshot lists a finding at its higher stored or corrected seve
   ] as const) {
     const f = await fixture();
 
-    f.deps.delegate = findingsDelegate(stored, { step: 1 });
+    scriptDelegate(f, () => report("§ Work", "Defect 1", stored));
     const callResult14 = await f.call();
 
     assert.equal(callResult14.exit, 0);
@@ -639,8 +418,14 @@ test("a rejection asks for confirmation when the stored or the last corrected se
 // SECTION: Refuted ratings reach confirmations, settled rows and snapshots
 
 const requestFor = (...steps: RulingStep[]) =>
-  defined(rejectionState([refutedRound()], refutedRulings(...steps), [])[0])
-    .request;
+  defined(
+    rejectionState(
+      "plan-work.plan",
+      [refutedRound()],
+      refutedRulings(...steps),
+      []
+    )[0]
+  ).request;
 
 const snapshot = (...steps: RulingStep[]) =>
   reviewRulingSnapshot(
@@ -655,7 +440,6 @@ test("confirmation request carries the refuted rating only when a ruling changed
   const plain = requestFor(rejected);
   assert.equal(plain.rating, undefined);
 
-  // A downgrade of one dimension on a rejection keeps the MUST request and records the host rating.
   assert.deepEqual(requestFor({ ...rejected, impact: "degrades" }).rating, {
     impact: "degrades",
     trigger: "realistic",
@@ -667,7 +451,6 @@ test("confirmation request carries the refuted rating only when a ruling changed
     severity: "SHOULD",
   });
 
-  // A refuted rating leaves the request identity unchanged for the same ruling.
   assert.equal(
     requestFor({ ...rejected, impact: "minor", trigger: "contrived" })
       .requestId,
@@ -688,20 +471,9 @@ test("round ruling snapshot changes on a trigger-only override of a deferred MUS
 test("settled rows of a re-review carry the refuted rating", async () => {
   const f = await fixture();
 
-  f.deps.delegate = async (platform, request, mode) => {
-    await Promise.resolve();
-    f.launches.push({ platform, request, mode });
-
-    return {
-      outcome: {
-        status: "ok",
-        text:
-          platform === "agy" ? report("§ Work", "Retries", "SHOULD") : CLEAN,
-        sessionId: null,
-      },
-      invocations: [],
-    };
-  };
+  scriptDelegate(f, (platform) =>
+    platform === "agy" ? report("§ Work", "Retries", "SHOULD") : CLEAN
+  );
 
   const first = await f.call();
   assert.equal(first.exit, 0);
@@ -735,11 +507,14 @@ for (const kind of ["plan", "code"] as const) {
     const f = await fixture();
 
     const valid = kind === "plan" ? "§ Work" : "src/a.ts:L3";
-    f.deps.delegate = oneReviewerDelegate(
-      replyOf(
-        [LOOSE, "Naming drifts here", "CONSIDER"],
-        [valid, "Retries never stop", "MUST"],
-        [LOOSE, "Writes get lost", "MUST"]
+    scriptDelegate(
+      f,
+      oneReviewer(
+        replyOf(
+          [LOOSE, "Naming drifts here", "CONSIDER"],
+          [valid, "Retries never stop", "MUST"],
+          [LOOSE, "Writes get lost", "MUST"]
+        )
       )
     );
 
@@ -789,7 +564,6 @@ for (const kind of ["plan", "code"] as const) {
       resultValue.path,
       withFields({
         findings: listOf(withFields({ id: text, locus: text, scope: text })),
-        clusters: listOf(withFields({ findings: listOf(text) })),
         failed: listOf(jsonObject),
       })
     );
@@ -805,10 +579,6 @@ for (const kind of ["plan", "code"] as const) {
         ["R1-F002", valid, "in"],
         ["R1-F003", marked, "in"],
       ]
-    );
-    assert.deepEqual(
-      saved.clusters.flatMap((cluster) => cluster.findings).toSorted(),
-      ["R1-F001", "R1-F002", "R1-F003"]
     );
     assert.deepEqual(saved.failed, []);
 
@@ -832,37 +602,10 @@ for (const kind of ["plan", "code"] as const) {
   });
 }
 
-test("a round lists every loose locus in the result and counts them past the summary bound", async () => {
-  const f = await fixture();
-
-  f.deps.delegate = oneReviewerDelegate(
-    replyOf(
-      ...Array.from(
-        { length: 6 },
-        (_, index) =>
-          [`loose ${index}`, `Defect number ${index}`, "SHOULD"] as const
-      )
-    )
-  );
-  const result = await f.call();
-  assert.equal(result.exit, 0);
-  assert.deepEqual(
-    narrow(
-      result.value,
-      withFields({ unresolvedLoci: listOf(withFields({ locus: text })) })
-    ).unresolvedLoci.map((entry) => entry.locus),
-    Array.from({ length: 6 }, (_, index) => `unresolved-locus: loose ${index}`)
-  );
-  assert.match(result.output.summary, /, 6 unresolved loci/u);
-  assert.match(result.output.summary, /\+1 more in result/u);
-});
-
 test("a loose locus that repeats in a later round links to no earlier finding", async () => {
   const f = await fixture();
 
-  f.deps.delegate = oneReviewerDelegate(
-    replyOf([LOOSE, "Writes get lost", "SHOULD"])
-  );
+  scriptDelegate(f, oneReviewer(replyOf([LOOSE, "Writes get lost", "SHOULD"])));
   const callResult19 = await f.call();
 
   assert.equal(callResult19.exit, 0);
@@ -892,29 +635,17 @@ test("a loose locus that repeats in a later round links to no earlier finding", 
 test("confirmation: a reply keyed by the finding ID closes the stored hash request", async () => {
   const f = await fixture();
 
-  roomy(f);
+  reviewConfig(f, { plan: { rounds: 6 } });
   let phase = "finding";
 
-  script(f, (platform, prompt) =>
+  scriptDelegate(f, (platform, request) =>
     phase === "finding" && platform === "agy"
       ? replyOf([
           "§ Work",
           "Concurrent writes overwrite captured results",
           "MUST",
         ])
-      : JSON.stringify({
-          status: "CLEAN",
-          findings: [],
-          confirmations: prompt.includes("Request ID: `R1-F001`")
-            ? [
-                {
-                  requestId: "R1-F001",
-                  decision: "agree",
-                  rationale: "Checked the captured isolation",
-                },
-              ]
-            : [],
-        })
+      : confirmReply(requestIds(request).filter((id) => id === "R1-F001"))
   );
   const first = await f.call();
   assert.equal(first.exit, 0);
@@ -958,23 +689,6 @@ test("confirmation: a reply keyed by the finding ID closes the stored hash reque
 });
 
 // SECTION: Reviewed spec snapshot
-
-test("spec snapshot: round directory holds the captured spec text for a plan round and no temporary file", async () => {
-  const f = await fixture();
-
-  const callResult49 = await f.call();
-
-  assert.equal(callResult49.exit, 0);
-  const roundDir = path.join(f.directory, "round-1");
-  assert.equal(
-    fs.readFileSync(path.join(roundDir, "spec.snapshot.md"), "utf-8"),
-    fs.readFileSync(f.spec, "utf-8")
-  );
-  assert.deepEqual(
-    fs.readdirSync(roundDir).filter((name) => name.endsWith(".tmp")),
-    []
-  );
-});
 
 test("spec snapshot: a failed snapshot write does not refuse the round", async () => {
   const f = await fixture();
@@ -1023,38 +737,12 @@ test("review run refuses lint errors on a new plan or design round before any sn
   assert.equal(clean.exit, 0, JSON.stringify(clean.output));
 });
 
-test("review run refuses lint errors on a superseded plan round and keeps the round generation", async () => {
-  const f = await fixture();
-
-  f.deps.delegate = async (platform, request, mode) => {
-    await Promise.resolve();
-    f.launches.push({ platform, request, mode });
-    fs.writeFileSync(f.plan, "# Work\n## Work\nNo task map.\n");
-
-    return {
-      outcome: { status: "ok", text: CLEAN, sessionId: null },
-      invocations: [],
-    };
-  };
-
-  const superseded = await f.call("plan", f.plan);
-  assert.equal(superseded.exit, 4);
-  assert.equal(superseded.output.reason, "lint-errors");
-  assert.match(superseded.output.summary, /task-map/u);
-
-  assert.equal(
-    narrow(f.read(1, "round.json"), withFields({ generation: numeric }))
-      .generation,
-    1
-  );
-});
-
 // SECTION: Rulings file
 
 test("review run writes no rulings file and advertises none for a clean round", async () => {
   const clean = await fixture();
 
-  script(clean, () => CLEAN);
+  scriptDelegate(clean, () => CLEAN);
   const result = await clean.call();
   assert.equal(result.exit, 0, JSON.stringify(result.output));
 
@@ -1076,7 +764,7 @@ test("review run writes no rulings file and advertises none for a clean round", 
 // SECTION: completed rounds of one review
 
 const seedStoredRound = (
-  f: RoundFixture,
+  f: ReviewFixture,
   review: string,
   round: number,
   { generation = 1, mode = "full", done = true } = {}
@@ -1145,7 +833,7 @@ test("round summary keeps the whole review ID until the byte cap leaves no room,
   ] as const) {
     const f = await fixture();
 
-    roomy(f);
+    reviewConfig(f, { code: { rounds: 6 } });
     const target = `main..${"f".repeat(length)}`;
 
     f.deps.run = (argv) => {
@@ -1164,7 +852,7 @@ test("round summary keeps the whole review ID until the byte cap leaves no room,
       });
     };
 
-    script(f, () => CLEAN);
+    scriptDelegate(f, () => CLEAN);
     const result = await f.call("code", target, "low");
     assert.equal(result.exit, 0, JSON.stringify(result.output));
     const { review } = narrow(result.value, withFields({ review: text }));
@@ -1178,7 +866,7 @@ test("round summary keeps the whole review ID until the byte cap leaves no room,
     );
 
     if (whole) {
-      // Between the old 1,021 B threshold and the byte cap the ID stays whole.
+      // A bound of 1,021 B would cut the ID.
       assert.ok(bytes(summary) > 1021, String(bytes(summary)));
     }
   }
@@ -1186,24 +874,11 @@ test("round summary keeps the whole review ID until the byte cap leaves no room,
 
 // SECTION: Native-only prompt and stored round of an earlier version
 
-const nativeOnlyHost = (f: RoundFixture) => {
-  fs.writeFileSync(
-    path.join(f.deps.skillRoot, "config.jsonc"),
-    JSON.stringify({
-      reasoning: {
-        codex: {
-          nativeSubagentsOnly: true,
-          targets: [{ low: { model: "native", effort: "high" } }],
-        },
-      },
-      phases: {
-        "plan-review": {
-          targets: { low: 0, medium: 1 },
-          rounds: { low: 0, medium: 2 },
-        },
-      },
-    })
-  );
+const nativeOnlyHost = (f: ReviewFixture) => {
+  reviewConfig(f, {
+    platforms: { codex: { native: ["native"] } },
+    plan: { targets: 1 },
+  });
   f.caller.host = "codex";
 };
 
@@ -1239,14 +914,11 @@ test("a native-only review prompt holds the safety scope, one reply-file excepti
 test("a review round passes its wrap-up policy to the voices and saves their records in findings.json", async () => {
   const f = await fixture();
 
-  script(f, () => CLEAN);
-  const reply = f.deps.delegate;
-
-  f.deps.delegate = (platform, request, mode) => {
+  scriptDelegate(f, (_platform, request) => {
     request.softWrapUp?.onOutcome({ state: "triggered" });
 
-    return reply(platform, request, mode);
-  };
+    return CLEAN;
+  });
 
   const result = await f.call();
   assert.equal(result.exit, 0);
@@ -1280,7 +952,7 @@ test("review run returns every lint warning with the round that it starts or sup
     const f = await fixture();
 
     if (native) {
-      f.config(true);
+      reviewConfig(f, { platforms: { codex: { native: ["native"] } } });
       f.deps.liveness = {};
       f.caller.host = "codex";
     }

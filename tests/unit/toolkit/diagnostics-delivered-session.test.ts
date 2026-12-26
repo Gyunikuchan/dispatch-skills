@@ -4,10 +4,9 @@ import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 
-import { measureRuns, parsePairs } from "../../../scripts/measure-runs.ts";
 import { parseJson } from "../../../skills/dispatch/scripts/lib/json.ts";
-import { launchDigest } from "../../../skills/dispatch/scripts/lib/usage/dispatch-role.ts";
-import { hostThreadOf } from "../../../skills/dispatch/scripts/toolkit/diagnostics-capture.ts";
+import { hostThreadOf } from "../../../skills/dispatch/scripts/toolkit/capture-store.ts";
+import { launchDigest } from "../../../skills/dispatch/scripts/toolkit/domain/dispatch-role.ts";
 import { appendRecords } from "../../../skills/dispatch/scripts/toolkit/ledger-append.ts";
 import { FILE_PLAN } from "../../helpers/artifacts.ts";
 import {
@@ -29,10 +28,8 @@ import { reportRow } from "./helpers/report-table.ts";
 import { resumeSession } from "./helpers/resume-session.ts";
 import { patchManifest, writeCapture, captureBody } from "./helpers/session.ts";
 
-// A one-task session that delivered its source: the integrated task, its evidence on the delivered tree and the landed delivery.
 const deliveredSession = async () => {
-  // NOTE: the run measure resolves the session folder with `realpath.native`, which the memory FS does not model, so this session lives on disk.
-  const s = await resumeSession(FILE_PLAN, {}, false);
+  const s = await resumeSession(FILE_PLAN);
 
   await s.open();
   await s.launch("T1");
@@ -58,7 +55,7 @@ const deliveredSession = async () => {
   return s;
 };
 
-test("report complete, diagnostics render and the run measure agree on a delivered session", async () => {
+test("report complete and diagnostics render read a delivered session", async () => {
   const s = await deliveredSession();
   const { f } = s;
 
@@ -90,12 +87,16 @@ test("report complete, diagnostics render and the run measure agree on a deliver
   const completeValue = readJson(
     defined(complete.path),
     withFields({
-      statuses: listOf(withFields({ criterion: text })),
+      statuses: listOf(withFields({ criterion: text, state: text })),
     })
   );
 
-  assert.ok(
-    completeValue.statuses.some((status) => status.criterion === "contract")
+  assert.deepEqual(
+    completeValue.statuses.map(({ criterion, state }) => [criterion, state]),
+    [
+      ["SC1", "verified"],
+      ["contract", "verified"],
+    ]
   );
 
   await call("diagnostics", "render");
@@ -110,43 +111,6 @@ test("report complete, diagnostics render and the run measure agree on a deliver
   );
 
   assert.equal(machineReadable.schemaVersion, 6);
-
-  const pairs = parsePairs({
-    pairs: [
-      {
-        name: "delivered",
-        sides: [
-          {
-            label: "current",
-            session: f.session,
-            host: "codex",
-            reportComplete: path
-              .relative(f.session, defined(complete.path))
-              .split(path.sep)
-              .join("/"),
-          },
-        ],
-      },
-    ],
-  });
-
-  const comparison = measureRuns(pairs, {
-    baseDir: f.root,
-    home: f.root,
-    env: {},
-    pricing: {
-      path: "pricing.json",
-      text: fs.readFileSync(
-        path.resolve("skills/dispatch/references/pricing.json"),
-        "utf-8"
-      ),
-    },
-  });
-
-  assert.deepEqual(
-    comparison.pairs[0]?.sides[0]?.efficiency.verification?.criteria,
-    [{ id: "SC1", state: "verified" }]
-  );
 });
 
 // SECTION: design and increment sessions share one host session
@@ -244,7 +208,6 @@ const designWithIncrements = async (windows: [number, number][]) => {
     f.deps
   );
 
-  // The design captured its own work and the launch of the increment's child orchestrator.
   capture(design, "design", 1000, 1100, [
     {
       role: "child-orchestrator",

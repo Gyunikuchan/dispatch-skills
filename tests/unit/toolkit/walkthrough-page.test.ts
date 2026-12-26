@@ -68,17 +68,31 @@ const proof = (overrides: Partial<ProofView> = {}): ProofView => ({
   head: "a".repeat(40),
   reason: "done",
   reports: [],
-  rechecks: [],
   artifacts: [],
   rows: [claim("A1", "tested")],
   limits: [],
   concerns: [],
-  warnings: [],
   cycles: [],
   laterNoOps: [],
-  fixes: [],
   ...overrides,
 });
+
+const FULL_COVERAGE: CoverageState = {
+  state: "readable",
+  open: [],
+  reran: [],
+  overridden: [],
+  freeUsed: false,
+  unusedGrant: false,
+  incomplete: null,
+  decision: "none",
+};
+
+const coverage: CoverageState = {
+  ...FULL_COVERAGE,
+  open: ["codex[1]"],
+  decision: "user",
+};
 
 const view = (overrides: Partial<WalkthroughView> = {}): WalkthroughView => ({
   planTitle: "Plan title",
@@ -102,6 +116,9 @@ const view = (overrides: Partial<WalkthroughView> = {}): WalkthroughView => ({
   screenshots: new Map(),
   openEscalations: [],
   findings: [],
+  owedRechecks: [],
+  uncoveredFixes: [],
+  coverage: FULL_COVERAGE,
   reviewsUnreadable: false,
   reviewFixes: [],
   unplanned: [],
@@ -146,7 +163,7 @@ test("the page shows its parts in the reader's order", () => {
     "Nothing was tried live.",
     "1 round of code review, 0 findings, none open.",
     "AI agents did the work, the tests and the reviews.",
-    // NOTE: parity: the user guide names the heading that the page prints.
+    // The user guide names this heading.
     "What could still go wrong",
     "A repeat run costs money.",
     "To undo it",
@@ -270,20 +287,6 @@ test("a settled or confirmed finding blocks nothing", () => {
   assert.match(text, /No open blockers/u);
 });
 
-const coverage: CoverageState = {
-  state: "readable",
-  targets: ["codex[1]"],
-  completed: [],
-  open: ["codex[1]"],
-  reran: [],
-  overridden: [],
-  coverageRounds: [],
-  freeUsed: false,
-  unusedGrant: false,
-  incomplete: null,
-  decision: "user",
-};
-
 const badNews: [string, Partial<WalkthroughView>, string][] = [
   [
     "an unproved claim",
@@ -310,20 +313,16 @@ const badNews: [string, Partial<WalkthroughView>, string][] = [
   [
     "an open re-check",
     {
-      proof: proof({
-        rechecks: [{ cycle: 1, head: "x", reason: "rebased" }],
-      }),
+      proof: proof(),
+      owedRechecks: ["rebased"],
     },
     "still owed: rebased",
   ],
   [
     "an unaddressed late fix",
     {
-      proof: proof({
-        fixes: [
-          { commit: "c".repeat(40), reason: "typo", state: "unaddressed" },
-        ],
-      }),
+      proof: proof(),
+      uncoveredFixes: [{ commit: "c".repeat(40), reason: "typo" }],
     },
     "not covered by any verification: typo",
   ],
@@ -646,7 +645,13 @@ test("files that hold no diff to show list what they are", () => {
 });
 
 test("screenshots embed within the limits, and a line says why one is left out", () => {
-  const entries = ["ok", "big", "gone", "a", "b", "c", "d"].map(
+  // Beside the small image, one full-size image fewer than the page limit holds still fits.
+  const full = Array.from(
+    { length: PAGE_IMAGE_BYTES / IMAGE_BYTES },
+    (_unused, at) => `full-${at}`
+  );
+
+  const entries = ["ok", "big", "gone", ...full].map(
     (name) => `shots/${name}.png`
   );
 
@@ -670,8 +675,6 @@ test("screenshots embed within the limits, and a line says why one is left out",
   });
 
   assert.ok(page.includes('src="data:image/png;base64,AQID"'));
-  // Three full-size images fit beside the small one; the fourth does not.
-  assert.equal(PAGE_IMAGE_BYTES / IMAGE_BYTES, 4);
 
   const left = (reason: string) =>
     page.split(`Screenshot left out: ${reason}.`).length - 1;
@@ -752,7 +755,6 @@ test("the page holds no script, no outside link and no session data", () => {
         claim("A2", "not proved", { claim: s, reason: s }),
       ],
       limits: [{ cycle: 1, text: s }],
-      warnings: [s],
     }),
     criteria: [
       {
@@ -778,7 +780,9 @@ test("the page holds no script, no outside link and no session data", () => {
       ...coverage,
       overridden: [{ slot: s, quote, seq: 1 }],
     },
-    reviewFixes: [{ commit: "e".repeat(40), reason: s, status: s }],
+    reviewFixes: [
+      { commit: "e".repeat(40), reason: s, status: "not verified" },
+    ],
     reviewRounds: 0,
     unplanned: [s],
     edits: [{ artifact: s, class: s, rationale: s }],
@@ -949,16 +953,9 @@ test("an image shows once, beside its claim in the citing idea, and cited images
   ]);
 });
 
-test("a page without images says nothing about screenshots", () => {
-  assert.ok(!html().toLowerCase().includes("screenshot"));
-});
-
-test("a settled fix or finding, a warning and an unplanned file leave the risks", () => {
+test("a settled fix or finding and an unplanned file leave the risks", () => {
   const text = seen({
-    proof: proof({
-      warnings: ["odd record"],
-      fixes: [{ commit: C, reason: "typo", state: "re-checked" }],
-    }),
+    proof: proof(),
     reviewFixes: [{ commit: C, reason: "typo", status: "re-reviewed" }],
     findings: [
       {
@@ -975,12 +972,12 @@ test("a settled fix or finding, a warning and an unplanned file leave the risks"
   assert.match(text, /Nothing unsettled/u);
 
   const risks = text.slice(
-    // NOTE: parity: the user guide names the heading that the page prints.
+    // The user guide names this heading.
     text.indexOf("What could still go wrong"),
     text.indexOf("Check it yourself")
   );
 
-  for (const settled of ["typo", "Old fault", "odd record", "x.ts"]) {
+  for (const settled of ["typo", "Old fault", "x.ts"]) {
     assert.ok(!risks.includes(settled), risks);
   }
 });
@@ -988,9 +985,8 @@ test("a settled fix or finding, a warning and an unplanned file leave the risks"
 test("each unsettled item counts once, also when two sources name it", () => {
   const cases: Partial<WalkthroughView>[] = [
     {
-      proof: proof({
-        fixes: [{ commit: C, reason: "typo", state: "unaddressed" }],
-      }),
+      proof: proof(),
+      uncoveredFixes: [{ commit: C, reason: "typo" }],
       reviewFixes: [{ commit: C, reason: "typo", status: "not verified" }],
       proofFinal: false,
     },

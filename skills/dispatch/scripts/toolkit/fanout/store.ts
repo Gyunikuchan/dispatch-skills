@@ -1,16 +1,17 @@
-import fs from "node:fs";
+import crypto from "node:crypto";
 import path from "node:path";
 
 import type { FailureClass } from "../../lib/failure-class.ts";
-import { isRecord, parseJson } from "../../lib/json.ts";
-import { readTextIfPresent, writeJsonAtomic } from "../../lib/node-fs-ext.ts";
+import { isRecord } from "../../lib/json.ts";
+import { writeJsonAtomic } from "../../lib/node-fs-ext.ts";
+import { isPlatformId } from "../../lib/platform-registry.ts";
 import type { DelegateRequest } from "../../platforms/types.ts";
 import type { WrapUpPolicy, RosterSlot } from "../../policy/roster.ts";
 import type { DiagnosticEvent } from "../domain/diagnostic-events.ts";
 import { isSlotLabel, SLOT_LABEL_SOURCE } from "../domain/ids.ts";
 import type { NativeFailure } from "../handler.ts";
 import { launchLine, summaryLaunch } from "../host-config.ts";
-import { readStoredAs, valueOrRefuse } from "../stored-file.ts";
+import { entriesOrEmpty, readStoredAs, valueOrRefuse } from "../stored-file.ts";
 
 export type SoftWrapUp = NonNullable<DelegateRequest["softWrapUp"]>;
 
@@ -34,7 +35,7 @@ export interface VoiceFailure {
 }
 
 export type Validation =
-  | { ok: true; text?: string }
+  | { ok: true; text: string }
   | {
       ok: false;
       cls: FailureClass;
@@ -111,7 +112,7 @@ export const nativeSummaryItems = (outcomes: readonly NativeOutcome[]) => [
 ];
 
 // Only fan-out writes slot and state files; these guards prove the tag and the table, not every field.
-export const isSlotOutcome = (value: unknown): value is SlotOutcome =>
+const isSlotOutcome = (value: unknown): value is SlotOutcome =>
   isRecord(value) &&
   typeof value["slot"] === "string" &&
   (value["state"] === "done" ||
@@ -132,7 +133,7 @@ const isFanoutState = (value: unknown): value is FanoutState =>
 
 export interface ReviewLaunch {
   round: { review: string; round: number };
-  /** Whether the round reviews its whole target; saved with each failed attempt. */
+  /** Saved with each failed attempt. */
   wholeTarget: boolean;
   /** Gives a fresh CLI launch the same brief file in every round. */
   spillDir: string;
@@ -142,14 +143,13 @@ export interface ReviewLaunch {
   priorDir?: string;
   /** Asks a voice for the report that its answer lacks, in one line; the failed check follows it. */
   reportRequest: string;
-  /** When to wrap up a slow CLI voice early. */
   wrapUp?: WrapUpPolicy;
 }
 
 export interface FanOutInput {
   dir: string;
   slots: readonly RosterSlot[];
-  prompt: string | ((slot: RosterSlot) => string);
+  prompt: (slot: RosterSlot) => string;
   validate: (text: string, logicalSlot: string) => Validation;
   cwd: string;
   /** Active session directory; also forwarded so the delegate guard can exempt its artifacts. */
@@ -169,13 +169,29 @@ export const REPLIES_DIR = "replies";
 
 export const SLOTS_DIR = "slots";
 
-export const slotFile = (dir: string, slot: string) =>
-  path.join(dir, SLOTS_DIR, `${slot}.json`);
+const SLOT_FILE_EXTENSION = ".json";
 
-/** The reply file name of one native attempt; the nonce keeps a late write of a stopped attempt out of the next one. */
+export const slotFile = (dir: string, slot: string) =>
+  path.join(dir, SLOTS_DIR, `${slot}${SLOT_FILE_EXTENSION}`);
+
+/** A name need not be a valid slot label. */
+export const savedSlots = (dir: string) =>
+  entriesOrEmpty(path.join(dir, SLOTS_DIR))
+    .filter(({ name }) => name.endsWith(SLOT_FILE_EXTENSION))
+    .map(({ name }) => path.basename(name, SLOT_FILE_EXTENSION))
+    .toSorted((a, b) => a.localeCompare(b));
+
+export const readSlot = (dir: string, slot: string) =>
+  readStoredAs(slotFile(dir, slot), isSlotOutcome);
+
+/** Each caller decides what an unusable file means. */
+export const readSlots = (dir: string) =>
+  savedSlots(dir).map((slot) => readSlot(dir, slot));
+
+/** The nonce keeps a late write of a stopped attempt out of the next one. */
 export const replyName = (slot: string, nonce: string) => `${slot}.${nonce}.md`;
 
-/** The prompt file of a native attempt; `<slot>.md` beside it is the CLI voice's. */
+/** `<slot>.md` beside it is the prompt of the CLI voice. */
 export const nativePromptName = (slot: string) => `${slot}.native.md`;
 
 export const attemptsFile = (dir: string) => path.join(dir, "attempts.json");
@@ -212,11 +228,15 @@ const ATTEMPT_ID = new RegExp(
   "u"
 );
 
+/** 6 hex characters, the only form that `ATTEMPT_ID` accepts. */
+export const makeNonce = () =>
+  crypto.randomUUID().replaceAll("-", "").slice(0, 6);
+
 export const attemptId = (slot: string, nonce: string) => `${slot}#${nonce}`;
 
 export const attemptSlot = (attempt: string) => attempt.split("#")[0] ?? "";
 
-/** A well-formed attempt ID's slot and 6-hex nonce, as `makeNonce` writes it; recovery trusts no other form. */
+/** Undefined for a malformed attempt ID, which recovery does not trust. */
 export const parseAttemptId = (value: unknown) => {
   const groups =
     typeof value === "string" ? ATTEMPT_ID.exec(value)?.groups : undefined;
@@ -226,31 +246,8 @@ export const parseAttemptId = (value: unknown) => {
     : undefined;
 };
 
-/** A torn, null or non-object file is unreadable; any read error other than ENOENT is rethrown. */
-export const readFanoutState = (
-  dir: string
-):
-  | { state: "missing" }
-  | { state: "unreadable" }
-  | { state: "ok"; value: FanoutState } => {
-  const raw = readTextIfPresent(fanoutStateFile(dir));
-
-  if (raw === null) {
-    return { state: "missing" };
-  }
-
-  let data: unknown;
-
-  try {
-    data = parseJson(raw);
-  } catch {
-    return { state: "unreadable" };
-  }
-
-  return isFanoutState(data)
-    ? { state: "ok", value: data }
-    : { state: "unreadable" };
-};
+export const readFanoutState = (dir: string) =>
+  readStoredAs(fanoutStateFile(dir), isFanoutState);
 
 export interface FanoutState {
   /** Set once the host's native voices are launched and saved; `pending` until the CLI voices beside them have run. */
@@ -291,15 +288,8 @@ export const mergeBlocked = (
   return out;
 };
 
-export const readState = (dir: string): FanoutState => {
-  const read = readFanoutState(dir);
-
-  if (read.state === "unreadable") {
-    throw new TypeError(`Fan-out state is unreadable: ${fanoutStateFile(dir)}`);
-  }
-
-  return read.state === "ok" ? read.value : {};
-};
+export const readState = (dir: string): FanoutState =>
+  valueOrRefuse(readFanoutState(dir)) ?? {};
 
 const answeringVoice = (dir: string, slot: string) => {
   const saved = savedOutcome(dir, slot);
@@ -349,61 +339,43 @@ export const writeState = (dir: string, state: FanoutState) => {
   writeJsonAtomic(fanoutStateFile(dir), state);
 };
 
-export const savedOutcome = (
-  dir: string,
-  slot: string
-): SlotOutcome | undefined => {
-  const text = readTextIfPresent(slotFile(dir, slot));
-
-  if (text === null) {
-    return undefined;
-  }
-
-  const saved: unknown = parseJson(text);
-
-  if (!isSlotOutcome(saved)) {
-    throw new TypeError("Saved slot outcome has no state");
-  }
-
-  return saved;
-};
+/** Undefined before the slot has an outcome; a malformed file refuses as `review-corrupt`. */
+export const savedOutcome = (dir: string, slot: string) =>
+  valueOrRefuse(readSlot(dir, slot)) ?? undefined;
 
 /** Saved voices whose slot left the roster, with a target rebuilt from each; a settled failure stays dropped, and so does an unreadable file. */
 export const savedOrphans = (dir: string, targets: readonly RosterSlot[]) => {
-  let files: string[];
+  let slots: string[];
 
   try {
-    files = fs.readdirSync(path.join(dir, SLOTS_DIR));
+    slots = savedSlots(dir).filter(isSlotLabel);
   } catch {
     return [];
   }
 
-  return files.flatMap((file) => {
-    const slot = file.endsWith(".json") ? file.slice(0, -5) : undefined;
+  return slots.flatMap((slot) => {
+    const read = readSlot(dir, slot);
 
-    if (!isSlotLabel(slot) || targets.some((entry) => entry.slot === slot)) {
+    if (
+      targets.some((entry) => entry.slot === slot) ||
+      read.state !== "ok" ||
+      read.value.state === "failed"
+    ) {
       return [];
     }
 
-    let saved: SlotOutcome | undefined;
-
-    try {
-      saved = savedOutcome(dir, slot);
-    } catch {
-      return [];
-    }
-
-    if (saved === undefined || saved.state === "failed") {
-      return [];
-    }
+    const { value: saved } = read;
 
     const { platform, model, effort } =
       saved.state === "native" ? saved : saved.responder;
 
+    if (!isPlatformId(platform)) {
+      return [];
+    }
+
     const target: RosterSlot = {
       slot,
       platform,
-      index: Number(slot.slice(slot.lastIndexOf("[") + 1, -1)),
       native: false,
       reserve: false,
       ...(model !== undefined && model !== null && { model }),

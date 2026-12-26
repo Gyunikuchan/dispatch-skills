@@ -7,7 +7,6 @@ import { clipBytes } from "./output.ts";
 import { isAlternativeFix, rowsOf } from "./records.ts";
 import type { Fold } from "./records.ts";
 
-// Each sub-line sits under its finding and clips on its own, so a long finding line never hides it.
 const subLine = (text: string, limit: number) =>
   `\n${clipBytes(safeText(text), limit)}`;
 
@@ -73,7 +72,7 @@ export const capped = (items: readonly string[]) =>
     ? [...items.slice(0, PACKET_LIST), `- +${items.length - PACKET_LIST} more`]
     : items;
 
-/** The prompt lines of the accepted fixes that differ from their proposal; `shown` names the findings whose defect the prompt already prints. */
+/** `shown`: IDs of the findings whose defect the prompt already prints. */
 export const fixLines = (
   fixes: readonly AcceptedFix[],
   shown: ReadonlySet<string>

@@ -1,8 +1,9 @@
 import { sumCost, costRangeOf } from "../../lib/cost.ts";
 import type { Cost } from "../../lib/cost.ts";
 import type { Pricer } from "../../lib/pricing.ts";
-import { HOST_ROLES } from "../../lib/usage/rows.ts";
-import type { CallEvidence, CoverageReason } from "../../lib/usage/rows.ts";
+import type { CoverageReason } from "../../lib/usage/launch-usage.ts";
+import { HOST_ROLES } from "../../lib/usage/store.ts";
+import type { CallEvidence } from "../../lib/usage/store.ts";
 import {
   delegateCoverageOf,
   knownSourceNotes,
@@ -34,7 +35,7 @@ import type {
   TokenPlatformRowValues,
   TokenStageRowValues,
 } from "./diagnostics-types.ts";
-import { DASH, NA } from "./format.ts";
+import { DASH } from "./format.ts";
 import { isArtifactReviewKind } from "./ids.ts";
 import { phaseName, reviewSubjectKey } from "./phase-names.ts";
 import { reviewRoundsOf } from "./recovery.ts";
@@ -48,12 +49,14 @@ import {
   countOf,
   reviewerCountOf,
 } from "./report-values.ts";
-import { isUnattributed, ROLE_NAMES, stageRank } from "./report-vocabulary.ts";
+import { ROLE_NAMES } from "./report-vocabulary.ts";
 import type { ResponseEvidence } from "./response-rows.ts";
-import { responseTableGroups } from "./response-rows.ts";
+import { responseTableRows } from "./response-rows.ts";
 import { roundSpanOf, timingSlotsOf } from "./round-timing.ts";
 import type { RoundTiming } from "./round-timing.ts";
-import type { SeverityCounts } from "./severity.ts";
+import { byRulingState, noSeverities } from "./severity.ts";
+import type { DecisiveRuling, SeverityCounts } from "./severity.ts";
+import { isUnattributed, stageRank } from "./stages.ts";
 import {
   billedTokens,
   measured,
@@ -116,7 +119,7 @@ export const cutTable = <R>(
   return { count, at: (keep = count) => rows.slice(0, keep) };
 };
 
-/** Keeps the `keep` best-ranked rows (high cost, low cost, tokens, key; unpriced counts 0) in normal order and merges the rest into one trailing row. */
+/** Keeps the `keep` best-ranked rows in normal order and merges the rest into one trailing row. */
 const mergeTable = <R extends Foldable, V>(
   rows: readonly R[],
   merge: (rest: R[]) => R,
@@ -177,10 +180,9 @@ const overviewPhase = (run: RunFacts, p: PhaseFacts) => {
 
 const costPerAcceptedValueOf = (
   accepted: number,
-  isToolRow: boolean,
   totalCost: Cost
 ): ReviewYieldRowValues["costPerAccepted"] => {
-  if (isToolRow || accepted === 0) {
+  if (accepted === 0) {
     return { state: "notApplicable" };
   }
 
@@ -581,7 +583,7 @@ export const sectionsOf = (
         held: new Set<string>(),
         spans: [],
         rounds: 0,
-        raised: { MUST: 0, SHOULD: 0, CONSIDER: 0 },
+        raised: noSeverities(),
         attempts: [],
       };
 
@@ -623,16 +625,12 @@ export const sectionsOf = (
     }
   }
 
-  const rulingCount = (
-    keys: Iterable<string>,
-    ruling: "accepted" | "rejected"
-  ) =>
+  const rulingCount = (keys: Iterable<string>, ruling: DecisiveRuling) =>
     [...keys].filter((key) => yieldIssues.get(key)?.ruling === ruling).length;
 
   const yieldEntries = [...yieldBuckets.values()]
     .map((bucket) => {
       const { row, units, held, spans, attempts } = bucket;
-      const isToolRow = row.kind === "tool";
       const totalCost = sumCost(units.flatMap((u) => u.cost ?? []));
       const accepted = rulingCount(held, "accepted");
       const exclusive = [...held].filter((key) => holders.get(key) === 1);
@@ -644,21 +642,19 @@ export const sectionsOf = (
       const value: ReviewYieldRowValues = {
         platform:
           row.kind === "native" ? `${row.platform} (native)` : row.platform,
-        model: isToolRow ? NA : (row.model ?? DASH),
-        effort: row.effort ?? (isToolRow ? NA : DASH),
+        model: row.model,
+        effort: row.effort ?? DASH,
         unique: held.size,
         exclusive: exclusive.length,
         shared: held.size - exclusive.length,
-        rounds: isToolRow
-          ? { state: "notApplicable" }
-          : { state: "exact", value: bucket.rounds },
-        raised: isToolRow ? { state: "notApplicable" } : bucket.raised,
+        rounds: { state: "exact", value: bucket.rounds },
+        raised: bucket.raised,
         accepted,
         rejected: rulingCount(held, "rejected"),
-        runtimeMs: isToolRow ? { state: "notApplicable" } : countOf(spans),
-        cost: isToolRow ? { state: "notApplicable" } : costValueOf(totalCost),
+        runtimeMs: countOf(spans),
+        cost: costValueOf(totalCost),
         costPartial: totalCost.priced && costPartial,
-        costPerAccepted: costPerAcceptedValueOf(accepted, isToolRow, totalCost),
+        costPerAccepted: costPerAcceptedValueOf(accepted, totalCost),
       };
 
       return { units, totalCost, value };
@@ -672,7 +668,7 @@ export const sectionsOf = (
         a.value.effort.localeCompare(b.value.effort)
     );
 
-  const raisedTotal = { MUST: 0, SHOULD: 0, CONSIDER: 0 };
+  const raisedTotal = noSeverities();
 
   for (const bucket of yieldBuckets.values()) {
     addSeverities(raisedTotal, bucket.raised);
@@ -756,11 +752,7 @@ export const sectionsOf = (
             rn === 1
               ? NOT_APPLICABLE_COUNT
               : countOf([rev && (rev.fixInduced ?? 0)]),
-          accepted: countOf([rev?.accepted]),
-          rejected: countOf([rev?.rejected]),
-          duplicate: countOf([rev?.duplicate]),
-          deferred: countOf([rev?.deferred]),
-          open: countOf([rev?.open]),
+          ...byRulingState((state) => countOf([rev?.[state]])),
         });
       }
     }
@@ -833,7 +825,7 @@ export const sectionsOf = (
 
   const groundingCut = capList(grounding, LIST_CAPS.groundingRows);
 
-  const responseAgentRows = responseTableGroups(
+  const responseAgentRows = responseTableRows(
     responses,
     true,
     pricer,

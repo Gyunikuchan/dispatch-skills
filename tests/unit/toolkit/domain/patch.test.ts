@@ -3,7 +3,9 @@ import { test } from "node:test";
 
 import {
   numberedRows,
+  numstatRows,
   patchFiles,
+  withHunks,
 } from "../../../../skills/dispatch/scripts/toolkit/domain/patch.ts";
 
 const patch = [
@@ -52,6 +54,21 @@ test("each file of a patch keeps its hunks, a type change both sections, and eac
         { mark: "+", new: 1, text: "plain" },
         { mark: " ", text: "\\ No newline at end of file" },
       ],
+    ]
+  );
+});
+
+test("each numstat row takes the hunks of its position in the patch, and a binary file has no counts", () => {
+  const rows = numstatRows(
+    ["2\t1\ta.txt", "1\t1\tlink", "-\t-\twith\ttab.png", ""].join("\0")
+  );
+
+  assert.deepEqual(
+    withHunks(rows, patch).map(({ hunks, ...row }) => [row, hunks.length]),
+    [
+      [{ path: "a.txt", added: 2, removed: 1 }, 2],
+      [{ path: "link", added: 1, removed: 1 }, 2],
+      [{ path: "with\ttab.png", added: null, removed: null }, 0],
     ]
   );
 });

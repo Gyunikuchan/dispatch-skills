@@ -3,18 +3,16 @@ import { isRecord } from "../../lib/json.ts";
 import type { JsonObject, JsonValue } from "../../lib/json.ts";
 import { LEVELS } from "../../lib/level.ts";
 import { pricingProblems } from "../../lib/pricing.ts";
-import { LAUNCH_ROLES } from "../../lib/usage/dispatch-role.ts";
-import type { LaunchRecord } from "../../lib/usage/dispatch-role.ts";
 import {
   COVERAGE_REASONS,
   MAX_ACTUAL_MODELS,
-  STAGE_ORDER,
-} from "../../lib/usage/rows.ts";
-import type { CoverageReason } from "../../lib/usage/rows.ts";
+} from "../../lib/usage/launch-usage.ts";
+import type { CoverageReason } from "../../lib/usage/launch-usage.ts";
 import { LIFECYCLE_OUTCOMES, LIFECYCLE_STEPS } from "../../platforms/types.ts";
 import type { LifecycleStep } from "../../platforms/types.ts";
 import { defined, opt } from "./defined.ts";
 import {
+  FOLLOW_UP_STATES,
   NATIVE_STATES,
   REFUSED_REQUESTS,
   ROUTING_STATES,
@@ -50,6 +48,8 @@ import {
   normalizeUsage,
 } from "./diagnostics-usage.ts";
 import type { DelegateResponseFacts, Usage } from "./diagnostics-usage.ts";
+import { LAUNCH_ROLES } from "./dispatch-role.ts";
+import type { LaunchRecord } from "./dispatch-role.ts";
 import { DASH } from "./format.ts";
 import {
   boolean,
@@ -64,8 +64,14 @@ import {
 } from "./gate.ts";
 import type { FieldsOf, Gate, Infer } from "./gate.ts";
 import { INTEGRATION_REVIEW, REVIEW_KINDS } from "./ids.ts";
-import { SEVERITIES } from "./severity.ts";
+import {
+  byRulingState,
+  DECISIVE_RULINGS,
+  noSeverities,
+  SEVERITIES,
+} from "./severity.ts";
 import type { SeverityCounts } from "./severity.ts";
+import { DROPPED_PHASE, STAGE_ORDER } from "./stages.ts";
 import { ROUND_CAUSES, STEP_BACK_OUTCOMES } from "./types.ts";
 import type { RecoverySelection } from "./types.ts";
 
@@ -332,19 +338,20 @@ const cap: Gate<number> = (raw) => {
     : undefined;
 };
 
+const severityCounts = object({
+  MUST: zero,
+  SHOULD: zero,
+  CONSIDER: zero,
+} satisfies FieldsOf<SeverityCounts>);
+
 const reviewFacts = object({
   phase: phaseKey,
   round: positive,
-  accepted: zero,
-  rejected: zero,
-  duplicate: zero,
-  deferred: zero,
-  open: zero,
-  raised: object({ MUST: zero, SHOULD: zero, CONSIDER: zero }),
+  ...byRulingState(() => zero),
+  raised: severityCounts,
   recurring: zero,
   /** The driver's own convergence result, never a re-derivation. */
   reraised: optional(someOf(itemId)),
-  cap: optional(cap),
   /** The saved round cause's primary; absent on round 1 and for an invalid value. */
   cause: optional(oneOf(ROUND_CAUSES)),
   /** Present only when nonzero. */
@@ -391,7 +398,6 @@ type TimedSlot = Infer<typeof timedSlot>;
 const roundTiming = object({
   review: reviewId,
   round: positive,
-  /** The saved round's cap; reviews whose rounds all failed have no findings facts to carry it. */
   cap: optional(cap),
   // A refused slot or attempt keeps its place, so the round never reads as complete without it.
   slots: listOf(
@@ -424,34 +430,16 @@ export type RoundWorkload = Infer<typeof roundWorkload>;
 
 // SECTION: Reviewer yield
 
-const severityCounts: (raw: unknown) => SeverityCounts = orElse(
-  object({
-    MUST: zero,
-    SHOULD: zero,
-    CONSIDER: zero,
-  } satisfies FieldsOf<SeverityCounts>),
-  { MUST: 0, SHOULD: 0, CONSIDER: 0 }
-);
-
-/** A reviewer row: one platform, model and effort. A tool row has no model or effort. */
-const yieldRow = refine(
-  object({
-    kind: oneOf(["platform", "native", "tool"] as const),
-    platform: token,
-    model: orElse(modelName, DASH),
-    effort: orElse(token, null),
-    /** Review rounds in which the row gave a completed reply. */
-    rounds: zero,
-    /** Every finding in the row's own replies, by the severity that reviewer gave. */
-    raised: severityCounts,
-  }),
-  (row) => {
-    const tool = row.kind === "tool";
-    const model: string | null = tool ? null : row.model;
-
-    return { ...row, model, effort: tool ? null : row.effort };
-  }
-);
+const yieldRow = object({
+  kind: oneOf(["platform", "native"] as const),
+  platform: token,
+  model: orElse(modelName, DASH),
+  effort: orElse(token, null),
+  /** Review rounds in which the row gave a completed reply. */
+  rounds: zero,
+  /** Every finding in the row's own replies, by the severity that reviewer gave. */
+  raised: orElse(severityCounts, noSeverities()),
+});
 
 export type YieldRowFacts = Infer<typeof yieldRow>;
 
@@ -463,7 +451,7 @@ const yieldIssue = object({
   key: yieldIssueKey,
   canonical: yieldIssueKey,
   severity: oneOf(SEVERITIES),
-  ruling: optional(oneOf(["accepted", "rejected"] as const)),
+  ruling: optional(oneOf(DECISIVE_RULINGS)),
   rows: listOf(count),
 });
 
@@ -501,7 +489,7 @@ const reviewYield: Gate<YieldFacts> = refine(
 
 export const yieldRowKey = (
   row: Pick<YieldRowFacts, "kind" | "platform" | "model" | "effort">
-) => [row.kind, row.platform, row.model ?? "", row.effort ?? ""].join("\0");
+) => [row.kind, row.platform, row.model, row.effort ?? ""].join("\0");
 
 /** `undefined` outside the review rounds and for a launch that never ran. */
 export const yieldRowOf = (i: InvocationFacts) => {
@@ -547,14 +535,17 @@ export const recoveryExecution = object({
 /** Tool-call durations can overlap; they do not measure session elapsed time. */
 const phaseFacts = object({
   key: orElse(phaseKey, ""),
-  name: orElse<string, string>(oneOf(STAGE_ORDER), DASH),
+  name: orElse<string, string>(
+    oneOf([...STAGE_ORDER, DROPPED_PHASE.name]),
+    DASH
+  ),
   outcome: optional(token),
   wallMs: optional(millis),
 });
 
 export type PhaseFacts = Infer<typeof phaseFacts>;
 
-// A capture keeps at most this many launch records; a record beyond the cap is dropped and its agents show `unknown`.
+// The agents of a launch record past this cap show `unknown`.
 const MAX_LAUNCHES = 256;
 
 export const launchRecords: Gate<LaunchRecord[]> = someOf(
@@ -585,7 +576,7 @@ const runFacts = object({
     someOf(
       object({
         startMs: millis,
-        state: oneOf(["landed", "dropped", "open"] as const),
+        state: oneOf(FOLLOW_UP_STATES),
         landedMs: optional(millis),
       })
     )
@@ -602,7 +593,7 @@ const runFacts = object({
   captureSpan: optional(
     refine(
       object({ start: millis, end: millis, lowerBound: optional(flag) }),
-      // A span that ends before it starts is dropped whole; repairing either end would invent a duration.
+      // Repairing either end would invent a duration.
       (span) => (span.end < span.start ? undefined : span)
     )
   ),

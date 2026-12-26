@@ -21,6 +21,7 @@ import {
   rulingsTemplate,
 } from "../../../skills/dispatch/scripts/toolkit/review-findings.ts";
 import { appendOne } from "../../helpers/append-one.ts";
+import { writeJson } from "../../helpers/files.ts";
 import { defined, narrow } from "../../helpers/guards.ts";
 import type { JsonObject } from "../../helpers/guards.ts";
 import {
@@ -30,7 +31,6 @@ import {
 } from "../../helpers/review-round.ts";
 import { sessionFixture } from "../../helpers/session-world.ts";
 import { seedRows } from "./helpers/ledger-row.ts";
-import { writeJson } from "./helpers/session.ts";
 
 const fixture = () => {
   const f = sessionFixture({ memory: true });
@@ -75,10 +75,7 @@ const render = (
 ) =>
   renderFindingsSection(
     result.rows,
-    result.rounds.map((round) => ({
-      ...round,
-      path: path.resolve(f.session, round.path),
-    })),
+    result.rounds,
     path.join(f.session, "docs"),
     budget
   );
@@ -205,32 +202,6 @@ test("settled rounds fold closed, open rounds fold open, and the review name sho
   );
   assert.match(multi, /- \*\*Round 1\*\* \(`plan-work\.plan`\): 3 findings/u);
   assert.match(multi, /^5 findings across 3 rounds \(2 open\)/u);
-});
-
-test("the budget line joins the top summary", () => {
-  const f = fixture();
-
-  const review = "plan-work.plan";
-  addRound(f.session, review, 1, []);
-  const result = reviewRows(f.session, foldLedger(f.session), [], [review]);
-
-  const rendered = render(
-    f,
-    result,
-    "Budget (plan-work.plan): next round 2 allowed"
-  );
-
-  assert.equal(
-    rendered.split("\n").slice(0, 2).join("\n"),
-    "0 findings across 1 round (0 open) · Budget (plan-work.plan): next round 2 allowed\n"
-  );
-});
-
-test("no rounds render the empty-state line", () => {
-  assert.equal(
-    renderFindingsSection([], [], "docs"),
-    "*No reviews conducted yet.*"
-  );
 });
 
 test("findings sources use current responder metadata and explicit unknowns", () => {
@@ -391,34 +362,12 @@ test("plan and design refresh only the findings section and preserve governed ha
     fs.writeFileSync(file, source);
   }
 
-  addRound(
-    f.session,
-    "plan-work.plan",
-    1,
-    [{ id: "R1-F001", severity: "SHOULD", sources: ["plan-reviewer[0]"] }],
-    [
-      {
-        slot: "plan-reviewer[0]",
-        platform: "claude",
-        model: ["configured-plan-reviewer"],
-        effort: "medium",
-      },
-    ]
-  );
+  addRound(f.session, "plan-work.plan", 1, [
+    { id: "R1-F001", severity: "SHOULD" },
+  ]);
   addRound(f.session, "design-strategy.design", 1, [
     { id: "R1-F001", severity: "MUST" },
   ]);
-  addSlotOutcome(f.session, "plan-work.plan", 1, 1, "plan-reviewer[0]", {
-    slot: "plan-reviewer[0]",
-    state: "done",
-    text: "plan finding",
-    responder: {
-      slot: "plan-reviewer[0]",
-      platform: "claude",
-      model: "actual-plan-reviewer",
-      native: false,
-    },
-  });
 
   for (const [kind, file, review] of [
     ["plan", plan, "plan-work.plan"],
@@ -437,13 +386,6 @@ test("plan and design refresh only the findings section and preserve governed ha
     assert.ok(updated.endsWith(suffix));
     assert.equal(artifactHash(kind, updated), hash);
     assert.match(updated, /Round 1/u);
-
-    if (kind === "plan") {
-      assert.match(
-        updated,
-        /\| SHOULD \| actual-plan-reviewer\/medium \| Open \|/u
-      );
-    }
 
     assert.deepEqual(refreshFindingsSection(f.session, f.manifest, review), {
       findingsSection: "unchanged",

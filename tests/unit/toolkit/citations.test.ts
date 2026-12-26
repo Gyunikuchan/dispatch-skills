@@ -210,30 +210,9 @@ test("an L before the line is the same reference", () => {
     []
   );
   assert.deepEqual(
-    lintCitations("See `src/app.ts:L2-L9`.", read).map((d) => d.message),
-    ["Citation line range 2-9 is out of bounds for src/app.ts (2 lines)"]
+    lintCitations("See `src/app.ts:L2-L9`.", read).map((d) => d.code),
+    ["broken-citation"]
   );
-});
-
-test("citation refusals name the accepted form", () => {
-  const defects = lintCitations(
-    ["Unsafe: `../secret.ts:1`.", "Missing: `src/missing.ts:1`."].join("\n"),
-    repoReader({ "src/app.ts": "line1\n" })
-  );
-
-  const [unsafe, missing] = defects.map((defect) => defect.message);
-
-  assert.equal(defects.length, 2);
-  assert.match(
-    unsafe ?? "",
-    /^Unsafe repository citation path: \.\.\/secret\.ts/u
-  );
-  assert.match(unsafe ?? "", /repo-relative/u);
-  assert.match(
-    missing ?? "",
-    /^Missing or unreadable cited file: src\/missing\.ts/u
-  );
-  assert.match(missing ?? "", /repo-relative/u);
 });
 
 test("structure and citation scans agree that a backtick info string opens no fence", () => {

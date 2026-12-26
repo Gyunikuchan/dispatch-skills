@@ -1,0 +1,201 @@
+import type { DatabaseSync } from "node:sqlite";
+
+import { PLATFORMS, responseBasis } from "../platform-registry.ts";
+import type { Activity, Counters } from "./counters.ts";
+
+export const HOST_ROLES = ["host", "subagent"] as const;
+
+export type HostRole = (typeof HOST_ROLES)[number];
+
+export const HOST_NOTES = [
+  "subagents over size cap",
+  "read budget reached",
+  "too many candidates",
+  "zstd unavailable",
+  "unparsed lines",
+  "unrecorded steps",
+  "unreadable files",
+  "unverified candidates",
+] as const;
+
+export type HostNote = (typeof HOST_NOTES)[number];
+
+export type HostNotes = Partial<
+  Record<HostRole, Partial<Record<HostNote, number>>>
+>;
+
+/** What a noted fault costs a read: `stopped` ends it, so later sessions are missing too; `partial` loses records; `unrecorded` loses only token counts, so the sums stay a lower bound. */
+type ReadGap = "unrecorded" | "partial" | "stopped";
+
+const NOTE_GAPS: Readonly<Record<HostNote, ReadGap>> = {
+  "subagents over size cap": "partial",
+  "read budget reached": "stopped",
+  "too many candidates": "partial",
+  "zstd unavailable": "partial",
+  "unparsed lines": "partial",
+  "unrecorded steps": "unrecorded",
+  "unreadable files": "partial",
+  "unverified candidates": "partial",
+};
+
+const GAP_ORDER: readonly ReadGap[] = ["stopped", "partial", "unrecorded"];
+
+export const readGap = (
+  notes: HostNotes | undefined,
+  role?: HostRole
+): ReadGap | undefined =>
+  GAP_ORDER.find((gap) =>
+    HOST_NOTES.some(
+      (name) =>
+        NOTE_GAPS[name] === gap &&
+        (role === undefined ? HOST_ROLES : [role]).some(
+          (of) => notes?.[of]?.[name] !== undefined
+        )
+    )
+  );
+
+export const HOST_UNAVAILABLE = [
+  "no adapter",
+  "no host id",
+  "invalid host id",
+  "invalid session start",
+  "host id file missing",
+  "transcript over size cap",
+  "zstd unavailable",
+  "no usage records",
+  "host id not captured",
+  "read-error:ENOENT",
+  "read-error:EACCES",
+  "read-error:EPERM",
+  "read-error:EBUSY",
+  "read-error:EMFILE",
+  "read-error:EUNKNOWN",
+] as const;
+
+export type HostUnavailable = (typeof HOST_UNAVAILABLE)[number];
+
+export const RESPONSE_COVERAGES = ["complete", "partial", "unknown"] as const;
+
+export type ResponseCoverage = (typeof RESPONSE_COVERAGES)[number];
+
+export const HOST_RESPONSE_BASES = PLATFORMS.map(responseBasis);
+
+export type HostResponseBasis = (typeof HOST_RESPONSE_BASES)[number];
+
+/** The most values one billing record keeps of each kind; a record that saw more is not complete. */
+export const MAX_BILLING_VALUES = 8;
+
+interface BillingFacts {
+  totalNanoAiu?: number;
+  statuses?: string[];
+  multipliers?: number[];
+}
+
+export const billingCoverageOf = ({
+  totalNanoAiu,
+  statuses,
+  multipliers,
+}: BillingFacts): ResponseCoverage => {
+  if (totalNanoAiu === undefined) {
+    return "unknown";
+  }
+
+  return multipliers !== undefined &&
+    statuses?.every((status) => status === "complete") === true
+    ? "complete"
+    : "partial";
+};
+
+export interface CallEvidence {
+  tokens: ResponseCoverage;
+  lineage: ResponseCoverage;
+  actor: ResponseCoverage;
+  billing: BillingFacts & { coverage: ResponseCoverage };
+}
+
+/** The root session's calls have the role `host`. */
+export type ModelCall = Counters &
+  Activity & {
+    model: string;
+    effort: string | null;
+    /** The store names no model for this call, so `model` is the caller's or a placeholder. */
+    modelAssumed?: true;
+    role: HostRole;
+    depth?: number;
+    atMs: number;
+    /** The time of the message's first record, when the store writes one message in several; on Codex, of the first item that the model produced for the response. */
+    firstAtMs?: number;
+    wholeSecond?: true;
+    responseActor?: string;
+    parentActor?: string;
+    evidence?: CallEvidence;
+    /** Why its tokens count although it is no response of its agent: it is a call of another context, a repeated record of one response, or a message that crosses the launch boundary. */
+    skip?: "other-context" | "repeat" | "outside-launch";
+    /** A call of the advisor model that the main model made inside its own turn. */
+    advisor?: true;
+  };
+
+/** One model call that a platform's store records apart from its transcript. */
+export interface Generation {
+  model: string | null;
+  /** Null when the store names a model without an effort; absent when it does not tell. */
+  effort?: string | null;
+  counters?: Counters;
+}
+
+export interface ReadBudget {
+  remaining: number;
+}
+
+export interface StoreQuery {
+  sessionId: string;
+  startMs: number;
+  endMs: number;
+  home: string;
+  env: (name: string) => string | undefined;
+  budget: ReadBudget;
+  /** The model that a transcript without one ran on. */
+  hostModel?: string | undefined;
+  /** The folder the session ran in; without it, a reader searches the folders of its store. */
+  cwd?: string;
+  /** The session store of the launch, where it is not the host's own. */
+  storeDir?: string;
+}
+
+export interface HostUsageFs {
+  list: (dir: string) => string[];
+  stat: (file: string) => { size: number; mtimeMs: number } | null;
+  read: (file: string, maxBytes: number) => Buffer;
+  decompress: ((data: Buffer, maxBytes: number) => Buffer) | null;
+  /** A missing file throws ENOENT and stays missing. */
+  readDb: <T>(file: string, use: (db: DatabaseSync) => T) => T;
+}
+
+export interface ResponseSource {
+  basis: HostResponseBasis;
+  limited?: true;
+}
+
+export interface StoreRead {
+  /** A reader may leave out calls that the query window cannot hold. */
+  calls: ModelCall[];
+  /** Absent when the store does not tell. */
+  userMessages?: number[];
+  agents?: { id: string; launchPrompt?: string | undefined }[];
+  /** Calls of the root session that its store keeps apart from the transcript, also when the transcript gives none. */
+  generations?: () => Generation[];
+  /** This read cannot vouch for every response. */
+  limited?: true;
+  unavailable?: HostUnavailable;
+  notes?: HostNotes;
+}
+
+export type SessionTree = Omit<StoreRead, "limited"> & {
+  response: ResponseSource;
+};
+
+export interface HostUsageAdapter {
+  /** One file or database holds the whole tree, so a read of it stands also when the root made no call. */
+  treeStore?: true;
+  read: (query: StoreQuery, fs: HostUsageFs) => StoreRead;
+}

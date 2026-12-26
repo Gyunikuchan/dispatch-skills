@@ -6,17 +6,24 @@ import { sortedJson } from "../lib/json.ts";
 import { writeAtomic, writeJsonAtomic } from "../lib/node-fs-ext.ts";
 import { loadPricing } from "../lib/pricing.ts";
 import type { Pricer } from "../lib/pricing.ts";
-import { DIAGNOSTICS_FILE, statePath } from "../lib/session-paths.ts";
+import {
+  DIAGNOSTICS_FILE,
+  DIAGNOSTICS_REPORT,
+  statePath,
+} from "../lib/session-paths.ts";
 import { readManifest } from "../lib/session.ts";
-import type { LaunchScope } from "../lib/usage/dispatch-role.ts";
-import type { HostWindow, PhaseMilestone } from "../lib/usage/rows.ts";
 import type { StoredCapture } from "./capture-store.ts";
-import { callStageOf, callKeyOf, readCaptures } from "./capture-store.ts";
+import {
+  callStageOf,
+  callKeyOf,
+  isCall,
+  readCaptures,
+} from "./capture-store.ts";
+import type { HostWindow } from "./diagnostics-host-read.ts";
 import type { HostPorts, HostReadLog } from "./diagnostics-hosts.ts";
 import { readHosts, rowsInSeveralRuns } from "./diagnostics-hosts.ts";
 import {
   detachDropped,
-  DROPPED_PHASE,
   droppedAt,
   launchesOf,
   withNativeSpans,
@@ -43,8 +50,11 @@ import { REFUSED_REQUESTS } from "./domain/diagnostic-events.ts";
 import type { RunFacts } from "./domain/diagnostics-facts.ts";
 import { serializeDiagnostics } from "./domain/diagnostics-json.ts";
 import { renderDiagnostics } from "./domain/diagnostics-render.ts";
+import type { LaunchScope } from "./domain/dispatch-role.ts";
 import { joinWarnings } from "./domain/format.ts";
 import { reviewStageOf } from "./domain/ids.ts";
+import { DROPPED_PHASE } from "./domain/stages.ts";
+import type { PhaseMilestone } from "./domain/stages.ts";
 import type { CliDeps, HandlerContext } from "./handler.ts";
 import { diagnosticsOn } from "./host-config.ts";
 import { droppedSpans, foldLedger } from "./ledger.ts";
@@ -121,7 +131,6 @@ const captureSpanOf = (
 
 interface HostRenderContext extends Pick<HandlerContext, "manifest" | "host"> {
   deps: HostPorts & { skillRoot?: string };
-  envOnly?: true;
   excludeWindows?: readonly HostWindow[];
 }
 
@@ -158,8 +167,7 @@ interface RunRead {
   hostLog: HostReadLog;
 }
 
-const isRender = (capture: StoredCapture) =>
-  capture.tool === "report" && capture.action === "render";
+const isRender = (capture: StoredCapture) => isCall(capture, "report render");
 
 /** Only a finished render marks turns, because the store may not yet hold the turn of an open one. */
 const rendersOf = (session: string, captures: readonly StoredCapture[]) => ({
@@ -188,35 +196,30 @@ const hostsOf = (
   followUps: ReturnType<typeof followUpsOf>,
   context: HostRenderContext
 ) => {
-  const { manifest, host, deps, envOnly = false, excludeWindows } = context;
+  const { manifest, host, deps, excludeWindows } = context;
   const startMs = Date.parse(manifest.createdAt);
 
-  return readHosts(
-    session,
-    captures,
-    {
-      host,
-      deps,
-      startMs,
-      stages: Number.isFinite(startMs)
-        ? stageMilestones(fold, captures, startMs, followUps)
-        : [],
-      followUps,
-      phases,
-      launches: {
-        sessionName: path.basename(session),
-        launches: [
-          ...captures.flatMap((capture) => capture.launches ?? []),
-          ...renders.launches.launches,
-        ],
-      },
-      renders,
-      parentLaunches: designScopeOf(fold, context),
-      excludeWindows,
-      roundPhases,
+  return readHosts(session, captures, {
+    host,
+    deps,
+    startMs,
+    stages: Number.isFinite(startMs)
+      ? stageMilestones(fold, captures, startMs, followUps)
+      : [],
+    followUps,
+    phases,
+    launches: {
+      sessionName: path.basename(session),
+      launches: [
+        ...captures.flatMap((capture) => capture.launches ?? []),
+        ...renders.launches.launches,
+      ],
     },
-    envOnly
-  );
+    renders,
+    parentLaunches: designScopeOf(fold, context),
+    excludeWindows,
+    roundPhases,
+  });
 };
 
 const verificationOf = (
@@ -389,7 +392,6 @@ const readRun = (
     hostContext
   );
 
-  // Yield, timing and workload read the native spans, so the host read comes before them.
   const invocations = withNativeSpans(
     session,
     rounds,
@@ -517,7 +519,7 @@ export const writeDiagnosticsPair = (
   runs: readonly RunFacts[],
   pricer?: Pricer
 ): DiagnosticsWritten => {
-  const output = path.join(session, "diagnostics.md");
+  const output = path.join(session, DIAGNOSTICS_REPORT);
   const json = path.join(session, DIAGNOSTICS_FILE);
 
   const rendered = renderDiagnostics(runs, pricer);
@@ -626,8 +628,7 @@ export const diagnosticsRender = async ({
 }: HandlerContext) => {
   if (!diagnosticsOn(config)) {
     return {
-      ok: true,
-      exit: 0,
+      ok: true as const,
       summary: "diagnostics off",
       value: { path: null },
     };
@@ -647,10 +648,9 @@ export const diagnosticsRender = async ({
 
   if (written.path === undefined) {
     return {
-      ok: false,
-      exit: 4,
-      reason: "diagnostics-failed",
-      summary: `${written.warning}; existing diagnostics.md unchanged`,
+      ok: false as const,
+      reason: "diagnostics-failed" as const,
+      summary: `${written.warning}; existing ${DIAGNOSTICS_REPORT} unchanged`,
       value: { path: null },
     };
   }
@@ -662,8 +662,7 @@ export const diagnosticsRender = async ({
   );
 
   return {
-    ok: true,
-    exit: 0,
+    ok: true as const,
     summary: `diagnostics rendered: ${written.path}${warning === undefined ? "" : `; ${warning}`}`,
     value: {
       path: written.path,

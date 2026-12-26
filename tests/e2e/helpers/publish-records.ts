@@ -3,7 +3,6 @@
 import { parseJson } from "../../../skills/dispatch/scripts/lib/json.ts";
 import { quotaStore } from "../../../skills/dispatch/scripts/lib/quota-store.ts";
 import { ToolError } from "../../../skills/dispatch/scripts/lib/tool-error.ts";
-import { quotaBucket } from "../../../skills/dispatch/scripts/policy/quota.ts";
 import { narrow, numeric, text, withFields } from "../../helpers/guards.ts";
 
 const ATTEMPTS = 3;
@@ -54,7 +53,6 @@ const publish = () => {
           model: job.name,
           mode: "cli",
         }),
-        quotaBucket(job.at),
         job.at
       );
     }

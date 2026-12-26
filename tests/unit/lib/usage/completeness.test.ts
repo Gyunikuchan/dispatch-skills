@@ -10,12 +10,12 @@ import { readDelegateSession } from "../../../../skills/dispatch/scripts/lib/usa
 import {
   HOST_NOTES,
   HOST_ROLES,
-} from "../../../../skills/dispatch/scripts/lib/usage/rows.ts";
+} from "../../../../skills/dispatch/scripts/lib/usage/store.ts";
 import type {
   HostRole,
   ModelCall,
   StoreRead,
-} from "../../../../skills/dispatch/scripts/lib/usage/rows.ts";
+} from "../../../../skills/dispatch/scripts/lib/usage/store.ts";
 import { readHostUsage } from "../../../helpers/host-usage.ts";
 import { query, usageFs } from "../../../helpers/usage-fs.ts";
 

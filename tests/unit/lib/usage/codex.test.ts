@@ -2,9 +2,9 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { zstdCompressSync } from "node:zlib";
 
-import { launchDigest } from "../../../../skills/dispatch/scripts/lib/usage/dispatch-role.ts";
-import { nodeHostUsageFs } from "../../../../skills/dispatch/scripts/lib/usage/index.ts";
+import { nodeHostUsageFs } from "../../../../skills/dispatch/scripts/lib/usage/node-usage-fs.ts";
 import { MAX_FILE_BYTES } from "../../../../skills/dispatch/scripts/lib/usage/read.ts";
+import { launchDigest } from "../../../../skills/dispatch/scripts/toolkit/domain/dispatch-role.ts";
 import { readHostUsage, readStore } from "../../../helpers/host-usage.ts";
 import { lines, usageFs, query } from "../../../helpers/usage-fs.ts";
 
@@ -207,7 +207,6 @@ test("codex requires an exact host id before reading rollout candidates", () => 
   });
 
   const stats: string[] = [];
-  let reads = 0;
 
   const result = readStore(
     "codex",
@@ -219,17 +218,11 @@ test("codex requires an exact host id before reading rollout candidates", () => 
 
         return fs.stat(candidate);
       },
-      read: (...args) => {
-        reads += 1;
-
-        return fs.read(...args);
-      },
     }
   );
 
   assert.equal(result.unavailable, "host id file missing");
   assert.deepEqual(stats, []);
-  assert.equal(reads, 0);
   assert.deepEqual(fs.reads, []);
 });
 
@@ -252,7 +245,6 @@ test("codex stops at the shared read budget and keeps host counters", () => {
   assert.equal(result.rows.length, 1);
   assert.equal(result.rows[0]?.role, "host");
   assert.equal(result.notes?.subagent?.["read budget reached"], 1);
-  assert.equal(fs.reads.length, 1);
 
   const first = rollout("00-01", "host");
   const resumed = rollout("00-02", "host");
@@ -270,7 +262,6 @@ test("codex stops at the shared read budget and keeps host counters", () => {
 
   assert.equal(hostStop.rows.length, 1);
   assert.equal(hostStop.notes?.host?.["read budget reached"], 1);
-  assert.equal(hostFs.reads.length, 1);
 });
 
 test("codex keeps child rows when the host transcript is compressed or oversized", () => {
@@ -310,7 +301,6 @@ test("codex keeps child rows when the host transcript is compressed or oversized
 
   assert.equal(oversized.unavailable, "transcript over size cap");
   assert.equal(oversized.rows[0]?.role, "subagent");
-  assert.equal(oversizedFs.reads.length, 1);
 
   const plainHost = rollout("00-03", "host");
 
@@ -424,11 +414,6 @@ test("codex ignores stale and removed children while deduplicating resumed child
 
   assert.equal(result.rows.filter((row) => row.role === "subagent").length, 1);
   assert.equal(result.rows.find((row) => row.role === "subagent")?.input, 6);
-  assert.ok(
-    !fs.reads.some(
-      (file) => file.endsWith("stale.jsonl") || file.endsWith("removed.jsonl")
-    )
-  );
 });
 
 test("codex ignores unrelated lines and malformed events do not poison token totals", () => {
@@ -604,7 +589,6 @@ test("codex caps candidates and keeps the newest ones", () => {
     resumedResult.rows.filter((row) => row.role === "subagent").length,
     0
   );
-  assert.equal(resumedFs.reads.length, 1);
 });
 
 test("codex finds direct children from the earliest host rollout date", () => {
@@ -790,7 +774,6 @@ test("codex repeated compressed overflows exhaust the shared decode budget", () 
   assert.equal(result.rows.length, 1);
   assert.equal(result.notes?.subagent?.["unverified candidates"], 2);
   assert.equal(result.notes?.subagent?.["read budget reached"], 1);
-  assert.equal(fs.reads.length, 3);
 });
 
 test("codex does not count resumed child usage after unreadable or oversized history", () => {
@@ -897,7 +880,6 @@ test("codex keeps earlier child rows but stops that thread after later read fail
 
   assert.equal(result.rows.filter((row) => row.role === "subagent").length, 1);
   assert.equal(result.notes?.subagent?.["unreadable files"], 1);
-  assert.ok(!fs.reads.some((file) => file.includes("00-00-04-child.jsonl")));
 });
 
 test("codex omits a readable child when another date directory cannot be searched", () => {

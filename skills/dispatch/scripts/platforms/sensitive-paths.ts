@@ -2,7 +2,7 @@
 
 import path from "node:path";
 
-import { within } from "../lib/fs-ext.ts";
+import { samePath, within } from "../lib/fs-ext.ts";
 import { hasText } from "../lib/json.ts";
 import { SESSION_WORKTREES } from "../lib/session-paths.ts";
 import type { RunnerFs } from "./types.ts";
@@ -144,13 +144,100 @@ type ScopeFs = Pick<RunnerFs, "realpath" | "readdir">;
 
 export const GUARDRAIL_HEADER = "[SECURITY GUARDRAIL]";
 
-/** Where the word-pattern exemption applies; worktree roots stay excluded because they hold host source. */
+/** Where the word-pattern exemption applies: under both roots, except under `worktrees` and `checkouts`, which hold host source. */
 interface ExemptionScope {
-  sessionRoot?: string;
-  sessionRealRoot?: string;
-  worktreeRealRoot?: string;
-  worktreeRoots?: readonly string[];
+  root: string;
+  /** The resolved `root`, or `root` itself when it does not resolve. */
+  realRoot: string;
+  /** The worktrees directory as `root` names it, then each other path that it resolves to. */
+  worktrees: readonly [string, ...string[]];
+  /** Resolved checkouts that lie outside the worktrees directory. */
+  checkouts: readonly string[];
 }
+
+const worktreesOf = (root: string) => `${root}/${SESSION_WORKTREES}`;
+
+/** Null when no exemption applies; a checkout that cannot be listed or resolved removes it, so the guard fails closed. */
+const exemptionScope = (
+  root: string | undefined,
+  fs: ScopeFs
+): ExemptionScope | null => {
+  if (!hasText(root)) {
+    return null;
+  }
+
+  const lexical = worktreesOf(root);
+  const checkouts: string[] = [];
+
+  try {
+    for (const name of fs.readdir(lexical)) {
+      const child = path.join(lexical, name);
+      const real = fs.realpath(child);
+
+      if (real === null) {
+        return null;
+      }
+
+      if (real !== child && !within(lexical, real)) {
+        checkouts.push(real);
+      }
+    }
+  } catch {
+    return null;
+  }
+
+  const realRoot = fs.realpath(root) ?? root;
+  const physical = worktreesOf(realRoot);
+
+  const resolved = [fs.realpath(lexical), fs.realpath(physical), physical]
+    .filter((candidate) => candidate !== null)
+    .filter((candidate) => candidate !== lexical);
+
+  return {
+    root,
+    realRoot,
+    worktrees: [
+      lexical,
+      ...resolved.filter(
+        (candidate, index) =>
+          resolved.findIndex((other) => samePath(other, candidate)) === index
+      ),
+    ],
+    checkouts,
+  };
+};
+
+const exemptionText = ({
+  root,
+  realRoot,
+  worktrees: [worktree, ...resolved],
+  checkouts,
+}: ExemptionScope) => {
+  const real = realRoot === root ? "" : ` (resolved ${realRoot})`;
+
+  const worktreeReal = resolved.length
+    ? ` (resolved ${resolved.join(", ")})`
+    : "";
+
+  const relocated = checkouts.length
+    ? ` or a resolved checkout directory (${checkouts.join(", ")})`
+    : "";
+
+  return `[SESSION ARTIFACTS]: a file under ${root}${real} whose resolved path is also under ${realRoot} is exempt from the whole basename words token, secret, and secrets, except a file under ${worktree}${worktreeReal}${relocated}; every other denied pattern applies; if the path cannot be resolved, no exemption applies.\n`;
+};
+
+/** An unresolvable path gets no exemption: a symlink may point at a real secret outside the session. */
+const isExempt = (
+  { root, realRoot, worktrees, checkouts }: ExemptionScope,
+  file: string,
+  real: string | null
+) =>
+  real !== null &&
+  within(root, file) &&
+  within(realRoot, real) &&
+  ![...worktrees, ...checkouts].some(
+    (excluded) => within(excluded, file) || within(excluded, real)
+  );
 
 export const formatSafetyPrompt = (
   raw: string,
@@ -161,55 +248,20 @@ export const formatSafetyPrompt = (
   }: { workspaceRoot?: string; sessionRoot?: string | undefined } = {}
 ) => {
   const scope = exemptionScope(sessionRoot, fs);
-  const lines: string[] = [];
 
-  if (hasText(workspaceRoot)) {
-    lines.push(`[PRIMARY WORKSPACE]: ${workspaceRoot}`);
-  }
-
-  // NOTE: only the word patterns yield inside one directory; the other denied patterns still apply there, and worktrees hold host source.
-  const real =
-    hasText(scope.sessionRealRoot) &&
-    scope.sessionRealRoot !== scope.sessionRoot
-      ? ` (resolved ${scope.sessionRealRoot})`
-      : "";
-
-  const worktree = hasText(scope.sessionRoot)
-    ? `${scope.sessionRoot}/${SESSION_WORKTREES}`
-    : "";
-
-  const physicalWorktree =
-    scope.worktreeRealRoot ??
-    (hasText(scope.sessionRealRoot)
-      ? `${scope.sessionRealRoot}/${SESSION_WORKTREES}`
-      : worktree);
-
-  const worktreeReal =
-    physicalWorktree && physicalWorktree !== worktree
-      ? ` (resolved ${physicalWorktree})`
-      : "";
-
-  const checkouts =
-    scope.worktreeRoots !== undefined && scope.worktreeRoots.length > 0
-      ? ` or a resolved checkout directory (${scope.worktreeRoots.join(", ")})`
-      : "";
-
-  const sessionExemption = hasText(scope.sessionRoot)
-    ? `[SESSION ARTIFACTS]: a file under ${scope.sessionRoot}${real} whose resolved path is also under ${scope.sessionRealRoot ?? scope.sessionRoot} is exempt from the whole basename words token, secret, and secrets, except a file under ${worktree}${worktreeReal}${checkouts}; every other denied pattern applies; if the path cannot be resolved, no exemption applies.\n`
+  const workspace = hasText(workspaceRoot)
+    ? `[PRIMARY WORKSPACE]: ${workspaceRoot}\n`
     : "";
 
   return (
     `${GUARDRAIL_HEADER}\n` +
     `- You may read files from the workspace, attached paths, and tool/runtime directories.\n` +
-    `- You MUST NOT read files or directories matching the denied patterns below.\n${
-      lines.length ? `${lines.join("\n")}\n` : ""
-    }${DENYLIST_BLOCK}\n${sessionExemption}--------------------------------------------------\n\n${raw}`
+    `- You MUST NOT read files or directories matching the denied patterns below.\n` +
+    `${workspace}${DENYLIST_BLOCK}\n${scope ? exemptionText(scope) : ""}--------------------------------------------------\n\n${raw}`
   );
 };
 
 const basename = (file: string) => file.split(/[/\\]/u).pop() ?? file;
-
-const worktreeRoot = (root: string) => path.join(root, SESSION_WORKTREES);
 
 const hasDeniedWord = (base: string) =>
   !SOURCE_FILE_PATTERN.test(base) &&
@@ -221,47 +273,10 @@ export const findSensitiveMatch = (
   fs: ScopeFs,
   session?: string
 ) => {
-  const {
-    sessionRoot,
-    sessionRealRoot = sessionRoot,
-    worktreeRealRoot,
-    worktreeRoots = [],
-  } = exemptionScope(session, fs);
-
+  const scope = exemptionScope(session, fs);
   const real = fs.realpath(file);
   const candidates = real === null || real === file ? [file] : [file, real];
-
-  // NOTE: an unresolvable path gets no exemption: a symlink may point at a real secret outside the session.
-  const lexicalWorktree =
-    sessionRoot === undefined ? "" : worktreeRoot(sessionRoot);
-
-  const physicalWorktree =
-    sessionRealRoot === undefined
-      ? lexicalWorktree
-      : worktreeRoot(sessionRealRoot);
-
-  const resolvedPhysical = physicalWorktree
-    ? (fs.realpath(physicalWorktree) ?? "")
-    : "";
-
-  const underWorktree = [
-    lexicalWorktree,
-    physicalWorktree,
-    worktreeRealRoot ?? "",
-    resolvedPhysical,
-    ...worktreeRoots,
-  ]
-    .filter(Boolean)
-    .some(
-      (root) => within(root, file) || (real !== null && within(root, real))
-    );
-
-  const sessionExempt =
-    sessionRoot !== undefined &&
-    real !== null &&
-    within(sessionRoot, file) &&
-    within(sessionRealRoot ?? sessionRoot, real) &&
-    !underWorktree;
+  const exempt = scope !== null && isExempt(scope, file, real);
 
   for (const candidate of candidates) {
     const base = basename(candidate);
@@ -274,7 +289,7 @@ export const findSensitiveMatch = (
       return "file";
     }
 
-    if (!sessionExempt && hasDeniedWord(base)) {
+    if (!exempt && hasDeniedWord(base)) {
       return "file";
     }
   }
@@ -284,42 +299,4 @@ export const findSensitiveMatch = (
   )
     ? "dir"
     : null;
-};
-
-/** Failed checkout discovery removes the exemption rather than failing open. */
-const exemptionScope = (
-  sessionRoot: string | undefined,
-  fs: ScopeFs
-): ExemptionScope => {
-  if (sessionRoot === undefined) {
-    return {};
-  }
-
-  const lexical = worktreeRoot(sessionRoot);
-  let worktreeRoots: string[];
-
-  try {
-    worktreeRoots = fs.readdir(lexical).flatMap((name) => {
-      const child = path.join(lexical, name);
-      const real = fs.realpath(child);
-
-      if (real === null) {
-        throw new Error("unresolved checkout");
-      }
-
-      return real !== child && !within(lexical, real) ? [real] : [];
-    });
-  } catch {
-    return {};
-  }
-
-  const sessionRealRoot = fs.realpath(sessionRoot);
-  const worktreeRealRoot = fs.realpath(lexical);
-
-  return {
-    sessionRoot,
-    ...(sessionRealRoot !== null && { sessionRealRoot }),
-    ...(worktreeRealRoot !== null && { worktreeRealRoot }),
-    ...(worktreeRoots.length && { worktreeRoots }),
-  };
 };

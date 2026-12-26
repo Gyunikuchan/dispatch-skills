@@ -13,4 +13,4 @@ export const isLevel = (value: unknown): value is Level =>
 
 /** Levels a run may use only after the user records them. */
 export const isUserLevel = (value: unknown): boolean =>
-  value === "xhigh" || value === "max";
+  isLevel(value) && LEVELS.indexOf(value) >= LEVELS.indexOf("xhigh");

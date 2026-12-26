@@ -1,6 +1,8 @@
 import crypto from "node:crypto";
+import path from "node:path";
 
 import { isRecord, sortedJson } from "../lib/json.ts";
+import type { PlatformId } from "../lib/platform-registry.ts";
 import {
   getDoc,
   listDocs,
@@ -9,7 +11,6 @@ import {
   writeDb,
 } from "../lib/session-db.ts";
 import { STATE_DIR } from "../lib/session-paths.ts";
-import type { HostStage } from "../lib/usage/rows.ts";
 import {
   BUILD_SNAPSHOT,
   capturedInvocation,
@@ -30,6 +31,9 @@ import {
 import { listOf, object, oneOf, optional } from "./domain/gate.ts";
 import type { Gate, Infer } from "./domain/gate.ts";
 import { REVIEW_KINDS, reviewStageOf } from "./domain/ids.ts";
+import type { HostStage } from "./domain/stages.ts";
+import { CALL_STAGES, isToolAction } from "./domain/tool-actions.ts";
+import type { ToolAction } from "./domain/tool-actions.ts";
 
 const MAX_DATE_MS = 8_640_000_000_000_000;
 
@@ -82,42 +86,11 @@ export const callKeyOf = ({
 }: Pick<CaptureRecord, "tool" | "action" | "kind">) =>
   `${tool}-${action}${tool === "review" ? `-${kind ?? "code"}` : ""}`;
 
-/** The host stage of each action: `review` takes the stage of its review kind, and null marks an action that is not captured, because it reads what the captures hold. A `report render` capture only dates the walkthrough work and names its agents, so no count of toolkit calls holds it. */
-export const CALL_STAGES = {
-  "delegate run": "delegate",
-  "review run": "review",
-  "report render": "walkthrough",
-  "report complete": null,
-  "brief render": "implementation",
-  "brief explorer": "implementation",
-  "brief fix-review-lite": "implementation",
-  "brief orchestrator": "implementation",
-  "worktree continue": "implementation",
-  "worktree commit": "implementation",
-  "worktree abort": "implementation",
-  "worktree deliver": "implementation",
-  "worktree reopen": "implementation",
-  "worktree drop": "implementation",
-  "worktree squash": "implementation",
-  "worktree close": "implementation",
-  "worktree cleanup": "implementation",
-  "worktree create": "implementation",
-  "worktree land": "implementation",
-  "worktree abandon": "implementation",
-  "check run": "implementation",
-  "brief verifier": "verification",
-  "ledger append": "implementation",
-  "ledger query": "implementation",
-  "doctor run": "implementation",
-  "status show": "implementation",
-  "lint run": "implementation",
-  "diagnostics render": null,
-} as const satisfies Readonly<Record<string, HostStage | "review" | null>>;
-
-export type ToolAction = keyof typeof CALL_STAGES;
-
-export const isToolAction = (name: string): name is ToolAction =>
-  Object.hasOwn(CALL_STAGES, name);
+/** The typed name makes a renamed action fail to compile. */
+export const isCall = (
+  { tool, action }: Pick<CaptureRecord, "tool" | "action">,
+  name: ToolAction
+) => `${tool} ${action}` === name;
 
 export const callStageOf = ({
   tool,
@@ -137,10 +110,26 @@ export const callStageOf = ({
   return stage ?? "implementation";
 };
 
+// SECTION: Hidden ids
+
+/** Keyed hash of a platform id: stable per session path, and it reveals nothing of the id. */
+export const hiddenId = (sessionPath: string, parts: readonly string[]) =>
+  crypto
+    .createHmac("sha256", path.resolve(sessionPath))
+    .update(JSON.stringify(parts))
+    .digest("hex")
+    .slice(0, 16);
+
+export const hostThreadOf = (
+  platform: PlatformId,
+  id: string,
+  sessionPath: string
+) => hiddenId(sessionPath, [platform, id]);
+
 // SECTION: Rows
 
 const STORE = "diagnostics";
-const PREFIX = `${STATE_DIR}/diagnostics/`;
+export const CAPTURE_PREFIX = `${STATE_DIR}/diagnostics/`;
 const CAPTURE = ".json";
 const FAILURE = ".json.failure.json";
 
@@ -154,7 +143,7 @@ export const captureWriter = (session: string) => {
   const put = (suffix: string, body: unknown) => {
     try {
       writeDb(session, (tx) => {
-        putDoc(tx, STORE, `${PREFIX}${ref}${suffix}`, body);
+        putDoc(tx, STORE, `${CAPTURE_PREFIX}${ref}${suffix}`, body);
       });
 
       return true;
@@ -187,7 +176,7 @@ export const captureWriter = (session: string) => {
 
 export const readCapture = (session: string, ref: string) => {
   const body = readDb(session, (db) =>
-    getDoc(db, STORE, `${PREFIX}${ref}${CAPTURE}`)
+    getDoc(db, STORE, `${CAPTURE_PREFIX}${ref}${CAPTURE}`)
   );
 
   // NOTE: re-serializing the parsed body reproduces the stored text byte for byte.
@@ -212,14 +201,14 @@ export const readCaptures = (session: string) => {
   };
 
   for (const { key, body } of readDb(session, (db) =>
-    listDocs(db, STORE, PREFIX)
+    listDocs(db, STORE, CAPTURE_PREFIX)
   )) {
     if (key.endsWith(FAILURE)) {
       const marker = failureMarker(body);
       markers += 1;
 
       if (marker) {
-        raise(key.slice(PREFIX.length, -FAILURE.length), marker.count);
+        raise(key.slice(CAPTURE_PREFIX.length, -FAILURE.length), marker.count);
       } else {
         corrupt += 1;
       }
@@ -230,7 +219,7 @@ export const readCaptures = (session: string) => {
     const record = captureRecord(body);
 
     if (record) {
-      const ref = key.slice(PREFIX.length, -CAPTURE.length);
+      const ref = key.slice(CAPTURE_PREFIX.length, -CAPTURE.length);
       captures.push({ ...record, ref });
       raise(ref, record.storageFailed ?? 0);
     } else {

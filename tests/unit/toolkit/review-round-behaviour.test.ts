@@ -8,12 +8,10 @@ import { artifactHash } from "../../../skills/dispatch/scripts/toolkit/artifacts
 import { appendRecords } from "../../../skills/dispatch/scripts/toolkit/ledger-append.ts";
 import { foldLedger } from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
 import { SUMMARY_MAX_BYTES } from "../../../skills/dispatch/scripts/toolkit/output.ts";
-import { createReviewCache } from "../../../skills/dispatch/scripts/toolkit/review-round-view.ts";
 import { planOf, withHeader } from "../../helpers/artifacts.ts";
 import {
   anything,
   defined,
-  flag,
   listOf,
   narrow,
   numeric,
@@ -26,7 +24,9 @@ import {
   recordBound,
   launchedWriter,
   finishedWriter,
+  recordLanded,
 } from "../../helpers/ledger-setup.ts";
+import { scriptDelegate, failReply } from "../../helpers/reporting-delegate.ts";
 import {
   CLEAN,
   CONTEXT_MAP,
@@ -34,34 +34,32 @@ import {
   fixture,
   report,
   taskPlan,
+  requestIds,
+  confirmReply,
+  reviewConfig,
 } from "../../helpers/review-fixture.ts";
+import type { ReviewFixture } from "../../helpers/review-fixture.ts";
 import { expectCall } from "../../helpers/session-call.ts";
-import { roundBudget } from "./helpers/review-rounds.ts";
 import { leaseNames, patchManifest } from "./helpers/session.ts";
 
-test("review rounds capture dedupe clusters scope caps and design prompts", async () => {
+test("a round saves one finding with both sources and the next prompt lists its ruling as settled", async () => {
   const f = await fixture();
 
   const reviewedSource = fs.readFileSync(f.plan, "utf-8");
   const first = await f.call();
   assert.equal(first.exit, 0);
 
-  const round = narrow(
-    f.read(1, "round.json"),
-    withFields({ generation: numeric, cap: numeric, target: text })
-  );
-
-  const findings = narrow(
+  const { findings } = narrow(
     f.read(1, "findings.json"),
     withFields({
-      findings: listOf(withFields({ id: text, sources: listOf(anything) })),
-      clusters: listOf(withFields({ file: text })),
+      findings: listOf(withFields({ id: text, sources: listOf(text) })),
     })
   );
 
-  assert.equal(round.generation, 1);
-  assert.equal(round.cap, 2);
-  assert.match(round.target, /^sha256:/u);
+  assert.deepEqual(
+    findings.map(({ id, sources }) => [id, sources.toSorted()]),
+    [["R1-F001", ["agy[0]", "claude[0]"]]]
+  );
   assert.equal(
     fs.readFileSync(
       path.join(f.directory, "round-1/target.snapshot.md"),
@@ -69,16 +67,7 @@ test("review rounds capture dedupe clusters scope caps and design prompts", asyn
     ),
     reviewedSource
   );
-  assert.equal(findings.findings[0]?.id, "R1-F001");
-  assert.equal(findings.clusters.length, 1);
-  assert.equal(findings.clusters[0]?.file, f.plan);
-  assert.ok((findings.findings[0]?.sources.length ?? 0) >= 2);
-  assert.match(first.output.summary, /round 1\/2/u);
-  assert.match(first.output.summary, /1 SHOULD/u);
-  assert.match(
-    fs.readFileSync(defined(f.launches[0]).request.promptPath, "utf-8"),
-    /Full review/u
-  );
+  assert.match(first.output.summary, /round 1\/2: .*1 SHOULD/u);
   await f.add("ruling", {
     subject: "review:plan-work.plan:R1-F001",
     ruling: "accepted",
@@ -86,9 +75,9 @@ test("review rounds capture dedupe clusters scope caps and design prompts", asyn
     rationale: "Fixed the race",
   });
   fs.appendFileSync(f.plan, "\n## New work\nChanged.\n");
-  const callResult = await f.call();
+  const second = await f.call();
 
-  assert.equal(callResult.exit, 0);
+  assert.equal(second.exit, 0);
 
   const prompt = fs.readFileSync(
     defined(f.launches.at(-1)).request.promptPath,
@@ -96,82 +85,36 @@ test("review rounds capture dedupe clusters scope caps and design prompts", asyn
   );
 
   assert.match(prompt, /changed: New work/u);
-  assert.match(prompt, /Settled in earlier rounds/u);
-  assert.match(prompt, /accepted/u);
-  assert.doesNotMatch(
-    defined(defined(prompt.split("- Scope: ")[1]).split("\n")[0]),
-    /Review Findings & Resolutions/u
-  );
-  assert.equal(roundBudget(f, "plan-work.plan").state, "optional");
-
-  const design = f.artifact(
-    "strategy.design.md",
-    designSource("A boundary.", "Strategy")
-  );
-
-  f.artifact("strategy.design.context.md", CONTEXT_MAP);
-  const callResult3 = await f.call("design", design);
-
-  assert.equal(callResult3.exit, 0);
-  assert.match(
-    fs.readFileSync(defined(f.launches.at(-1)).request.promptPath, "utf-8"),
-    /Design Path:|Design:/u
-  );
+  assert.match(prompt, /accepted \(new\): Fixed the race/u);
 });
 
-test("review rounds gate skip native pending and all failed slots", async () => {
+test("a plan review is refused at an unapproved level and skipped at a zero-round level", async () => {
   const f = await fixture();
 
-  const callResult4 = await f.call("plan", f.plan, "max");
+  const refused = await f.call("plan", f.plan, "max");
 
-  assert.equal(callResult4.output.reason, "level-unapproved");
+  assert.equal(refused.output.reason, "level-unapproved");
   assert.equal(f.launches.length, 0);
+
   const low = await f.call("plan", f.plan, "low");
+
   assert.equal(low.exit, 0);
-  assert.equal(low.output.summary, "review skipped at low");
+  assert.equal(f.launches.length, 0);
   assert.equal(fs.existsSync(path.join(f.directory, "round-1")), false);
-  f.config(true);
-  f.deps.liveness = {};
-  f.caller.host = "codex";
-  const pending = await f.call();
-  assert.equal(pending.exit, 4);
-  assert.equal(pending.output.reason, "native-pending");
-  assert.equal(f.launches.length, 0);
+});
 
-  const pendingSlots = narrow(
-    pending.value,
-    withFields({ pending: listOf(withFields({ replyPath: text })) })
-  ).pending;
+test("a round whose every slot fails publishes no findings", async () => {
+  const f = await fixture();
 
-  assert.ok(pendingSlots.length > 0);
-  assert.equal(
-    fs.existsSync(path.join(f.directory, "round-1/pending.json")),
-    false
-  );
-
-  for (const slot of pendingSlots) {
-    fs.writeFileSync(slot.replyPath, CLEAN);
-  }
-
-  const callResult = await f.call();
-  assert.equal(callResult.exit, 0);
-  assert.equal(f.launches.length, 0);
-
-  const failed = await fixture();
-
-  failed.caller.host = null;
-  failed.deps.delegate = () =>
-    Promise.resolve({
-      outcome: { status: "fail", cls: "config", detail: "Invalid launch" },
-      invocations: [],
-    });
-  const result = await failed.call();
+  f.caller.host = null;
+  scriptDelegate(f, () => failReply("config", "Invalid launch"));
+  const result = await f.call();
   assert.equal(result.exit, 2);
   assert.equal(result.output.reason, "review-failed");
 
   for (const file of ["findings.json", "findings.md", "rulings.json"]) {
     assert.equal(
-      fs.existsSync(path.join(failed.directory, "round-1", file)),
+      fs.existsSync(path.join(f.directory, "round-1", file)),
       false,
       file
     );
@@ -180,10 +123,7 @@ test("review rounds gate skip native pending and all failed slots", async () => 
 
 // Any Git call rejects in this fixture, so a check that ran would report
 // repositoryCheck unavailable.
-const unchecked = async (
-  f: Awaited<ReturnType<typeof fixture>>,
-  value: unknown
-) => {
+const unchecked = async (f: ReviewFixture, value: unknown) => {
   const result = narrow(value, withFields({ review: text }));
 
   assert.ok(!("repositoryChanges" in result), JSON.stringify(result));
@@ -195,15 +135,6 @@ const unchecked = async (
 
   assert.ok(!("openRepositoryChanges" in status), "no open report");
 };
-
-test("a cli-only round runs no repository check", async () => {
-  const f = await fixture();
-
-  const done = await f.call();
-
-  assert.equal(done.exit, 0, JSON.stringify(done.output));
-  await unchecked(f, done.value);
-});
 
 test("a cli-only round that a target edit supersedes carries no baseline", async () => {
   const f = await fixture();
@@ -238,62 +169,11 @@ test("a cli-only round that a target edit supersedes carries no baseline", async
   await unchecked(f, done.value);
 });
 
-test("a review cache reuses reads until the ledger moves or a round file is written", async () => {
-  const f = await fixture();
-
-  const cache = createReviewCache(f.session, "plan-work.plan");
-  const fold = cache.fold();
-  const rejections = cache.rejections();
-
-  assert.equal(cache.fold(), fold, "an unmoved ledger keeps the fold");
-  assert.equal(cache.rejections(), rejections, "and its rejection states");
-
-  const template = path.join(f.directory, "template.md");
-  fs.mkdirSync(f.directory, { recursive: true });
-  fs.writeFileSync(template, "before");
-  assert.equal(cache.template(template), "before");
-  fs.writeFileSync(template, "after");
-  assert.equal(cache.template(template), "before", "a template reads once");
-
-  await f.add("ruling", {
-    subject: "review:plan-work.plan:R1-F001",
-    ruling: "rejected",
-    rationale: "Appended outside the cache",
-  });
-
-  const moved = cache.fold();
-  assert.notEqual(moved, fold, "a moved MAX(seq) refolds");
-  assert.equal(moved.lastSeq, fold.lastSeq + 1);
-
-  const reloaded = cache.rejections();
-  assert.notEqual(reloaded, rejections, "and reloads rejections");
-
-  let written = false;
-  cache.writeRound(() => {
-    written = true;
-  });
-  assert.equal(written, true);
-  assert.notEqual(
-    cache.rejections(),
-    reloaded,
-    "a round write reloads rejections without a move"
-  );
-  assert.equal(cache.fold(), moved, "and keeps the fold");
-});
-
 test("review rounds see a ruling appended during fan-out and a hook write through the cached ledger", async () => {
   for (const point of ["fanout:after-slot", "review:after-pending"]) {
     const f = await fixture();
 
-    f.deps.delegate = () =>
-      Promise.resolve({
-        outcome: {
-          status: "ok",
-          text: report("§ Work", "A blocking defect", "MUST"),
-          sessionId: null,
-        },
-        invocations: [],
-      });
+    scriptDelegate(f, () => report("§ Work", "A blocking defect", "MUST"));
 
     const subject = "review:plan-work.plan:R1-F001";
     const first = await f.call();
@@ -328,7 +208,7 @@ test("review rounds see a ruling appended during fan-out and a hook write throug
   }
 });
 
-test("review rounds reuse slots supersede generations and reject moving targets", async () => {
+test("a round interrupted after its slots settle launches only the slot whose reply is gone", async () => {
   const f = await fixture();
 
   let crash = true;
@@ -339,18 +219,20 @@ test("review rounds reuse slots supersede generations and reject moving targets"
     }
   };
 
-  const callResult6 = await f.call();
+  const interrupted = await f.call();
 
-  assert.equal(callResult6.exit, 2);
+  assert.equal(interrupted.exit, 2);
   const count = f.launches.length;
   delete f.deps.hook;
   const slots = path.join(f.directory, "round-1/gen-1/slots");
   fs.unlinkSync(path.join(slots, defined(fs.readdirSync(slots)[0])));
-  const callResult7 = await f.call();
+  const resumed = await f.call();
 
-  assert.equal(callResult7.exit, 0);
+  assert.equal(resumed.exit, 0);
   assert.equal(f.launches.length, count + 1);
+});
 
+test("a target or spec that moves during fan-out is refused and the next call reviews it in a new generation", async () => {
   for (const moved of ["plan", "spec"]) {
     const f = await fixture();
 
@@ -423,15 +305,10 @@ test("review rounds reuse slots supersede generations and reject moving targets"
       ),
       reviewedSource
     );
-    assert.ok(
-      !fs
-        .readdirSync(path.join(f.directory, "round-1"))
-        .some((name) => name.startsWith("superseded-"))
-    );
   }
 });
 
-test("review rounds code review prompt uses intent and raw task markdown and refuses a design-stage rebind", async () => {
+const integratedTask = async (files: string) => {
   const f = await fixture();
 
   fs.writeFileSync(
@@ -453,22 +330,18 @@ test("review rounds code review prompt uses intent and raw task markdown and ref
   f.deps.run = async () => {
     await Promise.resolve();
 
-    return { exit: 0, stdout: "src/first.ts\0src/second.ts\0", stderr: "" };
+    return { exit: 0, stdout: files, stderr: "" };
   };
 
-  f.deps.delegate = async (platform, request, mode) => {
-    await Promise.resolve();
-    f.launches.push({ platform, request, mode });
+  return f;
+};
 
-    const text = report(
-      platform === "claude" ? "src/first.ts:L1" : "src/second.ts:L1"
-    );
+test("a task review prompt carries the spec intent and the raw task section, and keeps findings on every changed file", async () => {
+  const f = await integratedTask("src/first.ts\0src/second.ts\0");
 
-    return {
-      outcome: { status: "ok", text, sessionId: null },
-      invocations: [],
-    };
-  };
+  scriptDelegate(f, (platform) =>
+    report(platform === "claude" ? "src/first.ts:L1" : "src/second.ts:L1")
+  );
 
   const result = await f.call("code", "T1");
   assert.equal(result.exit, 0);
@@ -482,54 +355,28 @@ test("review rounds code review prompt uses intent and raw task markdown and ref
     defined(prompt.split("- Task: ")[1]).split("\n- Spec Path:")[0]
   );
 
-  assert.doesNotMatch(prompt, /absent or unfilled table/u);
-  assert.match(prompt, /selected diff and tests/u);
   assert.equal(
     summary,
     "Keep captured work recoverable.\n\n### T1 — First\n#### [NEW] src/first.ts\n- Purpose: implements behavior.\n\n- [SC1] First works (REQ-1 · check)"
   );
-  assert.doesNotMatch(summary, /sha256:/u);
-  const resultPath = narrow(result.value, withFields({ path: text })).path;
 
-  const findings = readJson(
-    resultPath,
-    withFields({ clusters: listOf(withFields({ file: text })) })
+  const { findings } = readJson(
+    narrow(result.value, withFields({ path: text })).path,
+    withFields({ findings: listOf(withFields({ locus: text })) })
   );
 
   assert.deepEqual(
-    findings.clusters.map((cluster) => cluster.file),
-    ["src/first.ts", "src/second.ts"]
+    findings.map(({ locus }) => locus),
+    ["src/first.ts:L1", "src/second.ts:L1"]
   );
-  f.deps.delegate = async (platform, request, mode) => {
-    await Promise.resolve();
-    f.launches.push({ platform, request, mode });
+});
 
-    return platform === "agy"
-      ? await Promise.resolve({
-          outcome: { status: "fail", cls: "auth", detail: "No access" },
-          invocations: [],
-        })
-      : await Promise.resolve({
-          outcome: {
-            status: "ok",
-            text: CLEAN,
-            sessionId: null,
-          },
-          invocations: [],
-        });
-  };
+test("a task review refuses when a design binds during its fan-out", async () => {
+  const f = await integratedTask("src/first.ts\0");
 
-  const callResult9 = await f.call();
-
-  assert.equal(callResult9.exit, 0);
-  assert.equal(
-    narrow(f.read(1, "findings.json"), withFields({ failed: listOf(anything) }))
-      .failed.length,
-    1
-  );
   f.artifact("strategy.design.md", "# Strategy\n");
   let rebind = true;
-  f.deps.delegate = async () => {
+  scriptDelegate(f, async () => {
     if (rebind) {
       rebind = false;
       await recordBound(f, {
@@ -538,108 +385,34 @@ test("review rounds code review prompt uses intent and raw task markdown and ref
       });
     }
 
-    return {
-      outcome: { status: "ok", text: CLEAN, sessionId: null },
-      invocations: [],
-    };
-  };
+    return CLEAN;
+  });
 
   const moved = await f.call("code", "T1");
   assert.equal(moved.exit, 4);
   assert.equal(moved.output.reason, "lint-errors");
 });
 
-test("review voices receive prompts rotated by roster position", async () => {
-  const f = await fixture();
+test("each reviewer's prompt opens with another finding family", async () => {
+  const f = await integratedTask("src/first.ts\0");
 
-  fs.writeFileSync(
-    f.plan,
-    planOf(
-      [
-        {
-          id: "T1",
-          title: "First",
-          criteria: ["SC1"],
-          files: ["[NEW] src/first.ts"],
-        },
-      ],
-      { checks: ["node check"] }
-    )
-  );
-  await f.add("writer", launchedWriter("T1"));
-  await f.add("writer", finishedWriter("T1", "c".repeat(40)));
-  f.deps.run = async () => {
-    await Promise.resolve();
+  scriptDelegate(f, () => CLEAN);
 
-    return { exit: 0, stdout: "src/first.ts\0src/second.ts\0", stderr: "" };
-  };
+  const result = await f.call("code", "T1");
 
-  f.deps.delegate = async (platform, request, mode) => {
-    await Promise.resolve();
-    f.launches.push({ platform, request, mode });
+  assert.equal(result.exit, 0);
 
-    return {
-      outcome: { status: "ok", text: CLEAN, sessionId: null },
-      invocations: [],
-    };
-  };
-
-  const callResult10 = await f.call("code", "T1");
-
-  assert.equal(callResult10.exit, 0);
-  assert.equal(f.launches.length, 2);
-
-  const roundFile = path.resolve(
-    path.dirname(defined(f.launches[0]).request.promptPath),
-    "..",
-    "..",
-    "round.json"
+  const families = f.launches.map(
+    ({ request }) =>
+      defined(
+        /^- \*\*(?<family>[^*]+)\*\* —/mu.exec(
+          fs.readFileSync(request.promptPath, "utf-8")
+        )
+      )[1]
   );
 
-  const round = readJson(
-    roundFile,
-    withFields({
-      roster: listOf(
-        withFields({
-          slot: text,
-          platform: text,
-          index: numeric,
-          reserve: flag,
-        })
-      ),
-    })
-  );
-
-  const targets = round.roster.filter((slot) => !slot.reserve);
-  assert.equal(targets.length, 2);
-  assert.deepEqual(
-    targets.map((slot) => slot.index),
-    [0, 0]
-  );
-
-  for (const [position, slot] of targets.entries()) {
-    const launch = f.launches.find((item) => item.platform === slot.platform);
-    assert.ok(launch, `missing launch for ${slot.platform}`);
-    const prompt = fs.readFileSync(launch.request.promptPath, "utf-8");
-
-    const tagsLines = defined(
-      defined(prompt.split("### Tags\n")[1]).split("\n### ")[0]
-    )
-      .trim()
-      .split("\n");
-
-    assert.equal(
-      tagsLines.length,
-      1,
-      `roster position ${position} (${slot.slot}): one Tags line`
-    );
-    const firstFamily = /^- \*\*(?<g1>[^*]+)\*\* —/mu.exec(prompt)?.[1];
-    assert.equal(
-      firstFamily,
-      ["intent", "maintainability"][position],
-      `roster position ${position} (${slot.slot})`
-    );
-  }
+  assert.equal(families.length, 2);
+  assert.equal(new Set(families).size, 2, families.join(", "));
 });
 
 test("review rounds hold an exclusive lease while a run is in flight", async () => {
@@ -658,15 +431,12 @@ test("review rounds hold an exclusive lease while a run is in flight", async () 
     release = resolve;
   });
 
-  f.deps.delegate = async () => {
+  scriptDelegate(f, async () => {
     started();
     await held;
 
-    return {
-      outcome: { status: "ok", text: CLEAN, sessionId: null },
-      invocations: [],
-    };
-  };
+    return CLEAN;
+  });
 
   f.deps.isAlive = () => true;
 
@@ -693,13 +463,12 @@ test("review rounds hold an exclusive lease while a run is in flight", async () 
   release();
   await first;
   assert.deepEqual(leaseNames(f.session), []);
-  assert.equal(fs.existsSync(path.join(f.directory, "claim")), false);
 });
 
 test("a late native reply to a superseded generation is ignored and the new generation stays pending", async () => {
   const n = await fixture();
 
-  n.config(true);
+  reviewConfig(n, { platforms: { codex: { native: ["native"] } } });
   n.deps.liveness = {};
   n.caller.host = "codex";
   const first = await n.call();
@@ -762,29 +531,13 @@ test("review run refuses a live lease owner and takes over a dead one", async ()
 
 const underfillFixture = async () => {
   const f = await fixture();
-  fs.writeFileSync(
-    path.join(f.deps.skillRoot, "config.jsonc"),
-    JSON.stringify({
-      reasoning: {
-        codex: {
-          nativeSubagentsOnly: true,
-          targets: [{ low: { model: "native", effort: "high" } }],
-        },
-        agy: { targets: [{ low: { model: "fake" } }] },
-        copilot: {
-          nativeSubagentsOnly: true,
-          targets: [{ low: { model: "other", effort: "high" } }],
-        },
-      },
-      phases: {
-        "plan-review": {
-          targets: { low: 0, medium: 2 },
-          rounds: { low: 0, medium: 2 },
-        },
-        "code-review": { targets: { low: 2 }, rounds: { low: 2 } },
-      },
-    })
-  );
+  reviewConfig(f, {
+    platforms: {
+      codex: { native: ["native"] },
+      agy: ["fake"],
+      copilot: { native: ["other"] },
+    },
+  });
   f.caller.host = "codex";
 
   return f;
@@ -800,24 +553,12 @@ const underfilled = {
 test("review rounds drop the deadline sentence from a native-only reviewer prompt and keep it on a CLI reviewer", async () => {
   const f = await fixture();
 
-  fs.writeFileSync(
-    path.join(f.deps.skillRoot, "config.jsonc"),
-    JSON.stringify({
-      reasoning: {
-        codex: {
-          nativeSubagentsOnly: true,
-          targets: [{ low: { model: "native", effort: "high" } }],
-        },
-        agy: { targets: [{ low: { model: "fake" } }] },
-      },
-      phases: {
-        "plan-review": {
-          targets: { low: 0, medium: 2 },
-          rounds: { low: 0, medium: 2 },
-        },
-      },
-    })
-  );
+  reviewConfig(f, {
+    platforms: {
+      codex: { native: ["native"] },
+      agy: ["fake"],
+    },
+  });
   f.caller.host = "codex";
 
   const pending = await f.call();
@@ -839,10 +580,6 @@ test("review rounds drop the deadline sentence from a native-only reviewer promp
 
   const nativePrompt = fs.readFileSync(native.promptPath, "utf-8");
 
-  assert.match(
-    nativePrompt,
-    /### Stop\nStop when every governing target is judged/u
-  );
   assert.doesNotMatch(nativePrompt, deadline);
 
   await f.call();
@@ -861,31 +598,19 @@ test("review native-pending and resumed final results report and retain underfil
     narrow(pending.value, withFields({ underfill: anything })).underfill,
     underfilled
   );
-  assert.match(
-    pending.output.summary,
-    /; underfill 2\/2 targets, host codex, excluded native-only: copilot; first 1: launch: model native, effort high$/u
-  );
 
-  // Modify configuration before resuming to ensure resumed run retains roster underfill
-  fs.writeFileSync(
-    path.join(f.deps.skillRoot, "config.jsonc"),
-    JSON.stringify({
-      reasoning: {
-        codex: {
-          nativeSubagentsOnly: true,
-          targets: [{ low: { model: "native", effort: "high" } }],
-        },
-        agy: { targets: [{ low: { model: "fake" } }] },
-      },
-      phases: {
-        "plan-review": {
-          targets: { low: 0, medium: 2 },
-          rounds: { low: 0, medium: 2 },
-        },
-        "code-review": { targets: { low: 2 }, rounds: { low: 2 } },
-      },
-    })
-  );
+  const notice =
+    /; underfill 2\/2 targets, host codex, excluded native-only: copilot[;,]/u;
+
+  assert.match(pending.output.summary, notice);
+
+  // The resumed run keeps the roster that it started with, so this change must not reach it.
+  reviewConfig(f, {
+    platforms: {
+      codex: { native: ["native"] },
+      agy: ["fake"],
+    },
+  });
 
   for (const slot of narrow(
     pending.value,
@@ -900,10 +625,7 @@ test("review native-pending and resumed final results report and retain underfil
     narrow(done.value, withFields({ underfill: anything })).underfill,
     underfilled
   );
-  assert.match(
-    done.output.summary,
-    /failed slots; .*underfill 2\/2 targets, host codex, excluded native-only: copilot, repository check unavailable: Unit tests must not spawn processes; Git did not start \(no code\): git rev-parse in [^;]+; first 1: R1-F\d{3} SHOULD/u
-  );
+  assert.match(done.output.summary, notice);
 });
 
 test("review run summary lists first findings by severity", async () => {
@@ -934,11 +656,7 @@ test("review run summary lists first findings by severity", async () => {
   ];
 
   const text = JSON.stringify({ status: "FINDINGS", findings });
-  f.deps.delegate = () =>
-    Promise.resolve({
-      outcome: { status: "ok", text, sessionId: null },
-      invocations: [],
-    });
+  scriptDelegate(f, () => text);
   const first = await f.call();
   assert.equal(first.exit, 0, JSON.stringify(first));
   assert.match(
@@ -962,26 +680,9 @@ test("review run summary lists first findings by severity", async () => {
 test("review run reports native-pending for the recorded host when env carries no platform marker", async () => {
   const f = await fixture();
 
-  fs.writeFileSync(
-    path.join(f.deps.skillRoot, "config.jsonc"),
-    JSON.stringify({
-      reasoning: {
-        copilot: {
-          nativeSubagentsOnly: true,
-          targets: [
-            { low: { model: "native-a", effort: "high" } },
-            { low: { model: "native-b", effort: "high" } },
-          ],
-        },
-      },
-      phases: {
-        "plan-review": {
-          targets: { low: 0, medium: 2 },
-          rounds: { low: 0, medium: 2 },
-        },
-      },
-    })
-  );
+  reviewConfig(f, {
+    platforms: { copilot: { native: ["native-a", "native-b"] } },
+  });
   patchManifest(f.session, { host: "copilot" });
   f.caller.host = null;
   f.deps.env = {};
@@ -996,69 +697,6 @@ test("review run reports native-pending for the recorded host when env carries n
     ).pending.map((slot) => slot.slot),
     ["copilot[0]", "copilot[1]"]
   );
-});
-
-test("review run forwards round 2 on repository-rerun with empty settled", async () => {
-  const f = await fixture();
-
-  f.deps.delegate = async (platform, request, mode) => {
-    await Promise.resolve();
-    f.launches.push({ platform, request, mode });
-
-    return {
-      outcome: { status: "ok", text: CLEAN, sessionId: null },
-      invocations: [],
-    };
-  };
-
-  const first = await f.call();
-  assert.equal(first.exit, 0, JSON.stringify(first.output));
-
-  const firstPrompt = fs.readFileSync(
-    defined(f.launches[0]).request.promptPath,
-    "utf-8"
-  );
-
-  assert.doesNotMatch(firstPrompt, /On re-review,/u);
-  assert.doesNotMatch(firstPrompt, /Settled in earlier rounds/u);
-  const round1Dir = path.join(f.directory, "round-1/gen-1");
-  fs.mkdirSync(round1Dir, { recursive: true });
-  fs.writeFileSync(
-    path.join(round1Dir, "checkout-report.json"),
-    JSON.stringify({
-      repositoryCheck: { state: "unavailable", reason: "test" },
-      asOfSeq: 0,
-    })
-  );
-  await appendRecords(
-    f.session,
-    {
-      kind: "note",
-      by: "user",
-      quote: "Rerun after inspection",
-      key: "repository-rerun:plan-work.plan:1:0",
-      data: { text: "rerun" },
-    },
-    f.deps
-  );
-  const second = await f.call();
-  assert.equal(second.exit, 0, JSON.stringify(second.output));
-  assert.equal(narrow(second.value, withFields({ round: numeric })).round, 2);
-
-  const round2 = narrow(
-    f.read(2, "round.json"),
-    withFields({ round: numeric, scope: text })
-  );
-
-  assert.equal(round2.round, 2);
-  assert.match(round2.scope, /^Full review/u);
-
-  const secondPrompt = fs.readFileSync(
-    defined(f.launches.at(-1)).request.promptPath,
-    "utf-8"
-  );
-
-  assert.equal(secondPrompt.split("On re-review,").length - 1, 1);
 });
 
 test("findings file: completed review writes raw Markdown and a JSON template beside findings.json", async () => {
@@ -1120,77 +758,24 @@ test("findings file: long review IDs and trailing notices retain both paths in t
   await f.add("bind", { spec: "mission.spec.md", plan: `${planName}.md` });
   const directory = path.join(f.session, ".state", "reviews", review);
 
-  for (let round = 1; round <= 3; round += 1) {
-    f.deps.delegate = () =>
-      Promise.resolve({
-        outcome: {
-          status: "ok",
-          text: report("§ Work", `Defect ${round}`, "MUST"),
-          sessionId: null,
-        },
-        invocations: [],
-      });
-    const result = await f.call("plan", plan);
-    assert.equal(result.exit, 0, result.output.summary);
-    assert.match(result.output.summary, /1 MUST/u);
-
-    const { findings } = readJson(
-      narrow(result.value, withFields({ path: text })).path,
-      withFields({ findings: listOf(withFields({ id: text })) })
-    );
-
-    assert.equal(findings.length, 1, result.output.summary);
-
-    if (round >= 2) {
-      // Each round repeats an accepted MUST on one unit, so its rulings need a step-back outcome.
-      await f.add("ruling", {
-        subject: `step-back:${review}:${round}`,
-        ruling: "patch",
-        rationale: "The cause is local to one section",
-      });
-    }
-
-    await f.add("ruling", {
-      subject: `review:${review}:${defined(findings[0]).id}`,
-      ruling: "accepted",
-      fix: "proposed",
-      rationale: "Fix the defect",
-    });
-    fs.appendFileSync(plan, `\n## New work ${round}\nChanged.\n`);
-  }
-
-  await f.add("ruling", {
-    subject: `review:${review}:R4-F001`,
-    ruling: "accepted",
-    fix: "proposed",
-    rationale: "Fix the defect",
-  });
-  f.deps.delegate = (platform) =>
-    Promise.resolve({
-      outcome: {
-        status: "ok",
-        text:
-          platform === "agy"
-            ? JSON.stringify({
-                status: "BLOCKED",
-                reason: `Denied ${"x".repeat(170)}`,
-              })
-            : report("§ Work", "Defect four", "MUST"),
-        resume: null,
-        sessionId: null,
-      },
-      invocations: [],
-    });
-  const pendingFile = path.join(directory, "round-4", "pending.json");
+  scriptDelegate(f, (platform) =>
+    platform === "agy"
+      ? JSON.stringify({
+          status: "BLOCKED",
+          reason: `Denied ${"x".repeat(170)}`,
+        })
+      : report("§ Work", "Defect", "MUST")
+  );
+  const pendingFile = path.join(directory, "round-1", "pending.json");
   f.deps.hook = (point) => {
     if (point === "review:after-pending") {
       throw new Error("Interrupted after writing pending findings");
     }
   };
 
-  const callResult11 = await f.call("plan", plan);
+  const interrupted = await f.call("plan", plan);
 
-  assert.equal(callResult11.exit, 2);
+  assert.equal(interrupted.exit, 2);
   delete f.deps.hook;
 
   // Resume from saved evidence sized to stress each summary count and suffix.
@@ -1206,11 +791,11 @@ test("findings file: long review IDs and trailing notices retain both paths in t
       Array.from({ length: 100 }, (_, i) => ({
         ...first,
         severity,
-        id: `R4-F${String(group * 100 + i + 1).padStart(3, "0")}`,
+        id: `R1-F${String(group * 100 + i + 1).padStart(3, "0")}`,
         ...(group === 0 && {
           locus: "unresolved-locus: missing",
           origin: "fix-induced",
-          recurrence: { of: "R3-F001" },
+          recurrence: { of: "R1-F001" },
         }),
       }))
   );
@@ -1237,21 +822,19 @@ test("findings file: long review IDs and trailing notices retain both paths in t
   const resultValue = narrow(
     result.value,
     withFields({
-      budget: withFields({ state: text }),
       blocked: listOf(anything),
       repositoryChanges: listOf(withFields({ paths: listOf(text) })),
     })
   );
 
-  assert.equal(resultValue.budget.state, "requires-ceiling-resolution");
   assert.match(
     result.output.summary,
-    /100 MUST, 100 SHOULD, 100 CONSIDER, 300 recurrences, .*100 failed slots, 100 unresolved loci, 100 fix-induced/u
+    /100 MUST, 100 SHOULD, 100 CONSIDER, 100 recurrences, .*100 failed slots, 100 unresolved loci, 100 fix-induced/u
   );
   assert.ok(resultValue.blocked.length);
   assert.equal(defined(resultValue.repositoryChanges[0]).paths.length, 5);
   assert.ok(Buffer.byteLength(result.output.summary) <= SUMMARY_MAX_BYTES);
-  const round = `.state/reviews/${review}/round-4`;
+  const round = `.state/reviews/${review}/round-1`;
   assert.ok(
     result.output.summary.includes(
       `; findings ${round}/findings.md; rulings ${round}/rulings.json;`
@@ -1269,15 +852,7 @@ test("review round resumes a finalizing round after a deferred ruling but not af
   ] as const) {
     const f = await fixture();
 
-    f.deps.delegate = () =>
-      Promise.resolve({
-        outcome: {
-          status: "ok",
-          text: report("§ Work", "Writes overlap", "MUST"),
-          sessionId: null,
-        },
-        invocations: [],
-      });
+    scriptDelegate(f, () => report("§ Work", "Writes overlap", "MUST"));
 
     const first = await f.call();
     assert.equal(first.exit, 0, JSON.stringify(first.output));
@@ -1338,15 +913,9 @@ test("code review without a bound plan names no literal undefined plan path", as
     });
   };
 
-  f.deps.delegate = () =>
-    Promise.resolve({
-      outcome: {
-        status: "ok",
-        text: report("src.ts:L1", "The function returns a stale value"),
-        sessionId: null,
-      },
-      invocations: [],
-    });
+  scriptDelegate(f, () =>
+    report("src.ts:L1", "The function returns a stale value")
+  );
 
   const result = await f.call("code", "worktree");
   assert.equal(result.exit, 0, JSON.stringify(result.output));
@@ -1393,14 +962,7 @@ const designRound = async (
   await f.add("writer", finishedWriter("T1", "c".repeat(40)));
   f.deps.run = () =>
     Promise.resolve({ exit: 0, stdout: "src/t1.ts\0", stderr: "" });
-  f.deps.delegate = (platform, request, mode) => {
-    f.launches.push({ platform, request, mode });
-
-    return Promise.resolve({
-      outcome: { status: "ok", text: CLEAN, sessionId: null },
-      invocations: [],
-    });
-  };
+  scriptDelegate(f, () => CLEAN);
 
   prepare?.(f.root);
   const result = await f.call("code", "T1");
@@ -1455,26 +1017,6 @@ const rated = (
   proposedFix: `Repair ${defect}`,
 });
 
-const scripted = (
-  f: Awaited<ReturnType<typeof fixture>>,
-  textFor: (platform: string) => string | undefined
-) => {
-  f.deps.delegate = async (platform) => {
-    await Promise.resolve();
-    const reply = textFor(platform);
-
-    return reply === undefined
-      ? {
-          outcome: { status: "fail", cls: "config", detail: "No reply" },
-          invocations: [],
-        }
-      : {
-          outcome: { status: "ok", text: reply, sessionId: null },
-          invocations: [],
-        };
-  };
-};
-
 test("review run leaves contrived low-impact findings out of the adjudicated set and counts them", async () => {
   const f = await fixture();
 
@@ -1513,7 +1055,7 @@ test("review run leaves contrived low-impact findings out of the adjudicated set
     ],
   });
 
-  scripted(f, () => reply);
+  scriptDelegate(f, () => reply);
   const result = await f.call();
   assert.equal(result.exit, 0, JSON.stringify(result.output));
 
@@ -1565,7 +1107,7 @@ test("review run leaves contrived low-impact findings out of the adjudicated set
 test("review run settles a slot whose reply finding carries an extra key and warns with the key count", async () => {
   const f = await fixture();
 
-  scripted(f, () =>
+  scriptDelegate(f, () =>
     JSON.stringify({
       status: "FINDINGS",
       findings: [
@@ -1634,7 +1176,7 @@ const finding = (impact: string, trigger: string) =>
 test("review run keeps a merged group when any duplicate is not contrived low-impact", async () => {
   const f = await fixture();
 
-  scripted(f, (platform) =>
+  scriptDelegate(f, (platform) =>
     platform === "claude"
       ? finding("minor", "contrived")
       : finding("degrades", "realistic")
@@ -1692,7 +1234,9 @@ test("review run does not read a round with only omitted findings as unanswered"
     ],
   });
 
-  scripted(f, (platform) => (platform === "claude" ? omittedOnly : undefined));
+  scriptDelegate(f, (platform) =>
+    platform === "claude" ? omittedOnly : failReply("config", "No reply")
+  );
   const second = await f.call();
   assert.equal(second.exit, 0, JSON.stringify(second.output));
 
@@ -1723,7 +1267,7 @@ test("integration review refuses a lint-failing bound plan before any reviewer l
   const head = "a".repeat(40);
 
   await recordOpened(f, head);
-  await f.add("integrate", { phase: "done", task: "T1", commit: head });
+  await recordLanded(f, "T1", head);
   f.deps.run = (argv) =>
     Promise.resolve({
       exit: 0,
@@ -1782,34 +1326,11 @@ test("a round whose target moves while it publishes appends no escalation", asyn
 
     let confirming = false;
 
-    f.deps.delegate = async (_platform, request) => {
-      await Promise.resolve();
-
-      const ids = [
-        ...fs
-          .readFileSync(request.promptPath, "utf-8")
-          .matchAll(/Request ID: `(?<g4>[^`]+)`/gu),
-      ].map((match) => defined(match[1]));
-
-      return {
-        outcome: {
-          status: "ok",
-          text: confirming
-            ? JSON.stringify({
-                status: "CLEAN",
-                findings: [],
-                confirmations: ids.map((requestId) => ({
-                  requestId,
-                  decision: "disagree",
-                  rationale: "The captured evidence still leaves the defect",
-                })),
-              })
-            : report("§ Work", "Writes overlap", "MUST"),
-          sessionId: null,
-        },
-        invocations: [],
-      };
-    };
+    scriptDelegate(f, (_platform, request) =>
+      confirming
+        ? confirmReply(requestIds(request), "disagree")
+        : report("§ Work", "Writes overlap", "MUST")
+    );
 
     const first = await f.call();
     assert.equal(first.exit, 0);

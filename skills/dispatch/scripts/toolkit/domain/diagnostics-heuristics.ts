@@ -4,12 +4,10 @@ import { isFailureClass } from "../../lib/failure-class.ts";
 import type { FailureClass } from "../../lib/failure-class.ts";
 import { hasText } from "../../lib/json.ts";
 import { stateRel, writerReportName } from "../../lib/session-paths.ts";
-import type { HostUsageFacts } from "../../lib/usage/rows.ts";
 import { MAX_RESUMES } from "../../platforms/types.ts";
 import { defined } from "./defined.ts";
 import type { InvocationFacts, RunFacts } from "./diagnostics-facts.ts";
 import { REFUSAL_REDACTED } from "./diagnostics-gates.ts";
-import { bySeverity } from "./diagnostics-types.ts";
 import type {
   AgentRow,
   CostValue,
@@ -21,8 +19,10 @@ import type {
   Stake,
 } from "./diagnostics-types.ts";
 import { DASH, formatDuration, pct, num } from "./format.ts";
+import type { HostUsageFacts } from "./host-usage.ts";
 import { attemptIdOf } from "./invocation-rows.ts";
 import { phaseName, reviewSubjectKey } from "./phase-names.ts";
+import { reviewCapOf } from "./recovery.ts";
 import { costValueOf, countCell, midOf } from "./report-values.ts";
 import { plural } from "./sanitize.ts";
 import {
@@ -33,7 +33,6 @@ import {
   isLaunchedCli,
 } from "./usage-math.ts";
 
-// Share heuristics need `minSamples`, so one or two data points never read as a pattern.
 const DIAGNOSTIC_THRESHOLDS = {
   minSamples: 3,
   rejectedShare: 0.5,
@@ -46,8 +45,6 @@ const DIAGNOSTIC_THRESHOLDS = {
   hotspotMinUsd: 1,
   rebuildShare: 0.1,
 } as const;
-
-// SECTION: Heuristics
 
 type MeteredInvocation = InvocationFacts & {
   usage: NonNullable<InvocationFacts["usage"]>;
@@ -75,7 +72,6 @@ type InvocationCost = (i: InvocationFacts) => Cost | undefined;
 
 const NO_STAKE: Stake = { state: "unavailable" };
 
-/** `undefined` unless each is priced. */
 const citedCostOf = (
   items: readonly InvocationFacts[],
   costOf: InvocationCost | undefined
@@ -149,9 +145,7 @@ const FAILURE_FIXES: Readonly<Record<FailureClass, readonly [string, string]>> =
     buffer: DEFAULT_FIX,
     "empty-output": DEFAULT_FIX,
     refusal: DEFAULT_FIX,
-    truncated: DEFAULT_FIX,
     "launch-error": DEFAULT_FIX,
-    integrity: DEFAULT_FIX,
   };
 
 // The domain layer cannot import contracts.ts; scripts/maintain.ts generates this map from the module exporting each handler.
@@ -188,7 +182,6 @@ const TOOL_MODULES: ToolModules = {
   // END GENERATED: tool modules
 };
 
-// A single failure absorbed by a retry or reserve is designed behavior; only repeated failures waste work.
 const isOk = (i: InvocationFacts) =>
   i.outcome === "ok" &&
   (i.validationOutcome === undefined || i.validationOutcome === "ok");
@@ -205,7 +198,7 @@ const rejection = (item: { tool: string; action: string; cls: string }) =>
 const idList = (values: readonly string[]) =>
   values.length ? ` (${values.slice(0, 5).join(", ")})` : "";
 
-// A stall or missing report that a resume chain recovers is not waste: consecutive resume attempts of the same subject, slot, platform and model must end in a valid ok row for the whole chain to leave the failure set.
+// A stall or missing report that a resume chain recovers is not waste.
 const recoveredByResume = (
   row: InvocationFacts,
   cli: readonly InvocationFacts[]
@@ -293,6 +286,7 @@ const h1Failures = (
   const bySlot = count((i) => `${i.subject ?? i.phase}|${i.slot ?? ""}`);
   const byPlatform = count((i) => i.platform);
 
+  // A single failure that a retry or reserve absorbs is designed behavior; only repeated failures waste work.
   const wasted = failed.filter(
     (i) =>
       (i.slot !== undefined &&
@@ -366,7 +360,7 @@ const h2Reviews = (run: RunFacts, add: AddFinding) => {
       continue;
     }
 
-    const cap = rows.findLast((r) => r.cap !== undefined)?.cap;
+    const cap = reviewCapOf(run, key);
 
     const detail = [
       plural(rounds, "round"),
@@ -474,11 +468,7 @@ const h4PlatformCache = (
   }
 };
 
-const h10HostCache = (
-  run: RunFacts,
-  add: AddFinding,
-  costs: CostContext | undefined
-) => {
+const h10HostCache = (run: RunFacts, add: AddFinding, costs: CostContext) => {
   // NOTE: two sessions of one platform share its cost groups, so only the first cause of a role carries their cost.
   const staked = new Set<string>();
 
@@ -489,7 +479,7 @@ const h10HostCache = (
 
       const own = staked.has(key)
         ? []
-        : (costs?.groups ?? []).filter(
+        : costs.groups.filter(
             (g) => g.platform === platform && g.role === role
           );
 
@@ -602,7 +592,6 @@ const h8RejectedTools = (run: RunFacts, add: AddFinding) => {
   for (const items of classes.values()) {
     const [first] = items;
 
-    // One clear refusal is not a pattern.
     if (items.length < 2 || !first) {
       continue;
     }
@@ -630,7 +619,6 @@ const h8RejectedTools = (run: RunFacts, add: AddFinding) => {
 const h9Relaunches = (run: RunFacts, add: AddFinding) => {
   const { relaunches } = run;
 
-  // One relaunch without a recorded cause is not a pattern.
   if (relaunches < 2) {
     return;
   }
@@ -659,7 +647,7 @@ const listedSources = (
   state: "listed",
   reviews: reviews.map((id) => ({ run, id })),
   attempts: attempts.map((id) => ({ run, id })),
-  // NOTE: `agents` and `recordKind` appear only when set; the JSON key order is reviews, attempts, agents, recordKind, omitted.
+  // NOTE: the key order is the diagnostics JSON key order.
   ...(agents.length > 0 && { agents: agents.map((id) => ({ run, id })) }),
   ...(recordKind !== undefined && { recordKind }),
   omitted,
@@ -677,7 +665,7 @@ interface CostGroup {
 }
 
 export interface CostContext {
-  total: Cost | undefined;
+  total: Cost;
   groups: readonly CostGroup[];
   agents: readonly AgentRow[];
   rebuild?: {
@@ -709,7 +697,7 @@ const h11CostHotspots = (costs: CostContext, add: AddFinding) => {
   const T = DIAGNOSTIC_THRESHOLDS;
   const { total } = costs;
 
-  if (total?.priced !== true || midOf(total) <= 0) {
+  if (!total.priced || midOf(total) <= 0) {
     return;
   }
 
@@ -801,7 +789,7 @@ const h12ReviewChurn = (costs: CostContext, add: AddFinding) => {
     pastCap === undefined ||
     pastCap.rounds === 0 ||
     !("low" in pastCap.cost) ||
-    total?.priced !== true ||
+    !total.priced ||
     midOf(total) <= 0
   ) {
     return;
@@ -813,8 +801,6 @@ const h12ReviewChurn = (costs: CostContext, add: AddFinding) => {
     return;
   }
 
-  const named = pastCap.reviews.filter((r) => r !== DASH);
-
   add({
     source: "H12",
     category: "review-convergence",
@@ -825,17 +811,14 @@ const h12ReviewChurn = (costs: CostContext, add: AddFinding) => {
       "Rounds past the cap add reviewer launches and host ruling turns that the rounds before it did not settle.",
     proposedFix:
       "Follow the step-back procedure at the cap: rewrite the churning units, re-author the artifact, or narrow scope.",
-    sources: {
-      reviews: named,
-      omitted: countCell(pastCap.reviews.length - named.length),
-    },
+    sources: { reviews: pastCap.reviews },
   });
 };
 
 const h13CacheRebuilds = ({ total, rebuild }: CostContext, add: AddFinding) => {
   const T = DIAGNOSTIC_THRESHOLDS;
 
-  if (total?.priced !== true || rebuild === undefined) {
+  if (!total.priced || rebuild === undefined) {
     return;
   }
 
@@ -864,9 +847,9 @@ const h13CacheRebuilds = ({ total, rebuild }: CostContext, add: AddFinding) => {
 /** `costOf` gives an invocation's cost when every unit of it is priced. */
 export const heuristics = (
   run: RunFacts,
-  runNumber = 1,
-  costOf?: InvocationCost,
-  costs?: CostContext
+  runNumber: number,
+  costOf: InvocationCost | undefined,
+  costs: CostContext
 ): Finding[] => {
   const out: Finding[] = [];
 
@@ -891,12 +874,9 @@ export const heuristics = (
   h5DominantInvocation(run, metered, add, costOf);
   h8RejectedTools(run, add);
   h9Relaunches(run, add);
+  h11CostHotspots(costs, add);
+  h12ReviewChurn(costs, add);
+  h13CacheRebuilds(costs, add);
 
-  if (costs !== undefined) {
-    h11CostHotspots(costs, add);
-    h12ReviewChurn(costs, add);
-    h13CacheRebuilds(costs, add);
-  }
-
-  return bySeverity(out);
+  return out;
 };

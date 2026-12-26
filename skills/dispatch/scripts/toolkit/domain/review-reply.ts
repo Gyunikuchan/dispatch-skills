@@ -446,7 +446,7 @@ const parseConfirmations = (
   return { ok: true, value: confirmations };
 };
 
-/** Keys outside the finding fields; `severity` is retired and fails the reply instead of folding. */
+/** `severity` is retired and fails the reply instead of folding. */
 const unknownKeys = (item: JsonObject) =>
   Object.keys(item).filter(
     (field) =>
@@ -761,3 +761,20 @@ export const parseReport = (input: ReportInput): ReportResult => {
     }),
   };
 };
+
+export const parseSlotReport = (
+  kind: ReviewKind,
+  requests:
+    | readonly (Parameters<typeof requestAliases>[0][number] & {
+        sourceSlots: readonly string[];
+      })[]
+    | undefined,
+  slot: string,
+  text: string
+) =>
+  parseReport({
+    kind,
+    source: slot,
+    text,
+    expectedRequests: requestAliases(slotRequests(requests, slot)),
+  });

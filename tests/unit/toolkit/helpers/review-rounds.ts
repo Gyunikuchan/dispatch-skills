@@ -1,11 +1,6 @@
-import fs from "node:fs";
-import path from "node:path";
-
 import { foldLedger } from "../../../../skills/dispatch/scripts/toolkit/ledger.ts";
 import { admission } from "../../../../skills/dispatch/scripts/toolkit/review-admission.ts";
 import {
-  defined,
-  dictionaryOf,
   flag,
   jsonObject,
   listOf,
@@ -13,14 +8,11 @@ import {
   numeric,
   optional,
   parseJson,
-  readJson,
   text,
   withFields,
 } from "../../../helpers/guards.ts";
-import type { fixture } from "../../../helpers/review-fixture.ts";
-import { CLEAN, report } from "../../../helpers/review-fixture.ts";
-
-export type RoundFixture = Awaited<ReturnType<typeof fixture>>;
+import type { ReviewFixture } from "../../../helpers/review-fixture.ts";
+import { CLEAN, promptOf, report } from "../../../helpers/review-fixture.ts";
 
 export const roundCheck = withFields({
   round: numeric,
@@ -40,7 +32,7 @@ export const roundCheck = withFields({
   ),
 });
 
-export const findingsCheck = withFields({
+const findingsCheck = withFields({
   asOfSeq: numeric,
   cause: optional(
     withFields({
@@ -61,7 +53,6 @@ export const findingsCheck = withFields({
     })
   ),
   findings: listOf(withFields({ id: text, origin: optional(text) })),
-  clusters: listOf(jsonObject),
   units: listOf(
     withFields({
       unit: text,
@@ -72,49 +63,24 @@ export const findingsCheck = withFields({
   ),
 });
 
-export const readRound = (f: RoundFixture, round: number) =>
+export const readRound = (f: ReviewFixture, round: number) =>
   narrow(f.read(round, "round.json"), roundCheck);
 
-export const readFindings = (f: RoundFixture, round: number) =>
+export const readFindings = (f: ReviewFixture, round: number) =>
   narrow(f.read(round, "findings.json"), findingsCheck);
 
 export const roundBudget = (f: { session: string }, review: string) =>
   admission(f.session, foldLedger(f.session), review).budget;
 
-export const setPlanRounds = (
-  f: Pick<RoundFixture, "deps">,
-  level: string,
-  rounds: number
-) => {
-  const file = path.join(f.deps.skillRoot, "config.jsonc");
-
-  const config = readJson(
-    file,
-    withFields({
-      phases: dictionaryOf(
-        withFields({
-          rounds: optional(dictionaryOf(numeric)),
-          targets: optional(dictionaryOf(numeric)),
-        })
-      ),
-    })
-  );
-
-  defined(defined(config.phases["plan-review"]).rounds)[level] = rounds;
-  fs.writeFileSync(file, JSON.stringify(config));
-};
-
 export const targetSlots = (metadata: {
   roster: { slot: string; reserve: boolean }[];
 }) => metadata.roster.filter((slot) => !slot.reserve).map((slot) => slot.slot);
 
-export const promptsOf = (f: RoundFixture) =>
-  f.launches.map((launch) =>
-    fs.readFileSync(launch.request.promptPath, "utf-8")
-  );
+export const promptsOf = (f: ReviewFixture) =>
+  f.launches.map(({ request }) => promptOf(request));
 
 export const rangeGit = (
-  f: Awaited<ReturnType<typeof fixture>>,
+  f: ReviewFixture,
   state: { feature: string },
   diffs: Record<string, string[]>
 ) => {
@@ -170,7 +136,7 @@ export const outcomeRuling = (ruling: string, round = 3) => ({
 });
 
 export const correct = async (
-  f: Awaited<ReturnType<typeof fixture>>,
+  f: ReviewFixture,
   id: string,
   to: keyof typeof CORRECTIONS
 ) =>
@@ -195,56 +161,7 @@ export const replyOf = (
     ),
   });
 
-export const oneReviewerDelegate =
-  (body: string) => async (platform: string) => ({
-    outcome: {
-      status: "ok" as const,
-      text: platform === "agy" ? body : CLEAN,
-      sessionId: null,
-    },
-    invocations: [],
-  });
-
-export const script = (
-  f: RoundFixture,
-  reply: (platform: string, prompt: string) => string
-) => {
-  f.deps.delegate = async (platform, request, mode) => {
-    await Promise.resolve();
-
-    f.launches.push({ platform, request, mode });
-
-    return {
-      outcome: {
-        status: "ok",
-        text: reply(platform, fs.readFileSync(request.promptPath, "utf-8")),
-        resume: null,
-        sessionId: null,
-      },
-      invocations: [],
-    };
-  };
-};
-
-export const roomy = (f: RoundFixture, providers = ["claude", "agy"]) => {
-  fs.writeFileSync(
-    path.join(f.deps.skillRoot, "config.jsonc"),
-    JSON.stringify({
-      reasoning: Object.fromEntries(
-        providers.map((provider) => [
-          provider,
-          { targets: [{ low: { model: "fake" } }] },
-        ])
-      ),
-      phases: {
-        "plan-review": {
-          targets: { low: 0, medium: 2 },
-          rounds: { low: 0, medium: 6 },
-        },
-        "code-review": { targets: { low: 2 }, rounds: { low: 6 } },
-      },
-    })
-  );
-};
+export const oneReviewer = (body: string) => (platform: string) =>
+  platform === "agy" ? body : CLEAN;
 
 export const bytes = (value: string) => Buffer.byteLength(value, "utf-8");

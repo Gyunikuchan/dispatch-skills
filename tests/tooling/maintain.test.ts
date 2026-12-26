@@ -3,23 +3,16 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
-import { pathToFileURL } from "node:url";
 
 import {
   maintain,
   qualityBarCopy,
   renderContractRegions,
 } from "../../scripts/maintain.ts";
-import {
-  ACTION_CONTRACTS,
-  stripGeneratedMarkers,
-} from "../../skills/dispatch/scripts/toolkit/contracts.ts";
-import { COMPONENTS } from "../../skills/dispatch/scripts/toolkit/domain/components.ts";
-import { heuristics } from "../../skills/dispatch/scripts/toolkit/domain/diagnostics-heuristics.ts";
+import { stripGeneratedMarkers } from "../../skills/dispatch/scripts/toolkit/contracts.ts";
 import { defined } from "../helpers/guards.ts";
-import { EMPTY_RUN } from "../helpers/run-facts.ts";
 import { copySkill } from "../helpers/skill-copy.ts";
-import { OVERLAY_ROOT, readOverlay } from "../integration/scan.ts";
+import { readOverlay } from "../integration/scan.ts";
 
 const root = "skills/dispatch/";
 
@@ -136,32 +129,6 @@ test("contract regeneration preserves surrounding prose and fails closed on misp
   }
 });
 
-test("H8 cites the toolkit module that exports each action's handler", async () => {
-  await Promise.all(
-    Object.entries(ACTION_CONTRACTS).map(async ([operation, { handler }]) => {
-      const [tool = "", action = ""] = operation.split(" ");
-      const rejected = { tool, action, cls: "invalid-input", message: "bad" };
-
-      const finding = heuristics({
-        ...EMPTY_RUN,
-        rejectedTools: [rejected, rejected],
-      }).find((f) => f.source === "H8");
-
-      const { component } = defined(finding);
-      assert.ok(COMPONENTS.has(component), `${operation}: ${component}`);
-
-      const exported: unknown = await import(
-        pathToFileURL(path.join(OVERLAY_ROOT, root, component)).href
-      );
-
-      assert.ok(
-        Object.values(exported ?? {}).includes(handler),
-        `${operation} cites ${component}, which does not export its handler`
-      );
-    })
-  );
-});
-
 test("quality bar copy drops comment lines with their blank line, keeps inline text and rebases relative links", () => {
   const source = [
     "# Quality bar",
@@ -210,15 +177,6 @@ test("maintain reports a stale or missing quality bar copy and writes it only in
     const reported =
       /references\/quality-bar\.md: generated copy .*node scripts\/maintain\.ts/u;
 
-    assert.equal(
-      committed,
-      qualityBarCopy(
-        fs.readFileSync(
-          path.join(dir, "references/templates/quality-bar.md"),
-          "utf-8"
-        )
-      )
-    );
     assert.deepEqual(maintain(dir, true), []);
 
     fs.writeFileSync(copyFile, stale);

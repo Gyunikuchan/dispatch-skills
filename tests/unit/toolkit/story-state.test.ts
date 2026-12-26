@@ -6,7 +6,10 @@ import { test } from "node:test";
 import type { JsonObject } from "../../../skills/dispatch/scripts/lib/json.ts";
 import { readManifest } from "../../../skills/dispatch/scripts/lib/session.ts";
 import { foldLedger } from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
-import { storyState } from "../../../skills/dispatch/scripts/toolkit/story-state.ts";
+import {
+  storyState,
+  workState,
+} from "../../../skills/dispatch/scripts/toolkit/story-state.ts";
 import { defined } from "../../helpers/guards.ts";
 import { recordPlanChecks } from "../../helpers/ledger-setup.ts";
 import { openIntegration } from "./helpers/integration-git.ts";
@@ -17,6 +20,18 @@ import {
   reportFixture,
   reportPlan,
 } from "./helpers/report-fixture.ts";
+
+const stateOf = async (
+  { session, deps }: Awaited<ReturnType<typeof reportFixture>>,
+  checkout: string | null
+) => {
+  const ctx = { session, deps, manifest: readManifest(session) };
+
+  return await storyState(
+    ctx,
+    await workState(ctx, foldLedger(session), checkout)
+  );
+};
 
 const story = (lines: string) =>
   JSON.stringify({
@@ -71,14 +86,7 @@ test("the story is missing, then invalid, then valid against the diff and the cl
     },
   });
 
-  const ctx = {
-    session: f.session,
-    manifest: readManifest(f.session),
-    deps: f.deps,
-  };
-
-  const state = async (at: string | null) =>
-    await storyState(ctx, foldLedger(f.session), at);
+  const state = async (at: string | null) => await stateOf(f, at);
 
   const file = path.join(f.session, "report.story.json");
 
@@ -115,14 +123,7 @@ test("a follow-up's story reads the whole work, open and landed, and marks the f
   const work = await openFollowUpWork(f, repo);
   await recordPlanChecks(f, work.tree);
 
-  const ctx = {
-    session: f.session,
-    manifest: readManifest(f.session),
-    deps: f.deps,
-  };
-
-  const state = async (at: string | null) =>
-    await storyState(ctx, foldLedger(f.session), at);
+  const state = async (at: string | null) => await stateOf(f, at);
 
   const open = await state(repo.checkout);
 
@@ -191,11 +192,7 @@ test("the files of a follow-up and of the hook that changed its commit stay in t
   };
 
   const paths = async () => {
-    const state = await storyState(
-      { session: f.session, manifest: readManifest(f.session), deps: f.deps },
-      foldLedger(f.session),
-      repo.checkout
-    );
+    const state = await stateOf(f, repo.checkout);
 
     return state.files.map((file) => file.path);
   };
@@ -237,11 +234,7 @@ test("the commits of the work are in Git order, also when a later follow-up name
   await work.land();
 
   const commits = async () => {
-    const state = await storyState(
-      { session: f.session, manifest: readManifest(f.session), deps: f.deps },
-      foldLedger(f.session),
-      repo.checkout
-    );
+    const state = await stateOf(f, repo.checkout);
 
     return state.commits;
   };
@@ -287,11 +280,7 @@ test("the paths of signed commits count also when the user's Git shows signature
     return { ...out, stdout: `gpg: Signature made today\n${out.stdout}` };
   };
 
-  const { files, shared } = await storyState(
-    { session: f.session, manifest: readManifest(f.session), deps: f.deps },
-    foldLedger(f.session),
-    repo.checkout
-  );
+  const { files, shared } = await stateOf(f, repo.checkout);
 
   assert.ok(files.some((file) => file.path === "src/named.ts"));
   assert.deepEqual(shared, ["src/both.ts"]);
@@ -313,12 +302,7 @@ test("a delivered source that Git no longer holds refuses the story", async () =
     },
   });
 
-  await assert.rejects(
-    storyState(
-      { session: f.session, manifest: readManifest(f.session), deps: f.deps },
-      foldLedger(f.session),
-      repo.checkout
-    ),
-    { reason: "recovery-blocked" }
-  );
+  await assert.rejects(stateOf(f, repo.checkout), {
+    reason: "recovery-blocked",
+  });
 });

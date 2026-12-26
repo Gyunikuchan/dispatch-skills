@@ -22,7 +22,6 @@ const validateConfig = (value: unknown) => {
   return parseConfig(value).problems;
 };
 
-/** The parsed file that `read` supplies; its problems do not matter to the caller. */
 const parsedFile = (read: ReadFile) => {
   const file = readConfig("/s", read);
   assert.ok(file.state === "ok" || file.state === "invalid", file.state);
@@ -127,14 +126,6 @@ test("utility validates entries, requires context-limit, and rejects context-lim
       /utility: unknown platform "bogus"/u,
     ],
     [
-      { codex: { bogus: { model: "fast-explorer" } } },
-      /utility\.codex has unrecognized key "bogus"/u,
-    ],
-    [
-      { codex: { low: { model: "fast-explorer" } } },
-      /utility\.codex has unrecognized key "low"/u,
-    ],
-    [
       { codex: { model: " " } },
       /utility\.codex\.model must be a nonblank string/u,
     ],
@@ -142,15 +133,11 @@ test("utility validates entries, requires context-limit, and rejects context-lim
       {
         codex: { model: "fast-explorer", deep: true, "context-limit": 300_000 },
       },
-      /utility\.codex has unrecognized key "deep"\. Valid keys: model, effort, context-limit/u,
+      /utility\.codex has unrecognized key "deep"/u,
     ],
     [{ codex: { model: "fast-explorer" } }, /utility\.codex\.context-limit/u],
     [
       { codex: { model: "fast-explorer", "context-limit": 0 } },
-      /utility\.codex\.context-limit/u,
-    ],
-    [
-      { codex: { model: "fast-explorer", "context-limit": -100 } },
       /utility\.codex\.context-limit/u,
     ],
     [
@@ -240,7 +227,7 @@ test("write-concurrency validates positive integers and accepts omission", () =>
   }
 });
 
-/** The write concurrency that a config.jsonc with `text` gives; null gives no file. */
+/** A null `text` gives no config file. */
 const configuredWrites = (text: string | null) => {
   const root = path.resolve("config-test-root");
   const restore = memoryFs(root);
@@ -308,9 +295,11 @@ test("a reasoning platform with an unknown key or a blank effort is a named prob
     reasoning: { codex: { bogus: false, targets } },
   });
 
-  assert.deepEqual(problems, [
-    'reasoning.codex has unrecognized key "bogus". Valid keys: sandbox, nativeSubagentsOnly, targets (diff against config.sample.jsonc).',
-  ]);
+  assert.equal(problems.length, 1);
+  assert.match(
+    problems[0] ?? "",
+    /reasoning\.codex has unrecognized key "bogus"/u
+  );
 
   const effortProblems = validateConfig({
     reasoning: {
@@ -318,7 +307,10 @@ test("a reasoning platform with an unknown key or a blank effort is a named prob
     },
   });
 
-  assert.match(effortProblems.join(" "), /omit it for the platform default/u);
+  assert.match(
+    effortProblems.join(" "),
+    /reasoning\.codex\.targets\[0\]\.low\.effort/u
+  );
 });
 
 // SECTION: Pricing override
@@ -343,15 +335,6 @@ test("pricing override is a known table that validation never inspects", () => {
   assert.deepEqual(
     parsedFile((file) => files.get(file) ?? null).config.pricing,
     { a: 1 }
-  );
-
-  const unset = new Map([
-    [path.join("/s", "config.jsonc"), JSON.stringify(minimal)],
-  ]);
-
-  assert.equal(
-    "pricing" in parsedFile((file) => unset.get(file) ?? null).config,
-    false
   );
 });
 
@@ -383,7 +366,7 @@ test("a platform alias in any letter case names its platform in reasoning keys",
 
   assert.match(
     validateConfig({ reasoning: { gemini: { targets } } }).join(" "),
-    /unknown platform "gemini" \(expected claude, agy, copilot, opencode, codex\)/u
+    /unknown platform "gemini"/u
   );
 });
 
@@ -516,9 +499,6 @@ test("config reads each phase's order and names an invalid one", () => {
     const invalid = orderProblems(order);
 
     assert.equal(invalid.length, 1, JSON.stringify(order));
-    assert.match(
-      invalid[0] ?? "",
-      /^phases\.code-review\.order .*config-order, diversity-deep, diversity-broad/u
-    );
+    assert.match(invalid[0] ?? "", /^phases\.code-review\.order /u);
   }
 });

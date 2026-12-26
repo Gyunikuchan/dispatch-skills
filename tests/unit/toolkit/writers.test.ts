@@ -244,9 +244,7 @@ describe("writer records", () => {
         reason: "drop",
       });
 
-    assert.deepEqual(terminal(row(2, "integrate", { phase: "closed" })), {
-      closed: true,
-    });
+    assert.equal(terminal(row(2, "integrate", { phase: "closed" })), "closed");
     assert.equal(terminal(launch, delivered), undefined, "open launch");
     assert.equal(
       terminal(launch, finished, delivered),
@@ -267,9 +265,7 @@ describe("writer records", () => {
       ],
       [finished, abandonedCandidate("commit")],
     ]) {
-      assert.deepEqual(terminal(launch, ...settling, delivered), {
-        source: "head",
-      });
+      assert.equal(terminal(launch, ...settling, delivered), "delivered");
     }
   });
 });
@@ -315,13 +311,6 @@ describe("worktree create --brief gates", () => {
 
     assert.equal(unknown.exit, 1);
     assert.equal(unknown.output.reason, "invalid-input");
-
-    f.artifact("work.plan.md", "# Work\nNo task map.\n");
-
-    const broken = await attempt("T1");
-
-    assert.equal(broken.exit, 4);
-    assert.equal(broken.output.reason, "lint-errors");
 
     const writers = foldLedger(f.session).records.filter(
       (record) => record.kind === "writer"

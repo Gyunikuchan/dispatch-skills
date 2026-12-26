@@ -15,15 +15,19 @@ import {
   text,
   withFields,
 } from "../../../helpers/guards.ts";
-import {
-  integrationDir,
-  recordFinished,
-  recordLaunched,
-  recordOpened,
-  writerPath,
-} from "../../../helpers/ledger-setup.ts";
 import { onRelease } from "../../../helpers/release.ts";
-import { CLEAN, fixture } from "../../../helpers/review-fixture.ts";
+import {
+  failReply,
+  scriptDelegate,
+} from "../../../helpers/reporting-delegate.ts";
+import {
+  CLEAN,
+  fixture,
+  promptOf,
+  reviewConfig,
+} from "../../../helpers/review-fixture.ts";
+import type { ReviewFixture } from "../../../helpers/review-fixture.ts";
+import { roundDirectory } from "../../../helpers/review-round.ts";
 import { callTool } from "../../../helpers/session-call.ts";
 import {
   isRepositoryChange,
@@ -32,10 +36,12 @@ import {
   reviewResult,
 } from "../../../helpers/session-results.ts";
 import { gitModel } from "./git-model.ts";
-
-export { CLEAN } from "../../../helpers/review-fixture.ts";
-
-export type ReviewFixture = Awaited<ReturnType<typeof fixture>>;
+import {
+  landTask,
+  launchWriter,
+  openCheckout,
+  submitWriter,
+} from "./integration-git.ts";
 
 export const PLATFORMS = ["claude", "codex", "opencode"];
 
@@ -77,49 +83,6 @@ const CheckoutReport = withFields({
 
 const Attempt = withFields({ slot: text, seq: numeric, wholeTarget: flag });
 
-export const writeConfig = (
-  f: ReviewFixture,
-  platforms: readonly string[],
-  model: string,
-  phase: { targets: number; rounds: number }
-) => {
-  fs.writeFileSync(
-    path.join(f.deps.skillRoot, "config.jsonc"),
-    JSON.stringify({
-      reasoning: Object.fromEntries(
-        platforms.map((platform) => [
-          platform,
-          { targets: [{ low: { model } }] },
-        ])
-      ),
-      phases: {
-        "code-review": {
-          targets: { low: phase.targets },
-          rounds: { low: phase.rounds },
-        },
-      },
-    })
-  );
-};
-
-/** Every launch answers with `reply`, or fails with an auth error when `reply` is `"fail"`. */
-export const answerWith = (f: ReviewFixture, reply: string) => {
-  f.deps.delegate = async (platform, request, mode) => {
-    await Promise.resolve();
-    f.launches.push({ platform, request, mode });
-
-    return reply === "fail"
-      ? {
-          outcome: { status: "fail", cls: "auth", detail: "denied" },
-          invocations: [],
-        }
-      : {
-          outcome: { status: "ok", text: reply, sessionId: null },
-          invocations: [],
-        };
-  };
-};
-
 /**
  * A repository whose base commit holds the plan's file; the session directory is
  * ignored, as in a host repository. An unmodelled Git command fails the test when it ends,
@@ -155,7 +118,6 @@ export const modelRepository = (
 
 type Model = ReturnType<typeof modelRepository>["git"];
 
-/** One writer launch of `task` whose worktree holds `files` over `base`, as `worktree create` and the submit step leave it. */
 export const launchTask = async (
   f: ReviewFixture,
   git: Model,
@@ -164,29 +126,18 @@ export const launchTask = async (
   base: string,
   files: Readonly<Record<string, string>>
 ) => {
-  const worktree = path.join(f.session, writerPath(task, launch));
-
-  git.worktree(worktree, base);
-  writeFiles(worktree, files);
-
-  const candidate = git.commit(worktree);
-
-  await recordLaunched(f, task, base, launch);
-  await recordFinished(f, task, candidate, launch);
+  const worktree = await launchWriter(f, git, task, launch, base);
+  const candidate = await submitWriter(f, git, task, launch, files);
 
   return { worktree, candidate };
 };
 
-/** The open integration checkout over `base`; `land` commits a task's files into it, as the land step leaves it. */
-export const openIntegration = async (
+export const integrationOver = async (
   f: ReviewFixture,
   git: Model,
   base: string
 ) => {
-  const checkout = integrationDir(f.session);
-
-  git.worktree(checkout, base);
-  await recordOpened(f, base);
+  const checkout = await openCheckout(f, git, base);
 
   let head = base;
 
@@ -199,16 +150,13 @@ export const openIntegration = async (
       return head;
     },
     land: async (task: string, files: Readonly<Record<string, string>>) => {
-      writeFiles(checkout, files);
-      head = git.commit(checkout);
-      await f.add("integrate", { phase: "done", task, commit: head });
+      head = await landTask(f, git, task, files);
 
       return head;
     },
   };
 };
 
-/** Writes `reply` to every pending native slot of a call result. */
 export const answer = (waved: { value: unknown }, reply = CLEAN) => {
   for (const slot of pendingRun(waved).pending) {
     fs.writeFileSync(slot.replyPath, reply);
@@ -217,9 +165,6 @@ export const answer = (waved: { value: unknown }, reply = CLEAN) => {
 
 export const reviewName = (result: { value: unknown }) =>
   defined(reviewResult(result).review, "review");
-
-const reviewsDirectory = (f: ReviewFixture) =>
-  path.join(f.session, ".state/reviews");
 
 /**
  * The host platform claude reviews T1 natively with one voice per round. `launch`, `wave`
@@ -231,20 +176,10 @@ export const nativeTask = async (rounds: number, nativeOnly = false) => {
 
   if (nativeOnly) {
     // A native-only platform has no CLI mode: any delegate call fails the test.
-    fs.writeFileSync(
-      path.join(f.deps.skillRoot, "config.jsonc"),
-      JSON.stringify({
-        reasoning: {
-          codex: {
-            nativeSubagentsOnly: true,
-            targets: [{ low: { model: "native", effort: "high" } }],
-          },
-        },
-        phases: {
-          "code-review": { targets: { low: 1 }, rounds: { low: rounds } },
-        },
-      })
-    );
+    reviewConfig(f, {
+      platforms: { codex: { native: ["native"] } },
+      code: { targets: 1, rounds },
+    });
     f.caller.host = "codex";
     f.deps.liveness = {};
     f.deps.delegate = async () => {
@@ -253,10 +188,13 @@ export const nativeTask = async (rounds: number, nativeOnly = false) => {
       throw new Error("native-only must not call cli");
     };
   } else {
-    writeConfig(f, ["claude"], "native-model", { targets: 1, rounds });
+    reviewConfig(f, {
+      platforms: { claude: ["native-model"] },
+      code: { targets: 1, rounds },
+    });
     f.caller.host = "claude";
     f.deps.liveness = { claude: true };
-    answerWith(f, CLEAN);
+    scriptDelegate(f, () => CLEAN);
   }
 
   const { git, base } = modelRepository(f);
@@ -299,36 +237,28 @@ export const nativeTask = async (rounds: number, nativeOnly = false) => {
     return { ...done, result: reviewResult(done) };
   };
 
-  /** Writes `source` over T1's file in the repository root, as an edit made while the native voices work. */
   const edit = (source: string) => {
     fs.writeFileSync(path.join(f.root, "src/work.ts"), source);
   };
 
-  const roundDirectory = (review: string, round = 1) =>
-    path.join(reviewsDirectory(f), review, `round-${round}`);
+  const directoryOf = (review: string, round = 1) =>
+    roundDirectory(f.session, review, round);
 
   const checkoutReport = (review: string, round = 1, generation = 1) =>
     readJson(
       path.join(
-        roundDirectory(review, round),
+        directoryOf(review, round),
         `gen-${generation}/checkout-report.json`
       ),
       CheckoutReport
     );
 
   const baselineFile = (review: string, generation = 1) =>
-    path.join(
-      roundDirectory(review),
-      `gen-${generation}/checkout-baseline.json`
-    );
+    path.join(directoryOf(review), `gen-${generation}/checkout-baseline.json`);
 
   const roundFile = (review: string, round: number) =>
-    readJson(
-      path.join(roundDirectory(review, round), "round.json"),
-      isRoundFile
-    );
+    readJson(path.join(directoryOf(review, round), "round.json"), isRoundFile);
 
-  /** The open reports `status show` lists. */
   const open = async () => {
     const { value } = await callTool(f, ["status", "show"]);
 
@@ -383,7 +313,7 @@ export const nativeTask = async (rounds: number, nativeOnly = false) => {
     wave,
     finish,
     edit,
-    roundDirectory,
+    roundDirectory: directoryOf,
     checkoutReport,
     baselineFile,
     roundFile,
@@ -399,13 +329,13 @@ export const nativeTask = async (rounds: number, nativeOnly = false) => {
 export const coverageReview = async (rounds: number) => {
   const f = await fixture();
 
-  writeConfig(f, PLATFORMS, "fake", { targets: 3, rounds });
+  reviewConfig(f, { platforms: PLATFORMS, code: { targets: 3, rounds } });
   f.deps.liveness = Object.fromEntries(
     PLATFORMS.map((platform) => [platform, true])
   );
 
   const { git, base } = modelRepository(f);
-  const integration = await openIntegration(f, git, base);
+  const integration = await integrationOver(f, git, base);
 
   await integration.land("T1", { "src/work.ts": "first\n" });
 
@@ -413,32 +343,19 @@ export const coverageReview = async (rounds: number) => {
   const replies = new Map<string, object>();
   const calls: { platform: string; prompt: string }[] = [];
 
-  f.deps.delegate = async (platform, request) => {
-    await Promise.resolve();
-    calls.push({
-      platform,
-      prompt: fs.readFileSync(request.promptPath, "utf-8"),
-    });
+  scriptDelegate(f, (platform, request) => {
+    calls.push({ platform, prompt: promptOf(request) });
 
-    return failing.has(platform)
-      ? {
-          outcome: { status: "fail", cls: "auth", detail: "denied" },
-          invocations: [],
-        }
-      : {
-          outcome: {
-            status: "ok",
-            text: replies.has(platform)
-              ? JSON.stringify(replies.get(platform))
-              : CLEAN,
-            sessionId: null,
-          },
-          invocations: [],
-        };
-  };
+    if (failing.has(platform)) {
+      return failReply("auth", "denied");
+    }
 
-  const dir = (n: number) =>
-    path.join(f.session, ".state/reviews/code-integration", `round-${n}`);
+    return replies.has(platform)
+      ? JSON.stringify(replies.get(platform))
+      : CLEAN;
+  });
+
+  const dir = (n: number) => roundDirectory(f.session, "code-integration", n);
 
   const roundFile = (n: number) =>
     readJson(path.join(dir(n), "round.json"), isRoundFile);
@@ -449,7 +366,7 @@ export const coverageReview = async (rounds: number) => {
     replies,
     calls,
     dir,
-    /** Lands new work, so the next round has a changed target. */
+    /** The next round then has a changed target. */
     change: async () =>
       await integration.land("T1", {
         "src/work.ts": `change ${calls.length}\n`,

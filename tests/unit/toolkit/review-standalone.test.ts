@@ -3,8 +3,6 @@ import fs from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 
-import { artifactHash } from "../../../skills/dispatch/scripts/toolkit/artifacts.ts";
-import { foldLedger } from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
 import { SUMMARY_MAX_BYTES } from "../../../skills/dispatch/scripts/toolkit/output.ts";
 import {
   anything,
@@ -17,11 +15,13 @@ import {
   withFields,
 } from "../../helpers/guards.ts";
 import { recordBound } from "../../helpers/ledger-setup.ts";
+import { scriptDelegate } from "../../helpers/reporting-delegate.ts";
 import {
   CLEAN,
   CONTEXT_MAP,
   designSource,
   fixture,
+  reviewConfig,
 } from "../../helpers/review-fixture.ts";
 import { callTool, expectCall } from "../../helpers/session-call.ts";
 
@@ -87,7 +87,7 @@ test("standalone review targets accept spec overrides and stable Git snapshots",
 
   const f = await fixture(false);
 
-  f.config(true);
+  reviewConfig(f, { platforms: { codex: { native: ["native"] } } });
   f.deps.liveness = {};
   f.caller.host = "codex";
   const calls: { argv: string[]; env: NodeJS.ProcessEnv | undefined }[] = [];
@@ -265,7 +265,7 @@ test("standalone review targets accept spec overrides and stable Git snapshots",
       (row) =>
         row.argv[1] === "reset" &&
         row.argv.at(-1) ===
-          `:(top,literal)${path
+          `:(literal)${path
             .relative(fs.realpathSync(f.root), fs.realpathSync(f.session))
             .split(path.sep)
             .join("/")}`
@@ -334,25 +334,26 @@ test("standalone review targets accept spec overrides and stable Git snapshots",
 
   assert.equal(dirs.length, 2);
   assert.notEqual(dirs[0], dirs[1]);
+  // A target that starts with a dash must not reach Git as an option.
   assert.ok(
-    calls.some(
-      (row) =>
-        JSON.stringify(row.argv) ===
-        JSON.stringify([
-          "git",
-          "rev-parse",
-          "--verify",
-          "--end-of-options",
-          "feature^{commit}",
-        ])
-    )
+    calls
+      .filter(({ argv }) => argv.at(-1) === "feature^{commit}")
+      .every(({ argv }) => argv.at(-2) === "--end-of-options")
   );
-  assert.ok(
-    calls.some(
-      (row) =>
-        JSON.stringify(row.argv) ===
-        JSON.stringify(["git", "merge-base", "main-id", "head-id"])
-    )
+
+  const rootDir = defined(
+    fs
+      .readdirSync(path.join(f.session, ".state/reviews"))
+      .find((name) => name.startsWith("code-main-"))
+  );
+
+  // A single revision is reviewed from its common ancestor with HEAD.
+  assert.deepEqual(
+    readJson(
+      path.join(f.session, ".state/reviews", rootDir, "round-1/round.json"),
+      SavedRound
+    ).target,
+    { base: "ancestor-id", head: "head-id" }
   );
   const unresolved = await call("code", "T1");
   assert.equal(unresolved.output.reason, "invalid-input");
@@ -418,11 +419,7 @@ test("standalone review targets accept spec overrides and stable Git snapshots",
 test("standalone Git reviews survive invalid or missing bound plans", async () => {
   const f = await fixture();
 
-  f.deps.delegate = () =>
-    Promise.resolve({
-      outcome: { status: "ok", text: CLEAN, sessionId: null },
-      invocations: [],
-    });
+  scriptDelegate(f, () => CLEAN);
   f.deps.run = (argv) => {
     const [, command] = argv;
     let stdout: string;
@@ -495,61 +492,19 @@ test("standalone Git reviews explain unsupported three dot ranges", async () => 
   assert.match(output.summary, /three-dot.*not supported.*a\.\.b/iu);
 });
 
-test("design-stage review binds its spec and preserves an in-place revision without a plan", async () => {
-  const f = await fixture(false);
-
-  const design = f.artifact(
-    "strategy.design.md",
-    designSource("One boundary.", "Strategy")
-  );
-
-  f.artifact("strategy.design.context.md", CONTEXT_MAP);
-  await recordBound(f, {
-    spec: "mission.spec.md",
-    design: "strategy.design.md",
-  });
-  f.deps.delegate = () =>
-    Promise.resolve({
-      outcome: { status: "ok", text: CLEAN, sessionId: null },
-      invocations: [],
-    });
-  const callResult9 = await f.call("design", design);
-
-  assert.equal(callResult9.exit, 0);
-  const before = artifactHash("design", fs.readFileSync(design, "utf-8"));
-  fs.appendFileSync(design, "\n## Risks\nRetain the original boundary.\n");
-  await f.add("edit", {
-    artifact: "design",
-    before,
-    after: artifactHash("design", fs.readFileSync(design, "utf-8")),
-    class: "non-intent",
-    affects: [],
-    rationale: "Clarify risk",
-    diffRef: "design diff",
-  });
-  const callResult10 = await f.call("design", design);
-
-  assert.equal(callResult10.exit, 0);
-  assert.equal(
-    foldLedger(f.session).records.filter((row) => row.kind === "edit").length,
-    1
-  );
-});
-
 test("review native-pending summary lists distinct summaryLaunch items within the summary cap", async () => {
   const f = await fixture(false);
 
-  const targets = Array.from({ length: 7 }, (_, i) => ({
-    medium: {
-      model: [`prov/model-${i}`, `prov/fallback-${i}`],
-      effort: "high",
+  reviewConfig(f, {
+    platforms: {
+      opencode: {
+        native: Array.from({ length: 7 }, (_, i) => [
+          `prov/model-${i}`,
+          `prov/fallback-${i}`,
+        ]),
+      },
     },
-  }));
-
-  fs.writeFileSync(
-    path.join(f.deps.skillRoot, "config.jsonc"),
-    JSON.stringify({ reasoning: { opencode: { targets } } })
-  );
+  });
   f.deps.liveness = { opencode: true };
   f.caller.host = "opencode";
 

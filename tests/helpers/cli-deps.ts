@@ -1,6 +1,7 @@
 import path from "node:path";
 
 import type { CliDeps } from "../../skills/dispatch/scripts/toolkit/handler.ts";
+import { usageFs } from "./usage-fs.ts";
 
 const settle = async () => {
   await Promise.resolve();
@@ -27,6 +28,7 @@ export const stubDeps = (ports: Partial<CliDeps> = {}): CliDeps => ({
     cwd: "/work",
     now: () => 0,
   },
+  hostUsageFs: usageFs({}),
   delegate: refuse("Unscripted delegate"),
   modes: () => ["cli"],
   sandboxSupported: {},

@@ -38,7 +38,6 @@ export const isCleanup = withFields({
 
 type Cleanup = Checked<typeof isCleanup>;
 
-/** What a cleanup says of the worktree that it kept at `relative`. */
 export const keptRow = ({ kept }: Cleanup, relative: string) =>
   defined(
     kept.find((row) => row.path === relative),
@@ -70,7 +69,6 @@ export const pendingRun = ({ value }: Result) =>
     })
   );
 
-/** A `review run` that finished its round. */
 export const reviewResult = ({ value }: Result) =>
   narrow(
     value,

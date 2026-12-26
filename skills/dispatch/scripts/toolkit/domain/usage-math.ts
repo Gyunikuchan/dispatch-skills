@@ -1,8 +1,10 @@
 import { reasoningApart } from "../../lib/platform-registry.ts";
-import { addCounters, tokenTotal } from "../../lib/usage/rows.ts";
-import type { Counters } from "../../lib/usage/rows.ts";
+import { addCounters, tokenTotal } from "../../lib/usage/counters.ts";
+import type {
+  Counters,
+  DiagnosticModelUsage,
+} from "../../lib/usage/counters.ts";
 import type { InvocationFacts } from "./diagnostics-facts.ts";
-import type { ModelUsage } from "./diagnostics-usage.ts";
 
 export const sum = (values: readonly (number | undefined)[]) =>
   values.some((v) => v !== undefined)
@@ -23,7 +25,10 @@ export const cacheReadsOf = (
 };
 
 /** Input, cache writes and output; reasoning adds only where the platform counts it apart from output. */
-export const uncached = (u: ModelUsage, platform: string | null | undefined) =>
+export const uncached = (
+  u: DiagnosticModelUsage,
+  platform: string | null | undefined
+) =>
   u.input +
   (u.cacheWrite ?? 0) +
   u.output +
@@ -42,7 +47,7 @@ export const billedTokens = (
 ) => tokenTotal(u) + (reasoningApart(platform) ? (u.reasoning ?? 0) : 0);
 
 export interface UsageSample {
-  usage: ModelUsage;
+  usage: DiagnosticModelUsage;
   platform: string | null | undefined;
 }
 
@@ -56,7 +61,7 @@ export interface Totals {
 }
 
 const totalsOf = (samples: readonly UsageSample[]) => {
-  const acc: ModelUsage = { input: 0, output: 0 };
+  const acc: DiagnosticModelUsage = { input: 0, output: 0 };
   let all = 0;
 
   for (const s of samples) {

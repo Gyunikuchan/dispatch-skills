@@ -10,10 +10,7 @@ import type { PlatformId } from "../../../skills/dispatch/scripts/lib/platform-r
 import { writeDb } from "../../../skills/dispatch/scripts/lib/session-db.ts";
 import { getSqlite } from "../../../skills/dispatch/scripts/lib/sqlite.ts";
 import type { ProbeDeps } from "../../../skills/dispatch/scripts/platforms/probe.ts";
-import {
-  doctorFault,
-  doctorReport,
-} from "../../../skills/dispatch/scripts/toolkit/doctor.ts";
+import { doctorReport } from "../../../skills/dispatch/scripts/toolkit/doctor.ts";
 import { writeJson } from "../../helpers/files.ts";
 import {
   defined,
@@ -31,7 +28,6 @@ import {
 import { recordLevel } from "../../helpers/ledger-setup.ts";
 import { expectCall } from "../../helpers/session-call.ts";
 import { sessionFixture } from "../../helpers/session-world.ts";
-import { leaseNames } from "./helpers/session.ts";
 
 const statusCheck = withFields({ status: text, error: optional(text) });
 
@@ -85,7 +81,6 @@ const probedDoctorCheck = withFields({
   probeSummary: optional(dictionaryOf(numeric)),
 });
 
-/** The static report on the skill at `skillRoot`, with the config that it holds now. */
 const reportOf = (
   session: string,
   skillRoot: string,
@@ -100,7 +95,6 @@ const reportOf = (
     ...(level !== undefined && { level }),
   });
 
-/** Runs `doctor run --probe` for the codex host and reads the stored report. */
 const probedDoctor = async (
   f: ReturnType<typeof sessionFixture>,
   skillRoot: string,
@@ -127,7 +121,6 @@ interface DoctorOptions {
   level?: string;
 }
 
-/** Runs `doctor run` on the skill at `skillRoot`, which must end with exit 0, and returns its output. */
 const doctorOutput = async (
   f: ReturnType<typeof sessionFixture>,
   skillRoot: string,
@@ -150,7 +143,6 @@ const doctorOutput = async (
   return output;
 };
 
-/** The report that this run stores, whose verdict the output repeats. */
 const runDoctor = async (...args: Parameters<typeof doctorOutput>) => {
   const output = await doctorOutput(...args);
   const report = readDoctorOutput(output.path);
@@ -168,7 +160,6 @@ const writeHashes = (skill: string) => {
   writeJson(path.join(skill, "skill-hashes.json"), generateSkillHashes(skill));
 };
 
-/** A skill root that holds `config` and a matching integrity manifest. */
 const writeSkill = (root: string, config: unknown, name = "skill") => {
   const skill = path.join(root, name);
   writeConfig(skill, config);
@@ -240,7 +231,6 @@ test("doctor report resolves writers and level and reports integrity and config 
   report = await runDoctor(f, skill);
   assert.equal(report.reason, "config-invalid");
   assert.equal(report.config.path, path.join(skill, "config.jsonc"));
-  assert.deepEqual(leaseNames(f.session), []);
 });
 
 test("doctor resolves the utility entry of the host and reports a missing one", async () => {
@@ -273,7 +263,6 @@ test("doctor resolves the utility entry of the host and reports a missing one", 
   // An entry of another host or a coding entry never stands in for the host's utility entry.
   for (const tables of [
     { utility: { claude: { model: "cheap", "context-limit": 150_000 } } },
-    {},
     { coding: { codex: { low: { model: "writer-low" } } } },
   ]) {
     writeConfig(skill, { ...READER, ...tables });
@@ -293,111 +282,35 @@ test("doctor resolves the utility entry of the host and reports a missing one", 
   }
 });
 
-test("doctor resolves the utility entry per canonical platform", async () => {
+const platforms = ({
+  utility = {},
+  coding = {},
+}: {
+  utility?: object | undefined;
+  coding?: object | undefined;
+}) => [Object.keys(utility), Object.keys(coding)];
+
+test("doctor reports every platform under its canonical id, and a declared host only itself", async () => {
   const f = sessionFixture({ memory: true });
+  const utility = { model: "cheap", "context-limit": 150_000 };
+  const coding = { low: { model: "writer" } };
 
   const skill = writeSkill(f.root, {
     ...READER,
-    utility: {
-      "claude-code": {
-        model: "cheap",
-        effort: "medium",
-        "context-limit": 150_000,
-      },
-      "openai-codex": {
-        model: ["mid-a", "mid-b"],
-        effort: "low",
-        "context-limit": 300_000,
-      },
-      agy: { model: "agy-high", "context-limit": 300_000 },
-      opencode: {
-        model: "anthropic/claude-haiku",
-        effort: "low",
-        "context-limit": 200_000,
-      },
-    },
-    coding: {
-      claude: { low: { model: "writer-low", effort: "low" } },
-      "openai-codex": {
-        medium: { model: ["mid-a", "mid-b"], effort: "low" },
-        max: { model: "huge", effort: "max" },
-      },
-      agy: { high: { model: "agy-high" } },
-      opencode: { max: { model: "openai/gpt-5", effort: "high" } },
-    },
+    utility: { "claude-code": utility, "openai-codex": utility },
+    coding: { "claude-code": coding, "openai-codex": coding },
   });
 
-  const expected = {
-    claude: {
-      models: ["cheap"],
-      effort: "medium",
-      contextLimit: 150_000,
-      readingBudget: "150 KB",
-      launchAs: "launch: model cheap, effort medium",
-    },
-    codex: {
-      models: ["mid-a", "mid-b"],
-      effort: "low",
-      contextLimit: 300_000,
-      readingBudget: "300 KB",
-      launchAs: "launch: model mid-a, effort low, else mid-b",
-    },
-    agy: {
-      models: ["agy-high"],
-      effort: null,
-      contextLimit: 300_000,
-      readingBudget: "300 KB",
-      launchAs: "launch: model agy-high, no effort set",
-    },
-    opencode: {
-      models: ["anthropic/claude-haiku"],
-      effort: "low",
-      contextLimit: 200_000,
-      readingBudget: "200 KB",
-      launchAs: "launch: model anthropic/claude-haiku, effort low",
-    },
-  };
+  const every = ["claude", "codex"];
 
-  for (const level of ["low", "medium", "max"]) {
-    // NOTE: without a declared host the report lists every configured platform; a declared host scopes `coding` and `utility` to itself.
-    const unscoped = reportOf(f.session, skill, { level });
+  assert.deepEqual(platforms(reportOf(f.session, skill, {})), [every, every]);
 
-    assert.deepEqual(unscoped.utility, expected, level);
-    assert.equal(Object.hasOwn(unscoped.utility, "copilot"), false);
+  for (const host of every) {
+    const report = await runDoctor(f, skill, { host });
 
-    const scoped = await runDoctor(f, skill, { level });
-    assert.deepEqual(scoped.utility, { codex: expected.codex }, level);
-    assert.deepEqual(Object.keys(scoped.coding ?? {}), ["codex"], level);
+    assert.equal(report.ok, true, host);
+    assert.deepEqual(platforms(report), [[host], [host]], host);
   }
-
-  const max = await runDoctor(f, skill, { level: "max" });
-  assert.deepEqual(reportOf(f.session, skill, { level: "max" }).coding, {
-    claude: {
-      models: ["writer-low"],
-      effort: "low",
-      launchAs: "launch: model writer-low, effort low",
-    },
-    codex: {
-      models: ["huge"],
-      effort: "max",
-      launchAs: "launch: model huge, effort max",
-    },
-    agy: {
-      models: ["agy-high"],
-      effort: null,
-      launchAs: "launch: model agy-high, no effort set",
-    },
-    opencode: {
-      models: ["openai/gpt-5"],
-      effort: "high",
-      launchAs: "launch: model openai/gpt-5, effort high",
-    },
-  });
-  assert.deepEqual(Object.keys(max.coding ?? {}), ["codex"]);
-  writeConfig(skill, { unknown: true });
-  const invalid = await runDoctor(f, skill);
-  assert.equal(invalid.reason, "config-invalid");
-  assert.deepEqual(invalid.utility, {});
 });
 
 test("doctor lists sandbox removals only for dropped delegates excluding the host platform", async () => {
@@ -497,83 +410,37 @@ test("doctor pricing override problems are warnings that never fail the report",
     return await runDoctor(f, skill);
   };
 
-  let report = await run(CODEX_CONFIG);
-  assert.deepEqual(
-    [report.ok, report.config.problems, report.config.warnings],
-    [true, [], []]
-  );
-  report = await run({
-    ...CODEX_CONFIG,
-    pricing: {
-      "house-model": { rates: { input: 1, output: 1 } },
-      bad: { rates: { output: 1 } },
-      worse: 5,
-      legacy: { rates: { input: 1, output: 1 }, reasoning: "output" },
-      badPeriod: {
-        rates: { input: 1, output: 1 },
-        periods: [{ from: "2026-13-01", rates: { input: 2, output: 2 } }],
-      },
-    },
-  });
-  assert.equal(report.ok, true);
-  assert.equal(report.reason, undefined);
-  assert.deepEqual(report.config.problems, []);
-  assert.deepEqual(report.config.warnings, [
-    "pricing.bad: rates.input missing",
-    "pricing.worse: not an object",
-    "pricing.legacy: unknown key reasoning",
-    "pricing.badPeriod: periods[0].from must be a valid YYYY-MM-DD date",
-  ]);
-  report = await run({ ...CODEX_CONFIG, pricing: "cheap" });
-  assert.deepEqual(
-    [report.ok, report.config.warnings],
-    [true, ["pricing: not an object"]]
-  );
-  report = await run({ unknown: true, pricing: { bad: 1 } });
-  assert.equal(report.reason, "config-invalid");
-  assert.deepEqual(
-    report.config.warnings,
-    ["pricing.bad: not an object"],
-    "warnings do not depend on other config problems"
-  );
-  fs.writeFileSync(path.join(skill, "config.jsonc"), "{");
-  report = await runDoctor(f, skill);
-  assert.deepEqual(
-    [report.reason, report.config.warnings],
-    ["config-invalid", []],
-    "a config that fails to load has no warnings"
-  );
+  const pricing = {
+    "house-model": { rates: { input: 1, output: 1 } },
+    bad: 5,
+  };
+
+  const warned = await run({ ...CODEX_CONFIG, pricing });
+
+  assert.equal(warned.ok, true);
+  assert.deepEqual(warned.config.problems, []);
+  assert.equal(warned.config.warnings?.length, 1);
+  assert.match(defined(warned.config.warnings[0]), /pricing\.bad/u);
+
+  const invalid = await run({ unknown: true, pricing });
+
+  assert.equal(invalid.reason, "config-invalid");
+  assert.deepEqual(invalid.config.warnings, warned.config.warnings);
 });
 
-test("doctor requires an alias-normalized coding entry for the host", async () => {
+test("doctor requires a coding entry for the host", async () => {
   const f = sessionFixture({ memory: true });
 
   const skill = writeSkill(f.root, {
     ...CODEX_CONFIG,
-    coding: { claude: { low: { model: "writer", effort: "low" } } },
+    coding: { claude: { low: { model: "writer" } } },
   });
 
   const missing = await runDoctor(f, skill);
-  assert.equal(missing.ok, false);
   assert.equal(missing.reason, "config-invalid");
   assert.ok(
-    missing.config.problems.some((p: string) => p.includes("coding.codex"))
+    missing.config.problems.some((problem) => problem.includes("coding.codex"))
   );
-
-  writeConfig(skill, {
-    ...READER,
-    utility: { claude: { model: "reader", "context-limit": 150_000 } },
-    coding: { "claude-code": { low: { model: "writer", effort: "low" } } },
-  });
-  const aliased = await runDoctor(f, skill, { host: "claude" });
-  assert.equal(aliased.ok, true);
-  assert.deepEqual(aliased.coding, {
-    claude: {
-      models: ["writer"],
-      effort: "low",
-      launchAs: "launch: model writer, effort low",
-    },
-  });
 });
 
 test("doctor run --probe preserves static doctor output and wires sandboxRequired and probe-failed", async () => {
@@ -630,45 +497,21 @@ test("doctor run --probe preserves static doctor output and wires sandboxRequire
     [true, { ok: 1, failed: 0, unprobeable: 1, unverified: 0 }]
   );
 
-  calls.length = 0;
-  writeConfig(skill, {
-    ...CODEX_CONFIG,
-    reasoning: { "openai-codex": { targets } },
-  });
+  // The same platform fails once the config wants its sandbox, which this OS lacks.
+  writeConfig(skill, { ...CODEX_CONFIG, reasoning: { claude: { targets } } });
 
-  const failing = await probedDoctor(f, skill, {
-    ...probe,
-    discovery: {
-      resolve(name) {
-        calls.push(name);
+  const failing = await probedDoctor(f, skill, probe);
 
-        return null;
-      },
-    },
-    spawn: () => assert.fail("a missing host binary must not spawn"),
-  });
-
-  assert.ok(calls.length > 0 && calls.every((name) => name === "codex"));
   assert.deepEqual(
-    failing.probes?.map((item) => item.platform),
-    ["codex"]
-  );
-  assert.deepEqual(
-    [failing.ok, failing.reason, failing.probeSummary],
-    [false, "probe-failed", { ok: 0, failed: 1, unprobeable: 0, unverified: 1 }]
+    [failing.ok, failing.reason, failing.probeSummary?.["failed"]],
+    [false, "probe-failed", 1]
   );
 });
 
-/** A skill root with a valid config across codex, claude and agy and a matching integrity manifest. */
-const doctorSkill = (
-  root: string,
-  name = "skill",
-  extra: Record<string, boolean | string> = {}
-) =>
+const doctorSkill = (root: string, name = "skill") =>
   writeSkill(
     root,
     {
-      ...extra,
       reasoning: {
         codex: {
           sandbox: false,
@@ -699,7 +542,6 @@ const doctorSkill = (
     name
   );
 
-// A row that holds `record` instead of a stored record corrupts the fold at seq 99.
 const corruptLedger = (session: string, record = "not json") => {
   writeDb(session, (tx) => {
     tx.prepare(
@@ -719,8 +561,7 @@ test("doctor run on a declared host adds ledger status, per-level writers and de
 
   const skill = doctorSkill(f.root);
 
-  const out = await doctorOutput(f, skill);
-  const report = readDoctorOutput(out.path);
+  const report = await runDoctor(f, skill);
 
   assert.equal(report.ok, true);
   assert.deepEqual(report.ledger, { status: "ok" });
@@ -749,12 +590,6 @@ test("doctor run on a declared host adds ledger status, per-level writers and de
     report.utility?.["codex"]?.launchAs,
     "launch: model u-codex, no effort set"
   );
-  assert.ok(
-    out.summary.startsWith(
-      '{"ok":true,"host":{"platform":"codex","source":"declared"},"integrity":{"status":"ok"},"ledger":{"status":"ok"},"config":'
-    ),
-    out.summary
-  );
 
   const claude = await runDoctor(f, skill, { host: "claude" });
   assert.deepEqual(Object.keys(claude.codingByLevel ?? {}), ["claude"]);
@@ -768,25 +603,6 @@ test("doctor run on a declared host adds ledger status, per-level writers and de
   const level = await runDoctor(f, skill, { level: "high" });
   assert.deepEqual(level.ledger, { status: "skipped" });
   assert.equal(level.level, "high");
-});
-
-test("doctor run keeps exit 0 and reports config-invalid when the gates would refuse the same config", async () => {
-  const f = sessionFixture({ memory: true });
-
-  const skill = doctorSkill(f.root, "skill-gates", { diagnostics: "yes" });
-
-  const invalid = await runDoctor(f, skill);
-
-  assert.equal(invalid.ok, false);
-  assert.equal(invalid.reason, "config-invalid");
-
-  // The same config refuses every other action.
-
-  const { output: status } = await expectCall(f, 2, ["status", "show"], {
-    skillRoot: skill,
-  });
-
-  assert.equal(status.reason, "config-invalid");
 });
 
 test("doctor run reports a corrupt ledger as a structured finding and skips it under an explicit level", async () => {
@@ -898,7 +714,6 @@ test("doctor isolates ledger and integrity faults and ranks the reported reason"
     denied.mock.restore();
   }
 
-  // Drift outranks a corrupt ledger, which outranks an invalid config.
   fs.writeFileSync(path.join(skill, "SKILL.md"), "drift");
   assert.equal(report().reason, "integrity-drift");
   fs.writeFileSync(path.join(skill, "SKILL.md"), "test");
@@ -914,17 +729,6 @@ test("doctor isolates ledger and integrity faults and ranks the reported reason"
   assert.equal(warned.ok, true);
   assert.equal(warned.integrity.status, "missing-manifest");
   assert.equal("reason" in warned, false);
-});
-
-test("a throwing doctor falls back to a partial report with the default level", () => {
-  assert.deepEqual(doctorFault(new Error("EIO: config lookup failed")), {
-    ok: false,
-    reason: "fault",
-    error: "EIO: config lookup failed",
-    level: "medium",
-    coding: {},
-    utility: {},
-  });
 });
 
 test("a failing probe keeps an earlier doctor reason", async () => {

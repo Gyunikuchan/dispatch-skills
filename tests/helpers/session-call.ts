@@ -30,7 +30,6 @@ import {
 import { mainWith } from "./main-with.ts";
 import type { StubDeps } from "./main-with.ts";
 
-/** What a toolkit call needs of a session fixture. */
 export interface CallScope {
   session: string;
   deps: CliDeps;
@@ -49,7 +48,6 @@ const envelope = withFields({
   hint: optional(text),
 });
 
-/** The envelope that one printed line holds; its further fields stay on it. */
 export const readOutput = (line: string) => narrow(parseJson(line), envelope);
 
 /** The one line in `lines`: a call that prints more, or leaves its line open, breaks its reader. */
@@ -67,14 +65,12 @@ const valueAt = (file: string | null) =>
     ? null
     : parseJson(fs.readFileSync(file, "utf-8"));
 
-/** The one reply in `lines`, with the JSON value that its `path` names. */
 export const readReply = (lines: readonly string[]) => {
   const output = readOutput(onlyLine(lines));
 
   return { output, value: valueAt(output.path) };
 };
 
-/** Runs `start` on `deps` with a sink of its own in place of `stdout`; returns its exit and the lines it printed. */
 export const printed = async (
   deps: StubDeps,
   start: (deps: StubDeps) => Promise<number>
@@ -125,7 +121,6 @@ const summaryLimit = (args: readonly string[]) => {
     : SUMMARY_MAX_BYTES;
 };
 
-/** The one reply to `args` in `lines`, whose summary keeps the limit of its action. */
 export const boundedReply = (
   args: readonly string[],
   lines: readonly string[]
@@ -164,7 +159,7 @@ const declareHost = (f: CallScope, args: readonly string[]) => {
   }
 };
 
-/** Runs one toolkit action on the session of `f`; `ports` replace its dependencies for this call. A missing `--host` stays missing: see `withHost`. */
+/** A missing `--host` stays missing: see `withHost`. */
 export const callTool = async (
   f: CallScope,
   args: readonly string[],
@@ -182,7 +177,6 @@ export const callTool = async (
 
 export type ToolReply = Awaited<ReturnType<typeof callTool>>;
 
-/** The reply of a call that must end with `exit`. */
 export const expectCall = async (
   f: CallScope,
   exit: number,
@@ -199,8 +193,6 @@ export const expectCall = async (
 
   return reply;
 };
-
-// SECTION: The hook
 
 /** A hook that stops the run at the `nth` pass of `point`, as a killed process would. */
 export const crashAt = (point: string, nth = 1) => {

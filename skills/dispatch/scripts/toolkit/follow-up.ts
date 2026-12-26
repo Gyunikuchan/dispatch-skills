@@ -10,20 +10,23 @@ import {
   writeAtomic,
   writeJsonAtomic,
 } from "../lib/node-fs-ext.ts";
-import { STATE_DIR } from "../lib/session-paths.ts";
+import { planStem, rewrittenFiles, statePath } from "../lib/session-paths.ts";
 import { ToolError } from "../lib/tool-error.ts";
 import {
+  offBranch,
   requireCallerFree,
   retainedAt,
   staleWrite,
   withdraw,
   withDeliveryLock,
-} from "./deliver.ts";
+} from "./caller-write.ts";
 import { INTEGRATION_REVIEW } from "./domain/ids.ts";
+import { literalSpec } from "./domain/pathspec.ts";
 import { safeRelativePath } from "./domain/relative-path.ts";
 import {
   diffPaths,
   git,
+  gitDetail,
   gitOk,
   headCommit,
   headState,
@@ -36,22 +39,24 @@ import type { CliDeps, HandlerContext } from "./handler.ts";
 import { readRequiredReason } from "./input.ts";
 import {
   currentBase,
+  finishedMoves,
   integrationClosed,
   integrationRecord,
   landedDelivery,
   openFollowUp,
-  pendingMove,
   unlandedWrite,
   workHistory,
 } from "./integration-state.ts";
 import type { IntegrateRow } from "./integration-state.ts";
-import { refuseMovePending, refuseSyncPending } from "./integration.ts";
 import { withPostFold } from "./ledger-append.ts";
 import type { LedgerTransaction } from "./ledger-append.ts";
+import { refuseMove, resumeMove } from "./move.ts";
+import type { MoveAction } from "./move.ts";
 import { present } from "./narrow.ts";
 import { capSummary, refuse, result } from "./output.ts";
+import { refuseSyncPending } from "./pending-guards.ts";
 import { loadPlan } from "./plan-view.ts";
-import { allRows, binding, rowsOf } from "./records.ts";
+import { binding } from "./records.ts";
 import type { Fold } from "./records.ts";
 import { deliveredSourceRef, droppedRef } from "./refs.ts";
 import {
@@ -64,11 +69,9 @@ import {
   registeredPaths,
   requireClean,
 } from "./session-checkout.ts";
-import { offBranch } from "./squash.ts";
-import { planStem } from "./story-state.ts";
+import { readStoredAs } from "./stored-file.ts";
+import { VERIFICATION_DIR } from "./verification-layout.ts";
 import { restoreCheckout } from "./worktree-control.ts";
-
-type MoveAction = IntegrateRow<"move-started">["data"]["action"];
 
 type Reopened = IntegrateRow<"reopened">["data"];
 
@@ -112,7 +115,7 @@ const integrationOf = (
 const branchHead = async (deps: CliDeps, { dest, branch }: Integration) =>
   await refCommit(deps, dest.path, `refs/heads/${branch}`);
 
-/** The commit of a checkout that is on its branch. Git run in a folder that it does not register would read the repository above it. */
+/** Git run in a folder that it does not register would read the repository above it. */
 const checkoutHead = async (
   deps: CliDeps,
   { cwd, branch, dest }: Integration,
@@ -137,7 +140,7 @@ const checkoutHead = async (
   return checkout.head;
 };
 
-/** Puts the branch and its checkout at `to`; safe to repeat. */
+/** Safe to repeat. */
 const moveIntegration = async (
   ctx: HandlerContext,
   tx: LedgerTransaction,
@@ -165,42 +168,22 @@ const moveIntegration = async (
   const moved = await git(deps, cwd, ["reset", "--keep", to]);
 
   if (moved.exit) {
-    await tx.event("integrate", { phase: "move-cancelled", action });
-    refuse(
+    await refuseMove(
+      tx,
+      action,
       "integration-dirty",
-      `Git cannot move the integration checkout to ${to} over its uncommitted edits: ${capSummary(moved.stderr || moved.stdout)}; move those edits out of ${cwd}, then rerun worktree ${action}`
+      `Git cannot move the integration checkout to ${to} over its uncommitted edits: ${capSummary(gitDetail(moved))}; move those edits out of ${cwd}, then rerun worktree ${action}`
     );
   }
 };
 
-/** The end row of a move of `action` that already moved the branch; a move that stopped before that is cancelled, so its action starts afresh. */
-const movedEnd = async (
-  deps: CliDeps,
-  tx: LedgerTransaction,
-  integration: Integration,
-  action: MoveAction
-) => {
-  refuseMovePending(tx.fold, action);
-
-  const move = pendingMove(tx.fold);
-
-  if (!move) {
-    return null;
-  }
-
-  if ((await branchHead(deps, integration)) === move.data.to) {
-    return move.data.end;
-  }
-
-  await tx.event("integrate", { phase: "move-cancelled", action });
-
-  return null;
-};
+const isAt =
+  (deps: CliDeps, integration: Integration) => async (commit: string) =>
+    (await branchHead(deps, integration)) === commit;
 
 // SECTION: the files of a follow-up
 
 const SAVED_LIST = "saved.json";
-const PROOF_FOLDER = "verification";
 
 /** Holds an artifact outside the session folder under its path in the repository. */
 const REPOSITORY_FOLDER = "repository";
@@ -230,7 +213,7 @@ const isSavedFiles = (value: unknown): value is SavedFiles =>
   value["proof"].every(isSavedPath);
 
 const followUpFolder = (session: string, n: number) =>
-  path.join(session, STATE_DIR, "follow-ups", String(n));
+  statePath(session, "follow-ups", String(n));
 
 const savedPath = ({ session, manifest }: HandlerContext, file: string) =>
   toPosixPath(
@@ -266,7 +249,7 @@ const filesUnder = (root: string, folder: string) => {
     : [];
 };
 
-/** The spec, plan, story, page and verification summary, which a follow-up rewrites. */
+/** The files that a follow-up rewrites. */
 const artifacts = (ctx: HandlerContext, fold: Fold) => {
   const { session, manifest } = ctx;
   const bound = present(binding(fold), "the bind record");
@@ -277,11 +260,7 @@ const artifacts = (ctx: HandlerContext, fold: Fold) => {
     ...[bound.spec, plan].flatMap((file) =>
       file === undefined ? [] : [path.resolve(manifest.repositoryRoot, file)]
     ),
-    ...[
-      `${stem}.story.json`,
-      `${stem}.walkthrough.html`,
-      "verification-summary.md",
-    ].map((name) => path.join(session, name)),
+    ...rewrittenFiles(stem).map((name) => path.join(session, name)),
   ];
 };
 
@@ -299,24 +278,27 @@ const saveFiles = (ctx: HandlerContext, fold: Fold, n: number) => {
     return { path: saved, exists: content !== null };
   });
 
-  const proof = filesUnder(ctx.session, PROOF_FOLDER);
+  const proof = filesUnder(ctx.session, VERIFICATION_DIR);
 
   writeJsonAtomic(path.join(folder, SAVED_LIST), { files, proof });
 };
 
 const readSaved = (session: string, n: number) => {
   const file = path.join(followUpFolder(session, n), SAVED_LIST);
-  const text = readTextIfPresent(file);
-  const value: unknown = text === null ? null : JSON.parse(text);
+  const saved = readStoredAs(file, isSavedFiles);
 
-  if (!isSavedFiles(value)) {
-    throw new ToolError(
-      "state-unreadable",
-      `The list of the files saved at the reopening is missing or malformed: ${file}`
-    );
+  if (saved.state === "ok") {
+    return saved.value;
   }
 
-  return value;
+  if (saved.state === "unreadable") {
+    throw saved.error;
+  }
+
+  throw new ToolError(
+    "state-unreadable",
+    `The list of the files saved at the reopening is missing or malformed: ${file}`
+  );
 };
 
 /** The folders and input files of the integration review rounds that started at or after `seq`. */
@@ -379,7 +361,7 @@ const restoreFiles = (
     }
   }
 
-  const added = filesUnder(session, PROOF_FOLDER).filter(
+  const added = filesUnder(session, VERIFICATION_DIR).filter(
     (file) => !proof.includes(file)
   );
 
@@ -398,7 +380,7 @@ interface NamedCommit {
   reason: string;
 }
 
-/** The commits of `head` that `since` does not hold, oldest first; with `paths`, only those that touch one. */
+/** Oldest first; with `paths`, only the commits that touch one of them. */
 const commitsSince = async (
   deps: CliDeps,
   root: string,
@@ -417,7 +399,7 @@ const commitsSince = async (
       "--format=%H%x1f%P%x1f%s",
       `${since}..${head}`,
       "--",
-      ...paths.map((file) => `:(literal)${file}`),
+      ...paths.map(literalSpec),
     ],
     readOnlyEnv()
   );
@@ -436,7 +418,7 @@ const commitsSince = async (
     });
 };
 
-/** The commits that `--include` names, resolved; null without the flag. */
+/** Null without `--include`. */
 const requestedCommits = async (ctx: HandlerContext, root: string) => {
   const { include } = ctx.values;
 
@@ -625,8 +607,7 @@ const startReopening = async (
     requested ?? new Set()
   );
 
-  const n =
-    rowsOf({ records: allRows(tx.fold) }, "integrate", "reopened").length + 1;
+  const n = finishedMoves(tx.fold, "reopened") + 1;
 
   saveFiles(ctx, tx.fold, n);
   await deps.hook?.("reopen:after-save");
@@ -671,7 +652,7 @@ const reopenOnce = async (
 ) => {
   const { deps } = ctx;
   const requested = await requestedCommits(ctx, integration.dest.path);
-  const moved = await movedEnd(deps, tx, integration, "reopen");
+  const pending = await resumeMove(tx, "reopen", isAt(deps, integration));
   const open = openFollowUp(tx.fold);
 
   if (open) {
@@ -680,14 +661,12 @@ const reopenOnce = async (
     return await reopenedResult(ctx, tx.fold, true);
   }
 
-  let end: Reopened;
-
-  if (moved?.phase === "reopened") {
-    requireSameIncludes(requested, moved.included);
-    end = moved;
-  } else {
-    end = await startReopening(ctx, tx, integration, requested);
+  if (pending) {
+    requireSameIncludes(requested, pending.end.included);
   }
+
+  const end =
+    pending?.end ?? (await startReopening(ctx, tx, integration, requested));
 
   await moveIntegration(ctx, tx, integration, "reopen", end.merge);
   await deps.hook?.("reopen:after-move");
@@ -702,7 +681,7 @@ const reopenOnce = async (
 const unlandedDelivery = async (
   ctx: HandlerContext,
   tx: LedgerTransaction,
-  { cwd, dest }: Integration
+  { dest }: Integration
 ) => {
   const { deps, session } = ctx;
   const write = unlandedWrite(tx.fold);
@@ -722,26 +701,22 @@ const unlandedDelivery = async (
     );
   }
 
-  const delivery = {
+  const base = {
     caller: { deps, session, root: dest.path },
-    cwd,
     dest,
     from: head,
-    source: head,
     ref: deliveredSourceRef(ctx.manifest.safeSessionId),
-    entries: [],
-    paths: [],
   };
 
-  const stale = await staleWrite(delivery, write);
+  const stale = await staleWrite(base, write);
 
   // By path and not by tree, because a commit hook can change the commit that the delivery made.
-  const { from: base } = stale;
-  const changed = await diffPaths(deps, dest.path, { from: base, to: head });
+  const { from } = stale;
+  const changed = await diffPaths(deps, dest.path, { from, to: head });
   const held = changed.filter((file) => stale.paths.includes(file));
 
   if (held.length) {
-    const made = await commitsSince(deps, dest.path, base, head, held);
+    const made = await commitsSince(deps, dest.path, from, head, held);
 
     refuse(
       "undelivered",
@@ -749,9 +724,9 @@ const unlandedDelivery = async (
     );
   }
 
-  await requireCallerFree(delivery, true, stale);
+  await requireCallerFree(base, { stale });
 
-  return { delivery, stale };
+  return { base, stale };
 };
 
 const startDrop = async (
@@ -797,7 +772,7 @@ const startDrop = async (
   await deps.hook?.("drop:after-start");
 
   if (unlanded) {
-    await withdraw(tx, unlanded.delivery, unlanded.stale);
+    await withdraw(tx, unlanded.base, unlanded.stale);
     await deps.hook?.("drop:after-withdraw");
   }
 
@@ -815,7 +790,7 @@ const dropOnce = async (
     invalid("This session is closed, so its follow-up stays as it is");
   }
 
-  const moved = await movedEnd(deps, tx, integration, "drop");
+  const pending = await resumeMove(tx, "drop", isAt(deps, integration));
 
   const followUp =
     openFollowUp(tx.fold) ??
@@ -823,10 +798,7 @@ const dropOnce = async (
 
   const saved = readSaved(session, followUp.n);
 
-  const end =
-    moved?.phase === "dropped"
-      ? moved
-      : await startDrop(ctx, tx, integration, followUp);
+  const end = pending?.end ?? (await startDrop(ctx, tx, integration, followUp));
 
   const source = followUp.data.head;
 

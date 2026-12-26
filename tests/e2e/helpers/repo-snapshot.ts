@@ -27,7 +27,6 @@ interface Template {
   dir: string;
   /** The spellings of the root the build ran at, which the copied files still hold. */
   forms: string[];
-  /** The string fields that the build returned beside `r`. */
   fields: Record<string, string>;
 }
 
@@ -135,7 +134,6 @@ const restoreRepo = (dir: string, forms: readonly string[], root: string) => {
 
   const next = rootForms(root);
 
-  // Equal spellings map to equal targets, so a Map drops the repeats.
   const pairs = [
     ...new Map(forms.map((form, i) => [form, next[i] ?? root])),
   ] as const;
@@ -243,7 +241,6 @@ const readTemplate = (file: string): Template | undefined => {
   }
 };
 
-/** What a fixture build returns: its repository and string fields. */
 interface Built {
   r: ToolkitRepo;
   [field: string]: ToolkitRepo | string;

@@ -84,10 +84,8 @@ test("fix-review-lite citation grammar resolves spans, continuations and added l
     { path: "docs/b.md", start: 541, end: 541 },
   ]);
 
-  // A continuation with no earlier path on its line is dropped.
   assert.deepEqual(addedCitations(added("Only `:541-544` here.")), []);
 
-  // Removed, context and +++ lines are ignored.
   const text = [
     "--- a/work.plan.md",
     "+++ b/work.plan.md",

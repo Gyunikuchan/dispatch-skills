@@ -2,8 +2,8 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import type { PlatformId } from "../../../skills/dispatch/scripts/lib/platform-registry.ts";
-import { validSessionId } from "../../../skills/dispatch/scripts/lib/session-id.ts";
 import { SPECS } from "../../../skills/dispatch/scripts/platforms/index.ts";
+import { reportedSession } from "../../../skills/dispatch/scripts/platforms/response.ts";
 import { launchDelegate } from "../../../skills/dispatch/scripts/platforms/runner.ts";
 import type {
   LaunchRequest,
@@ -70,11 +70,12 @@ const attempt = (
   result: ProcessResult,
   over: Partial<LaunchRequest> = {}
 ): string | null =>
-  validSessionId(
-    SPECS[id].report(result.stdout).session({ ...req, ...over, ...result })
-  );
+  reportedSession(SPECS[id].report(result.stdout), {
+    ...req,
+    ...over,
+    ...result,
+  });
 
-/** What the adapter reads from one launch: its outcome and its session. */
 const settled = (id: PlatformId, result: ProcessResult) => ({
   ...parse(id, result),
   sessionId: attempt(id, result),
@@ -199,7 +200,7 @@ test("recorded failures map to the ported failure classes", () => {
     "sandbox-unsupported"
   );
   assert.equal(
-    cls(parse("opencode", out("", 1, "SERVER_OFFLINE"))),
+    cls(parse("opencode", out("", 1, "model not loaded"))),
     "model-not-loaded"
   );
 });
@@ -398,31 +399,27 @@ test("attempt session: copilot prefers resume, extracts id, presets only after i
     null
   );
   assert.equal(attempt("copilot", out("R", 1), { resume: "../evil" }), null);
-  const fresh = SPECS.copilot.argv(req, "cli").argv;
+  const fresh = SPECS.copilot.argv(req);
   assert.ok(!fresh.includes("--session-id"));
 
-  const preset = SPECS.copilot.argv(
-    { ...req, sessionPreset: "preset-id-4" },
-    "cli"
-  ).argv;
+  const preset = SPECS.copilot.argv({ ...req, sessionPreset: "preset-id-4" });
 
   assert.ok(preset.includes("--session-id") && preset.includes("preset-id-4"));
 });
 
 test("session preset: claude argv presets its session on a fresh launch only", () => {
-  const fresh = SPECS.claude.argv(
-    { ...req, sessionPreset: "preset-id-4" },
-    "cli"
-  ).argv;
+  const fresh = SPECS.claude.argv({ ...req, sessionPreset: "preset-id-4" });
 
   assert.ok(fresh.includes("--session-id") && fresh.includes("preset-id-4"));
-  const freshNone = SPECS.claude.argv(req, "cli").argv;
+  const freshNone = SPECS.claude.argv(req);
   assert.ok(!freshNone.includes("--session-id"));
 
-  const resumed = SPECS.claude.argv(
-    { ...req, resume: "abc123", sessionPreset: "preset-id-4", prompt: "C" },
-    "cli"
-  ).argv;
+  const resumed = SPECS.claude.argv({
+    ...req,
+    resume: "abc123",
+    sessionPreset: "preset-id-4",
+    prompt: "C",
+  });
 
   assert.ok(resumed.includes("--resume") && resumed.includes("abc123"));
   assert.ok(!resumed.includes("--session-id"));
@@ -514,6 +511,19 @@ test("attempt session: claude names none without a safe envelope id", () => {
     ),
     null
   );
+});
+
+test("attempt session: agy names its conversation in each envelope form", () => {
+  for (const conversation of [
+    { conversationId: "c-1" },
+    { conversation_id: "c-1" },
+    { conversation: { id: "c-1" } },
+  ]) {
+    assert.equal(
+      attempt("agy", out(JSON.stringify({ ...conversation, response: "R" }))),
+      "c-1"
+    );
+  }
 });
 
 test("attempt session: agy names none without a safe conversation id and classes empty envelope", () => {

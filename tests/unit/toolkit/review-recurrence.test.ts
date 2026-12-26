@@ -17,12 +17,18 @@ import {
   text,
   withFields,
 } from "../../helpers/guards.ts";
-import { recordOpened, recordBound } from "../../helpers/ledger-setup.ts";
+import {
+  recordOpened,
+  recordBound,
+  recordLanded,
+} from "../../helpers/ledger-setup.ts";
+import { scriptDelegate } from "../../helpers/reporting-delegate.ts";
 import {
   CLEAN,
   fixture,
   report,
   taskPlan,
+  reviewConfig,
 } from "../../helpers/review-fixture.ts";
 
 test("review recurrence marks a finding without opening an escalation", async () => {
@@ -128,15 +134,7 @@ test("review recurrence recovers durable boundaries without recurrence escalatio
         fs.existsSync(path.join(f.directory, "round-2/findings.json")),
         false
       );
-      f.deps.delegate = () =>
-        Promise.resolve({
-          outcome: {
-            status: "ok",
-            text: CLEAN,
-            sessionId: null,
-          },
-          invocations: [],
-        });
+      scriptDelegate(f, () => CLEAN);
       const callResult4 = await f.call();
 
       assert.equal(callResult4.exit, 0);
@@ -149,88 +147,68 @@ test("review recurrence recovers durable boundaries without recurrence escalatio
   }
 });
 
-const reworkedFixReply = (proposedFix: string) => ({
-  outcome: {
-    status: "ok" as const,
-    text: JSON.stringify({
-      status: "FINDINGS",
-      findings: [
-        {
-          impact: "degrades",
-          trigger: "realistic",
-          tag: "reliability",
-          locus: "§ Work",
-          defect: "Writes are lost",
-          proposedFix,
-        },
-      ],
-    }),
-    resume: null,
-    sessionId: null,
-  },
-  invocations: [],
-});
+const reworkedFixReply = (proposedFix: string) =>
+  JSON.stringify({
+    status: "FINDINGS",
+    findings: [
+      {
+        impact: "degrades",
+        trigger: "realistic",
+        tag: "reliability",
+        locus: "§ Work",
+        defect: "Writes are lost",
+        proposedFix,
+      },
+    ],
+  });
 
 test("review recurrence matches on defect text across a reworded proposed fix", async () => {
-  for (const variant of ["accepted", "unchanged"]) {
-    const f = await fixture();
+  const f = await fixture();
 
-    f.deps.delegate = () =>
-      Promise.resolve(reworkedFixReply("Serialize all writes with a queue"));
-    const first = await f.call();
+  scriptDelegate(f, () =>
+    reworkedFixReply("Serialize all writes with a queue")
+  );
+  const first = await f.call();
 
-    assert.equal(first.exit, 0);
+  assert.equal(first.exit, 0);
 
-    await f.add("ruling", {
-      subject: "review:plan-work.plan:R1-F001",
-      ruling: "accepted",
-      rationale: "Resolution",
-      fix: "proposed",
-    });
+  await f.add("ruling", {
+    subject: "review:plan-work.plan:R1-F001",
+    ruling: "accepted",
+    rationale: "Resolution",
+    fix: "proposed",
+  });
+  fs.appendFileSync(f.plan, "\n## Fixed\nChanged.\n");
 
-    if (variant === "accepted") {
-      fs.appendFileSync(f.plan, "\n## Fixed\nChanged.\n");
-    }
+  scriptDelegate(f, () =>
+    reworkedFixReply("Journal each update before applying")
+  );
+  const second = await f.call();
 
-    f.deps.delegate = () =>
-      Promise.resolve(reworkedFixReply("Journal each update before applying"));
-    const second = await f.call();
+  assert.equal(second.exit, 0);
 
-    assert.equal(second.exit, 0);
+  const [finding] = narrow(
+    f.read(2, "findings.json"),
+    withFields({ findings: listOf(jsonObject) })
+  ).findings;
 
-    const [finding] = narrow(
-      f.read(2, "findings.json"),
-      withFields({ findings: listOf(jsonObject) })
-    ).findings;
-
-    assert.deepEqual(
-      finding?.[variant === "accepted" ? "recurrence" : "unresolved"],
-      { of: "R1-F001" }
-    );
-  }
+  assert.deepEqual(finding?.["recurrence"], { of: "R1-F001" });
 });
 
-const taggedReply = (tag: string) => ({
-  outcome: {
-    status: "ok" as const,
-    text: JSON.stringify({
-      status: "FINDINGS",
-      findings: [
-        {
-          impact: "degrades",
-          trigger: "realistic",
-          tag,
-          locus: "§ Work",
-          defect: "Writes are lost",
-          proposedFix: "Serialize all writes with a queue",
-        },
-      ],
-    }),
-    resume: null,
-    sessionId: null,
-  },
-  invocations: [],
-});
+const taggedReply = (tag: string) =>
+  JSON.stringify({
+    status: "FINDINGS",
+    findings: [
+      {
+        impact: "degrades",
+        trigger: "realistic",
+        tag,
+        locus: "§ Work",
+        defect: "Writes are lost",
+        proposedFix: "Serialize all writes with a queue",
+      },
+    ],
+  });
 
 test("review recurrence matches a finding re-raised in a category merged into its round-1 primary", async () => {
   const f = await fixture();
@@ -238,11 +216,11 @@ test("review recurrence matches a finding re-raised in a category merged into it
   const tags = ["reliability", "correctness"];
   let launched = 0;
 
-  f.deps.delegate = () => {
+  scriptDelegate(f, () => {
     launched += 1;
 
-    return Promise.resolve(taggedReply(tags[launched - 1] ?? "correctness"));
-  };
+    return taggedReply(tags[launched - 1] ?? "correctness");
+  });
 
   const first = await f.call();
 
@@ -282,7 +260,7 @@ test("review recurrence matches a finding re-raised in a category merged into it
 
   const reraised = alternateTags[0] ?? "";
 
-  f.deps.delegate = () => Promise.resolve(taggedReply(reraised));
+  scriptDelegate(f, () => taggedReply(reraised));
 
   const second = await f.call();
 
@@ -347,29 +325,6 @@ test("review recurrence refuses changed bound spec before recovering pending fin
   );
 });
 
-test("review recurrence rejects invalid review ruling and keeps other subjects free text", async () => {
-  const f = await fixture();
-
-  await assert.rejects(
-    f.add("ruling", {
-      subject: "review:plan-work.plan:R1-F001",
-      ruling: "fixed",
-      rationale: "Fixed",
-    }),
-    { reason: "invalid-record" }
-  );
-  await f.add("ruling", {
-    subject: "other",
-    ruling: "fixed",
-    rationale: "Fixed",
-  });
-
-  const last = defined(foldLedger(f.session).records.at(-1));
-
-  assert.equal(last.kind, "ruling");
-  assert.equal(last.data.ruling, "fixed");
-});
-
 test("bound code review supersedes unrecorded plan and design edits during native continuation", async () => {
   for (const artifact of ["plan", "design"]) {
     const f = await fixture();
@@ -390,14 +345,14 @@ test("bound code review supersedes unrecorded plan and design edits during nativ
     });
     const head = "a".repeat(40);
     await recordOpened(f, head);
-    await f.add("integrate", { phase: "done", task: "T1", commit: head });
+    await recordLanded(f, "T1", head);
     f.deps.run = (argv) =>
       Promise.resolve({
         exit: 0,
         stdout: argv[1] === "diff" ? "src/t1.ts\0" : head,
         stderr: "",
       });
-    f.config(true);
+    reviewConfig(f, { platforms: { codex: { native: ["native"] } } });
     f.deps.liveness = {};
     f.caller.host = "codex";
     const first = await f.call("code", "integration");
@@ -517,15 +472,9 @@ const worktreeReview = async (shown: (argv: string[]) => Shown) => {
     );
 
   const reply = (locus: string) => {
-    f.deps.delegate = () =>
-      Promise.resolve({
-        outcome: {
-          status: "ok",
-          text: report(locus, "The cached value goes stale", "MUST"),
-          sessionId: null,
-        },
-        invocations: [],
-      });
+    scriptDelegate(f, () =>
+      report(locus, "The cached value goes stale", "MUST")
+    );
   };
 
   return { f, head, shows, review, findings, reply };

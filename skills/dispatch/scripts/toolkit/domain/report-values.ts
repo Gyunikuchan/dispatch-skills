@@ -1,6 +1,7 @@
+import { formatCost } from "../../lib/cost.ts";
 import type { Cost, CostRange } from "../../lib/cost.ts";
 import { hasText } from "../../lib/json.ts";
-import type { ResponseCoverage } from "../../lib/usage/rows.ts";
+import type { ResponseCoverage } from "../../lib/usage/store.ts";
 import type {
   CostValue,
   CountValue,
@@ -86,8 +87,11 @@ export const costValueOf = (cost: Cost | undefined): CostValue =>
     ? { low: cost.low, high: cost.high }
     : { state: "unavailable" };
 
-export const midOrNone = (cost: Cost | undefined) =>
-  cost?.priced === true ? midOf(cost) : undefined;
+export const costValueText = (cost: CostValue) =>
+  "low" in cost ? formatCost(cost) : DASH;
+
+export const midOrNone = (cost: Cost | CostValue | undefined) =>
+  cost !== undefined && "low" in cost ? midOf(cost) : undefined;
 
 export const sumCostValues = (values: readonly CostValue[]): CostValue => {
   const priced = values.filter((v) => "low" in v);
@@ -113,7 +117,6 @@ export const costShareOf = (
       }
     : UNAVAILABLE_RATIO;
 
-/** A per-turn cell as a ratio value: `partial` unless every row of the group is a complete count. */
 export const perTurnRatio = (
   value: number | null,
   coverage: ResponseCoverage
@@ -147,6 +150,9 @@ export const countCell = (n: number | undefined): CountValue =>
 
 export const textOf = (value: string | undefined): TextValue =>
   hasText(value) ? { state: "value", value } : UNAVAILABLE_TEXT;
+
+export const plainText = (text: TextValue) =>
+  text.state === "value" ? text.value : DASH;
 
 export const firstText = (values: readonly (string | undefined)[]) =>
   textOf(values.find(hasText));

@@ -80,7 +80,6 @@ const manifestFor = (name: string, sessionId: string): Manifest => ({
   createdAt: now.toISOString(),
 });
 
-/** A folder under `root` whose session database holds the manifest of `sessionId`. */
 const sessionFolder = (root: string, name: string, sessionId: string) => {
   const dir = path.join(root, name);
 
@@ -167,28 +166,6 @@ test("session matching skips corrupt unrelated directories and matches by manife
     }).path,
     dir
   );
-
-  const session = initSession({
-    repositoryRoot: root,
-    sessionId: "s3",
-    sessionTitle: "healthy",
-    objective: "healthy",
-    now,
-  }).path;
-
-  assert.equal(path.basename(session), "20260929T1754Z-healthy");
-  assert.equal(readManifest(session).sessionId, "s3");
-
-  const salvaged = initSession({
-    repositoryRoot: root,
-    sessionId: "s4",
-    sessionTitle: "damaged",
-    objective: "damaged",
-    now,
-  }).path;
-
-  assert.equal(path.basename(salvaged), "20260929T1754Z-damaged-1");
-  assert.equal(readManifest(salvaged).sessionId, "s4");
 });
 
 test("held claim waits for the winner and reuses its folder", (t) => {

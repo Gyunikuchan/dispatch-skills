@@ -3,9 +3,16 @@
 
 import type { JsonValue } from "./json.ts";
 import type { LevelMap } from "./level.ts";
+import { isPlatformId } from "./platform-registry.ts";
 import type { PlatformId } from "./platform-registry.ts";
 
 export type PlatformMap<T> = Readonly<Partial<Record<PlatformId, T>>>;
+
+/** The entries in written order, which `Object.entries` types by plain strings. */
+export const platformEntries = <T>(map: PlatformMap<T>) =>
+  Object.entries(map).filter((entry): entry is [PlatformId, T] =>
+    isPlatformId(entry[0])
+  );
 
 /** Only an invalid config omits `model`. */
 export interface TargetEntry {

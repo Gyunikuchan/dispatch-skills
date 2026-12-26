@@ -74,7 +74,6 @@ const refuseCorrection: (why: string) => never = (why) => {
   throw new ToolError("invalid-record", `severity correction refused: ${why}`);
 };
 
-/** Fails closed when the finding is unreadable. */
 const checkCorrection = (
   session: string,
   fold: Fold,
@@ -179,7 +178,6 @@ const concernWarnings = (fold: Fold, subject: string) =>
 const inspectionRefusal = (why: string) =>
   new ToolError("invalid-record", `inspection ruling refused: ${why}`);
 
-/** Only an `inspect` criterion lets the orchestrator complete it. */
 const checkInspection = (root: string, fold: Fold, subject: string) => {
   const criterion = INSPECTION_SUBJECT.parse(subject)?.["criterion"] ?? "";
   const read = boundPlan(fold, root);

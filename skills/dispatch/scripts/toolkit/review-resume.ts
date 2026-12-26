@@ -5,22 +5,30 @@ import { errorMessage, toPosixPath } from "../lib/fs-ext.ts";
 import { isRecord } from "../lib/json.ts";
 import { boundRejections, loadRejections } from "./confirmations.ts";
 import { containedSessionPath, storedPath } from "./contained-path.ts";
-import { isSlotLabel, INTEGRATION_REVIEW as REVIEW } from "./domain/ids.ts";
+import {
+  isSlotLabel,
+  INTEGRATION_REVIEW as REVIEW,
+  reviewKindOf,
+} from "./domain/ids.ts";
+import type { ArtifactReviewKind } from "./domain/ids.ts";
 import { currentSeverity, findingRulings } from "./domain/severity.ts";
 import type { RecoverySelection } from "./domain/types.ts";
 import { parsePinsFlag } from "./fanout/launch.ts";
 import {
-  isSlotOutcome,
-  parseAttemptId,
   fanoutStateFile,
-  readFanoutState,
-  SLOTS_DIR,
+  parseAttemptId,
+  readState,
   REPLIES_DIR,
   replyName,
+  savedOutcome,
+  savedSlots,
+  slotFile,
+  SLOTS_DIR,
 } from "./fanout/store.ts";
 import { approvalChain, levelGate, gate } from "./gates.ts";
 import { treeOf } from "./git.ts";
 import type { SessionScope } from "./handler.ts";
+import { phasesOf } from "./host-config.ts";
 import { currentHashes } from "./ledger.ts";
 import { owedLiteRound } from "./lite-debt.ts";
 import { textValue, present } from "./narrow.ts";
@@ -30,6 +38,7 @@ import { admission } from "./review-admission.ts";
 import { applicableReviewIds } from "./review-binding.ts";
 import { captureReviewTarget } from "./review-capture.ts";
 import {
+  finishedRounds,
   isRecoveryRound,
   recoveryTargetHash,
   reviewDirectory,
@@ -75,28 +84,6 @@ const recoveryPath = (
   return stored.real;
 };
 
-// A saved file that fails its guard is unreadable state, which the caller's catch reports.
-const readOptional = <T>(
-  session: string,
-  relative: string,
-  guard: (value: unknown) => value is T
-) => {
-  const file = recoveryPath(session, relative);
-
-  if (file === undefined) {
-    // oxlint-disable-next-line unicorn/no-useless-undefined -- explicit undefined keeps consistent-return satisfied across the missing-file and guarded branches.
-    return undefined;
-  }
-
-  const value: unknown = JSON.parse(fs.readFileSync(file, "utf-8"));
-
-  if (!guard(value)) {
-    throw new Error("Invalid recovery state");
-  }
-
-  return value;
-};
-
 /** Unlike the delivery gate's `settled` (delivery-gates.ts), this asks only whether the orchestrator owes a ruling or, with `fixOwed`, a fix: an accepted finding at MUST or SHOULD waits until the target moves. */
 const awaitsAdjudication = (
   rows: readonly LedgerRecord<"ruling">[],
@@ -121,40 +108,27 @@ const awaitsAdjudication = (
 
 /** A torn slot or reply path is unreadable state, which the caller's catch reports. */
 const openNativeSlot = (session: string, saved: Round, roundDir: string) => {
-  const generation = reviewPointer(
-    session,
-    reviewGenerationDirectory(roundDir, saved.generation)
-  );
-
-  const slots = `${generation}/${SLOTS_DIR}`;
+  const directory = reviewGenerationDirectory(roundDir, saved.generation);
 
   const reserveOwner = () => {
-    const directory = path.join(session, generation);
     recoveryPath(session, reviewPointer(session, fanoutStateFile(directory)));
-    const read = readFanoutState(directory);
 
-    if (read.state === "unreadable") {
-      throw new Error("Invalid recovery state");
-    }
-
-    return read.state === "ok" ? read.value.reserve?.owner : undefined;
+    return readState(directory).reserve?.owner;
   };
 
-  const slotsDir = recoveryPath(session, slots, "directory");
+  recoveryPath(
+    session,
+    reviewPointer(session, path.join(directory, SLOTS_DIR)),
+    "directory"
+  );
 
-  if (slotsDir === undefined) {
-    return null;
-  }
+  for (const name of savedSlots(directory).filter(isSlotLabel)) {
+    const pointer = reviewPointer(session, slotFile(directory, name));
 
-  for (const name of fs.readdirSync(slotsDir).toSorted()) {
-    if (!name.endsWith(".json") || !isSlotLabel(name.slice(0, -5))) {
-      continue;
-    }
+    recoveryPath(session, pointer);
+    const slot = savedOutcome(directory, name);
 
-    const pointer = `${slots}/${name}`;
-    const slot = readOptional(session, pointer, isSlotOutcome);
-
-    if (!slot || slot.slot !== name.slice(0, -5)) {
+    if (slot?.slot !== name) {
       throw new Error("Invalid recovery state");
     }
 
@@ -167,7 +141,7 @@ const openNativeSlot = (session: string, saved: Round, roundDir: string) => {
         ? toPosixPath(path.relative(session, slot.replyPath))
         : "";
 
-    const parent = `${generation}/${REPLIES_DIR}`;
+    const parent = reviewPointer(session, path.join(directory, REPLIES_DIR));
     const attempt = parseAttemptId(slot.attempt);
 
     const physical = saved.roster.find((entry) => entry.slot === attempt?.slot);
@@ -239,12 +213,13 @@ const heldByUser = (
 
 /** The latest of `rounds` that waits for a ruling; the round numbered `current` also waits for the fix of an accepted finding, because its target has not moved. */
 const unruledStep = (
+  session: string,
   rounds: readonly {
     readonly metadata: Round;
     readonly findings: {
       readonly findings: readonly Parameters<typeof awaitsAdjudication>[2][];
     };
-    readonly pointer: string;
+    readonly dir: string;
   }[],
   rows: readonly LedgerRecord<"ruling">[],
   review: string,
@@ -256,7 +231,12 @@ const unruledStep = (
     )
   );
 
-  return unruled && { reason: "findings-pending", evidence: unruled.pointer };
+  return (
+    unruled && {
+      reason: "findings-pending",
+      evidence: reviewPointer(session, reviewFindingsFile(unruled.dir)),
+    }
+  );
 };
 
 // SECTION: Design and plan reviews
@@ -264,12 +244,12 @@ const unruledStep = (
 export const artifactReviewStep = (
   { session, manifest }: Pick<SessionScope, "session" | "manifest">,
   fold: Fold,
-  kind: "design" | "plan",
+  kind: ArtifactReviewKind,
   artifact: string | null | undefined
 ): ReviewStep | null => {
   const [review, applies] = present(
-    [...applicableReviewIds(manifest, fold)].find(([id]) =>
-      id.startsWith(`${kind}-`)
+    [...applicableReviewIds(manifest, fold)].find(
+      ([id]) => reviewKindOf(id) === kind
     ),
     `${kind} review`
   );
@@ -283,9 +263,8 @@ export const artifactReviewStep = (
       return metadata !== null && isRecord(metadata.spec) && applies(metadata)
         ? [
             {
-              roundDir: saved.dir,
+              dir: saved.dir,
               metadata,
-              pointer: reviewPointer(session, reviewFindingsFile(saved.dir)),
               findings: valueOrRefuse(saved.findings),
             },
           ]
@@ -298,8 +277,8 @@ export const artifactReviewStep = (
       return null;
     }
 
-    const { roundDir, metadata, findings } = last;
-    const round = reviewPointer(session, reviewRoundFile(roundDir));
+    const { dir, metadata, findings } = last;
+    const round = reviewPointer(session, reviewRoundFile(dir));
     const rejections = boundRejections({ session, manifest }, fold);
 
     const held = heldByUser(
@@ -319,7 +298,7 @@ export const artifactReviewStep = (
         return { reason: "target-moved", round };
       }
 
-      const slot = openNativeSlot(session, metadata, roundDir);
+      const slot = openNativeSlot(session, metadata, dir);
 
       return slot === null
         ? { reason: "round-pending", round }
@@ -327,6 +306,7 @@ export const artifactReviewStep = (
     }
 
     const unruled = unruledStep(
+      session,
       rounds.flatMap((entry) =>
         entry.findings ? [{ ...entry, findings: entry.findings }] : []
       ),
@@ -435,7 +415,6 @@ export const integrationReviewStep = async (
   }
 
   parsePinsFlag(saved.pins);
-  const evidence = reviewPointer(session, reviewFindingsFile(roundDir));
   const findings = valueOrRefuse(latest.findings);
 
   const bound = binding(fold);
@@ -449,7 +428,7 @@ export const integrationReviewStep = async (
     return { held: blocked() };
   }
 
-  if (!gate(fold, current, ctx.phases["plan-review"]).allowed) {
+  if (!gate(fold, current, phasesOf(ctx.config)["plan-review"]).allowed) {
     return { held: blocked("approval") };
   }
 
@@ -458,7 +437,7 @@ export const integrationReviewStep = async (
   }
 
   const applies = applicableReviewIds(manifest, fold).get(REVIEW);
-  const rejections = loadRejections(session, fold, [REVIEW]);
+  const rejections = loadRejections(session, fold, REVIEW);
   const { budget } = admission(session, fold, REVIEW, { rejections });
 
   if (budget.coverage?.state === "unreadable") {
@@ -494,13 +473,7 @@ export const integrationReviewStep = async (
     return { held: { reason: "state-unreadable" } };
   }
 
-  const prior = rounds.slice(0, -1).flatMap(({ dir, ...read }) => {
-    const value = valueOrRefuse(read.findings);
-    const metadata = value && valueOrRefuse(read.round);
-    const pointer = reviewPointer(session, reviewFindingsFile(dir));
-
-    return value && metadata ? [{ findings: value, metadata, pointer }] : [];
-  });
+  const prior = finishedRounds(rounds.slice(0, -1));
 
   const rulings = rowsOf(fold, "ruling");
 
@@ -544,10 +517,11 @@ export const integrationReviewStep = async (
   }
 
   const published = findings
-    ? [...prior, { findings, metadata: saved, pointer: evidence }]
+    ? [...prior, { dir: roundDir, findings, metadata: saved }]
     : prior;
 
   const unruled = unruledStep(
+    session,
     published.filter(
       ({ metadata }) =>
         applies?.(metadata) === true && metadata.spec.hash === current.spec

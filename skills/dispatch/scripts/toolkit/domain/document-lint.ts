@@ -10,8 +10,7 @@ import type { StructuralLine } from "./markdown-structure.ts";
 import { RISK_LEVELS } from "./types.ts";
 import type { GoverningPin, Risk } from "./types.ts";
 
-export const RESOLUTION_TITLE = "Review Findings & Resolutions";
-export const RESOLUTION_HEADING = `## ${RESOLUTION_TITLE}`;
+export const RESOLUTION_HEADING = "## Review Findings & Resolutions";
 
 /** The lines of a plan or design outside its review history: what its hash and its citation lint cover. */
 export const governedLines = (source: string) =>
@@ -39,6 +38,9 @@ export interface LintDefect {
   line: number | null;
   message: string;
 }
+
+export const lintLine = (defect: LintDefect) =>
+  `L${defect.line ?? "-"} ${defect.code}: ${defect.message}`;
 
 export type Linter<Code extends string> = (
   code: Code,

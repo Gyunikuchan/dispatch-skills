@@ -1,14 +1,13 @@
-// The standalone Markdown file for a verification record of another tree.
 import { formatDuration } from "./domain/format.ts";
 import { foldDetails } from "./domain/markdown-structure.ts";
-import { HTTPS_LINK } from "./domain/relative-path.ts";
+import { HTTPS_LINK, isScreenshot } from "./domain/relative-path.ts";
 import { line, stripControls } from "./domain/sanitize.ts";
 import { GRADES } from "./domain/types.ts";
 import type { ClaimRow } from "./domain/types.ts";
 import type { ProofView } from "./proof-view.ts";
 
-const code = (value: string) => {
-  const text = line(value);
+const proofCode = (value: string) => {
+  const text = line(stripControls(value));
 
   const delimiter = "`".repeat(
     Math.max(0, ...(text.match(/`+/gu) ?? []).map((run) => run.length)) + 1
@@ -17,15 +16,7 @@ const code = (value: string) => {
   return `${delimiter}${text}${delimiter}`;
 };
 
-const hashPrefix = (value: string | undefined) => {
-  if (value === undefined || value === "" || value === "unavailable") {
-    return "unavailable";
-  }
-
-  const hex = value.replace(/^sha256:/u, "");
-
-  return `sha256:${hex.slice(0, 12)}`;
-};
+const hashPrefix = (hash: string) => hash.slice(0, "sha256:".length + 12);
 
 // SECTION: proof section
 // Record-derived text is plain text: it adds no image, Markdown link or HTML element.
@@ -38,12 +29,7 @@ const plain = (value: unknown) =>
     )
   );
 
-// Record-derived code text drops terminal controls like plain text; other sections keep `code` as is.
-const proofCode = (value: string) => code(stripControls(value));
-
 const cellText = (text: string) => text.replaceAll("|", String.raw`\|`);
-
-const IMAGE_EXTENSION = /\.(?:png|jpe?g|gif|webp|svg)$/iu;
 
 // oxlint-disable-next-line eslint/no-control-regex -- C0, DEL and C1 controls are escaped too, so a stored URL cannot break the Markdown destination.
 const HTTPS_UNSAFE = /[\u0000-\u001F\u007F-\u009F()<>|\\]/gu;
@@ -78,15 +64,11 @@ const destination = (entry: string) =>
 const link = (entry: string, label: string, image = false) =>
   `${image ? "!" : ""}[${plain(label)}](${destination(entry)})`;
 
-// Only a session path embeds as an image; an HTTPS entry stays a link.
-const embedsImage = (entry: string) =>
-  !HTTPS_LINK.test(entry) && IMAGE_EXTENSION.test(entry);
-
 const evidenceLink = (entry: string, embed = false) =>
   link(
     entry,
     HTTPS_LINK.test(entry) ? entry : (entry.split("/").at(-1) ?? entry),
-    embed && embedsImage(entry)
+    embed && isScreenshot(entry)
   );
 
 const claimDetail = (row: ClaimRow) => {
@@ -148,16 +130,6 @@ const bulletList = (label: string, items: readonly string[]) =>
     ? [`- **${label}:**`, ...items.map((item) => `  - ${item}`)]
     : [];
 
-const fixState = (fix: ProofView["fixes"][number]) => {
-  if (fix.state === "re-checked") {
-    return `re-checked in cycle ${fix.cycle}`;
-  }
-
-  return fix.state === "unaddressed"
-    ? "unaddressed"
-    : `unaffected: ${plain(fix.rationale)}`;
-};
-
 const sentence = (value: unknown) => plain(value).replace(/(?<![.!?])$/u, ".");
 
 const concernText = (concern: ProofView["concerns"][number]) =>
@@ -182,38 +154,21 @@ const testedLines = (proof: ProofView) => [
 ];
 
 // SECTION: proof body
-/** The summary file keeps the raw record fields inline and claims no automated check. */
-const proofSection = (proof: ProofView) => {
+const proofSection = (proof: ProofView, warnings: readonly string[]) => {
   const resolved = proof.concerns.filter((concern) => concern.disposition);
   const open = proof.concerns.filter((concern) => !concern.disposition);
 
-  // Unaddressed fixes lead the fold, because a reader opening it is looking for what still lacks proof.
-  const fixes = [
-    ...proof.fixes
-      .toSorted(
-        (a, b) =>
-          Number(b.state === "unaddressed") - Number(a.state === "unaddressed")
-      )
-      .map(
-        (fix) =>
-          `- Fix ${proofCode(fix.commit)}: ${plain(fix.reason)} — ${fixState(fix)}`
-      ),
-    ...proof.laterNoOps.map(
-      (record) => `- No-op, cycle ${record.cycle}: ${plain(record.reason)}`
-    ),
-  ];
-
   const screenshots = proof.rows.flatMap((row) =>
     row.evidence
-      .filter(embedsImage)
+      .filter(isScreenshot)
       .map((entry) => `- ${plain(row.id)}: ${evidenceLink(entry, true)}`)
   );
 
-  const warnings = [
+  const limits = [
     ...proof.limits.map(
       (limit) => `- Limit, cycle ${limit.cycle}: ${plain(limit.text)}`
     ),
-    ...proof.warnings.map((warning) => `- Warning: ${plain(warning)}`),
+    ...warnings.map((warning) => `- Warning: ${plain(warning)}`),
   ];
 
   return [
@@ -246,22 +201,20 @@ const proofSection = (proof: ProofView) => {
       "Failed claims",
       proof.rows.filter((row) => row.grade === "failed").map(claimIssue)
     ),
-    ...bulletList(
-      "Re-check open",
-      proof.rechecks.map(
-        ({ cycle, head, reason }) =>
-          `cycle ${cycle} at ${proofCode(head)}: ${plain(reason)}`
-      )
-    ),
     ...bulletList("Unresolved concerns", open.map(concernText)),
     ...(proof.rows.length ? ["", ...claimBlock(proof.rows)] : []),
     ...fold(`Evidence screenshots (${screenshots.length})`, screenshots),
-    ...fold("Limits & warnings", warnings),
+    ...fold("Limits & warnings", limits),
     ...fold(
       "Concerns",
       resolved.map((concern) => `- ${concernText(concern)}`)
     ),
-    ...fold("Fixes & no-ops", fixes),
+    ...fold(
+      "Later no-ops",
+      proof.laterNoOps.map(
+        (record) => `- No-op, cycle ${record.cycle}: ${plain(record.reason)}`
+      )
+    ),
     ...fold(
       `Artifacts (${proof.artifacts.length})`,
       proof.artifacts.map((artifact) => `- ${link(artifact, artifact)}`)
@@ -270,10 +223,13 @@ const proofSection = (proof: ProofView) => {
 };
 
 /** The standalone file for records of another tree; the plan checks ran on this one, so it claims no automated check. */
-export const renderVerificationSummary = (proof: ProofView) =>
+export const renderVerificationSummary = (
+  proof: ProofView,
+  warnings: readonly string[]
+) =>
   `${[
     "# Verification summary",
     "",
     "- **Target:** other tree (working tree or named revision)",
-    ...proofSection(proof),
+    ...proofSection(proof, warnings),
   ].join("\n")}\n`;

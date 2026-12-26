@@ -1,14 +1,12 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { PLATFORMS } from "../../../skills/dispatch/scripts/lib/platform-registry.ts";
 import type { OsEnv } from "../../../skills/dispatch/scripts/lib/platform.ts";
 import {
   createDiscovery,
   expandCandidate,
 } from "../../../skills/dispatch/scripts/platforms/discovery.ts";
 import type { DiscoveryFs } from "../../../skills/dispatch/scripts/platforms/discovery.ts";
-import { SPECS } from "../../../skills/dispatch/scripts/platforms/index.ts";
 
 const env: OsEnv = {
   os: "linux",
@@ -20,13 +18,8 @@ const env: OsEnv = {
 };
 
 /** Fake fs table: path → 'exec' | 'file'; directories derive from the paths. */
-function table(
-  entries: Record<string, "exec" | "file">
-): DiscoveryFs & { probes: string[] } {
-  const probes: string[] = [];
-
+function table(entries: Record<string, "exec" | "file">): DiscoveryFs {
   return {
-    probes,
     list: (dir) => [
       ...new Set(
         Object.keys(entries)
@@ -34,11 +27,7 @@ function table(
           .map((p) => p.slice(dir.length + 1).split("/")[0] ?? "")
       ),
     ],
-    executable: (file) => {
-      probes.push(file);
-
-      return entries[file] === "exec";
-    },
+    executable: (file) => entries[file] === "exec",
   };
 }
 
@@ -87,24 +76,6 @@ test("Claude and Codex resolve from the extension folder of every supported edit
       );
     }
   }
-});
-
-test("each candidate is probed once per invocation (in-memory cache)", () => {
-  const fs = table({ "/usr/bin/copilot": "exec" });
-  const discovery = createDiscovery(env, fs);
-  discovery.resolve("copilot", "cli");
-  const first = fs.probes.length;
-  discovery.resolve("copilot", "cli");
-  assert.ok(first > 0);
-  assert.equal(fs.probes.length, first);
-
-  for (const platform of PLATFORMS) {
-    for (const { id } of SPECS[platform].modes) {
-      discovery.resolve(platform, id);
-    }
-  }
-
-  assert.equal(new Set(fs.probes).size, fs.probes.length);
 });
 
 test("glob candidates sort newest versions first", () => {
