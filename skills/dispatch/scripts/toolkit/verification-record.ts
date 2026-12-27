@@ -18,6 +18,7 @@ import { resolveIncrement } from "./domain/design.ts";
 import { requirementRefs } from "./domain/ids.ts";
 import { HTTPS_LINK } from "./domain/relative-path.ts";
 import type { ClaimRow } from "./domain/types.ts";
+import { integrationRecord } from "./integration-state.ts";
 import { present } from "./narrow.ts";
 import { noOwnRowWarnings, noReqListWarning } from "./proof-view.ts";
 import {
@@ -314,6 +315,28 @@ export const verificationCarrySource = (
     (row) => row.data.spec === spec && row.data.outcome !== "no-op"
   );
 
+/** The rows that the next record carries; without a path or a bind, the newest record names the spec. */
+export const carriedTable = (fold: Fold, specPath?: string) => {
+  const target = integrationRecord(fold) ? "integration" : "other";
+
+  const spec =
+    specPath ??
+    binding(fold)?.spec ??
+    verificationRows(fold, target).findLast(
+      ({ data }) => data.outcome !== "no-op"
+    )?.data.spec;
+
+  return storedTable(
+    verificationCarrySource(fold, {
+      target,
+      ...(spec !== undefined && { spec }),
+    })?.data ?? {}
+  );
+};
+
+export const reuseRefusal = (reused: readonly string[]) =>
+  `${reused.join("; ")}; give the new claim a new row ID or keep the carried REQ and claim`;
+
 const carryAndMerge = (
   session: string,
   fold: Fold,
@@ -337,9 +360,7 @@ const carryAndMerge = (
   );
 
   if (assembled.reused.length > 0) {
-    refuseRecord(
-      `${assembled.reused.join("; ")}; give the new claim a new row ID or keep the carried REQ and claim`
-    );
+    refuseRecord(reuseRefusal(assembled.reused));
   }
 
   return { assembled, scope };

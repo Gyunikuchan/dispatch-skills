@@ -86,8 +86,8 @@ import {
   reviewDirectory,
   reviewRoundDirectory,
   reviewerInputPath,
-  savedRound,
   specSnapshotFile,
+  storedFindings,
 } from "./review-state.ts";
 import type { ReviewTarget } from "./review-state.ts";
 import { sessionScope } from "./session-scope.ts";
@@ -337,11 +337,8 @@ const diffSections = async (
 
 // SECTION: fix questions
 
-const roundFindings = (session: string, review: string, round: number) => {
-  const { findings } = savedRound(reviewDirectory(session, review), round);
-
-  return findings.state === "ok" ? findings.value.findings : [];
-};
+const roundFindings = (session: string, review: string, round: number) =>
+  storedFindings(session, review, round)?.findings ?? [];
 
 const oneLine = (text: string) => safeText(text.replaceAll(/[\r\n]+/gu, " "));
 

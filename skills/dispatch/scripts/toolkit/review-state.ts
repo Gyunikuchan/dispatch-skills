@@ -389,6 +389,16 @@ export const savedRound = (reviewDir: string, number: number): SavedRound => {
   };
 };
 
+export const storedFindings = (
+  session: string,
+  review: string,
+  round: number
+) => {
+  const { findings } = savedRound(reviewDirectory(session, review), round);
+
+  return findings.state === "ok" ? findings.value : undefined;
+};
+
 export const savedRounds = (reviewDir: string) =>
   reviewRoundEntries(entriesOrEmpty(reviewDir).map((entry) => entry.name)).map(
     ({ number }) => savedRound(reviewDir, number)

@@ -102,19 +102,6 @@ const safeTitle = (value: string) => {
 export const folderName = (now: Date, title: string) =>
   `${now.toISOString().slice(0, 16).replaceAll(/[-:]/gu, "")}Z-${safeTitle(title)}`;
 
-const FOLDER_TIME =
-  /^(?<year>\d{4})(?<month>\d{2})(?<day>\d{2})T(?<hour>\d{2})(?<minute>\d{2})Z/u;
-
-/** The UTC minute that `folderName` writes first; `ms` is epoch time. */
-export const folderTime = (name: string) => {
-  const [text, year, month, day, hour, minute] = FOLDER_TIME.exec(name) ?? [];
-  const date = [Number(year), Number(month) - 1, Number(day)] as const;
-
-  return text === undefined
-    ? null
-    : { text, ms: Date.UTC(...date, Number(hour), Number(minute)) };
-};
-
 // SECTION: Roots and manifest
 
 const isRealDirectory = (dir: string) => {

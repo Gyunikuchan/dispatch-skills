@@ -17,7 +17,7 @@ import {
   readingBudget,
 } from "./brief-shared.ts";
 import { readBriefValues, TEXT } from "./brief-values.ts";
-import { assembleTable, storedTable } from "./claim-table.ts";
+import { assembleTable } from "./claim-table.ts";
 import type { ClaimDocument } from "./claim-table.ts";
 import { containedSessionPath } from "./contained-path.ts";
 import {
@@ -51,9 +51,9 @@ import {
   VERIFICATION_DIR,
 } from "./verification-layout.ts";
 import {
+  carriedTable,
   claimDocument,
   sessionFile,
-  verificationCarrySource,
   verifiedReqScope,
 } from "./verification-record.ts";
 import {
@@ -256,14 +256,6 @@ const assertCycleContained = (session: string, cycleRel: string) => {
     }
   }
 };
-
-const carriedTable = (fold: Fold, specPath: string) =>
-  storedTable(
-    verificationCarrySource(fold, {
-      target: integrationRecord(fold) ? "integration" : "other",
-      spec: specPath,
-    })?.data ?? {}
-  );
 
 /** A row with a gap is dropped with a warning, because the append would refuse it. */
 const unrecordedClaims = (session: string, fold: Fold, cycle: number) => {

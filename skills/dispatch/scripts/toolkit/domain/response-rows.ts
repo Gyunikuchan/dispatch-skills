@@ -428,8 +428,6 @@ export const responseTableRows = (
     );
 };
 
-export type ResponseRow = ReturnType<typeof responseTableRows>[number];
-
 /** A delegate's subagent has no cost. */
 export const agentRowsOf = (
   rows: readonly ResponseEvidence[],

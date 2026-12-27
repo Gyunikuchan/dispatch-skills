@@ -795,7 +795,102 @@ const TESTED = {
   evidence: ["verification/1/test.log"],
 };
 
+/** Records cycle 1, so that `INSPECTED` and `TESTED` are carried rows. */
+const carryRows = async (
+  { f, write }: ReturnType<typeof claimsFixture>,
+  { bound = true }: { bound?: boolean } = {}
+) => {
+  f.artifact("work.spec.md", minimalSpec());
+
+  if (bound) {
+    f.artifact("work.plan.md", PLAN);
+    await recordBound(f, { spec: "work.spec.md", plan: "work.plan.md" });
+  }
+
+  write("verification/1/test.log", "ok\n");
+  write("verification/1/claims.json", { rows: [INSPECTED, TESTED] });
+
+  await appendRecords(
+    f.session,
+    {
+      kind: "integrate",
+      by: "orchestrator",
+      key: "integrate:verification:1",
+      data: {
+        phase: "verification",
+        cycle: 1,
+        head: "a".repeat(40),
+        reason: "first pass",
+        open: [],
+        report: "verification/1/report.txt",
+        claims: ["verification/1/claims.json"],
+        spec: "work.spec.md",
+        target: "other",
+      },
+    },
+    f.deps
+  );
+};
+
 describe("lint run claims files", () => {
+  test("lint run refuses every row that reuses a carried ID and writes nothing", async () => {
+    const fixture = claimsFixture();
+    const { f, write, run } = fixture;
+
+    await carryRows(fixture);
+
+    const file = write("verification/2/claims.json", {
+      rows: [
+        { ...INSPECTED, claim: "REQ-1 holds, reworded" },
+        { ...TESTED, req: "REQ-3" },
+      ],
+    });
+
+    const before = fs.readFileSync(file, "utf-8");
+    const ledger = foldLedger(f.session).records.length;
+    const { exit, reason, summary } = await run(file);
+
+    assert.deepEqual([exit, reason], [1, "invalid-input"]);
+    assert.match(summary, /row A1 [^;]*REQ-1: REQ-1 holds/u);
+    assert.match(summary, /row A2 [^;]*REQ-2: REQ-2 holds/u);
+    assert.equal(fs.readFileSync(file, "utf-8"), before);
+    assert.equal(foldLedger(f.session).records.length, ledger);
+  });
+
+  test("lint run passes a carried row at another grade and a new ID", async () => {
+    const fixture = claimsFixture();
+    const { write, run } = fixture;
+
+    await carryRows(fixture);
+
+    const { exit, summary } = await run(
+      write("verification/2/claims.json", {
+        rows: [
+          { ...INSPECTED, grade: "failed", issue: "2:V1" },
+          { ...INSPECTED, id: "A3", claim: "another claim" },
+        ],
+      })
+    );
+
+    assert.equal(exit, 0, summary);
+  });
+
+  test("lint run refuses a reworded carried claim in a session with no bind", async () => {
+    const fixture = claimsFixture();
+    const { write, run } = fixture;
+
+    await carryRows(fixture, { bound: false });
+
+    const { exit, reason, summary } = await run(
+      write("verification/2/claims.json", {
+        rows: [{ ...INSPECTED, claim: "REQ-1 holds, reworded" }],
+      })
+    );
+
+    assert.deepEqual([exit, reason], [1, "invalid-input"]);
+    assert.match(summary, /row A1 /u);
+  });
+
   test("lint run validates a claims file and writes nothing", async () => {
     const { f, write, run } = claimsFixture();
 
@@ -1027,6 +1122,22 @@ describe("lint run corrections files", () => {
 
     const emptied = await run(write("verification/2/corrections.json", {}));
     assert.equal(emptied.exit, 0, emptied.summary);
+  });
+
+  test("lint run refuses a corrections row that changes a carried claim", async () => {
+    const fixture = claimsFixture();
+    const { write, run } = fixture;
+
+    await carryRows(fixture);
+
+    const { exit, reason, summary } = await run(
+      write("verification/2/corrections.json", {
+        rows: [{ ...CORRECTION, id: "A1" }],
+      })
+    );
+
+    assert.deepEqual([exit, reason], [1, "invalid-input"]);
+    assert.match(summary, /row A1 [^;]*REQ-1: REQ-1 holds/u);
   });
 
   test("lint run refuses a corrections file with a grade other than not proved or an unknown key", async () => {

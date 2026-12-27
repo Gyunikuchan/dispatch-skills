@@ -43,15 +43,6 @@ export interface UsageSample {
   platform: string | null | undefined;
 }
 
-export interface Totals {
-  input: number;
-  output: number;
-  cacheRead?: number;
-  cacheWrite?: number;
-  reasoning?: number;
-  all: number;
-}
-
 const totalsOf = (samples: readonly UsageSample[]) => {
   const acc: DiagnosticModelUsage = { input: 0, output: 0 };
   let all = 0;

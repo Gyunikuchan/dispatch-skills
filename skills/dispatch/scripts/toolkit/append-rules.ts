@@ -40,7 +40,7 @@ import type {
   LedgerRecord,
   RecordInput,
 } from "./records.ts";
-import { reviewDirectory, savedRound } from "./review-state.ts";
+import { storedFindings } from "./review-state.ts";
 import {
   prepareVerification,
   VERIFICATION_APPENDED,
@@ -63,12 +63,6 @@ export const withBindHashes = <T extends { data: JsonObject }>(
     ),
   },
 });
-
-const storedFindings = (session: string, review: string, round: number) => {
-  const { findings } = savedRound(reviewDirectory(session, review), round);
-
-  return findings.state === "ok" ? findings.value : undefined;
-};
 
 const refuseCorrection: (why: string) => never = (why) => {
   throw new ToolError("invalid-record", `severity correction refused: ${why}`);

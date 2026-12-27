@@ -5,9 +5,11 @@ import { toPosixPath, within } from "../lib/fs-ext.ts";
 import { sha256 } from "../lib/hash.ts";
 import { ToolError } from "../lib/tool-error.ts";
 import { artifactKind } from "./artifacts.ts";
-import { parseClaimDocument } from "./claim-table.ts";
+import { assembleTable, parseClaimDocument } from "./claim-table.ts";
 import { sessionRegularFile } from "./contained-path.ts";
+import { foldLedger } from "./ledger.ts";
 import { cycleOfPath, parseCycle, reportRel } from "./verification-layout.ts";
+import { carriedTable, reuseRefusal } from "./verification-record.ts";
 
 const refuse = (message: string): never => {
   throw new ToolError("invalid-input", message);
@@ -81,7 +83,7 @@ export const lintDocument = (
   const cycle = documentCycle(kind, relative, cycleFlag);
   const gaps: string[] = [];
 
-  const { rows } = parseClaimDocument(
+  const document = parseClaimDocument(
     kind,
     kind,
     {
@@ -92,6 +94,17 @@ export const lintDocument = (
     },
     gaps
   );
+
+  const { reused } = assembleTable(
+    carriedTable(foldLedger(realSession)),
+    [document],
+    undefined,
+    cycle
+  );
+
+  if (reused.length > 0) {
+    gaps.push(reuseRefusal(reused));
+  }
 
   if (gaps.length > 0) {
     refuse(gaps.join("; "));
@@ -107,7 +120,7 @@ export const lintDocument = (
 
   return {
     hash: `sha256:${sha256(bytes)}`,
-    rows: rows.length,
+    rows: document.rows.length,
     cycle,
     warnings,
   };

@@ -806,8 +806,6 @@ export const sectionsOf = (
   };
 };
 
-export type Sections = ReturnType<typeof sectionsOf>;
-
 interface AccountingRow {
   stage: string;
   role: string;
