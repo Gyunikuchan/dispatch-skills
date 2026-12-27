@@ -6,6 +6,8 @@ import { writeAtomic } from "../lib/node-fs-ext.ts";
 import type { Manifest } from "../lib/session.ts";
 import { loadRejections } from "./confirmations.ts";
 import type { RejectionState } from "./confirmations.ts";
+import { keyOf as reviewKeyOf } from "./diagnostics-rounds.ts";
+import { yieldIssueKeyOf } from "./domain/diagnostic-events.ts";
 import { RESOLUTION_HEADING } from "./domain/document-lint.ts";
 import {
   parseReviewSubject,
@@ -50,6 +52,8 @@ export interface ReviewRow {
   review: string;
   id: string;
   round: number;
+  /** The key under which the measurement holds this finding. */
+  issueKey: string;
   severity: string;
   /** The reviewer's severity when a ruling correction lowered it. */
   downgradedFrom?: Severity;
@@ -162,6 +166,12 @@ export const reviewRows = (
         review: round.review,
         id: finding.id,
         round: round.round,
+        issueKey: yieldIssueKeyOf(
+          reviewKeyOf(session, round.review),
+          round.round,
+          round.generation,
+          finding.id
+        ),
         severity,
         ...(isSeverity(stored) &&
           isSeverity(severity) &&

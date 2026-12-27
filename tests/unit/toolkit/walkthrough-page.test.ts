@@ -18,6 +18,7 @@ import {
   walkthroughPage,
 } from "../../../skills/dispatch/scripts/toolkit/walkthrough-page.ts";
 import type { WalkthroughView } from "../../../skills/dispatch/scripts/toolkit/walkthrough-page.ts";
+import { walkthroughReviews } from "../../../skills/dispatch/scripts/toolkit/walkthrough-reviews.ts";
 import { walkthroughSpend } from "../../../skills/dispatch/scripts/toolkit/walkthrough-spend.ts";
 import { EMPTY_RUN } from "../../helpers/run-facts.ts";
 
@@ -177,9 +178,8 @@ test("the page shows its parts in the reader's order", () => {
 
 const spendPage = (model: string) =>
   renderHtml(
-    walkthroughPage(
-      view(),
-      walkthroughSpend([
+    walkthroughPage(view(), {
+      spend: walkthroughSpend([
         {
           ...EMPTY_RUN,
           collection: { ...EMPTY_RUN.collection, completed: 1 },
@@ -199,8 +199,8 @@ const spendPage = (model: string) =>
             },
           ],
         },
-      ])
-    )
+      ]),
+    })
   );
 
 test("the cost section stands before the full detail, without scripts, links or private paths", () => {
@@ -214,6 +214,40 @@ test("the cost section stands before the full detail, without scripts, links or 
   for (const match of page.matchAll(/ (?:href|src)="(?<target>[^"]*)"/gu)) {
     assert.match(match.groups?.["target"] ?? "", /^(?:#|data:)/u);
   }
+});
+
+test("the reviews section follows cost and time, and reviewer names stay out of the cold read", () => {
+  const finding = {
+    integration: true,
+    summary: "The retry never stops.",
+    severity: "SHOULD",
+    ruling: "accepted" as const,
+    rationale: "",
+  };
+
+  const named = view({
+    findings: [{ ...finding, reviewers: ["alpha-model", "beta-model"] }],
+  });
+
+  const page = renderHtml(
+    walkthroughPage(named, {
+      spend: walkthroughSpend(),
+      reviews: walkthroughReviews().section,
+    })
+  );
+
+  assertOrder(page, [
+    "Check it yourself",
+    "Cost and time",
+    "<h2>Reviews</h2>",
+    "Full detail",
+    'id="all-findings"',
+    "Found by alpha-model, beta-model",
+  ]);
+  assert.equal(
+    visibleText(walkthroughPage(named)),
+    visibleText(walkthroughPage(view({ findings: [finding] })))
+  );
 });
 
 test("only a file that other commits also changed carries the mark", () => {

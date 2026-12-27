@@ -1,0 +1,474 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+
+import { resolvePricing } from "../../../skills/dispatch/scripts/lib/pricing.ts";
+import { yieldRowOf } from "../../../skills/dispatch/scripts/toolkit/domain/diagnostics-facts.ts";
+import type {
+  InvocationFacts,
+  RunFacts,
+  YieldIssueFacts,
+  YieldRowFacts,
+} from "../../../skills/dispatch/scripts/toolkit/domain/diagnostics-facts.ts";
+import { renderDiagnostics } from "../../../skills/dispatch/scripts/toolkit/domain/diagnostics-render.ts";
+import {
+  renderHtml,
+  visibleText,
+} from "../../../skills/dispatch/scripts/toolkit/domain/html.ts";
+import { walkthroughReviews } from "../../../skills/dispatch/scripts/toolkit/walkthrough-reviews.ts";
+import { defined } from "../../helpers/guards.ts";
+import { EMPTY_RUN, invocation } from "../../helpers/run-facts.ts";
+
+const pricer = defined(
+  resolvePricing(
+    {
+      asOf: "2026-11-16",
+      source: ["https://example.test/pricing"],
+      models: {
+        alpha: { rates: { input: 20, output: 100 } },
+        beta: { rates: { input: 2, output: 10 } },
+        gamma: { rates: { input: 4, output: 20 } },
+      },
+    },
+    undefined
+  )
+);
+
+const reply = (
+  model: string,
+  over: Partial<InvocationFacts> = {}
+): InvocationFacts =>
+  invocation({
+    platform: "claude",
+    model,
+    reviewRound: 1,
+    usage: { input: 1_000_000, output: 0 },
+    ...over,
+  });
+
+const row = (
+  model: string,
+  over: Partial<YieldRowFacts> = {}
+): YieldRowFacts => ({
+  kind: "platform",
+  platform: "claude",
+  model,
+  effort: "medium",
+  rounds: 1,
+  raised: { MUST: 0, SHOULD: 0, CONSIDER: 0 },
+  ...over,
+});
+
+/** A launch that ran out of quota records no usage, and one that never ran no effort. */
+const refused = (model: string, over: Partial<InvocationFacts> = {}) => {
+  const { usage: _usage, ...rest } = reply(model, {
+    outcome: "quota",
+    ...over,
+  });
+
+  return rest;
+};
+
+const unlaunched = (model: string, over: Partial<InvocationFacts> = {}) => {
+  const { effort: _effort, ...rest } = refused(model, {
+    launched: false,
+    outcome: "skipped",
+    ...over,
+  });
+
+  return rest;
+};
+
+const keyOf = (n: number) => `review-0123456789abcdef/1/g1/R1-F${n}`;
+
+interface Seed {
+  rows: number[];
+  severity?: YieldIssueFacts["severity"];
+  ruling?: YieldIssueFacts["ruling"];
+  category?: YieldIssueFacts["category"];
+  replaced?: true;
+  /** The number of the issue that this finding repeats. */
+  of?: number;
+}
+
+const issues = (seeds: Seed[]): YieldIssueFacts[] =>
+  seeds.map((seed, n) => {
+    const canonical = seeds[seed.of ?? n] ?? seed;
+
+    return {
+      key: keyOf(n),
+      canonical: keyOf(seed.of ?? n),
+      severity: canonical.severity ?? "SHOULD",
+      ...(canonical.ruling && { ruling: canonical.ruling }),
+      ...(canonical.category && { category: canonical.category }),
+      ...(canonical.replaced && { replaced: canonical.replaced }),
+      rows: seed.rows,
+    };
+  });
+
+const run = (
+  rows: YieldRowFacts[],
+  seeds: Seed[],
+  over: Partial<RunFacts> = {}
+): RunFacts => ({
+  ...EMPTY_RUN,
+  invocations: rows.map(({ model, effort, platform }) =>
+    reply(model, { platform, ...(effort !== null && { effort }) })
+  ),
+  reviewYield: { rows, issues: issues(seeds) },
+  ...over,
+});
+
+const sectionOf = (facts?: RunFacts) =>
+  defined(
+    walkthroughReviews(facts === undefined ? undefined : [facts], pricer)
+      .section[0]
+  );
+
+const textOf = (facts?: RunFacts) => visibleText(sectionOf(facts));
+
+const htmlOf = (facts: RunFacts) => renderHtml(sectionOf(facts));
+
+const paragraphs = (facts: RunFacts) => htmlOf(facts).match(/<p/gu)?.length;
+
+const ok = { ruling: "accepted" } as const;
+
+/** The plain text of the parts of each reviewer row, in page order. */
+const reviewerRows = (facts: RunFacts) =>
+  htmlOf(facts)
+    .split("Who found it</h3>")[1]
+    ?.match(/<li class="br">.*?<\/li>/gu)
+    ?.map((li) =>
+      li
+        .replaceAll(/<[^>]+>/gu, "|")
+        .split("|")
+        .filter(Boolean)
+    ) ?? [];
+
+const namesOfRows = (facts: RunFacts) => reviewerRows(facts).map(([n]) => n);
+
+const mixed = () =>
+  run(
+    [row("vendor/alpha"), row("beta"), row("gamma")],
+    [
+      { rows: [0], ...ok, severity: "MUST", category: "intent" },
+      { rows: [0], ...ok, category: "intent" },
+      { rows: [1], ...ok, category: "correctness" },
+      // A duplicate that another reviewer raised.
+      { rows: [2], of: 2 },
+      // An earlier generation's repeat of the first issue by another reviewer.
+      { rows: [1], of: 0 },
+      { rows: [1], ruling: "rejected", category: "testing" },
+      { rows: [2], category: "standards", severity: "CONSIDER" },
+      { rows: [2], replaced: true },
+    ]
+  );
+
+test("the figures and costs are those of diagnostics.md, each issue counted once", () => {
+  const facts = mixed();
+  const { text } = renderDiagnostics([facts], pricer);
+  const lines = defined(text.split("## Reviewers")[1]).split("\n");
+
+  const total = defined(lines.find((l) => l.startsWith("| All reviewers |")))
+    .split("|")
+    .map((cell) => cell.trim());
+
+  const [found, accepted, cost] = total.slice(3);
+  const page = textOf(facts);
+
+  assert.equal(found, "6");
+  assert.match(page, new RegExp(`Issues raised\\s*${found}`, "u"));
+  assert.match(page, new RegExp(`Accepted\\s*${accepted}`, "u"));
+  assert.match(page, /1 rejected, 1 open or deferred, 1 replaced/u);
+  assert.match(page, /Found by only one\s*1/u);
+  assert.ok(page.includes(defined(cost)), page);
+
+  for (const name of ["alpha", "beta", "gamma"]) {
+    const line = defined(
+      lines.find((l) => l.startsWith("| ") && l.includes(name))
+    );
+
+    const perAccepted = defined(line.split("|")[6]).trim();
+    const card = defined(reviewerRows(facts).find(([n]) => n === name));
+
+    assert.equal(card.at(-1), `${perAccepted} each`);
+  }
+});
+
+test("bars count each issue once by kind and severity, and the kinds beyond five are summed", () => {
+  const kindsRaised = [
+    ["intent", "MUST"],
+    ["intent", "SHOULD"],
+    ["correctness", "CONSIDER"],
+    ["testing", "MUST"],
+    ["reliability", "SHOULD"],
+    ["architecture", "SHOULD"],
+    ["security", "MUST"],
+    [undefined, "SHOULD"],
+    ["uncategorized", "SHOULD"],
+  ] as const;
+
+  const page = htmlOf(
+    run(
+      [row("beta")],
+      kindsRaised.map(([category, severity]) => ({
+        rows: [0],
+        ...ok,
+        severity,
+        ...(category && { category }),
+      }))
+    )
+  );
+
+  const kinds = [
+    ...page.matchAll(
+      /<b>(?<name>[^<]+)<\/b>(?<bar>.*?)<span class="vh">(?<words>[^<]*)<\/span><em>(?<count>\d+)<\/em>/gu
+    ),
+  ].map(({ groups }) => [
+    groups?.["name"],
+    Number(groups?.["count"]),
+    groups?.["words"],
+    [...(groups?.["bar"] ?? "").matchAll(/<i class="(?<css>[^"]+)"/gu)]
+      .map((segment) => segment.groups?.["css"])
+      .join(" "),
+  ]);
+
+  assert.deepEqual(kinds, [
+    ["Spec mismatch", 2, "1 serious, 1 moderate", "must should"],
+    ["Architecture", 1, "1 moderate", "should"],
+    ["Correctness", 1, "1 minor", "consider"],
+    ["Reliability", 1, "1 moderate", "should"],
+    ["Security", 1, "1 serious", "must"],
+    ["Other kinds", 3, "1 serious, 2 moderate", "must should"],
+  ]);
+});
+
+test("reviewers rank by accepted issues, then by those only they reported, then by name", () => {
+  const facts = run(
+    [row("zed"), row("mid"), row("bee"), row("aye")],
+    [
+      { rows: [1], ...ok },
+      { rows: [1, 2, 3], ...ok },
+      { rows: [0, 2, 3], ...ok },
+      { rows: [0], ...ok },
+      { rows: [0], ...ok },
+    ]
+  );
+
+  // zed accepts 3 and the others 2 each, of which only mid has one of its own.
+  assert.deepEqual(namesOfRows(facts), ["zed", "mid", "aye", "bee"]);
+});
+
+test("a split bar tells the three parts apart, also as text", () => {
+  const page = htmlOf(
+    run(
+      [row("beta"), row("gamma")],
+      [{ rows: [0], ...ok }, { rows: [0, 1], ...ok }, { rows: [1] }]
+    )
+  );
+
+  assert.match(
+    page,
+    /class="vh">1 only this reviewer, 1 others found it too</u
+  );
+  assert.match(page, /class="vh">1 others found it too, 1 not accepted</u);
+});
+
+test("the sentence claims no winner on a tie or with one replying reviewer", () => {
+  const tied = textOf(
+    run(
+      [row("beta"), row("beta", { platform: "codex" })],
+      [
+        { rows: [0], ...ok },
+        { rows: [1], ...ok },
+      ]
+    )
+  );
+
+  assert.ok(!tied.includes("found the most"));
+  assert.ok(!tied.includes("cost the least"));
+
+  const alone = textOf(run([row("beta")], [{ rows: [0], ...ok }]));
+
+  assert.ok(!alone.includes("found the most"));
+  assert.ok(!alone.includes("Found by only one"));
+  assert.ok(!alone.includes("Only this reviewer"));
+});
+
+const three = (over: Partial<RunFacts> = {}) =>
+  run(
+    [row("alpha"), row("beta"), row("gamma")],
+    [
+      { rows: [0], ...ok },
+      { rows: [0], ...ok },
+      { rows: [1], ...ok },
+      { rows: [2], ...ok },
+    ],
+    over
+  );
+
+test("the sentence names the cheapest only among reviewers with a complete cost", () => {
+  assert.match(textOf(three()), /alpha found the most: 2 of the 4/u);
+  assert.match(textOf(three()), /beta cost the least/u);
+
+  const facts = three();
+
+  const unmeasured = {
+    ...facts,
+    invocations: facts.invocations.map(({ usage, ...i }) =>
+      i.model === "beta" ? i : { ...i, ...(usage && { usage }) }
+    ),
+  };
+
+  const page = textOf(unmeasured);
+
+  assert.match(page, /Of the reviewers with a complete cost, gamma cost/u);
+  assert.match(page, /not measured/u);
+  assert.ok(!/~?\$0(?:\.00)?\b/u.test(page), page);
+  assert.match(page, /incomplete/u);
+
+  const lost = textOf(
+    three({ collection: { ...EMPTY_RUN.collection, partial: 1 } })
+  );
+
+  assert.ok(!lost.includes("cost the least"));
+  assert.match(lost, /incomplete/u);
+});
+
+test("rounds show only when reviewers differ, and one that found nothing keeps its row with its total cost", () => {
+  const same = run([row("beta"), row("gamma")], [{ rows: [0], ...ok }]);
+  const rows = reviewerRows(same);
+
+  assert.ok(!textOf(same).includes("1 round"));
+  assert.equal(defined(rows[1])[0], "gamma");
+  assert.match(defined(defined(rows[1]).at(-1)), / total$/u);
+
+  const differ = run(
+    [row("beta", { rounds: 3 }), row("gamma")],
+    [{ rows: [0], ...ok }]
+  );
+
+  assert.match(textOf(differ), /3 rounds/u);
+});
+
+test("a reviewer that never replied is named apart, also after a quota refusal", () => {
+  const facts = run([row("beta")], [{ rows: [0], ...ok }]);
+
+  const asked = [
+    refused("gamma"),
+    refused("gamma", { reviewRound: 2 }),
+    // Replied in round 1; skipped without a launch in round 2, which records no effort.
+    unlaunched("beta", { reviewRound: 2 }),
+    unlaunched("unavailable"),
+    reply("delta", {
+      surface: "native",
+      launched: false,
+      nativeState: "failed",
+    }),
+  ];
+
+  const page = textOf({
+    ...facts,
+    invocations: [...facts.invocations, ...asked],
+  });
+
+  assert.match(page, /No reply from: delta, gamma\./u);
+  assert.equal(yieldRowOf(defined(asked[0])), undefined);
+});
+
+test("names drop the provider, add effort then platform when shared, and keep unnamed models apart", () => {
+  const facts = run(
+    [
+      row("org/beta", { effort: "low" }),
+      row("beta", { effort: "high" }),
+      row("gamma"),
+      row("gamma", { platform: "codex" }),
+      row("unavailable", { platform: "codex" }),
+    ],
+    [{ rows: [0], ...ok }]
+  );
+
+  assert.deepEqual(
+    namesOfRows(facts).toSorted((a, b) => String(a).localeCompare(String(b))),
+    [
+      "beta high",
+      "beta low",
+      "gamma medium, claude",
+      "gamma medium, codex",
+      "unnamed model, codex",
+    ]
+  );
+});
+
+test("replaced and unruled issues are not called rejected or open", () => {
+  const page = textOf(run([row("beta")], [{ rows: [0], replaced: true }]));
+
+  assert.match(page, /1 replaced by a new review/u);
+  assert.ok(!page.includes("rejected"));
+  assert.ok(!page.includes("open or deferred"));
+
+  const open = textOf(run([row("beta")], [{ rows: [0] }]));
+
+  assert.match(open, /1 open or deferred/u);
+  assert.ok(!open.includes("rejected"));
+});
+
+test("without a review, with unreadable records and after a failure the section is one line", () => {
+  assert.match(textOf(), /calculation failed/u);
+  assert.match(textOf(EMPTY_RUN), /No review ran/u);
+  assert.equal(paragraphs(EMPTY_RUN), 1);
+
+  const unreadable = { ...EMPTY_RUN, reviewRecordFaults: 1 };
+
+  assert.match(textOf(unreadable), /review records cannot be read/u);
+  assert.equal(paragraphs(unreadable), 1);
+
+  // A corrupt call record is no fault of a review.
+  assert.match(
+    textOf({
+      ...EMPTY_RUN,
+      collection: { ...EMPTY_RUN.collection, corrupt: 1, partial: 1 },
+    }),
+    /No review ran/u
+  );
+
+  const some = run([row("beta")], [{ rows: [0], ...ok }], {
+    reviewRecordFaults: 1,
+  });
+
+  assert.match(textOf(some), /figures may be incomplete/u);
+});
+
+test("replies without an issue keep the reviewers; no reply at all names them", () => {
+  const quiet = textOf(run([row("beta")], []));
+
+  assert.match(quiet, /raised no issue/u);
+  assert.ok(!quiet.includes("What was raised"));
+  assert.match(quiet, /Who found it/u);
+  assert.match(quiet, /total/u);
+
+  const silent = textOf({ ...EMPTY_RUN, invocations: [reply("beta")] });
+
+  assert.match(silent, /No reviewer replied/u);
+  assert.match(silent, /No reply from: beta\./u);
+});
+
+test("the section holds no script, outside link, key or id, and links to the findings", () => {
+  const page = htmlOf(mixed());
+
+  assert.ok(!page.includes("<script"));
+  assert.ok(!page.includes("review-0123456789abcdef"));
+  assert.ok(!page.includes("R1-F"));
+  assert.deepEqual(
+    [...page.matchAll(/ href="(?<href>[^"]*)"/gu)].map(
+      ({ groups }) => groups?.["href"]
+    ),
+    ["#all-findings"]
+  );
+});
+
+test("each finding is named by its own reviewers, not those of the issue", () => {
+  const { reviewers } = walkthroughReviews([mixed()], pricer);
+
+  assert.deepEqual(reviewers.get(keyOf(3)), ["gamma"]);
+  assert.deepEqual(reviewers.get(keyOf(2)), ["beta"]);
+});

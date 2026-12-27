@@ -106,9 +106,10 @@ node scripts/dispatch.ts session init --objective "Check Dispatch setup" --host 
 
 ## Understand diagnostics coverage
 
-On the walkthrough page, the `Cost and time` section works with diagnostics off too. A figure reads `not measured` or `incomplete` when the page lacks its data, and the note under the section says why. Common causes:
+On the walkthrough page, the `Cost and time` and `Reviews` sections work with diagnostics off too. A figure reads `not measured` or `incomplete` when the page lacks its data, and the note under the section says why. In `Reviews`, these marks stand beside a cost: `not measured` when a reviewer's calls recorded no usage with a known price, `incomplete` when only some of them did, so the real cost can be higher. Common causes:
 
 - The session ran on an earlier Dispatch version with diagnostics off, so nothing was recorded.
+- Review records cannot be read: `Reviews` says in one line that it was not measured, or, when only some are unreadable, a note says that its figures may be incomplete.
 - The page was rendered on a machine that does not hold the host transcripts, or after the host deleted them: render on the machine that holds them.
 - The host does not date your messages, so it has no waiting time.
 

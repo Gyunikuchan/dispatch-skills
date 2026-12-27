@@ -55,7 +55,7 @@ export interface ReviewedRound extends Pick<
   generations: RoundGeneration[];
 }
 
-const keyOf = (session: string, review: string) =>
+export const keyOf = (session: string, review: string) =>
   reviewKey(diagnosticSubject(reviewDirectory(session, review)));
 
 export const readReviewedRounds = (

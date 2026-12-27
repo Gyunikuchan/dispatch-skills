@@ -29,6 +29,7 @@ import { WALKTHROUGH_CSS } from "./walkthrough-style.ts";
 
 export const FILE_DIFF_BYTES = 65_536;
 export const PAGE_DIFF_BYTES = 1024 * 1024;
+export const FINDINGS_ANCHOR = "all-findings";
 export const IMAGE_BYTES = 2 * 1024 * 1024;
 export const PAGE_IMAGE_BYTES = 8 * 1024 * 1024;
 
@@ -90,6 +91,8 @@ export interface WalkthroughView {
     /** True once the reviewer confirmed the rejection of a `MUST` finding. */
     confirmed?: boolean;
     downgradedFrom?: string;
+    /** As the reviews section names them; shown in the closed fold only. */
+    reviewers?: readonly string[];
   }[];
   reviewsUnreadable: boolean;
   coverage: Coverage;
@@ -1308,7 +1311,7 @@ const criterionEntry = (row: Criterion) => {
   );
 };
 
-const SEVERITY_WORDS = new Map([
+export const SEVERITY_WORDS = new Map([
   ["MUST", "Serious"],
   ["SHOULD", "Moderate"],
   ["CONSIDER", "Minor"],
@@ -1325,6 +1328,8 @@ const findingEntry = (finding: WalkthroughView["findings"][number]) => {
       ? ""
       : `, rated down from ${severityWord(finding.downgradedFrom).toLowerCase()}`;
 
+  const reviewers = finding.reviewers ?? [];
+
   return el(
     "div",
     { class: "risk" },
@@ -1332,7 +1337,8 @@ const findingEntry = (finding: WalkthroughView["findings"][number]) => {
       el("b", {}, `${severityWord(finding.severity)}${lowered}, ${ruling}: `),
       finding.summary
     ),
-    ...(finding.rationale ? [p(finding.rationale)] : [])
+    ...(finding.rationale ? [p(finding.rationale)] : []),
+    ...(reviewers.length > 0 ? [p(`Found by ${reviewers.join(", ")}`)] : [])
   );
 };
 
@@ -1342,7 +1348,7 @@ const reviewFold = (view: WalkthroughView) => {
 
   return fold(
     `${plural(view.findings.length, "finding")} from all reviews and ${plural(ruled.length, "answered verification question")}`,
-    ...view.findings.map(findingEntry),
+    el("div", { id: FINDINGS_ANCHOR }, ...view.findings.map(findingEntry)),
     ...ruled.map((concern) =>
       el(
         "div",
@@ -1479,10 +1485,13 @@ const head = (title: string) =>
     styleElement(WALKTHROUGH_CSS)
   );
 
-/** The writer of the file adds the doctype. `spend` holds the cost and time section, which the cold read leaves out. */
+/** The writer of the file adds the doctype. The measured sections are a second argument, which the cold read leaves out. */
 export const walkthroughPage = (
   view: WalkthroughView,
-  spend: readonly HtmlNode[] = []
+  {
+    spend = [],
+    reviews = [],
+  }: { spend?: readonly HtmlNode[]; reviews?: readonly HtmlNode[] } = {}
 ): HtmlElement => {
   const files = changedFiles(view);
   const figuresOf = claimFigures(view);
@@ -1507,6 +1516,7 @@ export const walkthroughPage = (
           ...couldGoWrong(view, open.nodes),
           ...checkYourself(view, files.anchors),
           ...spend,
+          ...reviews,
           ...fullDetail(view, files.node, figuresOf)
         )
       )

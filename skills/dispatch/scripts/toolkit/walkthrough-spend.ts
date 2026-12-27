@@ -30,7 +30,7 @@ type StageRow = Data["stageRows"][number]["value"];
 
 type Summary = Data["summaryValues"];
 
-const UNMEASURED = "not measured";
+export const UNMEASURED = "not measured";
 
 /** The agents that the fold lists; one line sums the rest. */
 const AGENTS_LISTED = 7;
@@ -68,7 +68,7 @@ const UTC_TIME = new Intl.DateTimeFormat("en-GB", {
 
 // SECTION: values
 
-const numberOf = (count: CountValue) =>
+export const numberOf = (count: CountValue) =>
   "value" in count ? count.value : undefined;
 
 const countText = (
@@ -86,7 +86,7 @@ const countText = (
 
 const waitText = (ms: number) => (ms === 0 ? "none" : formatDuration(ms));
 
-const costText = (cost: CostValue) =>
+export const costText = (cost: CostValue) =>
   "low" in cost ? costValueText(cost) : UNMEASURED;
 
 /** A part that no unit of its spender ran holds 0, which is measured and is no gap. */
@@ -114,12 +114,12 @@ const percent = (share: number) => `${Math.round(share)}%`;
 const widthOf = (value: number, max: number) =>
   `width:${Math.min(100, (100 * value) / max).toFixed(2)}%`;
 
-const segment = (css: string, value: number, max: number) =>
+export const segment = (css: string, value: number, max: number) =>
   value > 0 && max > 0
     ? [el("i", { class: css, style: widthOf(value, max) })]
     : [];
 
-const bar = (css: string, segments: readonly HtmlNode[]) =>
+export const bar = (css: string, segments: readonly HtmlNode[]) =>
   el("span", { class: css, "aria-hidden": "true" }, ...segments);
 
 const stageName = (stage: string) => {
@@ -128,7 +128,7 @@ const stageName = (stage: string) => {
   return `${name.charAt(0).toUpperCase()}${name.slice(1)}`;
 };
 
-const gapMark = (incomplete: boolean) =>
+export const gapMark = (incomplete: boolean) =>
   incomplete ? [el("small", {}, " incomplete")] : [];
 
 // SECTION: gaps
@@ -151,7 +151,7 @@ const hostReason = (runs: readonly RunFacts[]) => {
     : "the host's records do not date the user's messages";
 };
 
-const partlyRecorded = (runs: readonly RunFacts[]) =>
+export const partlyRecorded = (runs: readonly RunFacts[]) =>
   runs.some((run) => run.collection.partial > 0);
 
 const gapNotes = (
@@ -225,7 +225,7 @@ const agentsStarted = ({ summaryValues, cover }: Data): CountValue => {
     : subagents;
 };
 
-const figure = (label: string, value: string, incomplete = false) =>
+export const figure = (label: string, value: string, gap = false, note = "") =>
   el(
     "div",
     {},
@@ -234,7 +234,8 @@ const figure = (label: string, value: string, incomplete = false) =>
       "dd",
       value === UNMEASURED ? { class: "gap" } : {},
       value,
-      ...gapMark(incomplete)
+      ...gapMark(gap),
+      ...(note === "" ? [] : [el("small", {}, note)])
     )
   );
 
@@ -452,7 +453,7 @@ const stageTime = (row: StageRow, max: number, totalMeasured: boolean) => {
   );
 };
 
-const legendKey = (css: string, label: string) =>
+export const legendKey = (css: string, label: string) =>
   el("span", {}, el("i", { class: css }), label);
 
 /** The legend names only the bars that a row shows. */

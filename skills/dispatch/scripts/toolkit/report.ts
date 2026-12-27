@@ -17,6 +17,7 @@ import { sessionRegularFile } from "./contained-path.ts";
 import { coverageState } from "./coverage.ts";
 import { storyCause, storyRefusal } from "./delivery-gates.ts";
 import { measureRun, writeMeasured } from "./diagnostics.ts";
+import { opt } from "./domain/defined.ts";
 import { joinWarnings } from "./domain/format.ts";
 import { renderHtml, visibleText } from "./domain/html.ts";
 import {
@@ -75,6 +76,7 @@ import {
 import { renderVerificationSummary } from "./verification-summary.ts";
 import { walkthroughPage } from "./walkthrough-page.ts";
 import type { WalkthroughView } from "./walkthrough-page.ts";
+import { walkthroughReviews } from "./walkthrough-reviews.ts";
 import { walkthroughSpend } from "./walkthrough-spend.ts";
 
 interface ReviewFixReport {
@@ -250,7 +252,8 @@ const changeAction = {
 const materialize = (
   ctx: HandlerContext,
   snapshot: Snapshot,
-  story: StoryState
+  story: StoryState,
+  foundBy: ReadonlyMap<string, readonly string[]>
 ) => {
   const { plan, landed, integration, history } = snapshot;
 
@@ -441,6 +444,7 @@ const materialize = (
       ...(row.downgradedFrom !== undefined && {
         downgradedFrom: row.downgradedFrom,
       }),
+      ...opt("reviewers", foundBy.get(row.issueKey)),
       confirmed: snapshot.rejectionConfirmations.some(
         (state) =>
           state.state === "confirmed" &&
@@ -516,16 +520,17 @@ const writeColdRead = (
   return file;
 };
 
-/** A fault gives the section that says that nothing was measured, so it never stops the report. */
-const spendOf = (measurement: ReturnType<typeof measureRun>) => {
-  if ("failure" in measurement) {
-    return walkthroughSpend();
-  }
-
+/** A fault gives the section that says that nothing was measured, so it never stops the report or the other section. */
+const sectionOf = <T>(
+  build: (...args: Parameters<typeof walkthroughSpend>) => T,
+  measurement: ReturnType<typeof measureRun>
+) => {
   try {
-    return walkthroughSpend(measurement.runs, measurement.pricer);
+    return "failure" in measurement
+      ? build()
+      : build(measurement.runs, measurement.pricer);
   } catch {
-    return walkthroughSpend();
+    return build();
   }
 };
 
@@ -538,9 +543,6 @@ const publishReport = (
   diagnostics: boolean,
   squash?: { commits: number }
 ) => {
-  const { view, value } = materialize(ctx, snapshot, story);
-  const { file, relative } = walkthroughPaths(ctx.session, snapshot);
-
   const measurement = measureRun(ctx.session, snapshot.fold, outcome, {
     manifest: ctx.manifest,
     host: ctx.host,
@@ -548,7 +550,14 @@ const publishReport = (
     deps: ctx.deps,
   });
 
-  const page = walkthroughPage(view, spendOf(measurement));
+  const reviews = sectionOf(walkthroughReviews, measurement);
+  const { view, value } = materialize(ctx, snapshot, story, reviews.reviewers);
+  const { file, relative } = walkthroughPaths(ctx.session, snapshot);
+
+  const page = walkthroughPage(view, {
+    spend: sectionOf(walkthroughSpend, measurement),
+    reviews: reviews.section,
+  });
 
   writeAtomic(file, `<!doctype html>${renderHtml(page)}`);
 

@@ -50,6 +50,8 @@ import {
 import { sessionFixture } from "../../helpers/session-world.ts";
 import { minimalConfig } from "../../helpers/skill-copy.ts";
 import { writeStory } from "../../helpers/story.ts";
+import { rosterSlot } from "./helpers/diagnosed-round.ts";
+import { attempt, finding, roundSubject } from "./helpers/diagnosed-session.ts";
 import { openIntegration } from "./helpers/integration-git.ts";
 import type { IntegrationGit } from "./helpers/integration-git.ts";
 import {
@@ -62,6 +64,7 @@ import {
 } from "./helpers/report-fixture.ts";
 import {
   captureBody,
+  captureRuns,
   writeCapture,
   failRename,
   listCaptures,
@@ -567,6 +570,45 @@ test("report render lists the open findings of every completed review round", as
   assert.doesNotMatch(page, /\.state/u);
 });
 
+test("report render names a finding's reviewer as the chart does when the platform reports another model name", async () => {
+  const f = await fixture();
+
+  saveRound(f.session, "review-alpha", 1, {
+    metadata: { roster: [rosterSlot("codex[0]", "codex")] },
+    slots: [
+      {
+        slot: "codex[0]",
+        state: "done",
+        text: "ok",
+        responder: {
+          slot: "codex[0]",
+          platform: "codex",
+          model: "model-a-20260101",
+          native: false,
+        },
+      },
+    ],
+    findings: [finding("R1-F001", { sources: ["codex[0]"] })],
+  });
+  captureRuns(f.session, [
+    {
+      ...attempt(roundSubject(f.session, "review-alpha", 1), {
+        slot: "codex[0]",
+        platform: "codex",
+        model: "model-a",
+      }),
+      reviewRound: 1,
+      slotState: "done",
+    },
+  ]);
+
+  const result = await invoke(f, "report", "render");
+  assert.equal(result.exit, 0, result.output.summary);
+
+  assert.match(reviewsOf(f), /<b>model-a<\/b>/u);
+  assert.match(pageOf(f), /Found by model-a</u);
+});
+
 test("report render groups the files by plan task, only when there are several", async () => {
   for (const [count, grouped] of [
     [1, false],
@@ -719,6 +761,11 @@ test("report render diagnostics toggle honors config setting for render and comp
 const sectionOf = (f: { session: string }) =>
   defined(/<section class="spend">.*?<\/section>/su.exec(pageOf(f))?.[0]);
 
+const reviewsOf = (f: { session: string }) =>
+  defined(
+    /<section class="spend reviews">.*?<\/section>/su.exec(pageOf(f))?.[0]
+  );
+
 test("the cost section is the same with diagnostics on and off", async () => {
   const f = await fixture(1);
 
@@ -731,32 +778,34 @@ test("the cost section is the same with diagnostics on and off", async () => {
   assert.equal(first.exit, 0);
   const off = sectionOf(f);
   assert.match(off, /Total time<\/dt><dd>5s</u);
+  const offReviews = reviewsOf(f);
 
   enableDiagnostics(f);
   const second = await invoke(f, "report", "render");
   assert.equal(second.exit, 0);
   assert.equal(sectionOf(f), off);
+  assert.equal(reviewsOf(f), offReviews);
 });
 
-test("a measurement that fails leaves a complete page and, with diagnostics off, no warning", async () => {
+test("a measurement that fails leaves a complete page and, with diagnostics off, no warning", async (t) => {
   const f = await fixture(1);
+  const parse = Date.parse.bind(Date);
 
-  // Fails only the reads of the measurement, which is the one part of a render that reads the host.
-  f.deps.env = new Proxy(f.deps.env, {
-    get: (env, name: string) => {
-      if (new Error("probe").stack?.includes("readRun") === true) {
-        throw new Error("host store");
-      }
+  // Fails inside the read of the run, which only the measurement does.
+  t.mock.method(Date, "parse", (text: string) => {
+    if (new Error("probe").stack?.includes("readRun") === true) {
+      throw new Error("run read");
+    }
 
-      return env[name];
-    },
+    return parse(text);
   });
 
   const result = await invoke(f, "report", "render");
 
   assert.equal(result.exit, 0, result.output.summary);
   assert.equal(warningOf(result.output), undefined);
-  assert.ok(sectionOf(f).includes("Cost and time were not measured"));
+  assert.match(sectionOf(f), /not measured: the calculation failed/u);
+  assert.match(reviewsOf(f), /not measured: the calculation failed/u);
   assert.ok(pageOf(f).includes("Full detail"));
 });
 
