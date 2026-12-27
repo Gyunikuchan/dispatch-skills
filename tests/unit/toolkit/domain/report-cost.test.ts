@@ -2116,6 +2116,9 @@ const quotaRender = (...second: InvocationFacts[]) =>
 
 const partialTotal = /^- (?:Cost: .*\(partial\)|Coverage warning)/mu;
 
+const responseRowsOf = (text: string) =>
+  reportTable(text, "### Turns & context efficiency by agent");
+
 test("a quota refusal without a response costs zero, is counted and marks no total partial", () => {
   const without = quotaRender();
 
@@ -2128,6 +2131,12 @@ test("a quota refusal without a response costs zero, is counted and marks no tot
           basis: "unavailable",
           coverage: "unknown",
         },
+        {
+          stage: "code review",
+          role: "subagent",
+          basis: defined(HOST_RESPONSE_BASES[0]),
+          coverage: "unknown",
+        },
       ],
     })
   );
@@ -2136,6 +2145,7 @@ test("a quota refusal without a response costs zero, is counted and marks no tot
     "### Spend & Turns by Role",
     "### Spend & Turns by Stage",
     "### Tokens by platform",
+    "### Turns & context efficiency by agent",
   ]) {
     assert.deepEqual(reportTable(text, heading), reportTable(without, heading));
   }
@@ -2169,6 +2179,24 @@ test("a launch that failed otherwise, or a refused one with a response, still ma
     assert.match(text, partialTotal);
     assert.doesNotMatch(text, /Quota refusals/u);
   }
+
+  const withResponse = quotaRender(
+    refused({
+      responses: [
+        {
+          stage: "code review",
+          role: "delegate",
+          basis: defined(HOST_RESPONSE_BASES[0]),
+          coverage: "partial",
+          observed: 1,
+        },
+      ],
+    })
+  );
+
+  assert.ok(
+    responseRowsOf(withResponse).length > responseRowsOf(quotaRender()).length
+  );
 });
 
 /** An unmeasured launch of which only the turns of a subagent are known. */

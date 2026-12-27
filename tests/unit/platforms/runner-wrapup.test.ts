@@ -1012,3 +1012,42 @@ test("early stop: a launch that exits first unsubscribes and ignores a later tim
   assert.deepEqual(h.signals, []);
   assert.deepEqual(signal.reports, []);
 });
+
+test("early stop: a skipped stop is reported once, and the effort retry arms no second stop", async () => {
+  const signal = earlyStop();
+
+  const spec: PlatformSpec = withReport(agy, {
+    outcome: (_out, launch) =>
+      // eslint-disable-next-line typescript/strict-boolean-expressions -- test predicate intentionally checks fixture value truthiness.
+      launch.effort
+        ? {
+            status: "fail" as const,
+            cls: "config" as const,
+            detail: "effort unsupported",
+            retryWithoutEffort: true,
+          }
+        : { status: "ok" as const, text: "FINAL", sessionId: null },
+  });
+
+  const { h, run } = await startEarly(spec, signal, { effort: "high" });
+  h.fs.writeText("/r/log", "");
+  signal.arm(8 * MINUTE);
+  h.clock.advance(8 * MINUTE);
+  assert.deepEqual(h.signals, []);
+  assert.deepEqual(signal.reports, [
+    { state: "skipped", reason: "session-not-nameable" },
+  ]);
+
+  h.finish(ok({ stdout: "FINAL" }));
+  await flush();
+  await flush();
+  assert.equal(h.launches.length, 2);
+
+  signal.arm(9 * MINUTE);
+  h.clock.advance(9 * MINUTE);
+  assert.deepEqual(h.signals, []);
+  h.finish(ok({ stdout: "FINAL" }));
+  const done = await run;
+  assert.equal(done.outcome.status, "ok");
+  assert.equal(signal.reports.length, 1);
+});

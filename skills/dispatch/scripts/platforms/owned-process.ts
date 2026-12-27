@@ -52,7 +52,7 @@ interface OwnedOptions {
   timeoutMs: number;
   /** POSIX time from SIGTERM to SIGKILL; 0 sends SIGKILL at once. */
   graceMs: number;
-  /** False waits for the process alone, not for the whole tree. */
+  /** False waits for the process alone, and reports a teardown only when even its own exit is not confirmed. */
   confirmTeardown: boolean;
 }
 
@@ -67,7 +67,7 @@ export interface Settled {
   result: ProcessResult;
   /** Absent when the process ended by itself. */
   stop?: Stop | undefined;
-  /** Present when the exit of the whole tree was checked. */
+  /** Present when the exit of the whole tree was checked, or when the exit of a stopped process was not confirmed. */
   teardown?: Teardown;
 }
 
@@ -78,7 +78,7 @@ export const startOwned = (
 ) => {
   const { process, clock, os } = ports;
   const windows = os === "win32";
-  const { pid, done } = process.start(launch, io);
+  const { pid, done, release } = process.start(launch, io);
   let stopped: Stop | undefined;
   let exited = false;
   let killer: Promise<ProcessResult> | null = null;
@@ -148,19 +148,59 @@ export const startOwned = (
       ? undefined
       : "process group exit unconfirmed";
 
-  const settleStopped = async () => {
+  // NOTE: a descendant that holds the output pipes keeps `done` open after the process has exited.
+  const endStopped = async (budgetMs: number) => {
+    const inTime = await waitWithin(clock, done, budgetMs);
+
+    if (inTime) {
+      return { inTime, result: inTime };
+    }
+
+    release();
+
+    return {
+      inTime,
+      result: await waitWithin(clock, done, KILL_ESCALATION_MS),
+    };
+  };
+
+  const settleStopped = async (): Promise<Settled> => {
     const budgetMs = KILL_ESCALATION_MS + (windows ? 0 : graceMs);
     const since = clock.now();
 
-    const [result, killed] = await Promise.all([
-      waitWithin(clock, done, budgetMs),
-      killer === null ? null : waitWithin(clock, killer, budgetMs),
+    const [{ inTime, result }, killed] = await Promise.all([
+      endStopped(budgetMs),
+      !confirmTeardown || killer === null
+        ? null
+        : waitWithin(clock, killer, budgetMs),
     ]);
+
+    const settled = {
+      result: result ?? {
+        exit: null,
+        stdout: "",
+        stderrTail: "",
+        durationMs: timeoutMs + KILL_ESCALATION_MS,
+        truncated: false,
+      },
+      stop: stopped,
+    };
+
+    const notExited = `owned process tree ${pid} exit was not confirmed within ${budgetMs} ms`;
+
+    if (!confirmTeardown) {
+      return result
+        ? settled
+        : {
+            ...settled,
+            teardown: teardownOf(since, budgetMs, notExited),
+          };
+    }
 
     let unconfirmed: string | undefined;
 
-    if (!result) {
-      unconfirmed = `owned process tree ${pid} exit was not confirmed within ${budgetMs} ms`;
+    if (!inTime) {
+      unconfirmed = notExited;
     } else if (killerFailed) {
       unconfirmed = `owned process tree ${pid} teardown could not start`;
     } else if (windows && !killed) {
@@ -176,27 +216,12 @@ export const startOwned = (
     }
 
     return {
-      result: result ?? {
-        exit: null,
-        stdout: "",
-        stderrTail: "",
-        durationMs: timeoutMs + KILL_ESCALATION_MS,
-        truncated: false,
-      },
-      stop: stopped,
+      ...settled,
       teardown: teardownOf(since, budgetMs, unconfirmed),
     };
   };
 
   const settle = async (): Promise<Settled> => {
-    if (!confirmTeardown) {
-      const result = await done;
-
-      exited = true;
-
-      return { result, stop: stopped };
-    }
-
     const result = await Promise.race([done, stopStarted]);
 
     if (stopped || result === undefined) {
@@ -206,7 +231,7 @@ export const startOwned = (
     exited = true;
     cancelDeadline();
 
-    if (windows || pid <= 1) {
+    if (!confirmTeardown || windows || pid <= 1) {
       return { result };
     }
 

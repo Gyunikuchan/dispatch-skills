@@ -466,7 +466,7 @@ export const turnRowsOf = (run: RunFacts, units: readonly Unit[]) => {
   }));
 
   for (const i of run.invocations) {
-    if (!isLaunchedCli(i)) {
+    if (!couldSpend(i)) {
       continue;
     }
 

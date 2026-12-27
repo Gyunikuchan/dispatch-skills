@@ -333,7 +333,12 @@ export interface ProcessPort {
       onActivity?: () => void;
       onLine?: (line: string, fragment?: boolean) => void;
     }
-  ) => { pid: number; done: Promise<ProcessResult> };
+  ) => {
+    pid: number;
+    done: Promise<ProcessResult>;
+    /** Closes this side of the output pipes and stops the child from keeping this process alive, so `done` no longer waits for a descendant that holds them. Only for use after a stop; safe to call twice and after `done`. */
+    release: () => void;
+  };
   signal: (pid: number, signal: "SIGTERM" | "SIGKILL") => void;
   /** Settle only the invocation's POSIX group; false means exit is unconfirmed, not permission to remove its directory. */
   settleGroup: (pid: number, budgetMs: number) => Promise<boolean>;

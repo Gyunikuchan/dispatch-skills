@@ -10,6 +10,7 @@ import {
   opencode,
   prepareOpencode,
 } from "../../../skills/dispatch/scripts/platforms/opencode.ts";
+import { KILL_ESCALATION_MS } from "../../../skills/dispatch/scripts/platforms/process-policy.ts";
 import {
   IDLE_TIMEOUT_MS,
   launchDelegate,
@@ -676,6 +677,48 @@ test("an OpenCode run whose POSIX group is not settled fails after success, fail
   }
 });
 
+test("a stopped launch without teardown confirmation whose exit never settles ends as a timeout and starts no resume", async () => {
+  const h = harness(posix);
+  const run = launchDelegate(makeNudgeSpec("sess1"), idleReq, "cli", h.ports);
+
+  await flush();
+  h.clock.advance(IDLE_TIMEOUT_MS);
+  await flush();
+  // The teardown budget, then the wait that follows the release of the pipes.
+  h.clock.advance(2 * KILL_ESCALATION_MS);
+  await flush();
+  h.clock.advance(KILL_ESCALATION_MS);
+
+  const { outcome } = await run;
+  assert.match(
+    outcome.status === "fail" ? `${outcome.cls}: ${outcome.detail}` : "ok",
+    /^timeout: .*owned process tree 50 exit was not confirmed/u
+  );
+  assert.equal(h.launches.length, 1);
+});
+
+test("a stopped launch without teardown confirmation that exits does not settle its POSIX group", async () => {
+  const h = harness(posix);
+  let groups = 0;
+  h.ports.process.settleGroup = async () => {
+    groups += 1;
+
+    return await Promise.resolve(false);
+  };
+
+  const run = launchDelegate(claude, req, "cli", h.ports);
+
+  await flush();
+  h.clock.advance(req.timeoutMs);
+  h.finish(ok({ exit: null, stdout: "partial" }));
+  const { outcome } = await run;
+  assert.match(
+    outcome.status === "fail" ? `${outcome.cls}: ${outcome.detail}` : "ok",
+    /^timeout: timed out/u
+  );
+  assert.equal(groups, 0);
+});
+
 test("OpenCode spawn failures with no PID stay not-found and signal no process group", async () => {
   for (const timing of ["before-deadline", "deadline-race"] as const) {
     const h = harness(posix);
@@ -688,6 +731,7 @@ test("OpenCode spawn failures with no PID stay not-found and signal no process g
       done: new Promise<ProcessResult>((resolve) => {
         finish = resolve;
       }),
+      release: noop,
     });
 
     const request = {

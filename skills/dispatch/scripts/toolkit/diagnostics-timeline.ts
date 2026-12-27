@@ -18,7 +18,7 @@ import {
   reviewStageOf,
   reviewSubjectPrefix,
 } from "./domain/ids.ts";
-import { isLaunchedCli } from "./domain/launch-facts.ts";
+import { couldSpend } from "./domain/launch-facts.ts";
 import { stageAt, STAGE_ORDER } from "./domain/stages.ts";
 import type { HostStage, Milestone, PhaseMilestone } from "./domain/stages.ts";
 import { launchActivityOf } from "./domain/usage-units.ts";
@@ -536,7 +536,7 @@ const reviewerTurnsOf = (
     }
 
     for (const launch of run.launches) {
-      if (!isLaunchedCli(launch)) {
+      if (!couldSpend(launch)) {
         continue;
       }
 

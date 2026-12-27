@@ -139,6 +139,11 @@ export const nodeProcess: ProcessPort = {
     let stderr = "";
     let capTimer: ReturnType<typeof setTimeout> | undefined;
 
+    const closePipes = () => {
+      child.stdout.destroy();
+      child.stderr.destroy();
+    };
+
     const cancelCap = () => {
       if (capTimer) {
         return;
@@ -146,18 +151,17 @@ export const nodeProcess: ProcessPort = {
 
       const killer = killChildTree(child);
 
-      const release = () => {
-        child.stdout.destroy();
-        child.stderr.destroy();
+      const giveUp = () => {
+        closePipes();
         child.kill("SIGKILL");
       };
 
       capTimer = setTimeout(() => {
         // taskkill cannot find the descendants of a parent that already died; a killer that failed to start has an exit code.
         if (killer?.exitCode === null && killer.signalCode === null) {
-          killer.once("exit", release);
+          killer.once("exit", giveUp);
         } else {
-          release();
+          giveUp();
         }
       }, KILL_ESCALATION_MS);
     };
@@ -235,7 +239,14 @@ export const nodeProcess: ProcessPort = {
       });
     });
 
-    return { pid: child.pid ?? -1, done };
+    return {
+      pid: child.pid ?? -1,
+      done,
+      release: () => {
+        closePipes();
+        child.unref();
+      },
+    };
   },
   async settleGroup(pid, budgetMs) {
     if (

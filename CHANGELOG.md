@@ -30,6 +30,8 @@ Finish any open session on the version that started it.
 - Fewer context map checks are refused: outside `Coverage` and `Precedent`, only a backticked path with a line number is checked. `lint run --edit` also works beside `--class`, `--rationale`, `--affects` and `--diff-ref`.
 - `report render` now says why a story is invalid.
 - Your agent no longer repairs a native review reply that only has text before its JSON.
+- A stopped launch ends on time, even when a leftover process still holds its output, so a run no longer waits past its deadline for it.
+- Diagnostics: a quota refusal no longer counts as an unmeasured reviewer turn or an unknown response row, so reviewer turns stay exact.
 
 ## [0.9.4] - 2026-12-25
 

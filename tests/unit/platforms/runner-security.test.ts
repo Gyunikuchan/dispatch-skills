@@ -694,6 +694,7 @@ test("OpenCode Windows timeout waits for its owned taskkill process", async () =
         done: new Promise<ProcessResult>((resolve) => {
           finishTaskkill = resolve;
         }),
+        release: () => {},
       };
     }
 

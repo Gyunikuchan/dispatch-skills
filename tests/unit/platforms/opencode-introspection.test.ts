@@ -84,12 +84,17 @@ const world = (
                 over.killerHangs === true
                   ? deferred<ProcessResult>().promise
                   : Promise.resolve(ok()),
+              release: () => {},
             };
           }
 
           launches.push(argv);
 
-          return { pid: over.pid ?? 50, done: child.promise };
+          return {
+            pid: over.pid ?? 50,
+            done: child.promise,
+            release: () => {},
+          };
         },
         signal: (pid: number, signal: string) => {
           kill(`${pid}:${signal}`);
@@ -200,7 +205,7 @@ const scenarios: readonly {
 ];
 
 for (const scenario of scenarios) {
-  test(`OpenCode introspection: ${scenario.name} fails as ${scenario.cls} within the command deadline plus the kill grace`, async (t) => {
+  test(`OpenCode introspection: ${scenario.name} fails as ${scenario.cls} within the command deadline plus the teardown waits`, async (t) => {
     t.mock.timers.enable();
     const w = scenario.world();
     const steps: LifecycleStep[] = [];
@@ -218,6 +223,9 @@ for (const scenario of scenarios) {
     }
 
     if (scenario.exit === undefined) {
+      t.mock.timers.tick(1000);
+      await flush();
+      // The wait that follows the release of the pipes.
       t.mock.timers.tick(1000);
     } else {
       w.exit(sources(scenario.exit));

@@ -24,7 +24,7 @@ import type {
 } from "./diagnostics-types.ts";
 import type { DelegateResponseFacts } from "./diagnostics-usage.ts";
 import { DASH } from "./format.ts";
-import { isLaunchedCli } from "./launch-facts.ts";
+import { couldSpend } from "./launch-facts.ts";
 import {
   NOT_APPLICABLE_TEXT,
   costValueOf,
@@ -147,7 +147,7 @@ export const responseEvidence = (runs: readonly RunFacts[]) => {
     );
 
     for (const { phase, responses = [] } of run.invocations.filter(
-      isLaunchedCli
+      couldSpend
     )) {
       if (responses.length > 0) {
         rows.push(...responses.map(register));

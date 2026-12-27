@@ -4,6 +4,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { after, before, test } from "node:test";
+import { setTimeout as delay } from "node:timers/promises";
 
 import { nodeProcess } from "../../skills/dispatch/scripts/platforms/node-process.ts";
 import { removeReleasedTree } from "./helpers/released-tree.ts";
@@ -13,6 +14,8 @@ interface ProcessProgram {
   err?: string;
   exit?: number;
   hang?: true;
+  /** Leaves a detached process that holds stdout after the program ends. */
+  descendant?: true;
   /** The binary does not exist. */
   missing?: true;
 }
@@ -28,6 +31,8 @@ interface ProcessObservation {
   /** A process that did not exit 0, whether by code or by signal. */
   failed: boolean;
   created: string[];
+  /** The descendant still runs when `done` settles. */
+  descendantAlive: boolean;
 }
 
 interface ProcessScenario {
@@ -39,6 +44,8 @@ interface ProcessScenario {
   /** An empty argv must refuse before any process or log exists. */
   emptyArgv?: true;
   noLog?: true;
+  /** Releases the pipes once the program has exited. */
+  release?: true;
   /** Only these observation fields are compared; the others differ by design (for example, the exit of a tree killed at the cap). */
   expect: Partial<ProcessObservation>;
 }
@@ -106,6 +113,18 @@ const SCENARIOS: readonly ProcessScenario[] = [
     expect: { failed: true, truncated: false },
   },
   {
+    name: "settles after a release although a descendant holds stdout",
+    program: { out: [{ text: "held\n" }], descendant: true, exit: 3 },
+    capBytes: 1000,
+    release: true,
+    expect: {
+      exit: 3,
+      stdout: "held\n",
+      log: "held\n",
+      descendantAlive: true,
+    },
+  },
+  {
     name: "refuses an empty argv",
     program: {},
     capBytes: 1000,
@@ -131,7 +150,14 @@ after(async () => {
 });
 
 /** The Node program for `program`; it ends by itself, so no write races a `process.exit`. */
-const programScript = (program: ProcessProgram) => `
+const programScript = (program: ProcessProgram, pidFile: string) => `
+${
+  program.descendant === true
+    ? `const holder = require("node:child_process").spawn(process.execPath, ["-e", "setTimeout(() => {}, 30000)"], { detached: true, stdio: ["ignore", "inherit", "inherit"] });
+require("node:fs").writeFileSync(${JSON.stringify(pidFile)}, String(holder.pid));
+holder.unref();`
+    : ""
+}
 const steps = ${JSON.stringify(program.out ?? [])};
 const next = (at) => {
   if (at >= steps.length) {
@@ -147,14 +173,24 @@ const next = (at) => {
 next(0);
 `;
 
-const argvOf = ({ program, emptyArgv }: ProcessScenario) => {
+const argvOf = ({ program, emptyArgv }: ProcessScenario, pidFile: string) => {
   if (emptyArgv === true) {
     return [];
   }
 
   return program.missing === true
     ? ["dispatch-contract-missing-binary"]
-    : [process.execPath, "-e", programScript(program)];
+    : [process.execPath, "-e", programScript(program, pidFile)];
+};
+
+const isAlive = (pid: number) => {
+  try {
+    process.kill(pid, 0);
+
+    return true;
+  } catch {
+    return false;
+  }
 };
 
 const observe = async (scenario: ProcessScenario) => {
@@ -162,10 +198,11 @@ const observe = async (scenario: ProcessScenario) => {
   const logPath = path.join(root, "out.log");
   const lines: string[] = [];
   let activity = false;
+  const pidFile = path.join(root, "descendant.pid");
 
   const running = nodeProcess.start(
     {
-      argv: argvOf(scenario),
+      argv: argvOf(scenario, pidFile),
       env: Object.fromEntries(
         Object.entries(process.env).filter(
           (entry): entry is [string, string] => entry[1] !== undefined
@@ -190,7 +227,26 @@ const observe = async (scenario: ProcessScenario) => {
     nodeProcess.signal(running.pid, scenario.signal);
   }
 
+  if (scenario.release === true) {
+    while (lines.length === 0 || isAlive(running.pid)) {
+      // oxlint-disable-next-line eslint/no-await-in-loop -- waits for the program to write and exit.
+      await delay(20);
+    }
+
+    running.release();
+  }
+
   const { exit, stdout, truncated, stderrTail } = await running.done;
+  let descendantAlive = false;
+
+  if (scenario.program.descendant === true) {
+    const descendant = Number(fs.readFileSync(pidFile, "utf-8"));
+    descendantAlive = isAlive(descendant);
+
+    if (descendantAlive) {
+      process.kill(descendant, "SIGKILL");
+    }
+  }
 
   return {
     exit,
@@ -202,6 +258,7 @@ const observe = async (scenario: ProcessScenario) => {
     activity,
     failed: exit !== 0,
     created: fs.readdirSync(parentCwd).filter((file) => !existing.has(file)),
+    descendantAlive,
   } satisfies ProcessObservation;
 };
 

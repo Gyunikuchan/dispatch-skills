@@ -11,7 +11,8 @@ vp staged
 # ERE (grep -E): `\|` and `\?` in a basic-regex pattern are GNU extensions that degrade to
 # literals on BSD/BusyBox grep, silently skipping regeneration.
 # The manifest itself triggers too: `git commit <paths>` leaves a stale manifest in the real index.
-SKILL_PATTERN='skills/dispatch/(SKILL\.md|skill-hashes\.json|references/|scripts/)'
+# The root package.json triggers too: the manifest copies its version. Anchored, so no other package.json matches.
+SKILL_PATTERN='skills/dispatch/(SKILL\.md|skill-hashes\.json|references/|scripts/)|^package\.json$'
 
 if git diff --cached --name-only | grep -qE "$SKILL_PATTERN"; then
   # Hash the staged tree, not the working tree: unstaged skill edits (e.g. another

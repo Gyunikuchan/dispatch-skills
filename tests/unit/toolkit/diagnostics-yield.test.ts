@@ -1402,3 +1402,88 @@ test("a reviewer whose platform reports another model name has one row with its 
   assert.equal(rows[0]?.rounds, 1);
   assert.deepEqual(issues[0]?.rows, [0]);
 });
+
+/** The turns of the review round of one measured launch and one more launch, which `second` builds for the round's subject. */
+const roundTurnsWith = (second: (subject: string) => object) => {
+  const f = sessionFixture({ memory: true });
+
+  const review = "plan-quota-turns";
+  const subject = roundSubject(f.session, review, 1);
+
+  saveReviewedRound({
+    session: f.session,
+    review,
+    round: 1,
+    roster: [
+      rosterSlot("opencode[0]", "opencode"),
+      rosterSlot("opencode[1]", "opencode"),
+    ],
+    outcomes: [done("opencode[0]", "opencode", "model-a")],
+  });
+
+  captureRuns(f.session, [
+    {
+      ...attempt(subject, {
+        slot: "opencode[0]",
+        platform: "opencode",
+        model: "model-a",
+      }),
+      slotState: "done",
+      usage: { input: 10, output: 1, turns: 5 },
+      usageSource: "session",
+    },
+    second(subject),
+  ]);
+
+  const facts = sessionFacts(
+    f.session,
+    { records: [], lastSeq: 0 },
+    "complete"
+  );
+
+  return defined(facts.roundWorkload)[0];
+};
+
+const secondLaunch = (
+  subject: string,
+  extra: { outcome: string; responses?: object[] }
+) => ({
+  ...attempt(subject, {
+    slot: "opencode[1]",
+    platform: "opencode",
+    model: "model-b",
+  }),
+  ...extra,
+});
+
+test("a quota refusal leaves the reviewer turns of a round exact, while a timeout or a refusal with a partial response does not", () => {
+  const exact = roundTurnsWith((subject) =>
+    secondLaunch(subject, { outcome: "quota" })
+  );
+
+  assert.equal(exact?.reviewerTurns, 5);
+  assert.equal(exact?.reviewerTurnsUnmeasured, undefined);
+
+  const timedOut = roundTurnsWith((subject) =>
+    secondLaunch(subject, { outcome: "timeout" })
+  );
+
+  assert.equal(timedOut?.reviewerTurnsUnmeasured, 1);
+
+  const partial = roundTurnsWith((subject) =>
+    secondLaunch(subject, {
+      outcome: "quota",
+      responses: [
+        {
+          stage: "code review",
+          role: "delegate",
+          basis: "claude-assistant-message",
+          coverage: "partial",
+          observed: 3,
+        },
+      ],
+    })
+  );
+
+  assert.equal(partial?.reviewerTurnsUnmeasured, 1);
+});

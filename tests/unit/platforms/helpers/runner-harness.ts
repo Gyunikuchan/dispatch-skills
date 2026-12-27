@@ -255,7 +255,7 @@ export const harness = (
         }
 
         if (launch.argv[0] === "taskkill") {
-          return { pid: 99, done: Promise.resolve(ok()) };
+          return { pid: 99, done: Promise.resolve(ok()), release: noop };
         }
 
         return {
@@ -264,6 +264,7 @@ export const harness = (
           done: new Promise<ProcessResult>((resolve) => {
             finish = resolve;
           }),
+          release: noop,
         };
       },
       settleGroup: async () => await Promise.resolve(true),
@@ -323,6 +324,7 @@ export const immediatePorts = (
         return {
           pid: 7,
           done: Promise.resolve(pending.shift() ?? ok({ exit: 1, stdout: "" })),
+          release: noop,
         };
       },
       signal: noop,
