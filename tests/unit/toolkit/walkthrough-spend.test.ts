@@ -71,7 +71,7 @@ const page = (runs?: RunFacts[], priced: typeof pricer | null = pricer) =>
     {},
     ...measuredSections(
       runs ? { runs, pricer: priced ?? undefined } : { failure: "EACCES" }
-    )
+    ).sections.slice(0, 1)
   );
 
 const seen = (...args: Parameters<typeof page>) => visibleText(page(...args));

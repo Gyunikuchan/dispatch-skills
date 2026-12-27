@@ -59,18 +59,17 @@ export const yieldRowKey = (
   row: Pick<YieldRowFacts, "kind" | "platform" | "model" | "effort">
 ) => [row.kind, row.platform, row.model, row.effort ?? ""].join("\0");
 
-/** `undefined` outside the review rounds and for a launch that never ran or was refused for quota. */
-export const yieldRowOf = (i: InvocationFacts) => {
-  const native = i.surface === "native";
+export const yieldIdentityOf = (i: InvocationFacts) => ({
+  kind: i.surface === "native" ? ("native" as const) : ("platform" as const),
+  platform: i.platform,
+  model: i.model,
+  effort: i.effort ?? null,
+});
 
-  return i.reviewRound === undefined ||
-    isQuotaRefusal(i) ||
-    !(native ? i.nativeState === "completed" : i.launched)
+/** `undefined` outside the review rounds and for a launch that never ran or was refused for quota. */
+export const yieldRowOf = (i: InvocationFacts) =>
+  i.reviewRound === undefined ||
+  isQuotaRefusal(i) ||
+  !(i.surface === "native" ? i.nativeState === "completed" : i.launched)
     ? undefined
-    : {
-        kind: native ? ("native" as const) : ("platform" as const),
-        platform: i.platform,
-        model: i.model,
-        effort: i.effort ?? null,
-      };
-};
+    : yieldIdentityOf(i);

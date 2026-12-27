@@ -612,6 +612,111 @@ test("review yield reads earlier generations from slot texts and folds a repeat 
   assert.deepEqual(facts.yieldIssues, { distinct: 2, unresolved: 0 });
 });
 
+test("an issue carries the category, replaced mark and corrected severity of its canonical issue", () => {
+  const f = sessionFixture({ memory: true });
+
+  const review = "plan-rated";
+
+  saveReviewedRound({
+    session: f.session,
+    review,
+    round: 1,
+    generation: 2,
+    roster: [
+      rosterSlot("claude[0]", "claude", { model: "model-a" }),
+      rosterSlot("codex[0]", "codex", { model: "model-b" }),
+    ],
+    outcomes: [done("claude[0]", "claude", "model-a")],
+    findings: [
+      finding("R1-F001", { severity: "MUST", sources: ["claude[0]"] }),
+      {
+        ...finding("R1-F002", { severity: "SHOULD", sources: ["codex[0]"] }),
+        category: "security",
+      },
+      {
+        ...finding("R1-F003", { sources: ["codex[0]"] }),
+        category: "style",
+      },
+    ],
+  });
+  writeJson(
+    slotPath(roundDirectory(f.session, review, 1), "codex[0]"),
+    done(
+      "codex[0]",
+      "codex",
+      "model-b",
+      failureReport("the review scope omits the migration step")
+    )
+  );
+
+  const corrected = ruling(1, review, "R1-F001", "accepted");
+
+  const fold: Fold = {
+    records: [
+      {
+        ...corrected,
+        data: { ...corrected.data, impact: "minor", trigger: "realistic" },
+      },
+      ruling(2, review, "R1-F001", "accepted"),
+      ruling(3, review, "R1-F002", "duplicate", "Duplicate of R1-F001."),
+    ],
+    lastSeq: 3,
+  };
+
+  const { issues: facts } = defined(
+    sessionFacts(f.session, fold, "complete").reviewYield
+  );
+
+  assert.deepEqual(
+    facts.map((issue) => [
+      shortKey(issue.key),
+      issue.severity,
+      issue.category,
+      issue.replaced ?? false,
+    ]),
+    [
+      ["g2/R1-F001", "CONSIDER", "correctness", false],
+      // The duplicate takes the values of its original.
+      ["g2/R1-F002", "CONSIDER", "correctness", false],
+      // An unknown category drops the field, never the issue.
+      ["g2/R1-F003", "SHOULD", undefined, false],
+      ["g1/R1-F001", "MUST", "correctness", true],
+    ]
+  );
+});
+
+test("a fault of a review record counts apart from a fault of another record", () => {
+  const f = sessionFixture({ memory: true });
+
+  const review = "plan-faults";
+
+  saveReviewedRound({
+    session: f.session,
+    review,
+    round: 1,
+    roster: [rosterSlot("claude[0]", "claude", { model: "model-a" })],
+    outcomes: [done("claude[0]", "claude", "model-a")],
+  });
+  writeCapture(f.session, "broken.json", "{broken");
+
+  const factsOf = () =>
+    sessionFacts(f.session, { records: [], lastSeq: 0 }, "complete");
+
+  const before = factsOf();
+
+  assert.equal(before.collection.corrupt, 1);
+  assert.equal(before.reviewRecordFaults, undefined);
+
+  writeJson(slotPath(roundDirectory(f.session, review, 1), "claude[0]"), {
+    state: "done",
+  });
+
+  const after = factsOf();
+
+  assert.equal(after.reviewRecordFaults, 1);
+  assert.equal(after.collection.corrupt, 2);
+});
+
 test("an earlier-generation repeat folds through the alternate tags of the current finding", () => {
   const f = sessionFixture({ memory: true });
 

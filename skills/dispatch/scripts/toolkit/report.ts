@@ -17,6 +17,7 @@ import { sessionRegularFile } from "./contained-path.ts";
 import { coverageState } from "./coverage.ts";
 import { storyCause, storyRefusal } from "./delivery-gates.ts";
 import { measureRun, writeMeasured } from "./diagnostics.ts";
+import { opt } from "./domain/defined.ts";
 import { joinWarnings } from "./domain/format.ts";
 import { renderHtml, visibleText } from "./domain/html.ts";
 import {
@@ -250,7 +251,8 @@ const changeAction = {
 const materialize = (
   ctx: HandlerContext,
   snapshot: Snapshot,
-  story: StoryState
+  story: StoryState,
+  foundBy: ReadonlyMap<string, readonly string[]>
 ) => {
   const { plan, landed, integration, history } = snapshot;
 
@@ -441,6 +443,7 @@ const materialize = (
       ...(row.downgradedFrom !== undefined && {
         downgradedFrom: row.downgradedFrom,
       }),
+      ...opt("reviewers", foundBy.get(row.issueKey)),
       confirmed: snapshot.rejectionConfirmations.some(
         (state) =>
           state.state === "confirmed" &&
@@ -525,9 +528,6 @@ const publishReport = (
   diagnostics: boolean,
   squash?: { commits: number }
 ) => {
-  const { view, value } = materialize(ctx, snapshot, story);
-  const { file, relative } = walkthroughPaths(ctx.session, snapshot);
-
   const measurement = measureRun(ctx.session, snapshot.fold, outcome, {
     manifest: ctx.manifest,
     host: ctx.host,
@@ -535,7 +535,10 @@ const publishReport = (
     deps: ctx.deps,
   });
 
-  const page = walkthroughPage(view, measuredSections(measurement));
+  const { sections, reviewers } = measuredSections(measurement);
+  const { view, value } = materialize(ctx, snapshot, story, reviewers);
+  const { file, relative } = walkthroughPaths(ctx.session, snapshot);
+  const page = walkthroughPage(view, sections);
 
   writeAtomic(file, `<!doctype html>${renderHtml(page)}`);
 

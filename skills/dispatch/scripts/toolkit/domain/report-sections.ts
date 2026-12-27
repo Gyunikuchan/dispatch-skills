@@ -603,6 +603,8 @@ export const sectionsOf = (
   const yieldBuckets = new Map<string, YieldBucket>();
 
   const yieldIssues = new Map<string, YieldIssueFacts>();
+  /** The reviewers of each finding, by row key. */
+  const findingReviewers = new Map<string, readonly string[]>();
 
   for (const [runIndex, run] of runs.entries()) {
     const attemptsByRow = Map.groupBy(run.invocations, (i) => {
@@ -668,6 +670,10 @@ export const sectionsOf = (
 
     for (const issue of run.reviewYield?.issues ?? []) {
       yieldIssues.set(issue.canonical, issue);
+      findingReviewers.set(
+        issue.key,
+        issue.rows.map((index) => yieldRowKey(defined(buckets[index]).row))
+      );
 
       for (const index of issue.rows) {
         buckets[index]?.held.add(issue.canonical);
@@ -727,7 +733,7 @@ export const sectionsOf = (
         costPerAccepted: costPerAcceptedValueOf(accepted, totalCost),
       };
 
-      return { units, totalCost, value };
+      return { units, totalCost, value, row, held };
     })
     .toSorted(
       (a, b) =>
@@ -737,6 +743,14 @@ export const sectionsOf = (
         a.value.model.localeCompare(b.value.model) ||
         a.value.effort.localeCompare(b.value.effort)
     );
+
+  // The issue fact of a canonical key names one finding's reviewers only, so the reviewers come from the rows that hold it.
+  const distinctIssues = [...holders.keys()].map((key) => ({
+    ...defined(yieldIssues.get(key)),
+    reviewers: yieldEntries.flatMap(({ row, held }) =>
+      held.has(key) ? yieldRowKey(row) : []
+    ),
+  }));
 
   const raisedTotal = noSeverities();
 
@@ -920,6 +934,8 @@ export const sectionsOf = (
   return {
     yieldEntries,
     yieldTotal,
+    distinctIssues,
+    findingReviewers,
     timing,
     workload,
     hasReviewHealth,

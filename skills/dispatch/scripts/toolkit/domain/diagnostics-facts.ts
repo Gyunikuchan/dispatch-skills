@@ -66,6 +66,11 @@ import {
 import type { FieldsOf, Gate, Infer } from "./gate.ts";
 import { INTEGRATION_REVIEW, REVIEW_KINDS } from "./ids.ts";
 import {
+  REQUIRED_RULES_BY_CONSUMER,
+  TAGS_WITHOUT_FAMILY,
+} from "./quality-families.ts";
+import type { ReviewTag } from "./quality-families.ts";
+import {
   byRulingState,
   DECISIVE_RULINGS,
   noSeverities,
@@ -428,15 +433,28 @@ const yieldRow = object({
 
 export type YieldRowFacts = Infer<typeof yieldRow>;
 
+/** The categories that a parsed finding can have; `spec` findings count as `intent`. */
+export type IssueCategory = Exclude<ReviewTag, "spec"> | "uncategorized";
+
+const ISSUE_CATEGORIES: readonly IssueCategory[] = [
+  ...new Set(Object.values(REQUIRED_RULES_BY_CONSUMER).flat()),
+  ...TAGS_WITHOUT_FAMILY,
+  "uncategorized" as const,
+].filter((tag) => tag !== "spec");
+
+export const issueCategory = oneOf(ISSUE_CATEGORIES);
+
 /**
  * One finding of a round generation. `canonical` is the key of the issue it counts under: its own key, its original's when it is a duplicate, or a later generation's issue that repeats it.
- * `severity` and `ruling` are the canonical issue's; `ruling` is absent unless accepted or rejected. `rows` index `YieldFacts.rows`.
+ * `severity`, `ruling`, `category` and `replaced` (an issue of a superseded generation) are the canonical issue's; `ruling` is absent unless accepted or rejected. `rows` index `YieldFacts.rows`.
  */
 const yieldIssue = object({
   key: yieldIssueKey,
   canonical: yieldIssueKey,
   severity: oneOf(SEVERITIES),
   ruling: optional(oneOf(DECISIVE_RULINGS)),
+  category: optional(issueCategory),
+  replaced: optional(flag),
   rows: listOf(count),
 });
 
@@ -619,6 +637,8 @@ const runFacts = object({
     )
   ),
   relaunches: tally,
+  /** Faults of the review records alone, which `collection` counts together with the other records. */
+  reviewRecordFaults: optional(positive),
   os: token,
   verb: optional(
     oneOf(["spec", "design", "plan", "review", "verify", "implement"] as const)

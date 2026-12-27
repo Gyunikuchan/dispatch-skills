@@ -6,6 +6,9 @@ import { costValueText } from "./domain/report-values.ts";
 
 export const UNMEASURED = "not measured";
 
+export const numberOf = (count: CountValue) =>
+  "value" in count ? count.value : undefined;
+
 export const countText = (
   count: CountValue,
   format: (value: number) => string = String
@@ -45,7 +48,12 @@ export const bar = (css: string, segments: readonly HtmlNode[]) =>
 export const legendKey = (css: string, label: string) =>
   el("span", {}, el("i", { class: css }), label);
 
-export const figure = (label: string, value: string, incomplete = false) =>
+export const figure = (
+  label: string,
+  value: string,
+  incomplete = false,
+  note = ""
+) =>
   el(
     "div",
     {},
@@ -54,10 +62,20 @@ export const figure = (label: string, value: string, incomplete = false) =>
       "dd",
       value === UNMEASURED ? { class: "gap" } : {},
       value,
-      ...gapMark(incomplete)
+      ...gapMark(incomplete),
+      ...(note === "" ? [] : [el("small", {}, note)])
     )
   );
 
-/** The style of the parts hangs on this class. */
-export const measuredSection = (title: string, ...children: HtmlNode[]) =>
-  el("section", { class: "spend" }, el("h2", {}, title), ...children);
+/** The style of the parts hangs on the class `spend`; `css` adds to it. */
+export const measuredSection = (
+  title: string,
+  children: readonly HtmlNode[],
+  css = ""
+) =>
+  el(
+    "section",
+    { class: `spend ${css}`.trim() },
+    el("h2", {}, title),
+    ...children
+  );

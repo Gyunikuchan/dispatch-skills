@@ -26,6 +26,7 @@ import {
   legendKey,
   markedCost,
   measuredSection,
+  numberOf,
   segment,
 } from "./walkthrough-parts.ts";
 
@@ -84,9 +85,6 @@ const UTC_TIME = new Intl.DateTimeFormat("en-GB", {
 });
 
 // SECTION: values
-
-const numberOf = (count: CountValue) =>
-  "value" in count ? count.value : undefined;
 
 const waitText = (ms: number) => (ms === 0 ? "none" : formatDuration(ms));
 
@@ -607,18 +605,16 @@ const agentFold = (data: ReportData) => {
 const TITLE = "Cost and time";
 
 export const unmeasuredSpend = (reason: string) =>
-  measuredSection(
-    TITLE,
-    el("p", {}, `Cost and time were not measured: ${reason}.`)
-  );
+  measuredSection(TITLE, [
+    el("p", {}, `Cost and time were not measured: ${reason}.`),
+  ]);
 
 export const spendSection = (data: ReportData) => {
   const { runs, summaryValues: summary } = data;
   const agents = agentsStarted(data);
   const stages = rankStages(data);
 
-  return measuredSection(
-    TITLE,
+  return measuredSection(TITLE, [
     figures(runs, summary, agents),
     ...takeaway(stages[0]?.value, summary),
     el(
@@ -633,6 +629,6 @@ export const spendSection = (data: ReportData) => {
       "p",
       { class: "meta" },
       `Cost is an estimate at list price; a subscription may bill less.${countedUpTo(runs, "low" in summary.cost)} ${gapNotes(runs, summary, agents)}`
-    )
-  );
+    ),
+  ]);
 };

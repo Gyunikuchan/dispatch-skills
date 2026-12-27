@@ -5,12 +5,14 @@ import type {
   RoundGeneration,
 } from "./diagnostics-rounds.ts";
 import { recordedAsNative, recordedModel } from "./diagnostics-rounds.ts";
+import { opt } from "./domain/defined.ts";
 import { yieldIssueKeyOf } from "./domain/diagnostic-events.ts";
 import type {
   InvocationFacts,
   RunFacts,
   YieldRowFacts,
 } from "./domain/diagnostics-facts.ts";
+import { issueCategory } from "./domain/diagnostics-facts.ts";
 import {
   matchFinding,
   collectFindings,
@@ -27,10 +29,11 @@ import {
 import { parseReport } from "./domain/review-reply.ts";
 import {
   duplicateOriginal,
+  effectiveSeverity,
+  findingRulings,
   isDecisiveRuling,
   isOmittedRating,
   isSeverity,
-  latestRuling,
   noSeverities,
 } from "./domain/severity.ts";
 import type { DecisiveRuling, Severity } from "./domain/severity.ts";
@@ -44,6 +47,9 @@ interface IssueDraft {
   key: string;
   severity: Severity;
   ruling?: DecisiveRuling;
+  category?: ReturnType<typeof issueCategory>;
+  /** Only a superseded generation holds it, so it can never get a ruling. */
+  replaced?: true;
   identity?: Parameters<typeof matchFinding>[0];
   rows: Set<string>;
   /** The issue this one repeats: its original when ruled `duplicate`, else the matching issue of a later generation. */
@@ -215,14 +221,19 @@ export const reviewYieldFacts = (
 
           const subject = reviewSubject(round.review, item.id);
 
-          const ruled = latestRuling(rulings, round.review, item.id)?.data;
+          const history = findingRulings(rulings, round.review, item.id);
+          const ruled = history.at(-1)?.data;
 
           const verdict = ruled?.ruling;
           const rationale = ruled?.rationale;
 
           const issue: IssueDraft = {
             key: keyOf(item.id),
-            severity,
+            severity: effectiveSeverity({ ...item, severity }, history),
+            ...opt(
+              "category",
+              issueCategory(isRecord(item) ? item["category"] : undefined)
+            ),
             rows: voiceRows(generation, item.sources ?? []),
             ...(isDecisiveRuling(verdict) && { ruling: verdict }),
             ...(isRecord(item) &&
@@ -283,6 +294,8 @@ export const reviewYieldFacts = (
         return {
           key: keyOf(f.id),
           severity: f.severity,
+          ...opt("category", issueCategory(f.category)),
+          replaced: true,
           identity,
           rows: voiceRows(generation, f.sources),
           ...(next && { next }),
@@ -329,6 +342,8 @@ export const reviewYieldFacts = (
       canonical: canonical.key,
       severity: canonical.severity,
       ...(canonical.ruling && { ruling: canonical.ruling }),
+      ...opt("category", canonical.category),
+      ...opt("replaced", canonical.replaced),
       rows: [...issue.rows]
         .map((key) => present(index.get(key), "yield row"))
         .toSorted((a, b) => a - b),

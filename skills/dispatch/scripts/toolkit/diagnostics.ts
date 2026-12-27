@@ -50,6 +50,7 @@ import { reviewYieldFacts } from "./diagnostics-yield.ts";
 import { opt } from "./domain/defined.ts";
 import { REFUSED_REQUESTS } from "./domain/diagnostic-events.ts";
 import type { RunFacts } from "./domain/diagnostics-facts.ts";
+import { positive } from "./domain/diagnostics-gates.ts";
 import { serializeDiagnostics } from "./domain/diagnostics-json.ts";
 import { comparedRunOf } from "./domain/diagnostics-model.ts";
 import { renderDiagnostics } from "./domain/diagnostics-render.ts";
@@ -391,6 +392,8 @@ const readRun = (
   };
 
   const rounds = readReviewedRounds(session, report);
+  // Only the review records have reported so far; `collection` mixes them with the other records.
+  const reviewRecordFaults = problems.corrupt + problems.unreadable;
   const places = placesOf(rounds);
   const dropped = droppedSpans(fold);
   const { captures: stored, ...store } = readStore();
@@ -519,6 +522,7 @@ const readRun = (
     reviews: rounds.flatMap((round) => reviewFacts(round, fold) ?? []),
     ...(reviewChoices.length && { reviewChoices }),
     ...reviewYieldFacts(rounds, invocations, runOf, fold),
+    ...opt("reviewRecordFaults", positive(reviewRecordFaults)),
     ...(rounds.length && {
       roundTiming: roundTimingOf(rounds, runOf),
       roundWorkload: roundWorkloadOf(rounds, windows, runOf, hosts),

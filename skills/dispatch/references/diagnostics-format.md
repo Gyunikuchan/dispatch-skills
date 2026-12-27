@@ -1,6 +1,6 @@
 # Diagnostics report format
 
-`diagnostics.md` is the fifth canonical document, beside `spec`, `design`, `plan` and `walkthrough` (an HTML page for people); it exists when diagnostics are on ([document layers](spec-stage.md#readers-and-document-layers)). The walkthrough page shows its own `Cost and time` section from the same measurement, with diagnostics on or off.
+`diagnostics.md` is the fifth canonical document, beside `spec`, `design`, `plan` and `walkthrough` (an HTML page for people); it exists when diagnostics are on ([document layers](spec-stage.md#readers-and-document-layers)). The walkthrough page shows its own `Cost and time` and `Reviews` sections from the same measurement, with diagnostics on or off.
 
 ## JSON output and write rules
 
