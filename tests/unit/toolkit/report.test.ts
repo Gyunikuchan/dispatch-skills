@@ -5,6 +5,7 @@ import { test } from "node:test";
 
 import { readManifest } from "../../../skills/dispatch/scripts/lib/session.ts";
 import { storyRefusal } from "../../../skills/dispatch/scripts/toolkit/delivery-gates.ts";
+import { parseDiagnostics } from "../../../skills/dispatch/scripts/toolkit/domain/diagnostics-json.ts";
 import { liteNoteKey } from "../../../skills/dispatch/scripts/toolkit/domain/ids.ts";
 import { formatFixCommit } from "../../../skills/dispatch/scripts/toolkit/fix-commit.ts";
 import { appendRecords } from "../../../skills/dispatch/scripts/toolkit/ledger-append.ts";
@@ -78,8 +79,12 @@ const HEAD = "a".repeat(40);
 const fixture = async (count = 4, source = reportPlan(count)) =>
   await reportFixture(source);
 
-const completeFixture = async (f: Awaited<ReturnType<typeof fixture>>) => {
+const completeFixture = async (
+  f: Awaited<ReturnType<typeof fixture>>,
+  files: Record<string, string> = {}
+) => {
   const repo = await openIntegration(f);
+  const { head } = await repo.commit(files);
   const plan = loadPlan(foldLedger(f.session), readManifest(f.session));
 
   const waived = [
@@ -102,7 +107,7 @@ const completeFixture = async (f: Awaited<ReturnType<typeof fixture>>) => {
     );
   }
 
-  await recordDelivered(f, repo.head);
+  await recordDelivered(f, head);
 
   return repo;
 };
@@ -753,6 +758,69 @@ test("report render diagnostics toggle honors config setting for render and comp
   );
 });
 
+const sizeOf = (f: { session: string }) => {
+  const { files, added, removed } = readJson(
+    diagnosticsJsonPath(f),
+    withFields({
+      summary: withFields({
+        delivered: withFields({
+          files: jsonObject,
+          added: jsonObject,
+          removed: jsonObject,
+        }),
+      }),
+    })
+  ).summary.delivered;
+
+  return { files, added, removed };
+};
+
+test("the delivered size is that of the walkthrough's files, and unmeasured without a delivery or after a failed read", async () => {
+  const f = await fixture(1);
+  enableDiagnostics(f);
+  const unmeasured = { state: "unavailable" };
+  const none = { files: unmeasured, added: unmeasured, removed: unmeasured };
+
+  await invoke(f, "report", "render");
+  assert.deepEqual(sizeOf(f), none);
+
+  // A binary file counts as a file without lines.
+  const repo = await completeFixture(f, { "logo.bin": "\0\u0001\0" });
+  const completed = await invoke(f, "report", "complete");
+  assert.equal(completed.exit, 0, completed.output.summary);
+
+  const size = {
+    files: { state: "exact", value: 2 },
+    added: { state: "exact", value: 1 },
+    removed: { state: "exact", value: 0 },
+  };
+
+  assert.deepEqual(sizeOf(f), size);
+  assert.match(pageOf(f), /2 files changed, 1 line added, 0 removed/u);
+
+  fs.rmSync(diagnosticsJsonPath(f));
+  await invoke(f, "diagnostics", "render");
+  assert.deepEqual(sizeOf(f), size);
+
+  repo.git.fail((args) => args.includes("--numstat"), {
+    stderr: "fatal: unreadable",
+  });
+  const rendered = await invoke(f, "diagnostics", "render");
+  assert.equal(rendered.exit, 0, rendered.output.summary);
+  assert.deepEqual(sizeOf(f), none);
+
+  fs.writeFileSync(
+    path.join(f.skillRoot, "config.local.jsonc"),
+    JSON.stringify(minimalConfig({ diagnostics: false }))
+  );
+  f.deps.run = () => {
+    throw new Error("diagnostics off starts no Git");
+  };
+
+  const off = await invoke(f, "diagnostics", "render");
+  assert.equal(off.exit, 0);
+});
+
 const sectionOf = (f: { session: string }) =>
   defined(/<section class="spend">.*?<\/section>/su.exec(pageOf(f))?.[0]);
 
@@ -964,10 +1032,13 @@ test("diagnostics damage cannot suppress successful report completion", async ()
   writeCapture(f.session, "broken.json", { notACapture: true });
   const rendered = await invoke(f, "report", "render");
   assert.equal(rendered.exit, 0);
-  assert.match(
-    fs.readFileSync(path.join(f.session, "diagnostics.md"), "utf-8"),
-    /Collection health: partial/u
+
+  const stored = parseDiagnostics(
+    fs.readFileSync(path.join(f.session, "diagnostics.json"), "utf-8")
   );
+
+  assert.ok("report" in stored);
+  assert.equal(stored.report.provenance?.collection?.state, "partial");
   fs.rmSync(path.join(f.session, "diagnostics.md"));
   fs.mkdirSync(path.join(f.session, "diagnostics.md"));
   const result = await invoke(f, "report", "complete");

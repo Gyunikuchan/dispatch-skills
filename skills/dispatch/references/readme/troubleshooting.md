@@ -113,9 +113,9 @@ On the walkthrough page, the `Cost and time` and `Reviews` sections work with di
 - The page was rendered on a machine that does not hold the host transcripts, or after the host deleted them: render on the machine that holds them.
 - The host does not date your messages, so it has no waiting time.
 
-The waiting time is an estimate from the main agent's own records; [its limits](../diagnostics-format.md#tier-1-dashboard) say when it reads too long or too short.
+The waiting time is an estimate from the main agent's own records; [its limits](../diagnostics-format.md#time) say when it reads too long or too short.
 
-In `diagnostics.md`, `—` marks an unavailable value, `n/a` marks a cell with no meaning, `≥` marks a lower bound, and `~` marks a cost estimate in USD. `partial` names a gap measured in the run, which the Summary `Gaps` line states in words; a run without one is not partial. A warning that the cost is too low means that some calls used a priced extra, such as fast mode, which Dispatch prices at the standard rate. Open the fold `How many tokens and dollars went to each platform, stage and model?` for `Rate basis`, `Cost notes` and `Collection health` to locate pricing or collection gaps. A comparison with earlier runs counts only reports in the current format; render an older report again to count it. Review `diagnostics.md` before sharing it; it is not uploaded automatically.
+In `diagnostics.md`, `—` marks a value that was not measured and `≥` a lower bound; costs are list-price estimates. `partial` names a gap measured in the run, which the Summary `Measurement gaps` line states in words. A warning that the cost is too low means that some calls used a priced extra, such as fast mode, which Dispatch prices at the standard rate. For pricing or collection gaps, ask your host agent to read `provenance.rateBasis`, `provenance.collection` and the `costNotes` in `diagnostics.json`. A comparison with earlier runs counts only reports in the current format; render an older report again to count it.
 
 Two gaps you can close:
 
@@ -123,5 +123,11 @@ Two gaps you can close:
 - `host sessions unread <n>`: render on the machine that holds the transcripts, or accept the lower bound.
 
 For each reason, collection note and measurement limit, see the [diagnostics report format](../diagnostics-format.md).
+
+## Share a diagnostics report
+
+To report a cost, speed or quality problem of Dispatch, send the maintainer `diagnostics.md` and `diagnostics.json` from the session folder. The first is enough to start; the second holds every row.
+
+They hold no project content: no source, objective, command, file name or path of your repository, and no identity. They hold shipped Dispatch file names, your configured models and settings, the Dispatch version, your operating system, counts, times, costs and your host agent's notes on Dispatch. The notes and the grounding lines are free text. Dispatch refuses absolute paths, URLs, emails, UUIDs and secrets in them, but cannot recognise every project detail, so read `Findings` and `Grounding` before you send the files. Nothing is uploaded automatically.
 
 See [Configure Dispatch](configuration.md) and [Workspaces](concepts.md).

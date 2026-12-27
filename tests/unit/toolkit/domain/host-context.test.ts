@@ -14,6 +14,7 @@ const transcript = () => {
   const records: unknown[] = [];
   let cached = 0;
   let serial = 0;
+  let repeat: ((content: unknown[]) => void) | undefined;
 
   const reply = (
     content: unknown[] = [],
@@ -21,7 +22,8 @@ const transcript = () => {
   ) => {
     serial += 1;
     cached = read + write;
-    records.push({
+
+    const record = {
       type: "assistant",
       timestamp: new Date(serial * 100).toISOString(),
       message: {
@@ -35,7 +37,15 @@ const transcript = () => {
           cache_creation_input_tokens: write,
         },
       },
-    });
+    };
+
+    records.push(record);
+    repeat = (more) => {
+      records.push({
+        ...record,
+        message: { ...record.message, content: more },
+      });
+    };
   };
 
   const use = (name: string, input: JsonObject) => {
@@ -61,6 +71,15 @@ const transcript = () => {
     records.push({ type: "user", ...fields, message: { content } });
   };
 
+  /** Another transcript entry of the last message, which repeats its usage. */
+  const again = (content: unknown[]) => {
+    repeat?.(content);
+  };
+
+  const compact = () => {
+    records.push({ type: "system", subtype: "compact_boundary" });
+  };
+
   const attachment = (fields: JsonObject) => {
     records.push({ type: "attachment", attachment: fields });
   };
@@ -77,20 +96,35 @@ const transcript = () => {
   const store = () =>
     usageFs({ "/home/.claude/projects/p/host.jsonl": lines(...records) });
 
-  const sources = () => {
+  const sources = (
+    startMs = 0,
+    isOwned?: (message: { atMs: number }) => boolean
+  ) => {
     const read = readSessionTree(
       "claude",
       { ...query, endMs: 1_000_000 },
       store()
     );
 
-    return contextSources(defined(read.contextMessages), {
-      startMs: 0,
-      endMs: 1_000_000,
-    });
+    return contextSources(
+      defined(read.contextMessages),
+      { startMs, endMs: 1_000_000 },
+      isOwned
+    );
   };
 
-  return { reply, use, result, user, attachment, run, store, sources };
+  return {
+    reply,
+    use,
+    result,
+    user,
+    again,
+    compact,
+    attachment,
+    run,
+    store,
+    sources,
+  };
 };
 
 const notification = { origin: { kind: "task-notification" } };
@@ -189,14 +223,14 @@ test("context sources: each cause of new context lands in its group", () => {
     ],
     [
       "other-tool-results",
-      undefined,
+      "other tools",
       (t) => {
         t.run(t.use("mcp__private_server__query", { command: "private text" }));
       },
     ],
     [
       "other-tool-results",
-      undefined,
+      "file reads",
       (t) => {
         t.run(
           t.use("Read", {
@@ -207,7 +241,7 @@ test("context sources: each cause of new context lands in its group", () => {
     ],
     [
       "other-tool-results",
-      undefined,
+      "shell",
       (t) => {
         t.run(t.use("Bash", { command: "node dispatch.ts private text" }));
       },
@@ -241,7 +275,12 @@ test("context sources: each cause of new context lands in its group", () => {
     const { rows } = t.sources();
 
     // The session's first message is mixed, so a mixed cause joins its row.
-    const first = { group: "mixed-or-unknown", tokens: 100, calls: 1 };
+    const first = {
+      group: "mixed-or-unknown",
+      tokens: 100,
+      calls: 1,
+      rereadTokens: 100,
+    };
 
     assert.deepEqual(
       rows,
@@ -254,6 +293,7 @@ test("context sources: each cause of new context lands in its group", () => {
               ...(name !== undefined && { name }),
               tokens: 100,
               calls: 1,
+              rereadTokens: 0,
             },
           ]
     );
@@ -288,7 +328,7 @@ test("context sources: no command, path, skill or message of a transcript leaves
     fs: t.store(),
   });
 
-  assert.equal(host.contextSources?.rows.length, 3);
+  assert.equal(host.contextSources?.rows.length, 5);
   assert.equal(delegate.complete, true);
   assert.doesNotMatch(JSON.stringify([host, delegate]), /ann|private|secret/u);
 });
@@ -303,11 +343,28 @@ test("context sources: own output comes first, a rebuilt cache is rewritten and 
 
   assert.deepEqual(t.sources(), {
     rows: [
-      { group: "mixed-or-unknown", tokens: 1000, calls: 1 },
-      { group: "own-output", tokens: 30, calls: 1 },
-      { group: "other-tool-results", tokens: 70, calls: 1 },
+      {
+        group: "mixed-or-unknown",
+        tokens: 1000,
+        calls: 1,
+        rereadTokens: 0,
+      },
+      { group: "own-output", tokens: 30, calls: 1, rereadTokens: 0 },
+      {
+        group: "other-tool-results",
+        name: "shell",
+        tokens: 70,
+        calls: 1,
+        rereadTokens: 0,
+      },
     ],
     rewritten: 1000,
+    turns: 2,
+    averageContext: 1050,
+    largestContext: 1100,
+    compactions: 0,
+    toolTurns: 1,
+    singleCallTurns: 1,
   });
 });
 
@@ -371,6 +428,100 @@ test("context sources: causes that enter together share the tokens by the length
       ["mixed-or-unknown", 0, 0],
       ["agent-replies", 50, 1],
       ["other-tool-results", 50, 1],
+    ]
+  );
+});
+
+/** Re-read tokens of each row by its name, or by its group when it has none. */
+const rereadOf = ({ rows }: ReturnType<typeof contextSources>) =>
+  Object.fromEntries(
+    rows.map((row) => [row.name ?? row.group, row.rereadTokens])
+  );
+
+/** One message with two tools and one MCP tool, an expired cache, a full read and a compaction. */
+const longSession = () => {
+  const t = transcript();
+  const shell = t.use("Bash", { command: "ls" });
+  const file = t.use("Read", { file_path: "/home/ann/a.ts" });
+  const server = t.use("mcp__private_server__query", {});
+  t.reply([shell], { write: 1000 });
+  t.again([file]);
+  t.result(shell);
+  t.result(file);
+  t.reply([server], { write: 200 });
+  t.result(server);
+  t.reply([], { write: 1300, read: 0 });
+  t.reply([], { write: 100, read: 1300 });
+  t.compact();
+  t.reply([], { write: 500, read: 300 });
+  t.reply([], { write: 100, read: 800 });
+
+  return t;
+};
+
+test("context sources: each later message reads a source again until a compaction", () => {
+  const sources = longSession().sources();
+
+  assert.deepEqual(rereadOf(sources), {
+    "mixed-or-unknown": 2000,
+    shell: 100,
+    "file reads": 100,
+    "other tools": 100,
+  });
+  assert.doesNotMatch(JSON.stringify(sources), /private|server|ann/u);
+});
+
+test("context sources: turns, prompts, compactions and single-call turns come from the transcript", () => {
+  const { rows, rewritten, ...counts } = longSession().sources();
+
+  // Prompts of 1000, 1200, 1300, 1400, 800 and 900; the first message made two calls.
+  assert.deepEqual(counts, {
+    turns: 6,
+    averageContext: 1100,
+    largestContext: 1400,
+    compactions: 1,
+    toolTurns: 2,
+    singleCallTurns: 1,
+  });
+});
+
+test("context sources: context from before the window belongs to no row, and the reads scale to what the rows hold", () => {
+  const t = transcript();
+  const shell = t.use("Bash", { command: "ls" });
+  t.reply([shell], { write: 1000 });
+  t.result(shell);
+  t.reply([], { write: 200 });
+  t.reply([], { write: 100, read: 150 });
+  t.reply([], { write: 100, read: 5000 });
+
+  // The 1,200 cached tokens of the window's first message are all from before it.
+  assert.deepEqual(rereadOf(t.sources(150)), {
+    shell: 200 + 150,
+    "mixed-or-unknown": 0,
+  });
+});
+
+test("context sources: a message of another run sizes the next growth and is no turn", () => {
+  const t = transcript();
+  t.reply([], { write: 1000 });
+  t.reply([], { write: 200 });
+  t.reply([], { write: 100 });
+
+  const sources = t.sources(0, ({ atMs }) => atMs === 200);
+
+  assert.deepEqual(
+    [sources.turns, sources.rows, sources.rewritten],
+    [
+      2,
+      [
+        {
+          group: "mixed-or-unknown",
+          tokens: 1100,
+          calls: 2,
+          rereadTokens: 1000,
+        },
+      ],
+      0,
     ]
   );
 });

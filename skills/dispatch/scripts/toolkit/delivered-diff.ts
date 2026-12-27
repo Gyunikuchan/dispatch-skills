@@ -206,6 +206,11 @@ export const deliveredDiff = async (
   return files;
 };
 
+export const lineTotal = (
+  files: readonly DeliveredFile[],
+  side: "added" | "removed"
+) => files.reduce((sum, file) => sum + (file[side] ?? 0), 0);
+
 /** In reading order. */
 const GROUPS = ["cited", "source", "docs", "tests", "generated"] as const;
 

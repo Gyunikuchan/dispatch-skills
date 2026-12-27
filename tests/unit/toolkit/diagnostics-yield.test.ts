@@ -4,6 +4,7 @@ import path from "node:path";
 import test from "node:test";
 
 import { resolvePricing } from "../../../skills/dispatch/scripts/lib/pricing.ts";
+import type { Pricer } from "../../../skills/dispatch/scripts/lib/pricing.ts";
 import { claude } from "../../../skills/dispatch/scripts/platforms/claude.ts";
 import { writeDiagnosticsPair } from "../../../skills/dispatch/scripts/toolkit/diagnostics.ts";
 import type {
@@ -11,6 +12,7 @@ import type {
   RunFacts,
   YieldRowFacts,
 } from "../../../skills/dispatch/scripts/toolkit/domain/diagnostics-facts.ts";
+import { parseDiagnostics } from "../../../skills/dispatch/scripts/toolkit/domain/diagnostics-json.ts";
 import { renderDiagnostics } from "../../../skills/dispatch/scripts/toolkit/domain/diagnostics-render.ts";
 import {
   yieldRowKey,
@@ -37,7 +39,6 @@ import {
   roundSubject,
   diagnosedSession,
 } from "./helpers/diagnosed-session.ts";
-import { assertRow } from "./helpers/report-table.ts";
 import { captureRuns, writeCapture, captureBody } from "./helpers/session.ts";
 
 const ruling = (
@@ -87,8 +88,38 @@ const launchesOf = (facts: RunFacts, row: YieldRowFacts) =>
 const rowLabels = (facts: RunFacts) =>
   defined(facts.reviewYield).rows.map(rowLabel).toSorted();
 
-const reportOf = (session: string, facts: RunFacts) =>
-  fs.readFileSync(writeDiagnosticsPair(session, [facts]).path, "utf-8");
+/** The review values of the `diagnostics.json` that the toolkit writes for the run. */
+const reportOf = (session: string, facts: RunFacts) => {
+  const written = writeDiagnosticsPair(session, [facts]);
+
+  const stored = parseDiagnostics(
+    fs.readFileSync(
+      path.join(path.dirname(written.path), "diagnostics.json"),
+      "utf-8"
+    )
+  );
+
+  assert.ok("report" in stored);
+
+  return defined(stored.report.reviewHealth);
+};
+
+const modelOf = (runs: RunFacts[], pricer?: Pricer) => {
+  const { model } = renderDiagnostics(runs, pricer);
+  assert.ok(!model.truncated);
+
+  return model;
+};
+
+const yieldOf = <T extends { platform?: string; effort?: string }>(
+  rows: readonly T[] | undefined,
+  platform: string,
+  effort = "—"
+) =>
+  defined(
+    rows?.find((row) => row.platform === platform && row.effort === effort),
+    `${platform}/${effort}`
+  );
 
 const done = (slot: string, platform: string, model: string, body = "ok") => ({
   slot,
@@ -254,32 +285,26 @@ test("review yield credits every source of an issue and counts each issue once",
   const report = reportOf(f.session, facts);
 
   // Total Unique equals the collector's distinct issue count, not the sum of the rows.
-  assertRow(
-    report,
-    "### Responder yield",
-    { Platform: "Total" },
-    { Unique: "6", Accepted: "3", Rejected: "1" }
-  );
+  assert.partialDeepStrictEqual(report.yieldTotal, {
+    unique: 6,
+    accepted: 3,
+    rejected: 1,
+  });
 
   for (const [platform, unique, exclusive, shared, accepted, rejected] of [
-    ["claude", "4", "2", "2", "2", "1"],
-    ["codex", "3", "1", "2", "2", "0"],
-    ["agy", "0", "0", "0", "0", "0"],
-    ["codex (native)", "1", "1", "0", "1", "0"],
+    ["claude", 4, 2, 2, 2, 1],
+    ["codex", 3, 1, 2, 2, 0],
+    ["agy", 0, 0, 0, 0, 0],
+    ["codex (native)", 1, 1, 0, 1, 0],
   ] as const) {
-    assertRow(
-      report,
-      "### Responder yield",
-      { Platform: platform },
-      {
-        Rounds: "1",
-        Unique: unique,
-        Exclusive: exclusive,
-        Shared: shared,
-        Accepted: accepted,
-        Rejected: rejected,
-      }
-    );
+    assert.partialDeepStrictEqual(yieldOf(report.yields, platform), {
+      rounds: { state: "exact", value: 1 },
+      unique,
+      exclusive,
+      shared,
+      accepted,
+      rejected,
+    });
   }
 });
 
@@ -305,10 +330,19 @@ test("review yield of an old session gives a finding that no reviewer raised to 
   );
 
   assert.deepEqual(rowLabels(facts), ["platform:claude/model-a/-"]);
-  assert.match(
-    reportOf(f.session, facts),
-    /^\| claude \| model-a \| — \| 1 \| 0 \(0\/0\/0\) \| 1 \| 1 \| 0 \| 0 \| 0 \|/mu
-  );
+  assert.partialDeepStrictEqual(reportOf(f.session, facts).yields, [
+    {
+      platform: "claude",
+      model: "model-a",
+      rounds: { state: "exact", value: 1 },
+      raised: { MUST: 0, SHOULD: 0, CONSIDER: 0 },
+      unique: 1,
+      exclusive: 1,
+      shared: 0,
+      accepted: 0,
+      rejected: 0,
+    },
+  ]);
 });
 
 test("a native responder without a model never borrows the roster model", () => {
@@ -850,10 +884,13 @@ test("a duplicate without a resolvable original counts as unresolved and keeps i
     ]
   );
   assert.deepEqual(facts.yieldIssues, { distinct: 3, unresolved: 2 });
-  assert.match(
-    reportOf(f.session, facts),
-    /^\| Total \| — \| — \| — \| 0 \(0\/0\/0\) \| 3 \| — \| — \| 1 \| 0 \| — \| — \| — \| — \| — \| 2 unresolved duplicates \|$/mu
-  );
+  assert.partialDeepStrictEqual(reportOf(f.session, facts).yieldTotal, {
+    raised: { MUST: 0, SHOULD: 0, CONSIDER: 0 },
+    unique: 3,
+    accepted: 1,
+    rejected: 0,
+    unresolvedDuplicates: 2,
+  });
 });
 
 test("two runs that each raise R1-F001 in code-integration round 1 count two issues", () => {
@@ -886,10 +923,10 @@ test("two runs that each raise R1-F001 in code-integration round 1 count two iss
     2,
     `review keys are run-unique: ${keys.join(", ")}`
   );
-  assert.match(
-    renderDiagnostics(runs).text,
-    /^\| Total \| — \| — \| — \| 0 \(0\/0\/0\) \| 2 \|/mu
-  );
+  assert.partialDeepStrictEqual(modelOf(runs).reviewHealth.yieldTotal, {
+    raised: { MUST: 0, SHOULD: 0, CONSIDER: 0 },
+    unique: 2,
+  });
 });
 
 test("Claude total and per model reasoning survive the observer capture", async () => {
@@ -1015,16 +1052,33 @@ test("review yield prices an observed route and keeps redacted mixed usage in th
     )
   );
 
-  const { text } = renderDiagnostics([facts], pricer);
-  assert.match(
-    text,
-    /^\| Platform delegates \| ██████████ 100% \| ~\$3\.00 \| 2,000,025 \| — \| n\/a \| — \| — \| 2 session, 1 stdout fallback, transcript unavailable, 1 observed unit unpriced \|$/mu
+  const model = modelOf([facts], pricer);
+  const usd = { low: 3, high: 3 };
+
+  const delegates = defined(model.roles.find((row) => row.role === "delegate"));
+
+  assert.partialDeepStrictEqual(delegates, {
+    cost: usd,
+    tokens: { state: "exact", value: 2_000_025 },
+    coverage: {
+      unpricedUnits: 1,
+      sources: { session: 2, "stdout fallback": 1 },
+    },
+  });
+
+  const tokens = defined(
+    model.tokensByPlatform.find((row) => row.platform === "opencode")
   );
-  const yieldRows = defined(text.split("### Responder yield")[1]);
-  assert.match(
-    yieldRows,
-    /\| ~\$3\.00 partial \| ~\$3\.00 partial \| unpriced model, override qualified rate .*session, stdout fallback, reported: actual\/alpha \|/u
-  );
+
+  assert.match(tokens.coverage, /transcript unavailable/u);
+  assert.ok(tokens.costNotes.includes("unpriced model"));
+  assert.partialDeepStrictEqual(model.reviewHealth.yields, [
+    { cost: usd, costPartial: true },
+  ]);
+  assert.partialDeepStrictEqual(model.reviewHealth.yieldTotal, {
+    cost: usd,
+    costPartial: true,
+  });
 });
 
 /** A row without the reply counts, which hand-built facts default to none, and the launches it ran. */
@@ -1071,7 +1125,7 @@ const handBuilt = (
   },
 });
 
-test("review yield renders Cost, Cost / accepted, Notes and 0 accepted cells per model and effort", () => {
+test("review yield gives cost and cost per accepted finding per model and effort", () => {
   const pricer = defined(
     resolvePricing(
       {
@@ -1085,7 +1139,7 @@ test("review yield renders Cost, Cost / accepted, Notes and 0 accepted cells per
     )
   );
 
-  const { text: rendered } = renderDiagnostics(
+  const { reviewHealth } = modelOf(
     [
       handBuilt(
         [
@@ -1114,28 +1168,23 @@ test("review yield renders Cost, Cost / accepted, Notes and 0 accepted cells per
     pricer
   );
 
-  assertRow(
-    rendered,
-    "### Responder yield",
-    { Platform: "claude", Model: "alpha", Effort: "high" },
+  assert.partialDeepStrictEqual(
+    yieldOf(reviewHealth.yields, "claude", "high"),
     {
-      Accepted: "2",
-      Cost: "~$2.00 partial",
-      "Cost / accepted": "~$1.00 partial",
-      Notes: "no usage",
+      model: "alpha",
+      accepted: 2,
+      cost: { low: 2, high: 2 },
+      costPartial: true,
+      costPerAccepted: { low: 1, high: 1 },
     }
   );
-  assertRow(
-    rendered,
-    "### Responder yield",
-    { Platform: "claude", Model: "alpha", Effort: "low" },
-    {
-      Accepted: "0",
-      Cost: "~$2.00",
-      "Cost / accepted": "0 accepted",
-      Notes: "none",
-    }
-  );
+  assert.partialDeepStrictEqual(yieldOf(reviewHealth.yields, "claude", "low"), {
+    model: "alpha",
+    accepted: 0,
+    cost: { low: 2, high: 2 },
+    costPartial: false,
+    costPerAccepted: { state: "notApplicable" },
+  });
 });
 
 const alphaHighRow = (attempts: RowSeed["attempts"] = []): RowSeed => ({
@@ -1158,7 +1207,7 @@ test("review yield merges launch timing and usage across runs for one model and 
     )
   );
 
-  const { text: rendered } = renderDiagnostics(
+  const { reviewHealth } = modelOf(
     [
       handBuilt(
         [alphaHighRow([{ usage: { input: 1_000_000, output: 0 } }])],
@@ -1172,12 +1221,13 @@ test("review yield merges launch timing and usage across runs for one model and 
     pricer
   );
 
-  const line = defined(
-    rendered.split("\n").find((l) => l.startsWith("| claude | alpha | high"))
+  assert.partialDeepStrictEqual(
+    yieldOf(reviewHealth.yields, "claude", "high"),
+    {
+      runtimeMs: { state: "lowerBound", value: 3000 },
+      costPartial: true,
+    }
   );
-
-  assert.match(line, /≥3s/u, line);
-  assert.match(line, /partial/u, line);
 });
 
 test("review round counts a launch with an unrecorded step as measured turns and one unmeasured launch", () => {
@@ -1324,13 +1374,25 @@ test("review yield counts everything each reviewer raised, across rounds, review
   const report = reportOf(f.session, sessionFacts(f.session, fold, "complete"));
 
   // Rounds 3 is round 1 and 2 of one review and round 1 of another; the earlier generation adds a CONSIDER, not a round.
-  assert.match(report, /^\| claude \| model-a \| — \| 3 \| 4 \(0\/3\/1\) \|/mu);
-  assert.match(report, /^\| codex \| model-b \| — \| 1 \| 1 \(1\/0\/0\) \|/mu);
-  assert.match(report, /^\| agy \| model-c \| — \| 0 \| 0 \(0\/0\/0\) \|/mu);
-  assert.match(report, /^\| Total \| — \| — \| — \| 5 \(1\/3\/1\) \|/mu);
+  for (const [platform, rounds, MUST, SHOULD, CONSIDER] of [
+    ["claude", 3, 0, 3, 1],
+    ["codex", 1, 1, 0, 0],
+    ["agy", 0, 0, 0, 0],
+  ] as const) {
+    assert.partialDeepStrictEqual(yieldOf(report.yields, platform), {
+      rounds: { state: "exact", value: rounds },
+      raised: { MUST, SHOULD, CONSIDER },
+    });
+  }
+
+  assert.deepEqual(report.yieldTotal?.raised, {
+    MUST: 1,
+    SHOULD: 3,
+    CONSIDER: 1,
+  });
 });
 
-test("the yield Total row sums Raised over folded rows", () => {
+test("the yield Total row sums Raised over every row", () => {
   const rows = Array.from({ length: 40 }, (_, index) => ({
     kind: "platform" as const,
     platform: "claude",
@@ -1347,19 +1409,11 @@ test("the yield Total row sums Raised over folded rows", () => {
     ),
   ];
 
-  const full = renderDiagnostics(runs).text;
-
-  const compact = renderDiagnostics(
-    runs,
-    undefined,
-    Buffer.byteLength(full) - 1000
-  ).text;
-
-  assert.match(compact, /yield rows omitted\./u);
-
-  for (const rendered of [full, compact]) {
-    assert.match(rendered, /^\| Total \| — \| — \| — \| 80 \(40\/40\/0\) \|/mu);
-  }
+  assert.deepEqual(modelOf(runs).reviewHealth.yieldTotal.raised, {
+    MUST: 40,
+    SHOULD: 40,
+    CONSIDER: 0,
+  });
 });
 
 test("a reviewer whose platform reports another model name has one row with its rounds and cost, and a quota refusal has none", () => {

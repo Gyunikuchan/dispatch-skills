@@ -31,7 +31,8 @@ export interface HostUsageResult {
   /** When the user wrote or answered a question; absent as `userTurns` is. In memory only. */
   userMessageTimes?: number[];
   /** When the host model or a subagent ran; in memory only. */
-  activity?: { start: number; end: number }[];
+  /** `agent` marks the time of a subagent. */
+  activity?: { start: number; end: number; agent?: true }[];
   response?: ResponseSource;
   /** What filled the context of the root session; absent where its store does not tell. */
   contextSources?: ContextSources;
@@ -192,6 +193,7 @@ const activityOf = (calls: readonly ModelCall[]) =>
   ].map((own) => ({
     start: Math.min(...own.map(({ firstAtMs, atMs }) => firstAtMs ?? atMs)),
     end: Math.max(...own.map(({ atMs }) => atMs)),
+    ...(own[0]?.role === "subagent" && { agent: true as const }),
   }));
 
 /** A whole-second time counts from the end of its second: from its start, a mark in that second would often pick the next turn. */

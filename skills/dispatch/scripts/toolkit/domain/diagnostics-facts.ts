@@ -1,3 +1,4 @@
+import { PHASES } from "../../lib/config-types.ts";
 import { TABLES } from "../../lib/config.ts";
 import { isRecord } from "../../lib/json.ts";
 import type { JsonObject, JsonValue } from "../../lib/json.ts";
@@ -380,6 +381,8 @@ const timedSlot = object({
   slot: slotLabel,
   /** Reserve slot that served this target slot; omitted when no reserve attempt launched. */
   responder: optional(slotLabel),
+  /** The model that took the slot; a slot index alone names no model once the settings change. */
+  model: optional(modelName),
   attempts: listOf(orElse<TimedAttempt, TimedAttempt>(timedAttempt, {})),
 });
 
@@ -516,6 +519,26 @@ export const recoveryExecution = object({
 
 // SECTION: Run
 
+const launchSetting = object({
+  platform: optional(token),
+  models: listOf(modelName),
+  effort: optional(token),
+});
+
+const phaseBreadth: Gate<number | "all"> = (raw) =>
+  raw === "all" ? raw : count(raw);
+
+const runSettings = object({
+  writer: optional(launchSetting),
+  utility: optional(launchSetting),
+  reviewers: listOf(launchSetting),
+  phases: listOf(
+    object({ phase: oneOf(PHASES), reviewers: phaseBreadth, rounds: count })
+  ),
+});
+
+export type RunSettings = Infer<typeof runSettings>;
+
 /** Tool-call durations can overlap; they do not measure session elapsed time. */
 const phaseFacts = object({
   key: orElse(phaseKey, ""),
@@ -640,6 +663,14 @@ const runFacts = object({
   /** Faults of the review records alone, which `collection` counts together with the other records. */
   reviewRecordFaults: optional(positive),
   os: token,
+  /** The configuration that shaped the run, resolved at its level; absent without a snapshot. */
+  settings: optional(runSettings),
+  /** The working time of the capture span by who ran; absent when the waits or the subagents are not measured. */
+  workingTime: optional(
+    object({ agentsMs: millis, toolkitMs: millis, mainMs: millis })
+  ),
+  /** The size of the landed delivery; absent without one or when it cannot be read. */
+  delivered: optional(object({ files: count, added: count, removed: count })),
   verb: optional(
     oneOf(["spec", "design", "plan", "review", "verify", "implement"] as const)
   ),

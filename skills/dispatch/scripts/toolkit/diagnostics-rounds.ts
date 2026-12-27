@@ -241,9 +241,14 @@ export const roundTimingOf = (
         const responder =
           run.outcome?.state === "done" ? run.responder?.slot : reserve;
 
+        const model = recordedModel(
+          run.responder?.model ?? served?.model ?? run.target?.model
+        );
+
         return {
           slot,
           ...(responder !== slot && opt("responder", responder)),
+          ...(model !== UNRECORDED_NAME && { model }),
           attempts: run.ranNative
             ? [...attempts, { surface: "native" as const }]
             : attempts,

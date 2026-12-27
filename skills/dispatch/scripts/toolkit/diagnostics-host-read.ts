@@ -91,15 +91,7 @@ export const readHostRaw = (
     ...placed,
     rows: placed.rows.filter((row) => !owned(row)),
     ...(read.contextMessages && {
-      contextSources: contextSources(
-        // A message that another run counts keeps its prompt, which sizes the growth of the next one, and writes nothing here.
-        read.contextMessages.map((message) =>
-          owned({ atMs: message.atMs })
-            ? { ...message, cacheWrite: 0 }
-            : message
-        ),
-        query
-      ),
+      contextSources: contextSources(read.contextMessages, query, owned),
     }),
   };
 };

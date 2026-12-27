@@ -123,7 +123,7 @@ export const resolveWrapUp = (
  * The phase value at `level`: an exact `0` disables the phase there, otherwise the nearest non-zero entry or 1.
  * Zero entries never cascade to other levels, so a sparse `{ low: 0 }` leaves every higher level at the default.
  */
-const phaseValue = <T extends number | "all">(
+export const phaseValue = <T extends number | "all">(
   map: LevelMap<T> | undefined,
   level: Level
 ): T | number => {

@@ -533,6 +533,7 @@ const publishReport = (
     host: ctx.host,
     config: ctx.config,
     deps: ctx.deps,
+    ...(snapshot.landed && { delivered: story.files }),
   });
 
   const { sections, reviewers } = measuredSections(measurement);

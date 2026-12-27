@@ -1,5 +1,7 @@
 import type { CostParts, CostRange, PricedCost } from "../../lib/cost.ts";
+import type { JsonObject } from "../../lib/json.ts";
 import type { FollowUpState } from "./diagnostic-events.ts";
+import type { IssueCategory, RunSettings } from "./diagnostics-facts.ts";
 import type { DispatchRole } from "./dispatch-role.ts";
 import type { ContextRow } from "./host-context.ts";
 import type { DispatchTier } from "./report-vocabulary.ts";
@@ -29,7 +31,7 @@ export const bySeverity = <T extends { category: Category }>(
 /** The record a heuristic reads with no report row. */
 export type RecordKind = "toolkit refusals" | "writer launches" | "host usage";
 
-export interface SourceRef {
+interface SourceRef {
   run: number;
   id: string;
 }
@@ -66,22 +68,12 @@ export interface Finding {
 export const DIAGNOSTIC_LIMITS = {
   observations: 20,
   fieldBytes: 512,
-  reportBytes: 131_072,
 } as const;
 
 /** The earlier reports that a comparison needs: fewer give a median that one unusual run decides. */
 export const EARLIER_RUNS_NEEDED = 3;
 
-// NOTE: Each list cap holds for the whole report, whatever its run count, so the fixed part of a report stays under reportBytes.
 export const LIST_CAPS = {
-  groundingRows: 20,
-  followUpRows: 20,
-  roundsPastCapLines: 8,
-  fixChoiceLines: 8,
-  stepBackLines: 8,
-  entriesPerLine: 16,
-  hosts: 16,
-  osValues: 8,
   /** Cost drivers: a report of this many groups or fewer prints all of them; a longer one prints rows to the cumulative share, bounded by the row counts. */
   driversAll: 10,
   driversShare: 0.8,
@@ -105,17 +97,6 @@ export interface AgentRow {
   cost?: PricedCost;
   /** An uncounted or unmeasured entry of this agent lies outside `cost`. */
   costPartial: boolean;
-}
-
-/** The count each list cap omitted from the printed text; `0` when the text prints the whole list. */
-interface ListOmitted {
-  groundingRows: number;
-  followUpRows: number;
-  roundsPastCapLines: number;
-  fixChoiceLines: number;
-  stepBackLines: number;
-  hosts: number;
-  osValues: number;
 }
 
 /** A cache cell: a share of its total, `partial` when an unmeasured unit lies inside the total. */
@@ -187,7 +168,7 @@ export interface FollowUpRowValues {
   stages: { stage: string; cost: CostValue; tokens: CountValue }[];
 }
 
-/** One invocation row of the appendix; `id` is its Attempt id, the ordinal in print order within its run. */
+/** One launch; `id` is its attempt id, its ordinal within its run. */
 export interface InvocationRowValues {
   run: number;
   id: string;
@@ -305,6 +286,8 @@ export type ComparisonValues =
       partial: number;
       cost: CostRange;
       spanMs: number;
+      /** The median cost of each stage that enough of those reports measured, and their number. */
+      stages: { stage: string; count: number; cost: CostRange }[];
     }
   | { state: "too few"; count: number }
   | { state: "unavailable" };
@@ -313,10 +296,18 @@ export type ComparisonValues =
 export type ContextSourcesValues =
   | {
       state: "measured";
-      /** Largest first. */
-      rows: ContextRow[];
+      /** Largest first. Each cost is an estimate. */
+      rows: (ContextRow & { cost: CostValue })[];
       rewritten: number;
       partial: boolean;
+      /** The main agent's cost by token class. */
+      costByClass: Record<keyof CostParts, CostValue>;
+      turns: number;
+      averageContext: number | { state: "notApplicable" };
+      largestContext: number | { state: "notApplicable" };
+      compactions: number;
+      toolTurns: number;
+      singleCallTurns: number;
     }
   | { state: "notMeasured" };
 
@@ -373,6 +364,12 @@ export interface SummaryValues {
   /** The part of the run's time that it waited for the user. */
   userWaitMs: CountValue;
   toolkitMs: CountValue;
+  /** The time without the waits for the user: subagents or delegates, else toolkit calls, else the main agent alone. */
+  workingTime: Record<"agentsMs" | "toolkitMs" | "mainMs", CountValue>;
+  /** The size of the landed delivery. */
+  delivered: Record<"files" | "added" | "removed", CountValue> & {
+    costPer100Lines: CostValue | { state: "notApplicable" };
+  };
   verb: TextValue;
   level: TextValue;
   cost: CostValue;
@@ -440,9 +437,9 @@ export interface ReviewYieldRowValues {
   /** Why native slot runs of the row have no subagent; absent when each has one. */
   subagentGap?: string;
   cost: CostValue;
-  /** The `partial` suffix of the Cost and Cost / accepted cells; set only on a priced row. */
+  /** Whether `cost` and `costPerAccepted` omit a gap; set only on a priced row. */
   costPartial: boolean;
-  /** `notApplicable` on a row with no accepted finding; the cell prints `0 accepted`. */
+  /** `notApplicable` on a row with no accepted finding. */
   costPerAccepted: CostValue | { state: "notApplicable" };
 }
 
@@ -461,16 +458,13 @@ export interface ReviewYieldTotalValues {
   quotaRefusals: number;
 }
 
-/** `omittedEntries` is the entry cap's count for that line. */
 export interface PastCapRowValues {
   run: number;
   review: string;
   cap: number;
   rounds: { round: number; cause: string }[];
-  omittedEntries: number;
 }
 
-/** `omittedEntries` is the entry cap's count of a Step-backs line. */
 export type ReviewChoiceRowValues =
   | {
       kind: "fix";
@@ -484,7 +478,6 @@ export type ReviewChoiceRowValues =
       run: number;
       review: string;
       steps: { round: number; outcome: string }[];
-      omittedEntries: number;
     };
 
 interface ReviewHealthValues {
@@ -497,6 +490,8 @@ interface ReviewHealthValues {
   yieldTotal: ReviewYieldTotalValues;
   pastCap: PastCapRowValues[];
   choices: ReviewChoiceRowValues[];
+  /** Each distinct issue once, by its category. */
+  kinds: { kind: IssueCategory; raised: number; accepted: number }[];
 }
 
 interface TierRowValues extends TurnRowValues {
@@ -532,6 +527,9 @@ export interface ProvenanceValues {
   collection: CollectionHealthValues;
   retroState: TextValue;
   retro: RetroValues;
+  /** Each distinct configuration snapshot. */
+  config: JsonObject[];
+  settings: ({ state: "value" } & RunSettings) | { state: "unavailable" };
 }
 
 export interface GroundingRowValues {
@@ -640,6 +638,7 @@ export interface RoundTimingRowValues {
   review: string;
   round: number;
   slot: string;
+  model: TextValue;
   startOffsetMs: CountValue;
   wallMs: CountValue;
   slackMs: CountValue;
@@ -676,47 +675,42 @@ export interface ReconcileValues {
   values: [number, number];
 }
 
-/** The compacted report model that `renderDiagnostics` returns beside the text: the values the text prints, after the fold. Value cells never hold a bare `null`. */
-export type ReportModel =
-  | {
-      truncated: false;
-      provenance: ProvenanceValues;
-      warnings: string[];
-      reconcile: ReconcileValues[];
-      summary: SummaryValues;
-      reviewHealth: ReviewHealthValues;
-      roles: RoleRowValues[];
-      tiers: TierRowValues[];
-      stages: StageRowValues[];
-      followUps: FollowUpRowValues[];
-      costDrivers: CostDriverValues[];
-      grounding: GroundingRowValues[];
-      verification: VerificationValues;
-      contextSources: ContextSourcesValues;
-      contextEfficiency: AgentResponseRowValues[];
-      accounting: AccountingRowValues[];
-      reviewRecovery: ReviewRecoveryValues[];
-      tokensByPlatform: TokenPlatformRowValues[];
-      tokensByStage: TokenStageRowValues[];
-      phases: PhaseRowValues[];
-      recovery: RecoveryValues;
-      roundTiming: RoundTimingRowValues[];
-      roundWorkload: RoundWorkloadRowValues[];
-      agents: {
-        rows: AgentRowValues[];
-        noLabel: CountValue;
-        responseRows: AgentResponseRowValues[];
-      };
-      findings: FindingValues[];
-      invocations: InvocationRowValues[];
-      omitted: ListOmitted & {
-        findings: number;
-        /** Accounting rows past the detail cap; `tableRows.accounting` holds those cut for size. */
-        accountingRows: number;
-        costDrivers: number;
-        costDriversUnpriced: number;
-        remainderByTier: { tier: DispatchTier; cost: CostValue }[];
-        tableRows: Partial<Record<string, number>>;
-      };
-    }
-  | { truncated: true };
+/** The report model that `renderDiagnostics` returns beside the text, with every row. Value cells never hold a bare `null`. */
+export interface ReportModel {
+  /** Always `false`: an earlier build cut oversized reports, which readers still skip by it. */
+  truncated: false;
+  provenance: ProvenanceValues;
+  warnings: string[];
+  reconcile: ReconcileValues[];
+  summary: SummaryValues;
+  reviewHealth: ReviewHealthValues;
+  roles: RoleRowValues[];
+  tiers: TierRowValues[];
+  stages: StageRowValues[];
+  followUps: FollowUpRowValues[];
+  costDrivers: CostDriverValues[];
+  grounding: GroundingRowValues[];
+  verification: VerificationValues;
+  contextSources: ContextSourcesValues;
+  contextEfficiency: AgentResponseRowValues[];
+  accounting: AccountingRowValues[];
+  reviewRecovery: ReviewRecoveryValues[];
+  tokensByPlatform: TokenPlatformRowValues[];
+  tokensByStage: TokenStageRowValues[];
+  phases: PhaseRowValues[];
+  recovery: RecoveryValues;
+  roundTiming: RoundTimingRowValues[];
+  roundWorkload: RoundWorkloadRowValues[];
+  agents: {
+    rows: AgentRowValues[];
+    noLabel: CountValue;
+    responseRows: AgentResponseRowValues[];
+  };
+  findings: FindingValues[];
+  invocations: InvocationRowValues[];
+  omitted: {
+    costDrivers: number;
+    costDriversUnpriced: number;
+    remainderByTier: { tier: DispatchTier; cost: CostValue }[];
+  };
+}

@@ -15,6 +15,7 @@ import {
   visibleText,
 } from "../../../skills/dispatch/scripts/toolkit/domain/html.ts";
 import { yieldRowOf } from "../../../skills/dispatch/scripts/toolkit/domain/launch-facts.ts";
+import { costValueText } from "../../../skills/dispatch/scripts/toolkit/domain/report-values.ts";
 import {
   reviewsSection,
   unmeasuredReviews,
@@ -170,34 +171,31 @@ const mixed = () =>
     ]
   );
 
-test("the figures and costs are those of diagnostics.md, each issue counted once", () => {
+test("the figures and costs are those of the report model, each issue counted once", () => {
   const facts = mixed();
-  const { text } = renderDiagnostics([facts], pricer);
-  const lines = defined(text.split("## Reviewers")[1]).split("\n");
+  const { model } = renderDiagnostics([facts], pricer);
+  assert.ok(!model.truncated);
 
-  const total = defined(lines.find((l) => l.startsWith("| All reviewers |")))
-    .split("|")
-    .map((cell) => cell.trim());
-
-  const [found, accepted, cost] = total.slice(3);
+  const { yields, yieldTotal } = model.reviewHealth;
+  const { unique, accepted, cost } = yieldTotal;
   const page = textOf(facts);
 
-  assert.equal(found, "6");
-  assert.match(page, new RegExp(`Issues raised\\s*${found}`, "u"));
+  assert.equal(unique, 6);
+  assert.match(page, new RegExp(`Issues raised\\s*${unique}`, "u"));
   assert.match(page, new RegExp(`Accepted\\s*${accepted}`, "u"));
   assert.match(page, /1 rejected, 1 open or deferred, 1 replaced/u);
   assert.match(page, /Found by only one\s*1/u);
-  assert.ok(page.includes(defined(cost)), page);
+  assert.ok(page.includes(costValueText(cost)), page);
 
   for (const name of ["alpha", "beta", "gamma"]) {
-    const line = defined(
-      lines.find((l) => l.startsWith("| ") && l.includes(name))
+    const { costPerAccepted } = defined(
+      yields.find((y) => y.model.endsWith(name))
     );
 
-    const perAccepted = defined(line.split("|")[6]).trim();
     const card = defined(reviewerRows(facts).find(([n]) => n === name));
 
-    assert.equal(card.at(-1), `${perAccepted} each`);
+    assert.ok("low" in costPerAccepted);
+    assert.equal(card.at(-1), `${costValueText(costPerAccepted)} each`);
   }
 });
 

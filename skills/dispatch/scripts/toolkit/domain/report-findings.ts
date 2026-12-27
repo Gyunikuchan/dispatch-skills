@@ -2,27 +2,11 @@ import { bySeverity } from "./diagnostics-types.ts";
 import type {
   Category,
   Finding,
-  FindingSources,
   FindingValues,
   Stake,
 } from "./diagnostics-types.ts";
-import { addOmitted, midOf, sumCostValues } from "./report-values.ts";
+import { midOf, sumCostValues } from "./report-values.ts";
 import { sum } from "./usage-math.ts";
-
-/** Attempt rows print only in the appendix, so a report without it counts the cited ones as omitted. Agent rows need no count: compaction drops every finding before it folds the agent table. */
-export const printedSourcesOf = (
-  sources: FindingSources,
-  appendixPrinted: boolean
-): FindingSources =>
-  sources.state === "notRecorded" ||
-  appendixPrinted ||
-  sources.attempts.length === 0
-    ? sources
-    : {
-        ...sources,
-        attempts: [],
-        omitted: addOmitted(sources.omitted, sources.attempts.length),
-      };
 
 export const findingValuesOf = (f: Finding): FindingValues => ({
   ...f,

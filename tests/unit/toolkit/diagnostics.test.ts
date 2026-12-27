@@ -7,6 +7,7 @@ import type { JsonObject } from "../../../skills/dispatch/scripts/lib/json.ts";
 import { readManifest } from "../../../skills/dispatch/scripts/lib/session.ts";
 import { writeDiagnosticsPair } from "../../../skills/dispatch/scripts/toolkit/diagnostics.ts";
 import { sanitizeFacts } from "../../../skills/dispatch/scripts/toolkit/domain/diagnostics-facts.ts";
+import { renderDiagnostics } from "../../../skills/dispatch/scripts/toolkit/domain/diagnostics-render.ts";
 import { uncached } from "../../../skills/dispatch/scripts/toolkit/domain/usage-math.ts";
 import type { Fold } from "../../../skills/dispatch/scripts/toolkit/records.ts";
 import { observe } from "../../helpers/call-context.ts";
@@ -32,27 +33,33 @@ test("diagnostics distinguish healthy observed captures from absent and damaged 
 
   const fold = { records: [], lastSeq: 0 };
 
-  const render = () =>
-    fs.readFileSync(
-      writeDiagnosticsPair(f.session, [
-        sessionFacts(f.session, fold, "complete"),
-      ]).path,
-      "utf-8"
-    );
+  const report = () => {
+    const written = writeDiagnosticsPair(f.session, [
+      sessionFacts(f.session, fold, "complete"),
+    ]);
 
-  assert.match(render(), /Collection health: unknown/u);
+    return {
+      text: fs.readFileSync(written.path, "utf-8"),
+      health: renderDiagnostics([sessionFacts(f.session, fold, "complete")])
+        .model.provenance.collection.state,
+    };
+  };
+
+  assert.equal(report().health, "unknown");
 
   const observer = defined(observe(f, "delegate run"));
 
-  assert.match(render(), /Collection health: partial/u);
+  assert.equal(report().health, "partial");
+  assert.match(report().text, /^- Collection warning: partial/mu);
   observer.finish({ ok: true, summary: "done", value: null });
-  assert.match(render(), /Collection health: complete for observed captures/u);
+  assert.equal(report().health, "complete for observed captures");
+  assert.doesNotMatch(report().text, /Collection warning/u);
   assert.equal(
     sessionFacts(f.session, fold, "complete").collection?.completed,
     1
   );
   writeCapture(f.session, "bad.json", { notACapture: true });
-  assert.match(render(), /Collection health: partial/u);
+  assert.equal(report().health, "partial");
 });
 
 const writeTimedCapture = (

@@ -52,6 +52,7 @@ export const timingSlotsOf = (round: RoundTiming) => {
           ? slot.slot
           : `${slot.slot} → ${slot.responder}`,
       name: slot.slot,
+      model: slot.model,
       startOffsetMs: span && span.start - first,
       wallMs: span && span.end - span.start,
       slackMs: span && last - span.end,

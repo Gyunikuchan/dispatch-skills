@@ -24,7 +24,7 @@ When a review mixes native subagent and platform delegate reviewers, the call th
 
 ### Proposed fixes and fix choices
 
-Each finding states the defect, and the reviewer's remedy appears as a **Proposed fix**. It is a proposal: your host may remove the defect another way. When your host accepts a finding, it records its fix choice with the ruling: `proposed` when the fix meets the [fix bar](../templates/quality-bar.md#shared), otherwise `alternative` with a reason. Dispatch refuses an accepted ruling without a fix choice and checks only that the choice is present. `diagnostics.md` counts the choices per review under Review health.
+Each finding states the defect, and the reviewer's remedy appears as a **Proposed fix**. It is a proposal: your host may remove the defect another way. When your host accepts a finding, it records its fix choice with the ruling: `proposed` when the fix meets the [fix bar](../templates/quality-bar.md#shared), otherwise `alternative` with a reason. Dispatch refuses an accepted ruling without a fix choice and checks only that the choice is present. `diagnostics.md` counts the choices per review under `Review rounds`.
 
 ### Stepping back when fixes keep causing findings
 

@@ -1,7 +1,6 @@
-import { sumCost, costRangeOf } from "../../lib/cost.ts";
+import { sumCost } from "../../lib/cost.ts";
 import type { Cost } from "../../lib/cost.ts";
 import type { Pricer } from "../../lib/pricing.ts";
-import type { CoverageReason } from "../../lib/usage/launch-usage.ts";
 import { HOST_ROLES } from "../../lib/usage/store.ts";
 import type { CallEvidence } from "../../lib/usage/store.ts";
 import {
@@ -20,9 +19,7 @@ import type {
   YieldIssueFacts,
   YieldRowFacts,
 } from "./diagnostics-facts.ts";
-import { LIST_CAPS } from "./diagnostics-types.ts";
 import type {
-  GroundingRowValues,
   PastCapRowValues,
   PhaseRowValues,
   ReviewChoiceRowValues,
@@ -35,7 +32,6 @@ import type {
   TokenStageRowValues,
 } from "./diagnostics-types.ts";
 import { DASH } from "./format.ts";
-import { isArtifactReviewKind } from "./ids.ts";
 import {
   couldSpend,
   isQuotaRefusal,
@@ -49,7 +45,6 @@ import {
   NOT_APPLICABLE_COUNT,
   NOT_APPLICABLE_TEXT,
   UNAVAILABLE_TEXT,
-  capList,
   costValueOf,
   countCell,
   countOf,
@@ -80,93 +75,20 @@ const addSeverities = (total: SeverityCounts, counts: SeverityCounts) => {
   total.CONSIDER += counts.CONSIDER;
 };
 
-interface Foldable {
+interface Ranked {
   units: readonly Unit[];
   tokens: number;
   key: string;
 }
 
-export const FOLD_ORDER = [
-  "responses",
-  "timing",
-  "workload",
-  "accounting",
-  "phase",
-  "stage",
-  "platform",
-  "health",
-  "yield",
-  "tiers",
-] as const;
-
-export type FoldTable = (typeof FOLD_ORDER)[number];
-
-/** The rows that each folded table keeps, or the rows it omits. */
-export type Fold = Partial<Record<FoldTable, number>>;
-
-/** A table that compaction can shorten: `at` gives its rows when `keep` of its `count` rows stay, and all of them without `keep`. */
-export interface FoldableTable<R> {
-  count: number;
-  at: (keep: number | undefined) => R[];
-}
-
-export const cutTable = <R>(
-  rows: readonly R[],
-  cap = rows.length
-): FoldableTable<R> => {
-  const count = Math.min(rows.length, cap);
-
-  return { count, at: (keep = count) => rows.slice(0, keep) };
-};
-
-/** Keeps the `keep` best-ranked rows in normal order and merges the rest into one trailing row. */
-const mergeTable = <R extends Foldable, V>(
-  rows: readonly R[],
-  merge: (rest: R[]) => R,
-  valueOf: (row: R) => V,
-  pinned: (row: R) => boolean = () => false
-): FoldableTable<V> => {
-  const free = rows.filter((r) => !pinned(r));
-
-  const foldedTo = (keep: number) => {
-    const best = free
-      .map((r) => ({ r, c: costRangeOf(sumCost(costsOf(r.units))) }))
-      .toSorted(
-        (a, b) =>
-          b.c.high - a.c.high ||
-          b.c.low - a.c.low ||
-          b.r.tokens - a.r.tokens ||
-          (a.r.key < b.r.key ? -1 : 1)
-      );
-
-    const kept = new Set(best.slice(0, keep).map(({ r }) => r));
-
-    return [
-      ...rows.filter((r) => pinned(r) || kept.has(r)),
-      merge(free.filter((r) => !kept.has(r))),
-    ];
-  };
-
-  return {
-    count: free.length,
-    at: (keep) =>
-      (keep === undefined || keep >= free.length ? rows : foldedTo(keep)).map(
-        (r) => valueOf(r)
-      ),
-  };
-};
-
-const smaller = (rest: readonly unknown[]) => `${rest.length} smaller rows`;
-
-export type PhaseRow = Foldable & {
+interface PhaseRow {
+  units: readonly Unit[];
   run: number;
-  label: string;
   phase: string;
   outcome?: string;
   wallMs: number | undefined;
   items: readonly InvocationFacts[];
-  pinned: boolean;
-};
+}
 
 const overviewPhase = (run: RunFacts, p: PhaseFacts) => {
   if (reviewSubjectKey(p.key) !== undefined) {
@@ -253,7 +175,7 @@ const addNativeRun = (
   bucket.spans.push(shared ? undefined : wallMsOf(attempt));
 };
 
-const byUnitCost = (a: Foldable, b: Foldable) =>
+const byUnitCost = (a: Ranked, b: Ranked) =>
   byCost(
     { cost: sumCost(costsOf(a.units)), tokens: a.tokens },
     { cost: sumCost(costsOf(b.units)), tokens: b.tokens }
@@ -270,21 +192,9 @@ const tokenRowOf = (g: ReturnType<typeof unitGroupsOf>[number]) => ({
   ),
 });
 
-type TokenRow = ReturnType<typeof tokenRowOf> & { coverage?: string };
+type TokenRow = ReturnType<typeof tokenRowOf>;
 
-export const mergePhases = (rest: PhaseRow[]): PhaseRow => ({
-  run: rest[0]?.run ?? 0,
-  label: DASH,
-  phase: smaller(rest),
-  wallMs: sum(rest.map((r) => r.wallMs)),
-  items: rest.flatMap((r) => r.items),
-  units: rest.flatMap((r) => r.units),
-  tokens: 0,
-  key: "",
-  pinned: false,
-});
-
-type PlatformRow = Foldable & {
+type PlatformRow = Ranked & {
   platform: string;
   samples: UsageSample[];
   segments: string[];
@@ -293,10 +203,9 @@ type PlatformRow = Foldable & {
 
 const coverageRow = (r: TokenRow) =>
   [
-    r.coverage ??
-      (r.role === "delegate"
-        ? measuredText(r.measured, r.launched, r.coverageReasons)
-        : DASH),
+    r.role === "delegate"
+      ? measuredText(r.measured, r.launched, r.coverageReasons)
+      : DASH,
     ...knownSourceNotes(r.units),
   ].join(" · ");
 
@@ -314,7 +223,7 @@ const tokenClassesOf = (samples: UsageSample[]) => {
   };
 };
 
-export const phaseValuesOf = (r: PhaseRow): PhaseRowValues => {
+const phaseValuesOf = (r: PhaseRow): PhaseRowValues => {
   const t = tokenClassesOf(unitSamples(r.units));
 
   return {
@@ -345,6 +254,10 @@ const timingValuesOf = (
     review,
     round: round.round,
     slot: slot.slot,
+    model:
+      slot.model === undefined
+        ? { state: "unavailable" }
+        : { state: "value", value: slot.model },
     startOffsetMs: countCell(slot.startOffsetMs),
     wallMs: countCell(slot.wallMs),
     slackMs: countCell(slot.slackMs),
@@ -355,32 +268,25 @@ const timingValuesOf = (
       : NOT_APPLICABLE_TEXT,
   }));
 
-/** The calls and host turns a lightweight fix review should stay within. */
-export const ADVISORY_BUDGET = { calls: 10, hostTurns: 25 } as const;
-
-const workloadRowOf = (round: RoundWorkload, run: number, review: string) => ({
-  value: {
-    run,
-    review,
-    round: round.round,
-    kind: round.kind ?? DASH,
-    callsTotal: countCell(round.calls?.total),
-    hostTokens: countCell(round.calls ? round.hostTokens : undefined),
-    hostTurns: countCell(round.hostTurns),
-    reviewerTurns: reviewerCountOf([round]),
-  } satisfies RoundWorkloadRowValues,
-  callsByPhase: round.calls?.phases ?? [],
-  budgeted: isArtifactReviewKind(round.kind),
-  overBudget:
-    (round.calls?.total ?? 0) > ADVISORY_BUDGET.calls ||
-    (round.hostTurns ?? 0) > ADVISORY_BUDGET.hostTurns,
+const workloadRowOf = (
+  round: RoundWorkload,
+  run: number,
+  review: string
+): RoundWorkloadRowValues => ({
+  run,
+  review,
+  round: round.round,
+  kind: round.kind ?? DASH,
+  callsTotal: countCell(round.calls?.total),
+  hostTokens: countCell(round.calls ? round.hostTokens : undefined),
+  hostTurns: countCell(round.hostTurns),
+  reviewerTurns: reviewerCountOf([round]),
 });
 
 // oxlint-disable-next-line eslint/complexity -- section rows branch per run phase shape, review record presence, and unit-row coverage.
 export const sectionsOf = (
   runs: readonly RunFacts[],
   responses: readonly ResponseEvidence[],
-  grounding: readonly GroundingRowValues[],
   runUnits: readonly (readonly Unit[])[],
   pricer?: Pricer
 ) => {
@@ -388,7 +294,6 @@ export const sectionsOf = (
   const phaseRows: PhaseRow[] = [];
 
   for (const [index, run] of runs.entries()) {
-    const label = `${index + 1} · ${run.verb ?? DASH} · ${run.level ?? DASH}`;
     // A phase row holds delegate units only: host and subagent spend has no recorded phase, so the Stage table carries it.
     const units = defined(runUnits[index]).filter((u) => u.role === "delegate");
 
@@ -397,19 +302,14 @@ export const sectionsOf = (
       outcome: string | undefined,
       wallMs: number | undefined,
       items: readonly InvocationFacts[],
-      own: readonly Unit[],
-      key?: string
+      own: readonly Unit[]
     ) => ({
       run: index + 1,
-      label,
       phase,
       ...opt("outcome", outcome),
       wallMs,
       items,
       units: own,
-      tokens: totals(unitSamples(own))?.all ?? 0,
-      key: `${index}\0${key ?? ""}`,
-      pinned: key === undefined,
     });
 
     phaseRows.push(
@@ -419,8 +319,7 @@ export const sectionsOf = (
           p.outcome,
           p.wallMs,
           run.invocations.filter((i) => i.phase === p.key),
-          units.filter((u) => u.phase === p.key),
-          p.key
+          units.filter((u) => u.phase === p.key)
         )
       )
     );
@@ -557,47 +456,6 @@ export const sectionsOf = (
   }
 
   platformRows.sort(byUnitCost);
-
-  const mergePlatforms = (rest: PlatformRow[]) => ({
-    platform: smaller(rest),
-    samples: rest.flatMap((r) => r.samples),
-    segments: [...new Set(rest.flatMap((r) => r.segments))],
-    costNotes: [...new Set(rest.flatMap((r) => r.costNotes))],
-    units: rest.flatMap((r) => r.units),
-    tokens: 0,
-    key: "",
-  });
-
-  const mergeStages = (rest: TokenRow[]): TokenRow => {
-    const delegates = rest.filter((r) => r.role === "delegate");
-
-    const covReasons = new Set(rest.flatMap((r) => [...r.coverageReasons]));
-
-    return {
-      stage: smaller(rest),
-      platform: DASH,
-      role: DASH,
-      model: DASH,
-      effort: DASH,
-      configured: false,
-      advisor: false,
-      samples: rest.flatMap((r) => r.samples),
-      measured: 0,
-      launched: 0,
-      coverageReasons: new Set<CoverageReason>(),
-      costNotes: new Set(rest.flatMap((r) => [...r.costNotes])),
-      units: rest.flatMap((r) => r.units),
-      tokens: 0,
-      key: "",
-      coverage: delegates.length
-        ? measuredText(
-            delegates.reduce((n, r) => n + r.measured, 0),
-            delegates.reduce((n, r) => n + r.launched, 0),
-            covReasons
-          )
-        : [...covReasons].join(", ") || DASH,
-    };
-  };
 
   // Review health data: issue keys are run-unique, so the runs' yield facts merge by union.
   const yieldBuckets = new Map<string, YieldBucket>();
@@ -786,7 +644,7 @@ export const sectionsOf = (
   };
 
   const timing: RoundTimingRowValues[][] = [];
-  const workload: ReturnType<typeof workloadRowOf>[] = [];
+  const workload: RoundWorkloadRowValues[] = [];
   const pastCapRows: PastCapRowValues[] = [];
   const reviewKeys = new Set<string>();
 
@@ -808,20 +666,14 @@ export const sectionsOf = (
       const pastCap = roundNums.filter((rn) => cap !== undefined && rn > cap);
 
       if (cap !== undefined && pastCap.length) {
-        const causes = capList(
-          pastCap.map((rn) => ({
-            round: rn,
-            cause: rList.find((r) => r.round === rn)?.cause ?? "unrecorded",
-          })),
-          LIST_CAPS.entriesPerLine
-        );
-
         pastCapRows.push({
           run: runIndex + 1,
           review,
           cap,
-          rounds: causes.kept,
-          omittedEntries: causes.omitted,
+          rounds: pastCap.map((rn) => ({
+            round: rn,
+            cause: rList.find((r) => r.round === rn)?.cause ?? "unrecorded",
+          })),
         });
       }
 
@@ -858,23 +710,9 @@ export const sectionsOf = (
     }
   }
 
-  const hasReviewHealth =
-    runs.some((run) => run.reviews.length > 0) ||
-    timing.length > 0 ||
-    workload.length > 0 ||
-    yieldEntries.length > 0 ||
-    runs.some((run) => (run.reviewChoices?.length ?? 0) > 0);
-
-  const pastCapCut = capList(pastCapRows, LIST_CAPS.roundsPastCapLines);
-
   const choiceLines = runs.flatMap((run, runIndex) =>
-    (run.reviewChoices ?? []).flatMap((choice) => {
+    (run.reviewChoices ?? []).flatMap((choice): ReviewChoiceRowValues[] => {
       const at = { run: runIndex + 1, review: phaseName(run, choice.phase) };
-
-      const steps = capList(
-        choice.stepBacks.map((s) => ({ round: s.round, outcome: s.outcome })),
-        LIST_CAPS.entriesPerLine
-      );
 
       return [
         ...(choice.proposed || choice.alternative
@@ -892,8 +730,10 @@ export const sectionsOf = (
               {
                 kind: "step-backs" as const,
                 ...at,
-                steps: steps.kept,
-                omittedEntries: steps.omitted,
+                steps: choice.stepBacks.map((s) => ({
+                  round: s.round,
+                  outcome: s.outcome,
+                })),
               },
             ]
           : []),
@@ -901,35 +741,26 @@ export const sectionsOf = (
     })
   );
 
-  const fixCut = capList(
-    choiceLines.filter((line) => line.kind === "fix"),
-    LIST_CAPS.fixChoiceLines
-  );
-
-  const stepBackCut = capList(
-    choiceLines.filter((line) => line.kind === "step-backs"),
-    LIST_CAPS.stepBackLines
-  );
-
-  const keptChoices = new Set<ReviewChoiceRowValues>([
-    ...fixCut.kept,
-    ...stepBackCut.kept,
-  ]);
+  const kinds = [
+    ...Map.groupBy(
+      distinctIssues,
+      ({ category = "uncategorized" }) => category
+    ),
+  ]
+    .map(([kind, own]) => ({
+      kind,
+      raised: own.length,
+      accepted: own.filter((issue) => issue.ruling === "accepted").length,
+    }))
+    .toSorted((a, b) => b.raised - a.raised || a.kind.localeCompare(b.kind));
 
   const reviewHeader = {
+    kinds,
     reviews: reviewKeys.size,
     rounds: roundRows.length,
     hostTurns: countOf(roundWorkloads.map((w) => w?.hostTurns)),
     reviewerTurns: reviewerCountOf(roundWorkloads.map((w) => w ?? {})),
   };
-
-  const groundingCut = capList(grounding, LIST_CAPS.groundingRows);
-
-  const responseAgentRows = responseTableRows(responses, {
-    pricer,
-    units: allUnits,
-    runCount: runs.length,
-  });
 
   return {
     yieldEntries,
@@ -938,42 +769,26 @@ export const sectionsOf = (
     findingReviewers,
     timing,
     workload,
-    hasReviewHealth,
     reviewHeader,
-    pastCap: pastCapCut.kept,
-    choices: choiceLines.filter((line) => keptChoices.has(line)),
-    groundingValues: groundingCut.kept,
-    omitted: {
-      groundingRows: groundingCut.omitted,
-      roundsPastCapLines: pastCapCut.omitted,
-      fixChoiceLines: fixCut.omitted,
-      stepBackLines: stepBackCut.omitted,
-    },
-    tables: {
-      responses: cutTable(responseAgentRows),
-      timing: cutTable(timing),
-      workload: cutTable(workload),
-      health: cutTable(roundRows),
-      yield: cutTable(yieldEntries),
-      phase: mergeTable(
-        phaseRows,
-        mergePhases,
-        (r) => r,
-        (r) => r.pinned
-      ),
-      platform: mergeTable(
-        platformRows,
-        mergePlatforms,
-        (r): TokenPlatformRowValues => ({
-          platform: r.platform,
-          ...tokenClassesOf(r.samples),
-          coverage:
-            [...r.segments, ...knownSourceNotes(r.units)].join(" · ") || DASH,
-          costNotes: [...r.costNotes, ...rateNotes(r.units)],
-          cost: costValueOf(sumCost(costsOf(r.units))),
-        })
-      ),
-      stage: mergeTable(tokenRows, mergeStages, (r): TokenStageRowValues => ({
+    pastCap: pastCapRows,
+    choices: choiceLines,
+    rows: {
+      responses: responseTableRows(responses, {
+        pricer,
+        units: allUnits,
+        runCount: runs.length,
+      }),
+      health: roundRows,
+      phase: phaseRows.map(phaseValuesOf),
+      platform: platformRows.map((r): TokenPlatformRowValues => ({
+        platform: r.platform,
+        ...tokenClassesOf(r.samples),
+        coverage:
+          [...r.segments, ...knownSourceNotes(r.units)].join(" · ") || DASH,
+        costNotes: [...r.costNotes, ...rateNotes(r.units)],
+        cost: costValueOf(sumCost(costsOf(r.units))),
+      })),
+      stage: tokenRows.map((r): TokenStageRowValues => ({
         stage: r.stage,
         platform: r.platform,
         role: r.role,

@@ -232,8 +232,6 @@ export const costCoverage = (
 
   const sources = sourcesOf(delegates);
 
-  const delegateReasons = delegateReasonsOf(delegates);
-
   const pricedUnits = costs.filter((c) => c.priced).length;
 
   const roles = ROLE_KEYS.map((role) => {
@@ -307,7 +305,6 @@ export const costCoverage = (
     },
     rateBasis,
     roles,
-    delegateReasons,
     /** Each delegate launch once, however many models it used. */
     launched: delegates.length,
   };

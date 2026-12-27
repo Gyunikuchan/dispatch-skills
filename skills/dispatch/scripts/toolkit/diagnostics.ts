@@ -1,9 +1,15 @@
 import fs from "node:fs";
 import path from "node:path";
 
+import { platformEntries, PHASES } from "../lib/config-types.ts";
+import type { LaunchEntry } from "../lib/config-types.ts";
+import { parseConfig } from "../lib/config.ts";
 import { nodeErrorCode } from "../lib/fs-ext.ts";
 import { sortedJson } from "../lib/json.ts";
+import type { JsonObject } from "../lib/json.ts";
+import type { Level } from "../lib/level.ts";
 import { writeAtomic, writeJsonAtomic } from "../lib/node-fs-ext.ts";
+import type { PlatformId } from "../lib/platform-registry.ts";
 import { loadPricing } from "../lib/pricing.ts";
 import type { Pricer } from "../lib/pricing.ts";
 import {
@@ -12,6 +18,8 @@ import {
   statePath,
 } from "../lib/session-paths.ts";
 import { readManifest } from "../lib/session.ts";
+import { readGap } from "../lib/usage/store.ts";
+import { hostOwns, phaseValue, resolveLevel } from "../policy/roster.ts";
 import type { StoredCapture } from "./capture-store.ts";
 import {
   callStageOf,
@@ -19,6 +27,7 @@ import {
   isCall,
   readCaptures,
 } from "./capture-store.ts";
+import { lineTotal } from "./delivered-diff.ts";
 import { earlierRuns } from "./diagnostics-compare.ts";
 import type { HostWindow } from "./diagnostics-host-read.ts";
 import type { HostPorts, HostReadLog } from "./diagnostics-hosts.ts";
@@ -54,7 +63,6 @@ import { positive } from "./domain/diagnostics-gates.ts";
 import { serializeDiagnostics } from "./domain/diagnostics-json.ts";
 import { comparedRunOf } from "./domain/diagnostics-model.ts";
 import { renderDiagnostics } from "./domain/diagnostics-render.ts";
-import { DIAGNOSTIC_LIMITS } from "./domain/diagnostics-types.ts";
 import type {
   LaunchRole,
   LaunchScope,
@@ -63,14 +71,23 @@ import type {
 import { joinWarnings } from "./domain/format.ts";
 import { clockFromRequests, followUpStartOf } from "./domain/host-calls.ts";
 import { reviewStageOf } from "./domain/ids.ts";
-import { DROPPED_PHASE, stageTimesOf, userWaitsOf } from "./domain/stages.ts";
+import type { DeliveredFile } from "./domain/patch.ts";
+import {
+  DROPPED_PHASE,
+  stageTimesOf,
+  userWaitSpansOf,
+  userWaitsOf,
+  workingTimeOf,
+} from "./domain/stages.ts";
 import type { Milestone, PhaseMilestone } from "./domain/stages.ts";
+import { recordedLevel } from "./gates.ts";
 import type { CliDeps, HandlerContext } from "./handler.ts";
 import { diagnosticsOn } from "./host-config.ts";
 import { droppedSpans, foldLedger } from "./ledger.ts";
 import { binding, latest, rowsOf } from "./records.ts";
 import type { Fold } from "./records.ts";
 import { readRetro, retroWarning } from "./retro.ts";
+import { landedFiles } from "./story-state.ts";
 import { verificationCycles } from "./verification-state.ts";
 import { launches } from "./writer-state.ts";
 
@@ -312,6 +329,99 @@ const provenanceOf = (captures: readonly StoredCapture[]) => {
     .map(([, snapshot]) => snapshot);
 };
 
+const modelsOf = (model: string | readonly string[] | undefined) =>
+  [model ?? []].flat();
+
+const settingOf = ({ models, effort }: LaunchEntry) => ({
+  models: [...models],
+  ...opt("effort", effort ?? undefined),
+});
+
+/** The settings of a snapshot at `level`, resolved by the rules that a run uses. */
+const settingsOf = (
+  source: JsonObject,
+  level: Level,
+  host: PlatformId | null
+) => {
+  const { config } = parseConfig(source);
+  const writer = host && resolveLevel(config.coding[host], level);
+  const utility = host && config.utility[host];
+
+  return {
+    ...(writer && { writer: settingOf(writer) }),
+    ...(utility && { utility: settingOf(utility) }),
+    reviewers: platformEntries(config.reasoning).flatMap(([platform, entry]) =>
+      entry.nativeSubagentsOnly && !hostOwns(host, platform)
+        ? []
+        : entry.targets.map((map) => {
+            const target = resolveLevel(map, level);
+
+            return {
+              platform,
+              models: modelsOf(target?.model),
+              ...opt("effort", target?.effort),
+            };
+          })
+    ),
+    phases: PHASES.map((phase) => ({
+      phase,
+      reviewers: phaseValue(config.phases[phase]?.targets, level),
+      rounds: phaseValue(config.phases[phase]?.rounds, level),
+    })),
+  };
+};
+
+const runSettingsOf = (
+  captures: readonly StoredCapture[],
+  level: Level,
+  host: PlatformId | null
+) => {
+  const snapshot = captures.findLast(({ config }) => config)?.config;
+
+  return snapshot && settingsOf(snapshot, level, host);
+};
+
+/** No host session is unknown or unread. */
+const allHostsRead = ({ unread, usages }: ReturnType<typeof hostsOf>) =>
+  unread === 0 &&
+  usages.length > 0 &&
+  usages.every((usage) => usage.unavailable === undefined);
+
+/** Absent when the waits or the subagents are not measured. A platform delegate and a native slot run in the invocations, the other subagents in the host activity. */
+const splitOf = (
+  span: RunFacts["captureSpan"],
+  stages: readonly Milestone[],
+  hosts: ReturnType<typeof hostsOf>,
+  invocations: RunFacts["invocations"],
+  toolkit: readonly { start: number; end: number }[]
+): RunFacts["workingTime"] => {
+  if (
+    span &&
+    stages.length > 0 &&
+    hosts.userMessageTimes &&
+    allHostsRead(hosts) &&
+    hosts.usages.every(({ notes }) => readGap(notes) === undefined)
+  ) {
+    const agents = [
+      ...hosts.activity.filter(({ agent }) => agent),
+      ...invocations.flatMap(({ startMs, endMs }) =>
+        startMs === undefined || endMs === undefined
+          ? []
+          : [{ start: startMs, end: endMs }]
+      ),
+    ];
+
+    const waits = userWaitSpansOf(span, hosts.userMessageTimes, [
+      ...toolkit,
+      ...hosts.activity,
+    ]);
+
+    return workingTimeOf(span, waits, agents, toolkit);
+  }
+
+  return undefined;
+};
+
 const phasesOf = (
   captures: readonly StoredCapture[],
   rounds: readonly ReviewedRound[],
@@ -432,9 +542,7 @@ const readRun = (
     hosts.spans.filter(
       ({ startMs, atMs }) => !droppedAt(dropped, startMs ?? atMs ?? Number.NaN)
     ),
-    hosts.unread === 0 &&
-      hosts.usages.length > 0 &&
-      hosts.usages.every((usage) => usage.unavailable === undefined),
+    allHostsRead(hosts),
     launchesOf(captures, dropped, rounds, places)
   );
 
@@ -448,13 +556,12 @@ const readRun = (
   const clock = clockFromRequests(stages, hosts.followUpStarts);
 
   // Render calls and killed calls are work too; a killed one has only its start.
-  const work = [
-    ...stored.map(({ start, result }) => ({
-      start,
-      end: result?.end ?? start,
-    })),
-    ...hosts.activity,
-  ];
+  const toolkit = stored.map(({ start, result }) => ({
+    start,
+    end: result?.end ?? start,
+  }));
+
+  const work = [...toolkit, ...hosts.activity];
 
   // A ledger record older than the first recorded call shows that earlier calls went unrecorded. Seeded records carry the creation time, and their call is recorded in the design session.
   const firstCall = stored.find((capture) => !isRender(capture))?.start;
@@ -490,8 +597,18 @@ const readRun = (
     ({ result }) => result?.recoveryExecution ?? []
   );
 
+  const level = latest(fold, "level")?.data.level;
+
   const facts: RunFacts = {
-    ...opt("level", latest(fold, "level")?.data.level),
+    ...opt("level", level),
+    ...opt(
+      "settings",
+      runSettingsOf(captures, recordedLevel(fold), hostContext.host)
+    ),
+    ...opt(
+      "workingTime",
+      splitOf(captureSpan, stages, hosts, invocations, toolkit)
+    ),
     // NOTE: the ledger records no verb; the first artifact that exists names it, so a session with none omits it.
     ...opt(
       "verb",
@@ -609,12 +726,7 @@ export const writeDiagnosticsPair = (
   const output = path.join(session, DIAGNOSTICS_REPORT);
   const json = path.join(session, DIAGNOSTICS_FILE);
 
-  const rendered = renderDiagnostics(
-    runs,
-    pricer,
-    DIAGNOSTIC_LIMITS.reportBytes,
-    comparisonOf(session, runs)
-  );
+  const rendered = renderDiagnostics(runs, pricer, comparisonOf(session, runs));
 
   fs.rmSync(json, { force: true });
   writeAtomic(output, rendered.text);
@@ -641,14 +753,34 @@ export const measureRun = (
   fold: Fold,
   outcome: string,
   host: HostRenderContext &
-    Pick<HandlerContext, "config"> & { deps: Pick<CliDeps, "skillRoot"> },
+    Pick<HandlerContext, "config"> & {
+      deps: Pick<CliDeps, "skillRoot">;
+      /** The files of a landed delivery; absent without one or when they cannot be read. */
+      delivered?: readonly DeliveredFile[] | undefined;
+    },
   siblings: readonly RunRead[] = []
 ): Measurement => {
   try {
-    const own = readRun(session, fold, outcome, {
+    const read = readRun(session, fold, outcome, {
       ...host,
       excludeWindows: windowsOf(siblings),
     });
+
+    const { delivered } = host;
+
+    const own = delivered
+      ? {
+          ...read,
+          facts: {
+            ...read.facts,
+            delivered: {
+              files: delivered.length,
+              added: lineTotal(delivered, "added"),
+              removed: lineTotal(delivered, "removed"),
+            },
+          },
+        }
+      : read;
 
     const runs = [own, ...siblings];
 
@@ -732,7 +864,6 @@ const incrementRuns = (
 };
 
 // NOTE: `diagnostics render` is not captured as a tool observation, so it cannot describe its own run.
-// oxlint-disable-next-line eslint/require-await -- handler signature requires async; render builds synchronously.
 export const diagnosticsRender = async ({
   session,
   host,
@@ -752,11 +883,13 @@ export const diagnosticsRender = async ({
   const context = { manifest, host, config, deps };
   const increments = incrementRuns(fold, context);
 
+  const delivered = await landedFiles({ session, manifest, deps }, fold);
+
   const written = optionalDiagnostics(
     session,
     fold,
     "rendered",
-    context,
+    { ...context, delivered },
     increments.runs
   );
 

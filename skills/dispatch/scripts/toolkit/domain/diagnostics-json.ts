@@ -5,7 +5,6 @@ import type { ReportModel } from "./diagnostics-types.ts";
 
 const SCHEMA_VERSION = 7;
 
-/** A cut render keeps only its two keys. */
 export const serializeDiagnostics = (model: ReportModel) => ({
   schemaVersion: SCHEMA_VERSION,
   ...model,
@@ -19,7 +18,7 @@ export type Stored<T> = T extends readonly (infer E)[]
     : T;
 
 /** The model as a stored report holds it: a file of this schema version can lack a field that a later build added. */
-export type StoredReport = Stored<Extract<ReportModel, { truncated: false }>>;
+export type StoredReport = Stored<ReportModel>;
 
 const isStoredReport = (
   report: JsonObject

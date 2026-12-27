@@ -3,7 +3,7 @@ import type { Cost } from "../../lib/cost.ts";
 import { agentKeyOf, agentLabelOf, runPrefixOf } from "./agent-names.ts";
 import type { AgentNames, AgentRef } from "./agent-names.ts";
 import type { Spender } from "./agent-spends.ts";
-import { isLowerBound, knownSourceNotes, rateNotes } from "./cost-coverage.ts";
+import { isLowerBound } from "./cost-coverage.ts";
 import { defined } from "./defined.ts";
 import type { RunFacts } from "./diagnostics-facts.ts";
 import { LIST_CAPS } from "./diagnostics-types.ts";
@@ -17,7 +17,6 @@ import {
   NOT_APPLICABLE_COUNT,
   costPartOf,
   costValueOf,
-  costValueText,
   countOf,
   shareValueOf,
   tokenCountOf,
@@ -316,11 +315,9 @@ type PrintedDriver = Pick<
   | "rebuilds"
 >;
 
-/** `notes` only feeds the printed notes cell. */
-export interface DriverRow {
+interface DriverRow {
   value: PrintedDriver;
   spender: Spender;
-  notes: string[];
 }
 
 const spendValuesOf = (row: {
@@ -333,11 +330,6 @@ const spendValuesOf = (row: {
   share: shareValueOf(row.share),
   cumulativeShare: shareValueOf(row.cumulative),
 });
-
-const notesOf = (units: readonly Unit[]) => [
-  ...knownSourceNotes(units),
-  ...rateNotes(units),
-];
 
 /** `null` with no priced cost or tokens. */
 export const costDriversOf = (
@@ -415,10 +407,6 @@ export const costDriversOf = (
               }),
               rebuilds: rebuildValuesOf(rebuildTotalOf(restUnits)),
             },
-            notes: [
-              ...byTier.map((t) => `${t.tier} ${costValueText(t.cost)}`),
-              ...notesOf(restUnits),
-            ],
           },
         ];
 
@@ -447,7 +435,6 @@ export const costDriversOf = (
     return {
       value,
       spender: g.spender,
-      notes: notesOf(g.units),
       lowerBound: isLowerBound(g.role, g.units, runs),
     };
   });

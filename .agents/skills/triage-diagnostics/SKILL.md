@@ -14,7 +14,15 @@ Read [dispatch](../dispatch/SKILL.md), map this invocation to `plan`, and forwar
 
 Without an argument, the objective is: investigate, verify, explain and propose fixes and trade-offs for all findings in the session diagnostics reports and all retro notes of the sessions, weighing token cost, complexity and worth.
 
-Start grounding from the findings table (the first command) and the retro notes (`--view retro`) together, where `<skill-dir>` is the directory containing this `SKILL.md`:
+Pick the source by what you have:
+
+- **One session:** read its `diagnostics.md` first. Query `diagnostics.json` with `--section` only for rows that the digest cut, or for figures to compute with.
+- **Several sessions:** run the script below over the JSON files.
+- **A report that a user shared:** read their `diagnostics.md`. When the question needs a key it names and `diagnostics.json` was not shared, ask the user for that file instead of guessing. Their sessions, transcripts and repository are not on this machine.
+
+[Diagnostics format](../dispatch/references/diagnostics-format.md) says how the figures are made and which key answers which question. Beside the findings, these point to a cause: `Re-read tokens` and `Cost` per source (context that every later call pays for), main agent context per turn, compactions and single-call tool turns (`contextSources`), a stage above its `Earlier median` (`summary.comparison.stages`), cost per 100 changed lines (`summary.delivered`), the working-time split (`summary.workingTime`) and accepted problems by kind (`reviewHealth.kinds`).
+
+For sessions, start grounding from the findings table (the first command) and the retro notes (`--view retro`) together, where `<skill-dir>` is the directory containing this `SKILL.md`:
 
 ```bash
 node <skill-dir>/scripts/triage.ts [--dir <sessions>] [--json]
@@ -26,7 +34,7 @@ node <skill-dir>/scripts/triage.ts --view runs [--session <dir>] [--dir <session
 
 The first command groups the findings of every `diagnostics.json` under `<sessions>` (default `.scratch/dispatch-skills`) by code and component (a design report's copy of an increment finding, marked with a run number above 1, is not counted when that increment's report is read), and flags components with Git commits after their newest run.
 
-`--section <key>` prints one section of each session (or of the one `--session` folder) instead: `yield` (yield rows and Total), `drivers`, `timing`, `context` (new context by source), `stage-split` (each stage's host, subagent and delegate cost and its time), `reconcile`, or any other top-level report key; an unknown key exits non-zero and lists the valid keys. `--view reconcile` lists each session's failed reconciliation checks. Use `--section` and `--view reconcile` to slice a report instead of rereading it whole.
+`--section <key>` prints one section of each session (or of the one `--session` folder) instead: `yield` (yield rows and Total), `drivers`, `timing`, `context` (main agent context by source), `stage-split` (each stage's host, subagent and delegate cost and its time), `reconcile`, or any other top-level report key; an unknown key exits non-zero and lists the valid keys. `--view reconcile` lists each session's failed reconciliation checks. Query the JSON through `--section` and `--view reconcile`; the whole file is large.
 
 `--view runs` prints one row per session, newest first, to compare runs: date, session, runs, verb, level, cost, cost per tier, cache-rebuild cost, elapsed time (capture span), review rounds, accepted issues and coverage (`partial` or `complete`). `—` marks an unmeasured value. A row with more than one run is a design report that includes its increments, so do not add it to their rows.
 

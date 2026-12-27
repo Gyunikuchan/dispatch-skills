@@ -7,6 +7,7 @@ import { sessionFolders } from "../lib/session.ts";
 import { parseDiagnostics } from "./domain/diagnostics-json.ts";
 import type { StoredReport } from "./domain/diagnostics-json.ts";
 import { EARLIER_RUNS_NEEDED } from "./domain/diagnostics-types.ts";
+import { namedStage, stageRank } from "./domain/stages.ts";
 
 interface Run {
   verb: string;
@@ -36,6 +37,33 @@ const isEarlierOfVerb = (
   provenance?.startedAt?.state === "value" &&
   Date.parse(provenance.startedAt.value ?? "") < Date.parse(run.startedAt);
 
+/** The stages of a stored report that it priced. */
+const stageCostsOf = ({ stages }: StoredReport) =>
+  (stages ?? []).flatMap(({ stage, cost }) =>
+    stage !== undefined &&
+    cost &&
+    "low" in cost &&
+    cost.low !== undefined &&
+    cost.high !== undefined
+      ? [{ stage: namedStage(stage), low: cost.low, high: cost.high }]
+      : []
+  );
+
+const stageMedians = (
+  costs: readonly ReturnType<typeof stageCostsOf>[number][]
+) =>
+  [...Map.groupBy(costs, ({ stage }) => stage)]
+    .filter(([, own]) => own.length >= EARLIER_RUNS_NEEDED)
+    .toSorted(([a], [b]) => stageRank(a) - stageRank(b))
+    .map(([stage, own]) => ({
+      stage,
+      count: own.length,
+      cost: {
+        low: median(own.map(({ low }) => low)),
+        high: median(own.map(({ high }) => high)),
+      },
+    }));
+
 /** The figures of one stored report, or nothing when it cannot be compared with `run`. */
 const comparableFigures = (folder: string, run: Run) => {
   const report = storedReport(folder);
@@ -60,6 +88,7 @@ const comparableFigures = (folder: string, run: Run) => {
           high: cost.high,
           spanMs: span.value,
           partial: report.summary?.costPartial === true,
+          stages: stageCostsOf(report),
         },
       ]
     : [];
@@ -88,5 +117,6 @@ export const earlierRuns = (session: string, run: Run) => {
       high: median(runs.map(({ high }) => high)),
     },
     spanMs: median(runs.map(({ spanMs }) => spanMs)),
+    stages: stageMedians(runs.flatMap(({ stages }) => stages)),
   };
 };

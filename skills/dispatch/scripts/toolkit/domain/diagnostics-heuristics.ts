@@ -3,7 +3,6 @@ import type { Cost, CostRange, PricedCost } from "../../lib/cost.ts";
 import { isFailureClass } from "../../lib/failure-class.ts";
 import type { FailureClass } from "../../lib/failure-class.ts";
 import { hasText } from "../../lib/json.ts";
-import { stateRel, writerReportName } from "../../lib/session-paths.ts";
 import { MAX_RESUMES } from "../../platforms/types.ts";
 import { defined } from "./defined.ts";
 import type { InvocationFacts, RunFacts } from "./diagnostics-facts.ts";
@@ -90,7 +89,7 @@ const PREFLIGHT = [
 
 const DEFAULT_FIX = [
   "references/platforms.md",
-  "Inspect the slot log for the delegate's last output and consider replacing the model or platform.",
+  "Consider replacing the model or platform of that slot; if the cause is unclear, ask the user for the delegate's last output.",
 ] as const;
 
 // Keyed by a recorded tool action, so any string may be looked up.
@@ -118,15 +117,15 @@ const FAILURE_FIXES: Readonly<Record<FailureClass, readonly [string, string]>> =
     ],
     "no-report": [
       "references/templates/review-prompt.md",
-      "Keep the required report JSON in the prompt and inspect the slot log when an answer ends without a report.",
+      "Keep the required report JSON in the prompt; when an answer ends without a report, ask the user for the slot's last output.",
     ],
     timeout: [
       "references/platforms.md",
-      `Inspect the slot log nudge rows: if the stall persisted through ${MAX_RESUMES} resumes, check platform health and model load before re-running.`,
+      `If the stall persisted through ${MAX_RESUMES} resumes, check platform health and model load before re-running; if the cause is unclear, ask the user for the slot's nudge rows.`,
     ],
     blocked: [
       "references/platforms.md",
-      "Read the blocked reason; fix the denied path or brief, or replace the model.",
+      "Fix the denied path or brief that the blocked reason names, or replace the model; if the reason is not in the finding, ask the user for it.",
     ],
     "context-overflow": [
       "scripts/toolkit/prompts.ts",
@@ -415,7 +414,7 @@ const h3Rejections = (run: RunFacts, add: AddFinding) => {
       impact:
         "Rejected findings cost reviewer tokens and host ruling time without changing the artifact.",
       proposedFix:
-        "Read the rejection rulings; where reviewers misread scope or criteria, state that boundary in the artifact the prompt cites.",
+        "Where reviewers misread scope or criteria, state that boundary in the artifact the review prompt cites; if the misread is unclear, ask the user for the rejection rulings.",
       sources: reviewSourcesOf(run, r.phase),
     });
   }
@@ -602,9 +601,9 @@ const h8RejectedTools = (run: RunFacts, add: AddFinding) => {
       component: `scripts/toolkit/${TOOL_MODULES[operation] ?? "cli"}.ts`,
       evidence: `${plural(items.length, "toolkit operation")} rejected (${rejection(first)}, ${stated}).`,
       impact: "Each repeated refusal costs another host turn.",
-      // NOTE: an unstored message is not an unclear one, so the fix sends the reader to the host transcript instead of a rewrite.
+      // NOTE: an unstored message is not an unclear one, so the fix asks for the refusal text instead of guessing its wording.
       proposedFix: unstored
-        ? `Read the \`${operation}\` refusal \`${first.cls}\` in the host transcript; its message was not stored.`
+        ? `State the allowed input and next action in the \`${operation}\` refusal \`${first.cls}\`; its message was not stored, so ask the user for that refusal text.`
         : `State the allowed input and next action in the \`${operation}\` refusal \`${first.cls}\` (${stated}).`,
       sources: { recordKind: "toolkit refusals" },
     });
@@ -624,7 +623,8 @@ const h9Relaunches = (run: RunFacts, add: AddFinding) => {
     component: "scripts/toolkit/brief.ts",
     evidence: `${plural(relaunches, "writer relaunch")}; rework evidence, cause unavailable.`,
     impact: "Additional launches repeat context and may repeat verification.",
-    proposedFix: `Read the writer launch reports at \`${stateRel("briefs", writerReportName("<task>", "<launch>"))}\` for the relaunch cause.`,
+    proposedFix:
+      "Fix the cause of each writer relaunch; the report does not hold it, so ask the user for the writer launch reports of that run.",
     sources: { recordKind: "writer launches" },
   });
 };

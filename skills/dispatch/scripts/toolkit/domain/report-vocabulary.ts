@@ -45,9 +45,6 @@ const TIER_BY_DISPATCH_ROLE: Readonly<
   unknown: undefined,
 };
 
-/** In the order the glossary prints them. */
-export const DISPATCH_ROLES = keysOf(TIER_BY_DISPATCH_ROLE);
-
 /** What a person calls the agents of each role. */
 export const WORK_NAMES: Readonly<Record<DispatchRole | "host", string>> = {
   host: "Host (main agent)",

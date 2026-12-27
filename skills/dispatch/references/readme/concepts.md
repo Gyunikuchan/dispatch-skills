@@ -60,20 +60,20 @@ Internal commits stay in Dispatch's worktrees; you get **one local commit**, nev
 
 Every session records, with `diagnostics` on or off, what cannot be recovered later: the times and outcomes of toolkit calls, host session ids, platform delegate usage, the roles of launched agents, and the Dispatch build and configuration. Recording costs no tokens, and the records stay in the session folder. The [walkthrough page](implement.md#the-walkthrough-page) shows cost and time from them.
 
-The setting adds the detailed report, the retro notes and their instructions, and the stored text of refused calls. When `diagnostics` is `true`, Dispatch writes a cumulative `diagnostics.md` retrospective at each verb's final handoff (or `report complete`; a design report also covers each completed increment session). It stays in the session folder and is never uploaded automatically.
+The setting adds the report, the retro notes and their instructions, and the stored text of refused calls. When `diagnostics` is `true`, Dispatch writes `diagnostics.md` and `diagnostics.json` for the whole session at each verb's final handoff (or `report complete`; a design report also covers each completed increment session). Both stay in the session folder and are never uploaded automatically.
 
-- **First screen:** answers four questions: what the run cost, how long it took, what drove the cost and what to fix. It holds `Summary`, `Findings` (your host agent's notes first, then the automatic findings ranked by what is at stake), spend by stage, the most expensive agents, what each reviewer found and cost, and the cost of each follow-up after delivery.
-- **Details:** every other figure is in a fold titled by the question it answers.
-- **Cost estimates:** costs are `~$` estimates from `references/pricing.json` and any [`pricing` overrides](configuration.md#override-rates-for-cost-estimates).
+- **For agents:** `diagnostics.md` is a short digest: what the run cost, what was unusual, the likely causes and what to fix. `diagnostics.json` holds every row behind it. To read a run yourself, use the [walkthrough page](implement.md#the-walkthrough-page).
+- **Cost estimates:** costs are list-price estimates from `references/pricing.json` and any [`pricing` overrides](configuration.md#override-rates-for-cost-estimates).
 - **Host retro notes:** your host agent writes terse notes when friction happens, completes them at the final handoff, and may use a research explorer when investigating logs or chat. A refused note is named in the command's `warning` so the agent can repair it.
 - **No tokens when off:** with diagnostics on, every verb receives the diagnostics and retro instructions in `hostRules` (and child orchestrator briefs) at session start and applies them as it works and at the final handoff; with diagnostics off, none of those bytes load.
+- **Sharing:** to report a problem with Dispatch, send the maintainer the two files ([what they hold](troubleshooting.md#share-a-diagnostics-report)).
 
 <details>
 <summary>How token &amp; cost measurement works</summary>
 
 - **Platform delegate usage:** Captured CLI attempts retain reported platform usage; Dispatch reads each Claude, Codex, OpenCode, and Antigravity platform delegate's own session data (including nested subagents), falling back to reported totals if incomplete, except for a launch whose output was cut. An OpenCode read whose only gap is an unrecorded step keeps the session usage instead.
 - **Host usage:** Claude Code, Codex, OpenCode, and Antigravity host transcripts measure host and native subagent tokens at any nesting depth for every host session that ran a recorded toolkit call, each read on its own platform (OpenCode reads `opencode.db`). When verbs run in separate host sessions or switch hosts, one report adds all of them; a host session the render cannot read shows as the coverage reason `host sessions unread <n>`.
-- **Unavailable metrics:** Native timing and usage recorded per Dispatch slot, and unsupported measurements, render as `—`. See [Troubleshooting](troubleshooting.md#understand-diagnostics-coverage) for measurement limits and [the toolkit reference](../toolkit.md#diagnostics-render) for cost columns.
+- **Unavailable metrics:** Native timing and usage recorded per Dispatch slot, and unsupported measurements, render as `—`. See [Troubleshooting](troubleshooting.md#understand-diagnostics-coverage) for common gaps and the [diagnostics report format](../diagnostics-format.md) for every limit.
 
 </details>
 

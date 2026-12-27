@@ -62,10 +62,6 @@ test("diagnostics-format.md names each serialized JSON key and prompt band", () 
   const format = read("diagnostics-format.md");
   const { model } = renderDiagnostics([EMPTY_RUN]);
 
-  if (model.truncated) {
-    throw new Error("the empty run renders whole");
-  }
-
   for (const key of [
     ...Object.keys(serializeDiagnostics(model)),
     ...Object.keys(model.agents),

@@ -1,6 +1,5 @@
 import assert from "node:assert/strict";
 import crypto from "node:crypto";
-import fs from "node:fs";
 import path from "node:path";
 import test from "node:test";
 
@@ -9,7 +8,7 @@ import type {
   Invocation,
   LifecycleStep,
 } from "../../../skills/dispatch/scripts/platforms/types.ts";
-import { writeDiagnosticsPair } from "../../../skills/dispatch/scripts/toolkit/diagnostics.ts";
+import { renderDiagnostics } from "../../../skills/dispatch/scripts/toolkit/domain/diagnostics-render.ts";
 import { recoveryTargetHash } from "../../../skills/dispatch/scripts/toolkit/review-state.ts";
 import { observe } from "../../helpers/call-context.ts";
 import { writeJson } from "../../helpers/files.ts";
@@ -305,19 +304,19 @@ for (const { title, launches, waste } of [
 }
 
 test("the report marks every resume launch of a chain as a nudge", () => {
-  const { session, facts } = chainFacts([
+  const { facts } = chainFacts([
     stalled,
     stalledResume,
     stalledResume,
     recovered,
   ]);
 
-  const report = fs.readFileSync(
-    writeDiagnosticsPair(session, [facts]).path,
-    "utf-8"
-  );
+  const { invocations } = renderDiagnostics([facts]).model;
 
-  assert.equal((report.match(/(?:timeout|ok) · nudge/gu) ?? []).length, 3);
+  assert.equal(
+    invocations.filter((row) => / · nudge\b/u.test(row.outcome)).length,
+    3
+  );
 });
 
 test("H1 lists two models of one platform separately with their counts", () => {
@@ -773,11 +772,13 @@ test("review timing joins current generation and reserve attempts", async () => 
   assert.deepEqual(rounds?.[1]?.slots, [
     {
       slot: "codex[0]",
+      model: "m",
       attempts: [TIMED_SPAN],
     },
     {
       slot: "native[0]",
       responder: "claude[0]",
+      model: "m",
       attempts: [TIMED_SPAN, { surface: "native" }],
     },
   ]);
@@ -785,6 +786,7 @@ test("review timing joins current generation and reserve attempts", async () => 
     {
       slot: "codex[0]",
       responder: "claude[0]",
+      model: "m",
       attempts: [TIMED_SPAN],
     },
   ]);
@@ -804,6 +806,7 @@ test("review timing drops a reserve responder once the target retries", async ()
   assert.deepEqual(timing()?.[0]?.slots, [
     {
       slot: "codex[0]",
+      model: "m",
       attempts: [TIMED_SPAN, TIMED_SPAN],
     },
   ]);
@@ -818,7 +821,7 @@ test("review timing trusts a saved done outcome over a stale reserve launch", as
         responder: {
           slot: "codex[0]",
           platform: "codex",
-          model: "m",
+          model: "answering-model",
           native: false,
         },
       },
@@ -831,6 +834,7 @@ test("review timing trusts a saved done outcome over a stale reserve launch", as
   assert.deepEqual(timing()?.[0]?.slots, [
     {
       slot: "codex[0]",
+      model: "answering-model",
       attempts: [TIMED_SPAN],
     },
   ]);
@@ -845,7 +849,7 @@ test("review timing takes the responder from a saved done outcome without a rese
         responder: {
           slot: "claude[0]",
           platform: "claude",
-          model: "m",
+          model: "answering-model",
           native: false,
         },
       },
@@ -862,6 +866,7 @@ test("review timing takes the responder from a saved done outcome without a rese
     {
       slot: "codex[0]",
       responder: "claude[0]",
+      model: "answering-model",
       attempts: [TIMED_SPAN],
     },
   ]);

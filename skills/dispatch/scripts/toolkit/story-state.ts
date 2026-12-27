@@ -200,7 +200,7 @@ const ownPaths = async (
 
 const workDiff = async (
   { deps, manifest, session }: Context,
-  { fold, plan }: WorkState,
+  { fold, plan }: Pick<WorkState, "fold" | "plan">,
   content: WorkContent,
   history: ReturnType<typeof workHistory>
 ) => {
@@ -254,6 +254,30 @@ const workDiff = async (
     shared: files.map((file) => file.path).filter((name) => others.has(name)),
     commits: history.commits.toSorted((a, b) => age(a) - age(b)),
   };
+};
+
+/** The files of the landed delivery; none without one, or when Git or the records cannot give them. */
+export const landedFiles = async (
+  ctx: Context,
+  fold: Fold
+): Promise<DeliveredFile[] | undefined> => {
+  try {
+    const content = landedDelivery(fold)
+      ? await contentOf(ctx, fold, null)
+      : null;
+
+    if (content) {
+      const plan = loadPlan(fold, ctx.manifest);
+      const history = workHistory(fold);
+      const work = await workDiff(ctx, { fold, plan }, content, history);
+
+      return work.files;
+    }
+  } catch {
+    // The size stays unmeasured.
+  }
+
+  return undefined;
 };
 
 // SECTION: story

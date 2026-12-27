@@ -10,11 +10,6 @@ import type {
 } from "./diagnostics-types.ts";
 import { DASH, NA } from "./format.ts";
 
-export const capList = <T>(items: readonly T[], cap: number) => ({
-  kept: items.slice(0, cap),
-  omitted: Math.max(0, items.length - cap),
-});
-
 export const listText = (values: readonly string[]) => values.join(", ") || NA;
 
 export const UNAVAILABLE_COUNT: CountValue = { state: "unavailable" };
@@ -60,11 +55,6 @@ export const reviewerCountOf = (
 // NOTE: Stored totals keep a number only from the exact state, so a lower bound never reaches a stored field.
 export const exactOf = (count: CountValue) =>
   count.state === "exact" ? count.value : undefined;
-
-export const addOmitted = (count: CountValue, extra: number): CountValue =>
-  count.state === "exact" || count.state === "lowerBound"
-    ? { ...count, value: count.value + extra }
-    : count;
 
 export const UNAVAILABLE_RATIO: RatioValue = { state: "unavailable" };
 
@@ -138,14 +128,6 @@ export const costPartOf = (part: { low: number; high: number } | undefined) =>
 
 export const unique = (values: readonly string[]) =>
   [...new Set(values)].join(", ") || DASH;
-
-export const omittedAtCap = (omitted: number) =>
-  `+${omitted} omitted at the list cap`;
-
-export const cappedText = (cut: { kept: readonly string[]; omitted: number }) =>
-  [...cut.kept, ...(cut.omitted === 0 ? [] : [omittedAtCap(cut.omitted)])].join(
-    ", "
-  ) || DASH;
 
 export const countCell = (n: number | undefined): CountValue =>
   n === undefined ? UNAVAILABLE_COUNT : { state: "exact", value: n };

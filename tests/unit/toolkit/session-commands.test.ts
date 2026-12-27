@@ -16,6 +16,7 @@ import {
 import { ToolError } from "../../../skills/dispatch/scripts/lib/tool-error.ts";
 import { artifactHash } from "../../../skills/dispatch/scripts/toolkit/artifacts.ts";
 import { parseSessionCommand } from "../../../skills/dispatch/scripts/toolkit/contracts.ts";
+import { parseDiagnostics } from "../../../skills/dispatch/scripts/toolkit/domain/diagnostics-json.ts";
 import { confirmGate } from "../../../skills/dispatch/scripts/toolkit/gates.ts";
 import { appendRecords } from "../../../skills/dispatch/scripts/toolkit/ledger-append.ts";
 import {
@@ -1039,10 +1040,24 @@ test("a seeded increment's report shows its orchestrator as a child orchestrator
 
   await expectCall(r.f, 0, ["diagnostics", "render", "--session", session]);
 
-  const report = fs.readFileSync(path.join(session, "diagnostics.md"), "utf-8");
+  const stored = parseDiagnostics(
+    fs.readFileSync(path.join(session, "diagnostics.json"), "utf-8")
+  );
 
-  assert.match(report, /\| subagent \| subagent-1 \| child-orchestrator \|/u);
-  assert.match(report, /\| Orchestrator \|[^\n]*child-orchestrator/u);
+  assert.ok("report" in stored);
+
+  const { agents, tiers } = stored.report;
+
+  assert.partialDeepStrictEqual(
+    agents?.responseRows?.find((row) => row.role === "subagent"),
+    {
+      agent: { state: "value", value: "subagent-1" },
+      dispatchRole: "child-orchestrator",
+    }
+  );
+  assert.deepEqual(tiers?.find((row) => row.tier === "orchestrator")?.roles, [
+    "child-orchestrator",
+  ]);
 });
 
 test("with diagnostics off the seed is recorded and its reply matches the reply with diagnostics on, bar brief size", async () => {

@@ -123,8 +123,13 @@ test("H4 skips a platform whose invocations are all priced at zero cost", () => 
       ],
     };
 
-    return new RegExp(`${platform}: cache read [0-9]+% of input`, "u").test(
-      renderDiagnostics([run], pricer).text
+    const { model: report } = renderDiagnostics([run], pricer);
+    assert.ok(!report.truncated);
+
+    return report.findings.some((finding) =>
+      new RegExp(`${platform}: cache read [0-9]+% of input`, "u").test(
+        finding.evidence
+      )
     );
   };
 

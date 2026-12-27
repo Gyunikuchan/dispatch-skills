@@ -17,22 +17,13 @@ import type {
 import { heuristics } from "../../../../skills/dispatch/scripts/toolkit/domain/diagnostics-heuristics.ts";
 import { serializeDiagnostics } from "../../../../skills/dispatch/scripts/toolkit/domain/diagnostics-json.ts";
 import { reconcileChecks } from "../../../../skills/dispatch/scripts/toolkit/domain/diagnostics-model.ts";
-import {
-  costPerAcceptedText,
-  countText,
-  ratioText,
-  toolCellOf,
-  yieldCostText,
-  renderDiagnostics,
-} from "../../../../skills/dispatch/scripts/toolkit/domain/diagnostics-render.ts";
+import { renderDiagnostics } from "../../../../skills/dispatch/scripts/toolkit/domain/diagnostics-render.ts";
 import type {
+  CostValue,
   ReportModel,
   RatioValue,
 } from "../../../../skills/dispatch/scripts/toolkit/domain/diagnostics-types.ts";
-import {
-  CATEGORIES,
-  DIAGNOSTIC_LIMITS,
-} from "../../../../skills/dispatch/scripts/toolkit/domain/diagnostics-types.ts";
+import { CATEGORIES } from "../../../../skills/dispatch/scripts/toolkit/domain/diagnostics-types.ts";
 import type { DelegateResponseFacts } from "../../../../skills/dispatch/scripts/toolkit/domain/diagnostics-usage.ts";
 import { formatDuration } from "../../../../skills/dispatch/scripts/toolkit/domain/format.ts";
 import { clockFromRequests } from "../../../../skills/dispatch/scripts/toolkit/domain/host-calls.ts";
@@ -40,7 +31,6 @@ import type {
   HostResponseAggregate,
   HostUsageFacts,
 } from "../../../../skills/dispatch/scripts/toolkit/domain/host-usage.ts";
-import { costValueText } from "../../../../skills/dispatch/scripts/toolkit/domain/report-values.ts";
 import {
   retroObservations,
   ruleOfForm,
@@ -61,15 +51,102 @@ import {
   unpricedFindings,
 } from "../../../helpers/run-facts.ts";
 import { missingDb } from "../../../helpers/usage-fs.ts";
-import { reportTable, reportRow, assertRow } from "../helpers/report-table.ts";
 
-const whole = (model: ReportModel) => {
-  if (model.truncated) {
-    throw new Error("the report was cut at the byte limit");
-  }
+type ReportModelRows = ReportModel;
 
-  return model;
+const reportOf = (runs: RunFacts[], pricer?: Pricer) =>
+  renderDiagnostics(runs, pricer).model;
+
+// Privacy checks scan both report forms.
+const scanned = (runs: RunFacts[], pricer?: Pricer) => {
+  const { text, model } = renderDiagnostics(runs, pricer);
+
+  return {
+    text,
+    model,
+    output: `${text}\n${JSON.stringify(serializeDiagnostics(model))}`,
+  };
 };
+
+const exact = (value: number) => ({ state: "exact" as const, value });
+
+const UNAVAILABLE = { state: "unavailable" as const };
+
+const valueOf = (cell: ReportModelRows["summary"]["llmTurns"] | RatioValue) =>
+  "value" in cell ? cell.value : undefined;
+
+const textCell = (
+  cell: ReportModelRows["invocations"][number]["configuredEffort"]
+) => (cell.state === "value" ? cell.value : "—");
+
+const roleOf = (
+  report: ReportModelRows,
+  role: "host" | "subagent" | "delegate"
+) => defined(report.roles.find((row) => row.role === role));
+
+const delegateRoleOf = (report: ReportModelRows) => roleOf(report, "delegate");
+
+const stageOf = (report: ReportModelRows, stage: string) =>
+  defined(report.stages.find((row) => row.stage === stage));
+
+const listedOf = (report: ReportModelRows, source: string) => {
+  const [finding] = only(report.findings, source);
+  assert.ok(finding?.sources.state === "listed");
+
+  return finding.sources;
+};
+
+const byText = (a: unknown, b: unknown) => String(a).localeCompare(String(b));
+
+const lowerBound = (value: number, unmeasured = 1) => ({
+  state: "lowerBound" as const,
+  value,
+  unmeasured,
+});
+
+const delegateTokenRow = (
+  platform: string,
+  model: string,
+  input: number,
+  output: number
+) => [
+  "code review",
+  platform,
+  "delegate",
+  model,
+  "medium",
+  input,
+  output,
+  "1/1 measured",
+];
+
+const timingSlot = (
+  rows: ReportModelRows["roundTiming"],
+  slot: string,
+  round = 1
+) => defined(rows.find((r) => r.slot === slot && r.round === round));
+
+const matchedCells = (row: ReportModelRows["contextEfficiency"][number]) => [
+  row.basis,
+  valueOf(row.observed),
+  row.coverage,
+  valueOf(row.matchedObserved),
+  valueOf(row.matchedUncachedInput),
+  row.newInputPerTurn.state === "exact" ? row.newInputPerTurn.value : undefined,
+];
+
+const toolRow = (role: "host" | "subagent", extra: Record<string, number>) => ({
+  stage: "plan" as const,
+  role,
+  model: "m",
+  effort: null,
+  input: 1,
+  output: 1,
+  ...extra,
+});
+
+const stageOfRun = (run: RunFacts) =>
+  defined(reportOf([run], testPricer()).stages[0]);
 
 const SKILL_ROOT = fileURLToPath(
   new URL("../../../../skills/dispatch/", import.meta.url)
@@ -130,11 +207,6 @@ const observation = (overrides: JsonObject = {}) => ({
   ...overrides,
 });
 
-const render = (runs: RunFacts[]) => renderDiagnostics(runs).text;
-
-const GLOSSARY_SUMMARY =
-  "<summary>What do the terms and columns mean?</summary>";
-
 const LEAKS = [
   "see /home/alice/repo/src/app.ts",
   "at ~/work/app",
@@ -166,9 +238,8 @@ test("diagnostics config renders the utility entry", () => {
   };
 
   assert.deepEqual(cleanConfig(config)?.["utility"], config.utility);
-  const text = render([facts({ provenance: [{ config }] })]);
-  assert.match(text, /"utility": \{/u);
-  assert.match(text, /"effort": "low"/u);
+  const { model } = renderDiagnostics([facts({ provenance: [{ config }] })]);
+  assert.deepEqual(model.provenance.config, [config]);
 });
 
 test("pricing override snapshot keeps dotted ids and provider wildcards and drops unsafe keys and invalid entries", () => {
@@ -213,21 +284,20 @@ test("pricing override snapshot keeps dotted ids and provider wildcards and drop
       .length,
     32
   );
-  const text = render([facts({ provenance: [{ config: { pricing } }] })]);
-  assert.ok(
-    text.includes('"gpt-6.1-terra"') &&
-      text.includes('"lmstudio/*"') &&
-      text.includes('"abovePromptTokens": 272000'),
-    text
-  );
-  assert.ok(!text.includes("build.example.com") && !text.includes("canary"));
+
+  const { model, output } = scanned([
+    facts({ provenance: [{ config: { pricing } }] }),
+  ]);
+
+  assert.deepEqual(model.provenance.config, [{ pricing: clean }]);
+  assert.doesNotMatch(output, /build\.example\.com|canary/u);
 });
 
-test("diagnostics render one subject per phase cell and bound observed collection coverage", () => {
+test("each phase cell names one subject, and observed collection coverage is bounded", () => {
   const subject = "1234567890abcdef";
   const generations = ["1111222233334444", "aaaabbbbccccdddd"];
 
-  const text = render([
+  const { model, output } = scanned([
     facts({
       phases: [{ key: `review-${subject}`, name: "code review" }],
       invocations: [
@@ -253,20 +323,17 @@ test("diagnostics render one subject per phase cell and bound observed collectio
     }),
   ]);
 
-  assert.doesNotMatch(text, /review-[a-f0-9]{16}/u);
+  assert.doesNotMatch(output, /review-[a-f0-9]{16}/u);
+  assert.deepEqual(
+    model.invocations.map((row) => row.phase),
+    [
+      `code review · launch ${generations[0]}/1 · slot codex[0]`,
+      `code review · launch ${generations[0]}/2 · slot codex[0]`,
+      `code review · launch ${generations[1]}/1 · slot codex[0]`,
+    ]
+  );
 
-  for (const identity of [
-    `${generations[0]}/1`,
-    `${generations[0]}/2`,
-    `${generations[1]}/1`,
-  ]) {
-    assert.ok(
-      text.includes(`code review · launch ${identity} · slot codex[0]`),
-      identity
-    );
-  }
-
-  const delegateRender = render([
+  const delegated = reportOf([
     facts({
       phases: [{ key: "delegate", name: "delegate" }],
       invocations: [
@@ -280,12 +347,10 @@ test("diagnostics render one subject per phase cell and bound observed collectio
     }),
   ]);
 
-  assert.ok(
-    delegateRender.includes(
-      `delegate · subject ${generations[0]} · launch 3 · slot codex[0]`
-    )
+  assert.equal(
+    delegated.invocations[0]?.phase,
+    `delegate · subject ${generations[0]} · launch 3 · slot codex[0]`
   );
-  assert.match(text, /storage loss are unobservable/u);
   assert.equal(
     sanitizeFacts(
       facts({ collection: { ...EMPTY_RUN.collection, completed: 9_000_000 } })
@@ -306,13 +371,13 @@ test("diagnostics distinguish invalid retro native completion and unavailable co
     "invalid",
     "empty",
   ] as const) {
-    assert.match(
-      render([facts({ retroState })]),
-      new RegExp(`Host retro: ${retroState}`, "u")
-    );
+    assert.deepEqual(reportOf([facts({ retroState })]).provenance.retroState, {
+      state: "value",
+      value: retroState,
+    });
   }
 
-  const text = render([
+  const native = reportOf([
     facts({
       invocations: [
         bare({
@@ -334,26 +399,29 @@ test("diagnostics distinguish invalid retro native completion and unavailable co
     }),
   ]);
 
-  assert.match(text, /native completed/u);
-  assert.match(text, /native pending/u);
-  assert.doesNotMatch(text, /launch 0\b|\/0\b/u);
-  assert.doesNotMatch(text, /native (?:completed|pending) \(not launched\)/u);
-  assertRow(
-    text,
-    "### Spend & Turns by Role",
-    { Role: "Platform delegates" },
-    { Cost: "—", "Tokens (all classes)": "—" }
-  );
-  assertRow(
-    render([
-      facts({ invocations: [invocation({ usage: { input: 0, output: 0 } })] }),
-    ]),
-    "### Spend & Turns by Role",
-    { Role: "Platform delegates" },
-    { Cost: "—", "Tokens (all classes)": "0" }
+  assert.deepEqual(
+    native.invocations.map((row) => row.outcome),
+    ["native completed", "native pending"]
   );
 
-  const semantic = render([
+  for (const { phase } of native.invocations) {
+    assert.doesNotMatch(phase, /launch 0\b|\/0\b/u);
+  }
+
+  const unmeasured = delegateRoleOf(native);
+  assert.deepEqual(unmeasured.cost, UNAVAILABLE);
+  assert.deepEqual(unmeasured.tokens, UNAVAILABLE);
+
+  const zero = delegateRoleOf(
+    reportOf([
+      facts({ invocations: [invocation({ usage: { input: 0, output: 0 } })] }),
+    ])
+  );
+
+  assert.deepEqual(zero.cost, UNAVAILABLE);
+  assert.deepEqual(zero.tokens, exact(0));
+
+  const semantic = reportOf([
     facts({
       invocations: [
         invocation({ slot: "codex[0]", validationOutcome: "schema" }),
@@ -362,12 +430,16 @@ test("diagnostics distinguish invalid retro native completion and unavailable co
     }),
   ]);
 
-  assert.match(semantic, /`schema`: 2 of 2 CLI attempts failed/u);
-  assert.match(semantic, /ok · validation schema/u);
+  assert.ok(
+    semantic.findings.some(({ evidence }) =>
+      evidence.includes("`schema`: 2 of 2 CLI attempts failed")
+    )
+  );
+  assert.equal(semantic.invocations[0]?.outcome, "ok · validation schema");
 });
 
-test("diagnostics render collection health and provenance within privacy limits", () => {
-  const text = render([
+test("diagnostics hold collection health and provenance within privacy limits", () => {
+  const { model, output } = scanned([
     facts({
       collection: {
         ...EMPTY_RUN.collection,
@@ -390,71 +462,63 @@ test("diagnostics render collection health and provenance within privacy limits"
     }),
   ]);
 
-  assert.match(text, /Collection health: partial/u);
-  assert.match(text, /corrupt 2/u);
-  assert.match(text, /incomplete 1/u);
-  assert.match(text, /storage-failed 1/u);
-  assert.match(text, /dispatch 1\.2\.3 · build abababababab/u);
-  assert.match(text, /storage loss are unobservable/u);
-  assert.doesNotMatch(text, /canary|api-key|secret/u);
+  const { collection, version, build } = model.provenance;
+  assert.equal(collection.state, "partial");
+  assert.deepEqual(
+    [collection.corrupt, collection.incomplete, collection.storageFailed],
+    [2, 1, 1]
+  );
+  assert.deepEqual(version, { state: "value", value: "1.2.3" });
+  assert.ok(build.state === "value" && build.value.startsWith("abababababab"));
+  assert.doesNotMatch(output, /canary|api-key|secret/u);
 });
 
-test("diagnostics report: renders summary shell with sections, version, and durations", () => {
-  const text = render([facts()]);
+test("diagnostics report: holds the run identity, the build and the toolkit time", () => {
+  const { summary, provenance } = reportOf([facts()]);
 
-  const at = [
-    "## Summary",
-    "## Findings",
-    "### Spend & Turns by Role",
-    "### Spend & Turns by Stage",
-    "### Cost drivers",
-    "<summary>How many tokens and dollars",
-  ].map((marker) => text.indexOf(marker));
-
+  assert.equal(summary.runs, 1);
+  assert.deepEqual(summary.verb, { state: "value", value: "review" });
+  assert.deepEqual(summary.level, { state: "value", value: "medium" });
+  assert.deepEqual(summary.toolkitMs, exact(3_723_000));
+  assert.deepEqual(provenance.hosts, ["claude"]);
+  assert.deepEqual(provenance.os, ["windows"]);
+  assert.deepEqual(provenance.version, { state: "value", value: "0.7.1" });
   assert.ok(
-    at.every((index) => index >= 0),
-    `all sections present: ${at.join(",")}`
+    provenance.build.state === "value" &&
+      provenance.build.value.startsWith("abababababab")
   );
-  assert.deepEqual(
-    [...at].toSorted((a, b) => a - b),
-    at
-  );
-  assert.match(text, /^- Build: dispatch 0\.7\.1 · build abababababab$/mu);
-  assert.match(
-    render([facts({ provenance: [{ build: "not-a-hash" }] })]),
-    /^- Build: dispatch — · build —$/mu
-  );
+
+  const unstamped = reportOf([
+    facts({ provenance: [{ build: "not-a-hash" }] }),
+  ]).provenance;
+
+  assert.notEqual(unstamped.build.state, "value");
+  assert.notEqual(unstamped.version.state, "value");
   assert.equal(formatDuration(3_723_000), "1h 2m 3s");
   assert.equal(formatDuration(45_000), "45s");
   assert.equal(formatDuration(400), "<1s");
   assert.equal(formatDuration(undefined), "—");
 });
 
-test("diagnostics report: a launch without usage lowers the measured count and prints dashes", () => {
-  const text = render([facts()]);
-  assertRow(
-    text,
-    "### Phases",
-    { Phase: "code review · review" },
-    { Wall: "1h 2m 3s", Launches: "1", Coverage: "1/1 measured" }
-  );
-  assert.match(
-    text,
-    /^- Runs: 1 · Verb: review · Level: medium · Host: claude · OS: windows · Toolkit time: 1h 2m 3s$/mu
-  );
-  assertRow(
-    text,
-    "### Spend & Turns by Role",
-    { Role: "Platform delegates" },
-    {
-      Share: "██████████ 100%",
-      Cost: "—",
-      "Tokens (all classes)": "3,340",
-      "Cache hit": "61%",
-    }
+test("diagnostics report: a launch without usage lowers the measured count and stays unavailable", () => {
+  const full = reportOf([facts()]);
+  const reviewPhase = defined(full.phases[0]);
+
+  assert.equal(reviewPhase.phase, "code review · review");
+  assert.deepEqual(reviewPhase.wallMs, exact(3_723_000));
+  assert.equal(reviewPhase.invocations, 1);
+  assert.equal(reviewPhase.coverage, "1/1 measured");
+
+  const role = delegateRoleOf(full);
+  assert.deepEqual(role.share, exact(100));
+  assert.deepEqual(role.cost, UNAVAILABLE);
+  assert.deepEqual(role.tokens, exact(3340));
+  assert.ok(
+    role.cacheHit.state === "exact" &&
+      Math.round(role.cacheHit.value * 100) === 61
   );
 
-  const partial = render([
+  const partial = reportOf([
     facts({
       invocations: [
         invocation({ usage: { input: 500, output: 20 } }),
@@ -467,54 +531,48 @@ test("diagnostics report: a launch without usage lowers the measured count and p
     }),
   ]);
 
-  assertRow(
-    partial,
-    "### Phases",
-    { Phase: "code review · review" },
-    { Launches: "2", Coverage: "1/2 measured" }
+  assert.equal(partial.phases[0]?.invocations, 2);
+  assert.equal(partial.phases[0]?.coverage, "1/2 measured");
+
+  const unmeasured = defined(
+    partial.tokensByStage.find((row) => row.platform === "claude")
   );
-  assertRow(
-    partial,
-    "### Tokens by stage",
-    { Platform: "claude" },
-    {
-      Model: "claude-opus-5-5 (configured)",
-      "Uncached input": "—",
-      Output: "—",
-      Coverage: "0/1 measured",
-    }
-  );
+
+  assert.equal(unmeasured.model, "claude-opus-5-5 (configured)");
+  assert.deepEqual(unmeasured.input, UNAVAILABLE);
+  assert.deepEqual(unmeasured.output, UNAVAILABLE);
+  assert.equal(unmeasured.coverage, "0/1 measured");
 });
 
-test("per-model rows: each usage key prints its own model and effort, and keys of one pair merge", () => {
+test("per-model rows: each usage key holds its own model and effort, and keys of one pair merge", () => {
   const high = "opencode-go/deepseek-v4.1-flash";
   const low = "opencode-go/muse-spark-1.3-contributor";
 
-  // Each case: the usage keys with their input tokens, then the printed model, effort and input.
-  const cases: [Record<string, number>, string[][]][] = [
+  // Each case: the usage keys with their input tokens, then the reported model, effort and input.
+  const cases: [Record<string, number>, (string | number)[][]][] = [
     [
       { [`${high}#high`]: 100, [`${high}#max`]: 120, [`${low}#low`]: 80 },
       [
-        [high, "max", "120"],
-        [high, "high", "100"],
-        [low, "low", "80"],
+        [high, "max", 120],
+        [high, "high", 100],
+        [low, "low", 80],
       ],
     ],
-    // A key with no effort part takes the configured effort; an empty part prints a dash.
+    // A key with no effort part takes the configured effort; an empty part reads as a dash.
     [
       { [high]: 10, [`${high}#`]: 8, "#Turbo_2": 5 },
       [
-        [high, "medium", "10"],
-        [high, "—", "8"],
-        ["—", "—", "5"],
+        [high, "medium", 10],
+        [high, "—", 8],
+        ["—", "—", 5],
       ],
     ],
     // Off-pattern models keep their counters and share one row.
     [
       { [high]: 40, "bad model#high": 10, "worse model#high": 20 },
       [
-        [high, "medium", "40"],
-        ["—", "high", "30"],
+        [high, "medium", 40],
+        ["—", "high", 30],
       ],
     ],
     [
@@ -523,15 +581,15 @@ test("per-model rows: each usage key prints its own model and effort, and keys o
         "claude-opus-5-5[1m]#high": 10,
       },
       [
-        ["lmstudio/qwen3.8-27b@iq4_xs", "high", "20"],
-        ["claude-opus-5-5[1m]", "high", "10"],
+        ["lmstudio/qwen3.8-27b@iq4_xs", "high", 20],
+        ["claude-opus-5-5[1m]", "high", 10],
       ],
     ],
-    [{ "user@example.com": 10 }, [["—", "medium", "10"]]],
+    [{ "user@example.com": 10 }, [["—", "medium", 10]]],
   ];
 
   for (const [inputs, expected] of cases) {
-    const text = render([
+    const { model, output } = scanned([
       facts({
         invocations: [
           invocation({
@@ -552,17 +610,17 @@ test("per-model rows: each usage key prints its own model and effort, and keys o
     ]);
 
     assert.deepEqual(
-      reportTable(text, "### Tokens by stage")
-        .filter((row) => row["Role"] === "delegate")
-        .map((row) => [row["Model"], row["Effort"], row["Uncached input"]]),
+      model.tokensByStage
+        .filter((row) => row.role === "delegate")
+        .map((row) => [row.model, textCell(row.effort), valueOf(row.input)]),
       expected
     );
-    assert.doesNotMatch(text, /user@example\.com|bad model|Turbo_2/u);
+    assert.doesNotMatch(output, /user@example\.com|bad model|Turbo_2/u);
   }
 });
 
 test("per-model rows: host and subagent rows split per model and effort pair", () => {
-  const text = render([
+  const { tokensByStage } = reportOf([
     facts({
       invocations: [],
       hostUsages: [
@@ -608,23 +666,23 @@ test("per-model rows: host and subagent rows split per model and effort pair", (
   ]);
 
   assert.deepEqual(
-    reportTable(text, "### Tokens by stage").map((row) => [
-      row["Role"],
-      row["Model"],
-      row["Effort"],
-      row["Uncached input"],
-      row["Output"],
+    tokensByStage.map((row) => [
+      row.role,
+      row.model,
+      textCell(row.effort),
+      valueOf(row.input),
+      valueOf(row.output),
     ]),
     [
-      ["subagent", "opencode-go/muse-spark-1.3-contributor", "low", "40", "4"],
-      ["subagent", "opencode-go/muse-spark-1.3-contributor", "high", "30", "3"],
-      ["host", "opencode-go/deepseek-v4.1-flash", "max", "20", "2"],
-      ["host", "opencode-go/deepseek-v4.1-flash", "high", "10", "1"],
+      ["subagent", "opencode-go/muse-spark-1.3-contributor", "low", 40, 4],
+      ["subagent", "opencode-go/muse-spark-1.3-contributor", "high", 30, 3],
+      ["host", "opencode-go/deepseek-v4.1-flash", "max", 20, 2],
+      ["host", "opencode-go/deepseek-v4.1-flash", "high", 10, 1],
     ]
   );
 });
 
-test("grounding retro observations render only in the Overview Grounding table", () => {
+test("grounding retro observations are grounding rows, not findings", () => {
   const grounding = observation({
     id: "grounding-plan",
     component: "references/grounding.md",
@@ -635,33 +693,28 @@ test("grounding retro observations render only in the Overview Grounding table",
     proposedFix: "Keep the current discovery bounds.",
   });
 
-  const run = facts({ observations: [grounding, observation()] });
-  const text = render([run]);
-  assert.ok(
-    text.includes(
-      "### Grounding\n\n| Phase | Evidence | Assessment | Proposed change |\n| --- | --- | --- | --- |\n" +
-        "| plan | map 1, nested 0, research 0, not-covered 0, yield 0/0, tokens unavailable | Keep the token limit at 150000. | Keep the current discovery bounds. |\n"
-    ),
-    text
-  );
-  assert.doesNotMatch(text, /grounding-plan/u);
-  assert.match(
-    text,
-    /^- Source: host retro `o1` · run 1 · not recorded$/mu,
+  const report = reportOf([
+    facts({ observations: [grounding, observation()] }),
+  ]);
+
+  assert.deepEqual(report.grounding, [
+    {
+      run: 1,
+      phase: "plan",
+      evidence:
+        "map 1, nested 0, research 0, not-covered 0, yield 0/0, tokens unavailable",
+      assessment: "Keep the token limit at 150000.",
+      proposedChange: "Keep the current discovery bounds.",
+    },
+  ]);
+  assert.deepEqual(
+    report.findings.map(({ code }) => code),
+    ["o1"],
     "other retro items stay findings"
   );
-  assert.doesNotMatch(
-    text.slice(0, text.indexOf("<summary>Did the grounding rounds")),
-    /grounding/u,
-    "summary top findings"
-  );
-  assert.match(text, /full evidence, fix and source of each finding\? \(1\)/u);
-  assert.match(text, /- Host retro: collected · 2 accepted · 0 rejected/u);
-  assert.doesNotMatch(
-    render([facts()]),
-    /### Grounding/u,
-    "empty grounding table is omitted"
-  );
+  assert.equal(report.provenance.retro.accepted, 2);
+  assert.equal(report.provenance.retro.rejected, 0);
+  assert.deepEqual(reportOf([facts()]).grounding, []);
 });
 
 test("elapsed waits and partial usage remain explicit", () => {
@@ -672,28 +725,39 @@ test("elapsed waits and partial usage remain explicit", () => {
     reasoning: 20,
   };
 
-  const run = facts({
-    invocations: [
-      invocation({ usage }),
-      bare({ platform: "claude", outcome: "timeout" }),
-      bare({ surface: "native", mode: "native", nativeState: "completed" }),
-    ],
-  });
+  const report = reportOf([
+    facts({
+      invocations: [
+        invocation({ usage }),
+        bare({ platform: "claude", outcome: "timeout" }),
+        bare({ surface: "native", mode: "native", nativeState: "completed" }),
+      ],
+    }),
+  ]);
 
-  const text = render([run]);
-  assert.match(
-    text,
-    /\| codex \| 1,000 \| 2,000 \| — \| 40 \| 20 \| delegates 1\/1 measured \|/u
+  const codex = defined(
+    report.tokensByPlatform.find((row) => row.platform === "codex")
   );
-  assert.match(text, /Full conversation totals unavailable/u);
 
-  assert.ok(
-    text.includes("| — | native completed |"),
+  assert.deepEqual(
+    [codex.input, codex.cacheRead, codex.output, codex.reasoning],
+    [exact(1000), exact(2000), exact(40), exact(20)]
+  );
+  assert.deepEqual(codex.cacheWrite, UNAVAILABLE);
+  assert.equal(codex.coverage, "delegates 1/1 measured");
+
+  const native = defined(
+    report.invocations.find((row) => row.outcome === "native completed")
+  );
+
+  assert.deepEqual(
+    native.total,
+    UNAVAILABLE,
     "unattested native usage stays unavailable"
   );
 });
 
-test("diagnostics report: prints retro notes first, then findings by severity", () => {
+test("diagnostics report: holds retro notes first, then findings by severity", () => {
   const run = facts({
     invocations: [
       invocation({ outcome: "quota" }),
@@ -712,12 +776,12 @@ test("diagnostics report: prints retro notes first, then findings by severity", 
     observations: [observation()],
   });
 
-  const headings = [
-    ...render([run]).matchAll(/^### \d+\. (?<g1>[^·]+) ·/gmu),
-  ].map((m) => defined(m[1]).trim());
-
   assert.deepEqual(
-    [...new Set(headings)],
+    [
+      ...new Set(
+        reportOf([run]).findings.map(({ category }) => CATEGORIES[category])
+      ),
+    ],
     [
       "Instruction clarity",
       "Correctness / protocol",
@@ -727,8 +791,20 @@ test("diagnostics report: prints retro notes first, then findings by severity", 
   );
 });
 
-test("diagnostics report: renders per-model token rows across launch states", () => {
-  const split = render([
+test("diagnostics report: holds per-model token rows across launch states", () => {
+  const rowsOf = (runs: RunFacts[]) =>
+    reportOf(runs).tokensByStage.map((row) => [
+      row.stage,
+      row.platform,
+      row.role,
+      row.model,
+      textCell(row.effort),
+      valueOf(row.input),
+      valueOf(row.output),
+      row.coverage,
+    ]);
+
+  const split = rowsOf([
     facts({
       invocations: [
         invocation({
@@ -748,21 +824,12 @@ test("diagnostics report: renders per-model token rows across launch states", ()
     }),
   ]);
 
-  assert.ok(
-    split.includes(
-      "| code review | claude | delegate | claude-haiku-5 | medium | 50 | — | — | 5 | — | 1/1 measured |"
-    ),
-    split
-  );
-  assert.ok(
-    split.includes(
-      "| code review | claude | delegate | claude-opus-5-5 | medium | 100 | — | — | 10 | — | 1/1 measured |"
-    ),
-    split
-  );
-  assert.doesNotMatch(split, /\(configured\)/u);
+  assert.deepEqual(split.toSorted(byText), [
+    delegateTokenRow("claude", "claude-haiku-5", 50, 5),
+    delegateTokenRow("claude", "claude-opus-5-5", 100, 10),
+  ]);
 
-  const mixed = render([
+  const mixed = rowsOf([
     facts({
       invocations: [
         invocation({
@@ -783,20 +850,16 @@ test("diagnostics report: renders per-model token rows across launch states", ()
     }),
   ]);
 
+  assert.equal(mixed.length, 2);
   assert.ok(
-    mixed.includes(
-      "| code review | claude | delegate | claude-opus-5-5 | medium | 100 | — | — | 10 | — | 1/1 measured |"
-    ),
-    mixed
+    mixed.some(
+      (cells) =>
+        JSON.stringify(cells) ===
+        JSON.stringify(delegateTokenRow("claude", "claude-opus-5-5", 100, 10))
+    )
   );
 
-  const table = defined(
-    defined(mixed.split("### Tokens by stage")[1]).split("</details>")[0]
-  );
-
-  assert.equal((table.match(/claude-opus-5-5/gu) ?? []).length, 2);
-
-  const configured = render([
+  const reported = reportOf([
     facts({
       invocations: [
         invocation({
@@ -807,43 +870,28 @@ test("diagnostics report: renders per-model token rows across launch states", ()
     }),
   ]);
 
-  assert.ok(
-    configured.includes(
-      "| code review | codex | delegate | gpt-6-sol-2026 | medium | 100 | — | — | 10 | — | 1/1 measured |"
-    ),
-    configured
-  );
-  assert.ok(
-    configured.includes("gpt-6-sol (reported: gpt-6-sol-2026)"),
-    configured
+  assert.equal(reported.tokensByStage[0]?.model, "gpt-6-sol-2026");
+  assert.equal(
+    reported.invocations[0]?.model,
+    "gpt-6-sol (reported: gpt-6-sol-2026)"
   );
 
-  const multi = render([
-    facts({
-      invocations: [
-        invocation({
-          platform: "claude",
-          model: "claude-opus-5-5",
-          reportedModels: ["claude-opus-5-5", "claude-haiku-5"],
-          usage: { input: 100, output: 10 },
-        }),
-      ],
-    }),
-  ]);
-
-  assert.ok(
-    multi.includes(
-      "| code review | claude | delegate | — | medium | 100 | — | — | 10 | — | 1/1 measured |"
-    ),
-    multi
+  assert.deepEqual(
+    rowsOf([
+      facts({
+        invocations: [
+          invocation({
+            platform: "claude",
+            model: "claude-opus-5-5",
+            reportedModels: ["claude-opus-5-5", "claude-haiku-5"],
+            usage: { input: 100, output: 10 },
+          }),
+        ],
+      }),
+    ]),
+    [delegateTokenRow("claude", "—", 100, 10)]
   );
-  assert.doesNotMatch(multi, /\(configured\)/u);
 });
-
-const rejectionLine = (observations: unknown[]) =>
-  renderDiagnostics([facts({ observations })])
-    .text.split("\n")
-    .find((line) => line.startsWith("- Host retro:"));
 
 test("retro rejection reasons name each rejected item", () => {
   const attributed = retroObservations([
@@ -893,33 +941,24 @@ test("retro rejection reasons name each rejected item", () => {
   assert.deepEqual(retroObservations("bad").rejectedBy, {});
   assert.deepEqual(retroObservations([observation({})]).rejectedBy, {});
 
-  assert.equal(
-    rejectionLine([
-      observation({ id: "ok" }),
-      observation({ id: "ok" }),
-      observation({ id: "other", component: "README.md" }),
-    ]),
-    "- Host retro: collected · 1 accepted · 2 rejected (duplicate id 1, unknown component 1)"
-  );
-  assert.equal(
-    rejectionLine([observation({ id: "ok" })]),
-    "- Host retro: collected · 1 accepted · 0 rejected"
-  );
-
-  const twoRuns = renderDiagnostics([
-    facts({
-      observations: [observation({ id: "a" }), observation({ id: "a" })],
-    }),
-    facts({ observations: [observation({ id: "b", component: "README.md" })] }),
-  ]).text;
-
-  assert.match(
-    twoRuns,
-    /- Host retro: collected · 1 accepted · 2 rejected \(duplicate id 1, unknown component 1\)/u
+  assert.deepEqual(
+    reportOf([
+      facts({
+        observations: [observation({ id: "a" }), observation({ id: "a" })],
+      }),
+      facts({
+        observations: [observation({ id: "b", component: "README.md" })],
+      }),
+    ]).provenance.retro,
+    {
+      accepted: 1,
+      rejected: 2,
+      rejectedBy: { "duplicate id": 1, "unknown component": 1 },
+    }
   );
 });
 
-test("grounding notes in the old and the counted form, with a slashed model ID, pass the gate and print", () => {
+test("grounding notes in the old and the counted form, with a slashed model ID, pass the gate and reach the report", () => {
   const notes = [
     "changed 2, missed 0, host vendor/host-model, explorer route/vendor/explorer-model; one consumer changed the scope",
     "map 1, nested 0, research 0, not-covered 0, yield 0/0, tokens unavailable",
@@ -933,13 +972,12 @@ test("grounding notes in the old and the counted form, with a slashed model ID, 
   );
 
   assert.equal(retroObservations(notes).rejected, 0);
-
-  const text = render([facts({ observations: notes })]);
-  const table = defined(text.split("### Grounding")[1]);
-
-  for (const { evidence } of notes) {
-    assert.ok(table.includes(`| ${evidence} |`), text);
-  }
+  assert.deepEqual(
+    reportOf([facts({ observations: notes })]).grounding.map(
+      (row) => row.evidence
+    ),
+    notes.map(({ evidence }) => evidence)
+  );
 });
 
 test("retro observations: validates ids, components, categories, content, and size", () => {
@@ -1133,7 +1171,7 @@ test("retro observations: rejects locators in ids models and config", () => {
     "123e4567-e89b-12d3-a456-426614174000",
     "build.example.com",
   ]) {
-    const text = render([
+    const { model, output } = scanned([
       facts({
         provenance: [
           {
@@ -1169,28 +1207,34 @@ test("retro observations: rejects locators in ids models and config", () => {
       }),
     ]);
 
-    assert.ok(!text.includes(locator), `${locator} withheld:\n${text}`);
-    assert.match(
-      text,
-      /- Host retro: collected · 0 accepted · 1 rejected/u,
+    assert.ok(!output.includes(locator), `${locator} withheld:\n${output}`);
+    assert.deepEqual(
+      [model.provenance.retro.accepted, model.provenance.retro.rejected],
+      [0, 1],
       "observation id"
     );
-    assert.match(
-      text,
-      /code review: 1 round; 1 finding re-raised across rounds \(R1-F001\)\./u,
+    assert.ok(
+      model.findings.some(({ evidence }) =>
+        evidence.includes(
+          "code review: 1 round; 1 finding re-raised across rounds (R1-F001)."
+        )
+      ),
       "review ids"
     );
-    assert.ok(
-      text.includes("— (reported: gpt-6-sol)"),
+    assert.equal(
+      model.invocations[0]?.model,
+      "— (reported: gpt-6-sol)",
       "model and reported-model keys"
     );
-    assert.ok(
-      text.includes(
-        "| code review | codex | delegate | — | medium | 10 | — | — | 1 | — | 1/1 measured |"
-      ),
+    assert.deepEqual(
+      model.tokensByStage.map((row) => [row.model, valueOf(row.input)]),
+      [["—", 10]],
       "usage.models keys drop the per-model split"
     );
-    assert.ok(text.includes('"model": "—"'), "config strings");
+    assert.ok(
+      JSON.stringify(model.provenance.config).includes('"model":"—"'),
+      "config strings"
+    );
   }
 
   const names = [
@@ -1200,47 +1244,52 @@ test("retro observations: rejects locators in ids models and config", () => {
     "claude-opus-5-5",
   ];
 
-  const text = render([
+  const { model } = renderDiagnostics([
     facts({
       provenance: [
         {
           config: {
             reasoning: {
-              codex: { targets: names.map((model) => ({ low: { model } })) },
+              codex: {
+                targets: names.map((name) => ({ low: { model: name } })),
+              },
             },
           },
         },
       ],
-      invocations: names.map((model) =>
+      invocations: names.map((name) =>
         invocation({
-          model,
-          reportedModels: [model],
+          model: name,
+          reportedModels: [name],
           usage: {
             input: 10,
             output: 1,
-            models: { [model]: { input: 10, output: 1 } },
+            models: { [name]: { input: 10, output: 1 } },
           },
         })
       ),
     }),
   ]);
 
+  const report = model;
+  assert.deepEqual(
+    report.invocations.map((row) => row.model),
+    names
+  );
+  assert.deepEqual(
+    report.tokensByStage.map((row) => row.model).toSorted(),
+    names.toSorted()
+  );
+
   for (const name of names) {
-    assert.doesNotMatch(
-      text,
-      new RegExp(`\\| ${name} \\(reported: ${name}\\) \\|`, "u")
-    );
     assert.ok(
-      text.includes(
-        `| code review | codex | delegate | ${name} | medium | 10 |`
-      ),
-      `usage key ${name}`
+      JSON.stringify(model.provenance.config).includes(`"model":"${name}"`),
+      `config ${name}`
     );
-    assert.ok(text.includes(`"model": "${name}"`), `config ${name}`);
   }
 });
 
-test("diagnostics report: never renders resume objective or absolute paths", () => {
+test("diagnostics report: never holds resume objective or absolute paths", () => {
   const run = sanitizeFacts({
     ...facts(),
     retroState: "collected",
@@ -1297,10 +1346,13 @@ test("diagnostics report: never renders resume objective or absolute paths", () 
     ],
   });
 
-  const { text } = renderDiagnostics([run]);
-  assert.doesNotMatch(text, /canary/iu);
-  assert.doesNotMatch(text, /host event/u);
-  assert.match(text, /- Host retro: collected · 1 accepted · 2 rejected/u);
+  const { model, output } = scanned([run]);
+  assert.doesNotMatch(output, /canary/iu);
+  assert.doesNotMatch(output, /host event/u);
+  assert.deepEqual(
+    [model.provenance.retro.accepted, model.provenance.retro.rejected],
+    [1, 2]
+  );
 });
 
 test("the gate drops a malformed rebuild tally and keeps its row", () => {
@@ -1376,31 +1428,52 @@ test("host rows preserve totals and notes, scrub labels, and surface unavailabil
     "text",
     "secret transcript"
   );
-  const text = render([run]);
-  assert.ok(
-    text.includes(
-      "| claude | 37 | 5 | 2 | 6 | 4 | host measured (unparsed lines 2) · subagents measured (read budget reached 1) · delegates 1/1 measured |"
-    )
+  const { model, output } = scanned([run]);
+  const [claude] = model.tokensByPlatform;
+
+  assert.deepEqual(
+    [
+      claude?.platform,
+      claude?.input,
+      claude?.cacheRead,
+      claude?.cacheWrite,
+      claude?.output,
+      claude?.reasoning,
+      claude?.coverage,
+    ],
+    [
+      "claude",
+      exact(37),
+      exact(5),
+      exact(2),
+      exact(6),
+      exact(4),
+      "host measured (unparsed lines 2) · subagents measured (read budget reached 1) · delegates 1/1 measured",
+    ]
   );
-  assert.ok(
-    text.includes("| plan | claude | host | m | — | 10 | 5 | 2 | 2 | 4 | — |")
+
+  const rowOf = (role: string) =>
+    defined(model.tokensByStage.find((row) => row.role === role));
+
+  const host = rowOf("host");
+  assert.deepEqual(
+    [host.stage, host.model, host.input, host.cacheRead, host.cacheWrite],
+    ["plan", "m", exact(10), exact(5), exact(2)]
   );
-  assert.ok(
-    text.includes(
-      "| plan | claude | subagent | m | — | 20 | — | — | 3 | — | — |"
-    )
+  assert.deepEqual([host.output, host.reasoning], [exact(2), exact(4)]);
+
+  const subagent = rowOf("subagent");
+  assert.deepEqual(
+    [subagent.input, subagent.output, subagent.cacheRead],
+    [exact(20), exact(3), UNAVAILABLE]
   );
-  assert.ok(
-    text.includes(
-      "| code review | claude | delegate | gpt-6-sol (configured) | medium | 7 | — | — | 1 | — | 1/1 measured |"
-    )
+
+  const delegate = rowOf("delegate");
+  assert.deepEqual(
+    [delegate.model, delegate.input, delegate.output, delegate.coverage],
+    ["gpt-6-sol (configured)", exact(7), exact(1), "1/1 measured"]
   );
-  assert.ok(
-    text.includes(
-      "rows cover recorded host sessions in their windows; full collection and storage loss are unobservable."
-    )
-  );
-  assert.ok(!text.includes("secret transcript"));
+  assert.doesNotMatch(output, /secret transcript/u);
 
   // oxlint-disable-next-line anti-slop/require-safety-comment-for-type-assertion -- test fixture establishes this shape before the assertion
   const invalidUsage = {
@@ -1419,71 +1492,88 @@ test("host rows preserve totals and notes, scrub labels, and surface unavailabil
     notes: { subagent: { "unreadable files": 2 } },
   } as HostUsageFacts;
 
-  const sanitized = render([
+  const sanitized = scanned([
     facts({ hostUsages: [invalidUsage], invocations: [] }),
   ]);
 
-  assert.ok(
-    sanitized.includes(
-      "| plan | claude | host | — | — | 4 | — | — | 1 | — | — |"
-    )
+  const [scrubbed] = sanitized.model.tokensByStage;
+  assert.deepEqual(
+    [
+      scrubbed?.model,
+      scrubbed && textCell(scrubbed.effort),
+      scrubbed?.input,
+      scrubbed?.output,
+    ],
+    ["—", "—", exact(4), exact(1)]
   );
-  assert.ok(sanitized.includes("host unavailable: read-error:EACCES"));
-  assert.ok(sanitized.includes("subagents not measured (unreadable files 2)"));
-  assert.ok(!sanitized.includes("C:/private"));
+
+  const { coverage } = defined(sanitized.model.tokensByPlatform[0]);
+  assert.match(coverage, /host unavailable: read-error:EACCES/u);
+  assert.match(coverage, /subagents not measured \(unreadable files 2\)/u);
+  assert.doesNotMatch(sanitized.output, /C:\/private/u);
 });
 
-test("Codex delegates keep their own platform under a Claude host and timing scope reports native timing", () => {
-  const run = facts({
-    hostUsages: [
-      {
-        platform: "claude",
-        rows: [
-          {
-            stage: "plan",
-            role: "host",
-            model: "claude-model",
-            effort: null,
-            input: 10,
-            output: 2,
-          },
-        ],
-      },
-    ],
-    invocations: [
-      invocation({ platform: "claude", usage: { input: 3, output: 1 } }),
-      invocation({ platform: "codex", usage: { input: 7, output: 4 } }),
-    ],
-  });
+test("Codex delegates keep their own platform under a Claude host", () => {
+  const report = reportOf([
+    facts({
+      hostUsages: [
+        {
+          platform: "claude",
+          rows: [
+            {
+              stage: "plan",
+              role: "host",
+              model: "claude-model",
+              effort: null,
+              input: 10,
+              output: 2,
+            },
+          ],
+        },
+      ],
+      invocations: [
+        invocation({ platform: "claude", usage: { input: 3, output: 1 } }),
+        invocation({ platform: "codex", usage: { input: 7, output: 4 } }),
+      ],
+    }),
+  ]);
 
-  const text = render([run]);
-  assert.ok(
-    text.includes(
-      "| claude | 13 | — | — | 3 | — | host measured · delegates 1/1 measured |"
-    )
+  assert.deepEqual(
+    report.tokensByPlatform
+      .map((row) => [
+        row.platform,
+        valueOf(row.input),
+        valueOf(row.output),
+        row.coverage,
+      ])
+      .toSorted(byText),
+    [
+      ["claude", 13, 3, "host measured · delegates 1/1 measured"],
+      ["codex", 7, 4, "delegates 1/1 measured"],
+    ]
   );
-  assert.ok(
-    text.includes("| codex | 7 | — | — | 4 | — | delegates 1/1 measured |")
+
+  const codex = defined(
+    report.tokensByStage.find((row) => row.platform === "codex")
   );
-  assert.ok(
-    text.includes(
-      "| code review | codex | delegate | gpt-6-sol (configured) | medium | 7 | — | — | 4 | — | 1/1 measured |"
-    )
+
+  assert.deepEqual(
+    [codex.role, codex.model, codex.input, codex.output],
+    ["delegate", "gpt-6-sol (configured)", exact(7), exact(4)]
   );
-  assert.match(text, /Timing scope:.*native\/writer timing/u);
 });
 
-test("host platform edges render adapter coverage or explicit unavailability", () => {
-  const missing = render([
+test("host platform edges hold adapter coverage or explicit unavailability", () => {
+  const [missing] = reportOf([
     facts({
       hostUsages: [{ platform: null, rows: [], unavailable: "no adapter" }],
       invocations: [],
     }),
-  ]);
+  ]).tokensByPlatform;
 
-  assert.ok(
-    missing.includes("| — | — | — | — | — | — | host unavailable: no adapter |")
-  );
+  assert.equal(missing?.platform, "—");
+  assert.equal(missing?.coverage, "host unavailable: no adapter");
+  assert.deepEqual(missing?.input, UNAVAILABLE);
 
   const onlyFs = {
     list: () => [],
@@ -1523,12 +1613,26 @@ test("host platform edges render adapter coverage or explicit unavailability", (
     }
   );
 
-  const covered = render([facts({ hostUsages: [hostUsage], invocations: [] })]);
-  assert.ok(covered.includes("| agy | 17 | 2 | — | 4 | — | host measured |"));
-  assert.ok(
-    covered.includes(
-      "| plan | agy | host | stub-model | — | 17 | 2 | — | 4 | — | — |"
-    )
+  const covered = reportOf([
+    facts({ hostUsages: [hostUsage], invocations: [] }),
+  ]);
+
+  const [platform] = covered.tokensByPlatform;
+  assert.deepEqual(
+    [
+      platform?.platform,
+      platform?.input,
+      platform?.cacheRead,
+      platform?.output,
+    ],
+    ["agy", exact(17), exact(2), exact(4)]
+  );
+  assert.equal(platform?.coverage, "host measured");
+
+  const [row] = covered.tokensByStage;
+  assert.deepEqual(
+    [row?.stage, row?.role, row?.model, row?.input],
+    ["plan", "host", "stub-model", exact(17)]
   );
 });
 
@@ -1550,12 +1654,15 @@ test("diagnostics report names each lifecycle step outcome and keeps raw details
     ],
   };
 
-  const text = render([sanitizeFacts({ ...facts(), invocations: [hostile] })]);
+  const { model, output } = scanned([
+    sanitizeFacts({ ...facts(), invocations: [hostile] }),
+  ]);
+
   assert.match(
-    text,
+    defined(model.invocations[0]).outcome,
     /lifecycle debug-config timeout 120\/5000 ms, teardown unconfirmed 120\/5000 ms/u
   );
-  assert.doesNotMatch(text, /prepare failed|home\/me|opencode/u);
+  assert.doesNotMatch(output, /prepare failed|home\/me|opencode/u);
 });
 
 const cli = (startMs: number, endMs?: number) => ({
@@ -1570,7 +1677,7 @@ const timedSlot = (slot: string, ...attempts: unknown[]) => ({
 });
 
 test("a host response model with a locator never reaches the report", () => {
-  const text = render([
+  const { model, output } = scanned([
     facts({
       hostUsages: [
         {
@@ -1594,8 +1701,13 @@ test("a host response model with a locator never reaches the report", () => {
     }),
   ]);
 
-  assert.match(text, /\| plan \| host \| host-1 \| host \| — \| — \|/u);
-  assert.doesNotMatch(text, /example\.com/u);
+  const row = defined(
+    model.agents.responseRows.find(({ agent }) => textCell(agent) === "host-1")
+  );
+
+  assert.deepEqual([row.stage, row.role], ["plan", "host"]);
+  assert.equal(textCell(row.model), "—", "the locator model is withheld");
+  assert.doesNotMatch(output, /example\.com/u);
 });
 
 test("review timing keeps unknown slots and limits CLI spans to launched attempts", () => {
@@ -1610,12 +1722,18 @@ test("review timing keeps unknown slots and limits CLI spans to launched attempt
     },
   ];
 
-  const text = render([facts({ roundTiming: timing })]);
-  assert.match(text, /\| review \| 1 \| codex\[0\] \|/u);
-  assert.doesNotMatch(text, /review-1234567890abcdef/u);
-  assert.match(text, /claude\[0\].*✓ \|/u);
+  const measured = scanned([facts({ roundTiming: timing })]);
+  assert.equal(
+    timingSlot(measured.model.roundTiming, "codex[0]").review,
+    "review"
+  );
+  assert.equal(
+    timingSlot(measured.model.roundTiming, "claude[0]").critical,
+    true
+  );
+  assert.doesNotMatch(measured.output, /review-1234567890abcdef/u);
 
-  const unknown = render([
+  const unknown = reportOf([
     sanitizeFacts({
       ...facts(),
       roundTiming: [
@@ -1628,10 +1746,15 @@ test("review timing keeps unknown slots and limits CLI spans to launched attempt
         },
       ],
     }),
-  ]);
+  ]).roundTiming;
 
-  assert.match(unknown, /claude\[0\].*✓ \(lower bound\)/u);
-  assert.match(unknown, /native\[0\].*not launched/u);
+  const critical = timingSlot(unknown, "claude[0]");
+  assert.deepEqual([critical.critical, critical.lowerBound], [true, true]);
+  assert.equal(
+    textCell(timingSlot(unknown, "native[0]").unmeasured),
+    "not launched"
+  );
+
   const review = "review-1234567890abcdef";
 
   const native = { surface: "native" as const };
@@ -1640,7 +1763,7 @@ test("review timing keeps unknown slots and limits CLI spans to launched attempt
   const prior = { slot: "codex[0]", attempts: [cli(1000, 2500), native] };
   const last = { slot: "native[1]", attempts: [cli(6000, 8000)] };
 
-  const cliText = render([
+  const report = reportOf([
     facts({
       roundTiming: [
         { review, round: 1, slots: [prior, empty, nativeOnly, last] },
@@ -1662,15 +1785,15 @@ test("review timing keeps unknown slots and limits CLI spans to launched attempt
     }),
   ]);
 
-  const health = defined(cliText.split("### Review health")[1]);
-  assert.match(health, /\| review \| 1 \| 7s \(lower bound\) \|/u);
-  assert.match(
-    cliText,
-    /\| 1 \| empty\[0\] \| — \| — \| — \| not launched \|/u
+  const [first] = report.reviewHealth.roundRows;
+  assert.deepEqual([first?.wallMs, first?.lowerBound], [exact(7000), true]);
+  assert.equal(
+    textCell(timingSlot(report.roundTiming, "empty[0]").unmeasured),
+    "not launched"
   );
-  assert.match(
-    cliText,
-    /\| 1 \| native\[0\] \| — \| — \| — \| native without timing \|/u
+  assert.equal(
+    textCell(timingSlot(report.roundTiming, "native[0]").unmeasured),
+    "native without timing"
   );
 });
 
@@ -1707,55 +1830,33 @@ test("review timing includes retry gaps, ties and invalid endpoints", () => {
     },
   ];
 
-  const text = render([sanitizeFacts({ ...facts(), roundTiming: rounds })]);
-  assert.match(text, /\| review \| 1 \| a\[0\] \| <1s \| 5s \| <1s \| ✓ \|/u);
-  assert.match(text, /\| review \| 1 \| b\[0\] \| 4s \| 1s \| <1s \| — \|/u);
+  const { roundTiming } = reportOf([
+    sanitizeFacts({ ...facts(), roundTiming: rounds }),
+  ]);
+
+  const cellsOf = (round: number, slot: string) => {
+    const row = defined(
+      roundTiming.find((r) => r.round === round && r.slot === slot)
+    );
+
+    return [
+      valueOf(row.startOffsetMs),
+      valueOf(row.wallMs),
+      valueOf(row.slackMs),
+      row.critical,
+    ];
+  };
+
+  assert.deepEqual(cellsOf(1, "a[0]"), [0, 5000, 0, true]);
+  assert.deepEqual(cellsOf(1, "b[0]"), [4000, 1000, 0, false]);
   // An invalid retry endpoint leaves the slot to its valid attempt.
-  assert.match(text, /\| review \| 2 \| a\[0\] \| <1s \| 1s \| 4s \| — \|/u);
-  assert.match(text, /\| review \| 3 \| native\[0\] \| — \| — \|/u);
-  assert.equal((text.match(/✓/gu) ?? []).length, 2);
-});
-
-test("review timing compaction omits complete rounds and retains the omission count", () => {
-  const limit = DIAGNOSTIC_LIMITS.reportBytes / 8;
-
-  const rounds = Array.from({ length: 300 }, (_, i) => ({
-    review: "review-1234567890abcdef",
-    round: i + 1,
-    slots: [{ slot: "codex[0]", attempts: [{ startMs: 0, endMs: 1000 }] }],
-  }));
-
-  const { text } = renderDiagnostics(
-    [facts({ roundTiming: rounds })],
-    undefined,
-    limit
-  );
-
-  assert.ok(Buffer.byteLength(text) <= limit);
-
-  const count = Number(
-    /(?<g2>\d+) review round rows omitted\./u.exec(text)?.[1]
-  );
-
-  assert.ok(count > 1);
-  assert.match(text, /\d+ review timing rounds omitted/u);
-  const kept = 300 - count;
-  assert.match(text, new RegExp(`\\| review \\| ${kept} \\|`, "u"));
-  assert.doesNotMatch(text, new RegExp(`\\| review \\| ${kept + 1} \\|`, "u"));
-
-  const next = text.replace(
-    `\n\n${count} review round rows omitted.`,
-    `\n| review | ${kept + 1} | 1s | — | — | — |\n\n${count - 1} review round rows omitted.`
-  );
-
-  assert.ok(
-    Buffer.byteLength(next) > limit,
-    "another complete round exceeds the cap"
-  );
+  assert.deepEqual(cellsOf(2, "a[0]"), [0, 1000, 4000, false]);
+  assert.deepEqual(cellsOf(3, "native[0]").slice(0, 2), [undefined, undefined]);
+  assert.equal(roundTiming.filter((row) => row.critical).length, 2);
 });
 
 test("review timing rejects nonopaque identities and invalid endpoints", () => {
-  const text = render([
+  const { model, output } = scanned([
     facts({
       roundTiming: [
         {
@@ -1772,12 +1873,21 @@ test("review timing rejects nonopaque identities and invalid endpoints", () => {
     }),
   ]);
 
-  assert.doesNotMatch(text, /private\/path/u);
-  assert.match(text, /\| review \| 2 \| a\[0\] \| — \| — \|/u);
+  assert.doesNotMatch(output, /private\/path/u);
+  assert.deepEqual(
+    model.roundTiming.map((row) => [
+      row.review,
+      row.round,
+      row.slot,
+      row.startOffsetMs,
+      row.wallMs,
+    ]),
+    [["review", 2, "a[0]", UNAVAILABLE, UNAVAILABLE]]
+  );
 });
 
 test("review timing keeps malformed slots and attempts unknown without leaking names", () => {
-  const text = render([
+  const { model, output } = scanned([
     sanitizeFacts({
       ...facts(),
       roundTiming: [
@@ -1795,22 +1905,31 @@ test("review timing keeps malformed slots and attempts unknown without leaking n
     }),
   ]);
 
-  assert.doesNotMatch(text, /private\/path/u);
-
+  assert.doesNotMatch(output, /private\/path/u);
   assert.equal(
-    reportTable(text, "### Review round timing").filter((row) =>
-      Object.values(row).includes("not launched")
+    model.roundTiming.filter(
+      (row) => textCell(row.unmeasured) === "not launched"
     ).length,
     2
   );
-  assert.match(text, /\| a\[0\] \| <1s \| <1s \| <1s \| — \|/u);
-  assert.match(text, /\| b\[0\] \| <1s \| <1s \| <1s \| ✓ \(lower bound\) \|/u);
+
+  const slotOf = (slot: string) =>
+    defined(model.roundTiming.find((row) => row.slot === slot));
+
+  assert.deepEqual(
+    [slotOf("a[0]").wallMs, slotOf("a[0]").critical],
+    [exact(4), false]
+  );
+  assert.deepEqual(
+    [slotOf("b[0]").critical, slotOf("b[0]").lowerBound],
+    [true, true]
+  );
 });
 
-test("round workload renders observed calls, dashes for unavailable cells, and the not-counted note", () => {
+test("round workload holds observed calls and keeps unavailable cells unavailable", () => {
   const review = "review-1234567890abcdef";
 
-  const text = render([
+  const { model } = renderDiagnostics([
     facts({
       roundWorkload: [
         {
@@ -1844,99 +1963,28 @@ test("round workload renders observed calls, dashes for unavailable cells, and t
     }),
   ]);
 
-  assert.match(
-    text,
-    /### Review round workload\n\n\| Review \| Round \| Toolkit calls \| Host tokens \| Host turns \| Reviewer turns \|\n\| --- \| ---: \| --- \| ---: \| ---: \| ---: \|/u
-  );
-  assert.match(
-    text,
-    /\| review \| 1 \| 9: ledger-append 4 · lint-run 3 · brief-explorer 1 · review-run-plan 1 \| 8,214,330 \|/u
-  );
-  assert.match(text, /\| review \| 2 \| 1: review-run-plan 1 \| 2,901,550 \|/u);
-  assert.match(text, /\| review \| 3 \| — \| — \|/u);
-  assert.match(text, /\| review \| 4 \| 1: review-run-plan 1 \| — \|/u);
-  assert.match(
-    text,
-    /Observed toolkit calls only \(`report`, `diagnostics`, and outside-window work excluded\)\./u
-  );
-  assert.match(
-    text,
-    /Advisory budget \(lightweight fix review\): <=10 toolkit calls, <=25 host turns; over: none/u
-  );
-  assert.doesNotMatch(text, /capture storage failure/u);
-});
+  const report = model;
 
-test("advisory fix-review budget flags plan and design rounds only above 10 toolkit calls or 25 host turns", () => {
-  const review = "review-1234567890abcdef";
-
-  const text = render([
-    facts({
-      roundWorkload: [
-        { review, kind: "plan", round: 1, calls: { total: 10, phases: [] } },
-        { review, kind: "plan", round: 2, calls: { total: 11, phases: [] } },
-        {
-          review,
-          kind: "design",
-          round: 3,
-          calls: { total: 1, phases: [] },
-          hostTurns: 25,
-        },
-        {
-          review,
-          kind: "design",
-          round: 4,
-          calls: { total: 1, phases: [] },
-          hostTurns: 26,
-        },
-        {
-          review,
-          kind: "code",
-          round: 5,
-          calls: { total: 20, phases: [] },
-          hostTurns: 40,
-        },
-      ],
-    }),
-  ]);
-
-  assert.match(
-    text,
-    /Advisory budget \(lightweight fix review\): <=10 toolkit calls, <=25 host turns; over: review round 2, review round 4/u
-  );
-
-  // Two runs print the same review name, so the Run column and the budget line tell them apart.
-  const over = facts({
-    roundWorkload: [
-      { review, kind: "plan", round: 2, calls: { total: 11, phases: [] } },
-    ],
-  });
-
-  const both = render([over, over]);
-  assert.match(both, /over: run 1 review round 2, run 2 review round 2/u);
-  assert.match(both, /\| Run \| Review \| Round \| Toolkit calls \|/u);
-  assert.match(both, /\| 2 \| review \| 2 \| 11 \|/u);
-
-  assert.doesNotMatch(
-    render([
-      facts({
-        roundWorkload: [
-          {
-            review,
-            kind: "code",
-            round: 1,
-            calls: { total: 20, phases: [] },
-          },
-        ],
-      }),
+  assert.deepEqual(
+    report.roundWorkload.map((row) => [
+      row.round,
+      valueOf(row.callsTotal),
+      valueOf(row.hostTokens),
     ]),
-    /Advisory budget/u
+    [
+      [1, 9, 8_214_330],
+      [2, 1, 2_901_550],
+      [3, undefined, undefined],
+      [4, 1, undefined],
+    ]
   );
+  assert.equal(report.provenance.collection.storageFailed, 0);
 });
 
-test("round workload notes storage failures once and is omitted without review rounds", () => {
+test("round workload counts storage failures and holds no rows without review rounds", () => {
   const review = "review-1234567890abcdef";
 
-  const failed = render([
+  const failed = reportOf([
     facts({
       roundWorkload: [
         {
@@ -1949,19 +1997,9 @@ test("round workload notes storage failures once and is omitted without review r
     }),
   ]);
 
-  assert.equal(
-    (
-      failed.match(
-        /2 capture storage failures: calls from failed updates may be missing from the counts above\./gu
-      ) ?? []
-    ).length,
-    1
-  );
-  assert.doesNotMatch(render([facts({})]), /### Review round workload/u);
-  assert.doesNotMatch(
-    render([facts({ roundWorkload: [] })]),
-    /### Review round workload/u
-  );
+  assert.equal(failed.provenance.collection.storageFailed, 2);
+  assert.deepEqual(reportOf([facts({})]).roundWorkload, []);
+  assert.deepEqual(reportOf([facts({ roundWorkload: [] })]).roundWorkload, []);
 });
 
 test("round workload survives sanitizing and drops malformed rows, keys, and fields", () => {
@@ -2059,10 +2097,10 @@ test("the render path keeps allowlisted host response facts and removes raw iden
     sanitizeFacts(clean).hostUsages?.[0]?.responses,
     clean.hostUsages?.[0]?.responses
   );
-  const report = render([run]);
-  assert.match(report, /fixture-model/u);
+  const { model, output } = scanned([run]);
+  assert.equal(model.tokensByStage[0]?.model, "fixture-model");
   assert.doesNotMatch(
-    report,
+    output,
     /private-thread|secret transcript|unverified-withFields/u
   );
   assert.equal(
@@ -2072,10 +2110,10 @@ test("the render path keeps allowlisted host response facts and removes raw iden
   );
 });
 
-test("response tables reconcile matched input while retaining partial and zero evidence", () => {
+test("response rows reconcile matched input while retaining partial and zero evidence", () => {
   const basis = "claude-assistant-message" as const;
 
-  const text = render([
+  const { model, output } = scanned([
     facts({
       hostUsages: [
         {
@@ -2142,37 +2180,51 @@ test("response tables reconcile matched input while retaining partial and zero e
     }),
   ]);
 
-  assert.match(
-    text,
-    /\| plan \| host \| claude-assistant-message \| 3 \| partial \| 2 \| 21 \| 10\.50 \|/u
-  );
-  assert.match(
-    text,
-    /\| plan review \| host \| host-1 \| host \| — \| — \| claude-assistant-message \| 1 \| complete \| 1 \| 80 \| 80\.00 \|/u
-  );
-  assertRow(
-    text,
-    "### Turns & context efficiency by agent",
-    { Agent: "delegate-1" },
-    {
-      Stage: "code review",
-      Role: "delegate",
-      "Dispatch role": "unknown",
-      Model: "—",
-      "Event basis": "claude-assistant-message",
-      "Observed turns": "0",
-      Coverage: "complete",
-      "Matched turns": "0",
-      "Matched uncached input": "0",
-      "New input / turn": "—",
-    }
-  );
-  assert.match(
-    text,
-    /\| code review \| delegate \| unavailable \| — \| unavailable \|/u
+  const totalOf = (stage: string, role: string) =>
+    defined(
+      model.contextEfficiency.find(
+        (row) => row.stage === stage && row.role === role
+      )
+    );
+
+  assert.deepEqual(matchedCells(totalOf("plan", "host")), [
+    basis,
+    3,
+    "partial",
+    2,
+    21,
+    10.5,
+  ]);
+
+  const agentOf = (stage: string, agent: string) =>
+    defined(
+      model.agents.responseRows.find(
+        (row) => row.stage === stage && textCell(row.agent) === agent
+      )
+    );
+
+  assert.deepEqual(matchedCells(agentOf("plan review", "host-1")), [
+    basis,
+    1,
+    "complete",
+    1,
+    80,
+    80,
+  ]);
+
+  const zero = agentOf("code review", "delegate-1");
+  assert.deepEqual(matchedCells(zero), [basis, 0, "complete", 0, 0, undefined]);
+  assert.deepEqual([zero.role, zero.dispatchRole], ["delegate", "unknown"]);
+  assert.notEqual(zero.model.state, "value");
+
+  assert.ok(
+    model.contextEfficiency.some(
+      (row) => row.role === "delegate" && row.basis === "unavailable"
+    ),
+    "a launch without response evidence keeps its row"
   );
   assert.doesNotMatch(
-    text,
+    output,
     /delegate-0123456789abcdef|delegate-fedcba9876543210/u
   );
 });
@@ -2204,88 +2256,48 @@ test("each run retains its own bounded response aliases", () => {
   });
 
   const run = facts({ invocations: [...invocations, returning] });
-  const text = render([run, run]);
+  const { agents, contextEfficiency } = reportOf([run, run]);
 
-  const detail = defined(
-    defined(text.split("### Turns & context efficiency by agent")[1]).split(
-      "</details>"
-    )[0]
-  );
+  const names = (stage: string) =>
+    agents.responseRows.flatMap((row) =>
+      row.stage === stage && row.agent.state === "value"
+        ? [row.agent.value]
+        : []
+    );
 
   for (const ordinal of [1, 2]) {
     assert.equal(
-      detail.match(
-        new RegExp(
-          `\\| code review \\| delegate \\| run ${ordinal} delegate-\\d+ \\|`,
-          "gu"
-        )
-      )?.length,
+      names("code review").filter((name) =>
+        name.startsWith(`run ${ordinal} delegate-`)
+      ).length,
       32
     );
-    assert.ok(
-      detail.includes(`| plan review | delegate | run ${ordinal} delegate-1 |`)
-    );
+    assert.ok(names("plan review").includes(`run ${ordinal} delegate-1`));
   }
 
-  assert.match(
-    detail,
-    /\| code review \| delegate \| Unnamed or folded \| unknown \| — \| — \| claude-assistant-message \| 2 \| partial \| 2 \| 4 \|/u
-  );
-  assert.match(
-    text,
-    /\| code review \| delegate \| claude-assistant-message \| 66 \| partial \| 66 \| 132 \|/u
-  );
-});
+  const folded = agents.responseRows.find((row) => row.agent.state !== "value");
 
-test("report compaction retains response coverage and totals ahead of bounded agent and workload detail", () => {
-  const responses = Array.from({ length: 64 }, (_, i) => ({
-    stage: "code review" as const,
-    role: "delegate" as const,
-    agent: `delegate-${i.toString(16).padStart(16, "0")}`,
-    basis: "claude-assistant-message" as const,
-    coverage: "complete" as const,
-    observed: 1,
-    uncachedInput: 2,
-  }));
-
-  const phases = Array.from({ length: 100 }, (_, i) => ({
-    key: `ledger-append-${i}`,
-    count: i,
-  }));
-
-  const limit = DIAGNOSTIC_LIMITS.reportBytes / 8;
-
-  const { text } = renderDiagnostics(
+  assert.deepEqual(
     [
-      facts({
-        invocations: responses.map((response) =>
-          invocation({ responses: [response] })
-        ),
-        roundWorkload: Array.from({ length: 100 }, (_, i) => ({
-          review: "review-1234567890abcdef",
-          round: i + 1,
-          calls: { total: 4950, phases },
-        })),
-        ...yieldFacts([
-          {
-            row: { platform: "codex", model: "gpt-6-sol" },
-            issues: [["MUST", "accepted"]],
-          },
-        ]),
-      }),
+      folded?.dispatchRole,
+      folded?.observed,
+      folded?.coverage,
+      folded?.matchedObserved,
+      folded?.matchedUncachedInput,
     ],
-    undefined,
-    limit
+    ["unknown", exact(2), "partial", exact(2), exact(4)]
   );
 
-  assert.ok(Buffer.byteLength(text) <= limit);
-  assert.match(
-    text,
-    /\| code review \| delegate \| claude-assistant-message \| 64 \| partial \| 64 \| 128 \| 2\.00 \|/u
+  const total = defined(
+    contextEfficiency.find(
+      (row) => row.stage === "code review" && row.role === "delegate"
+    )
   );
-  assert.match(text, /workload rows omitted/u);
-  assert.doesNotMatch(text, /yield rows omitted/u);
-  assert.doesNotMatch(text, /Truncated at the report size limit/u);
+
+  assert.deepEqual(
+    [total.observed, total.matchedObserved, total.matchedUncachedInput],
+    [exact(66), exact(66), exact(132)]
+  );
 });
 
 // SECTION: 3-tier executive layout, unified turns, Unicode bars, and compaction
@@ -2617,103 +2629,8 @@ const multiRoundFixture = () => {
   });
 };
 
-test("layout: the first screen holds the fixed sections, narrow tables and work names, and every fold title asks a question", () => {
-  const { text } = renderDiagnostics(
-    [
-      multiRoundFixture(),
-      writerRun(["subagent-1", "subagent-2"]),
-      facts({ followUps: [{ startMs: 1000, state: "open" }] }),
-    ],
-    testPricer()
-  );
-
-  const visible = text.replaceAll(/<details>[\s\S]*?<\/details>/gu, "");
-
-  assert.deepEqual(
-    visible.split("\n").filter((line) => /^#{1,2} /u.test(line)),
-    [
-      "# Dispatch diagnostics",
-      "## Summary",
-      "## Findings",
-      "## Spend by stage",
-      "## Most expensive agents",
-      "## Reviewers",
-      "## Follow-ups",
-    ]
-  );
-  assert.deepEqual(
-    visible
-      .split("\n")
-      .filter(
-        (line) =>
-          line.startsWith("|") && line.split(/(?<!\\)\|/u).length - 2 > 8
-      ),
-    []
-  );
-  // diagnostics.json and the folds keep the labels.
-  assert.doesNotMatch(visible, /subagent-\d|[0-9a-f]{16}/u);
-  assert.match(visible, /^\| (?:run \d+ )?Writer \d+ \|/mu);
-  assert.match(text, /subagent-1/u);
-
-  const titles = [
-    ...text.matchAll(/^<summary>(?<title>.*)<\/summary>$/gmu),
-  ].map((match) => defined(match.groups?.["title"]));
-
-  assert.ok(titles.length > 0);
-  assert.deepEqual(
-    titles.filter((title) => !/\?(?: \(\d+\))?$/u.test(title)),
-    []
-  );
-});
-
-const findingObservations = (count: number) =>
-  Array.from({ length: count }, (_, index) =>
-    observation({
-      id: `o${index + 1}`,
-      evidence: `Evidence sentence ${index + 1} is unique.`,
-    })
-  );
-
-test("layout: a long table on the first screen prints its first rows, counts the rest and shortens long cells", () => {
-  const long = `Sentence ${"word ".repeat(40)}end.`;
-  const agents = Array.from({ length: 7 }, (_, i) => `subagent-${i + 1}`);
-
-  const { text } = renderDiagnostics(
-    [
-      writerRun(agents),
-      facts({
-        observations: findingObservations(7).map((note) => ({
-          ...note,
-          evidence: long,
-        })),
-      }),
-    ],
-    testPricer()
-  );
-
-  const visible = text.replaceAll(/<details>[\s\S]*?<\/details>/gu, "");
-  const agentRows = reportTable(visible, "## Most expensive agents");
-
-  assert.deepEqual(
-    agentRows
-      .map((row) => row["Agent"])
-      .filter((name) => name?.includes("Writer") === true),
-    [1, 2, 3, 4, 5].map((i) => `run 1 Writer ${i}`)
-  );
-  assert.match(visible, /^\d+ more agents cost ~\$[\d.]+ together\.$/mu);
-
-  const findings = reportTable(visible, "## Findings");
-
-  assert.equal(findings.length, 5);
-  assert.match(visible, /^\d+ more findings in the details below\.$/mu);
-  assert.ok(
-    findings.every((row) => (row["Finding"]?.length ?? 0) < long.length)
-  );
-  assert.ok(text.includes(long), "a fold holds the whole text");
-});
-
-test("layout: each delegate model has its own agent row, with its own launches, cost and turns", () => {
-  const { text } = renderDiagnostics(
+test("each delegate model has its own cost driver, with its own launches, cost and turns", () => {
+  const { costDrivers, summary } = reportOf(
     [
       facts({
         invocations: ["claude-opus-5-5", "claude-haiku-5-5"].flatMap((model) =>
@@ -2730,26 +2647,21 @@ test("layout: each delegate model has its own agent row, with its own launches, 
     testPricer()
   );
 
-  const rows = reportTable(text, "## Most expensive agents");
-  const names = rows.map((row) => row["Agent"] ?? "");
-
-  assert.equal(rows.length, 2);
-  assert.match(names[0] ?? "", /claude-opus-5-5 .*, 2 delegate launches$/u);
-  assert.match(names[1] ?? "", /claude-haiku-5-5 .*, 2 delegate launches$/u);
   assert.deepEqual(
-    rows.map((row) => row["Turns"]),
-    ["6", "6"]
+    costDrivers.map((driver) => [
+      driver.models.map(({ model }) => model),
+      valueOf(driver.launches),
+      valueOf(driver.llmTurns),
+    ]),
+    [
+      [["claude-opus-5-5"], 2, 6],
+      [["claude-haiku-5-5"], 2, 6],
+    ]
   );
-  assert.ok(text.includes(`- Largest cost: ${names[0]}, `));
+  assert.deepEqual(summary.largestCost.cost, costDrivers[0]?.cost);
 });
 
-const stageSplitOf = (run: ReturnType<typeof facts>) =>
-  reportTable(
-    renderDiagnostics([run], testPricer()).text,
-    "## Spend by stage"
-  ).map((row) => [row["Host"], row["Subagents"], row["Delegates"]]);
-
-test("layout: a stage prints zero for a kind of agent that did not run and a dash where usage is missing", () => {
+test("a stage costs zero for a kind of agent that did not run and is unavailable where usage is missing", () => {
   const delegateOnly = facts({
     invocations: [
       invocation({
@@ -2759,145 +2671,75 @@ test("layout: a stage prints zero for a kind of agent that did not run and a das
     ],
   });
 
-  const [writers] = stageSplitOf(writerRun(["subagent-1"]));
-  const [delegates] = stageSplitOf(delegateOnly);
+  assert.deepEqual(stageOfRun(writerRun(["subagent-1"])).delegateCost, {
+    low: 0,
+    high: 0,
+  });
 
-  assert.equal(defined(writers)[2], "~$0");
-  assert.deepEqual(defined(delegates).slice(0, 2), ["—", "—"]);
+  const { hostCost, subagentCost } = stageOfRun(delegateOnly);
+  assert.deepEqual([hostCost, subagentCost], [UNAVAILABLE, UNAVAILABLE]);
 });
 
-const findingNumbersOf = (text: string) =>
-  [
-    ...text
-      .slice(text.indexOf("## Findings"))
-      .matchAll(/^### (?<number>\d+)\. /gmu),
-  ].map((match) => defined(match.groups?.["number"]));
-
-const isFindingRow = (line: string) => /^\| \d+ \| /u.test(line);
-
-test("findings: a summary table precedes one fold of per-finding blocks, and the glossary follows at the end of Tier-1", () => {
-  const { text } = renderDiagnostics(
-    [facts({ observations: findingObservations(2) })],
-    testPricer()
+test("cache hit is partial for a delegate role with an unmeasured launch and for a subagent role gap", () => {
+  const delegate = delegateRoleOf(
+    reportOf([
+      facts({
+        invocations: [
+          invocation({
+            usageSource: "session",
+            usage: { input: 1000, cacheRead: 1000, output: 100, turns: 2 },
+          }),
+          bare(),
+        ],
+      }),
+    ])
   );
 
-  const section = sectionOf(text, "## Findings", "## Spend by stage");
-  const lines = section.trimEnd().split("\n");
+  assert.deepEqual(delegate.tokens, exact(2100));
+  assert.deepEqual(delegate.cacheHit, {
+    state: "exact",
+    value: 0.5,
+    partial: true,
+  });
 
-  const header = lines.indexOf(
-    "| # | Component | Finding | Proposed fix | At stake |"
+  const subagent = roleOf(
+    reportOf([
+      facts({
+        hostUsages: [
+          {
+            platform: "claude",
+            userTurns: 1,
+            userTurnsByStage: { "code review": 1 },
+            notes: { subagent: { "unparsed lines": 1 } },
+            rows: [
+              {
+                stage: "code review",
+                role: "subagent",
+                model: "claude-opus-5-5",
+                effort: null,
+                input: 1000,
+                cacheRead: 500,
+                output: 100,
+                turns: 2,
+              },
+            ],
+          },
+        ],
+      }),
+    ]),
+    "subagent"
   );
 
-  const fold = lines.indexOf("<details>");
-  const detailsBody = lines.slice(fold);
-
-  assert.ok(header !== -1 && header < fold, "table opens the section");
-  assert.equal(lines.filter(isFindingRow).length, 2);
-  // A retro note has an unmeasured stake: a dash in the table and no detail line.
-  assert.ok(
-    lines.filter(isFindingRow).every((line) => line.endsWith(" | — |")),
-    section
-  );
-  assert.ok(!detailsBody.some((line) => line.startsWith("- At stake:")));
-  assert.equal(
-    lines[fold + 1],
-    "<summary>What is the full evidence, fix and source of each finding? (2)</summary>"
-  );
-  assert.equal(lines.at(-1), "</details>");
-
-  for (const label of [
-    "- Source:",
-    "- Evidence:",
-    "- Impact:",
-    "- Proposed fix (unverified):",
-  ]) {
-    assert.equal(
-      detailsBody.filter((line) => line.startsWith(label)).length,
-      2,
-      label
-    );
-  }
-
-  assert.ok(
-    text.indexOf(GLOSSARY_SUMMARY) <
-      text.indexOf("<summary>How many tokens and dollars")
-  );
+  assert.deepEqual(subagent.tokens, exact(1600));
+  assert.deepEqual(subagent.cacheHit, {
+    state: "exact",
+    value: 1 / 3,
+    partial: true,
+  });
 });
 
-test("findings: an empty report prints No findings. with no table or fold before the glossary", () => {
-  const { text } = renderDiagnostics([facts()], testPricer());
-  const section = sectionOf(text, "## Findings", "## Spend by stage");
-
-  assert.equal(section.trim(), "No findings.");
-});
-
-test("legend: Cost drivers prints the columns that the format reference lists", () => {
-  const { text } = renderDiagnostics([multiRoundFixture()], testPricer());
-
-  assert.match(
-    text,
-    // diagnostics-format.md lists these columns.
-    /^\| Agent \| Name \| Dispatch role \| Tier \| Platform \| Model and effort \| Stages \| Cost \| Share \| Cumulative \| Uncached input \| Cache write \| Cache read \| Output \| Cache rebuilds \| Source and rate notes \|$/mu
-  );
-});
-
-test("legend: cache hit is marked partial for a delegate role with an unmeasured launch and for a subagent role gap", () => {
-  const delegate = renderDiagnostics([
-    facts({
-      invocations: [
-        invocation({
-          usageSource: "session",
-          usage: { input: 1000, cacheRead: 1000, output: 100, turns: 2 },
-        }),
-        bare(),
-      ],
-    }),
-  ]).text;
-
-  assertRow(
-    delegate,
-    "### Spend & Turns by Role",
-    { Role: "Platform delegates" },
-    { "Tokens (all classes)": "2,100", "Cache hit": "50% (partial)" }
-  );
-
-  const subagentGap = renderDiagnostics([
-    facts({
-      hostUsages: [
-        {
-          platform: "claude",
-          userTurns: 1,
-          userTurnsByStage: { "code review": 1 },
-          notes: { subagent: { "unparsed lines": 1 } },
-          rows: [
-            {
-              stage: "code review",
-              role: "subagent",
-              model: "claude-opus-5-5",
-              effort: null,
-              input: 1000,
-              cacheRead: 500,
-              output: 100,
-              turns: 2,
-            },
-          ],
-        },
-      ],
-    }),
-  ]).text;
-
-  assertRow(
-    subagentGap,
-    "### Spend & Turns by Role",
-    { Role: "Subagents" },
-    { "Tokens (all classes)": "1,600", "Cache hit": "33% (partial)" }
-  );
-});
-
-test("divergent cost vs token ranking uses priced midpoint bars, 1-block floor, 0% empty bar, and unpriced dash", () => {
-  const pricer = testPricer();
-
-  const { text } = renderDiagnostics(
+test("cost drivers rank by priced cost over token count, and an unpriced model has no cost", () => {
+  const { costDrivers } = reportOf(
     [
       facts({
         invocations: [
@@ -2930,40 +2772,41 @@ test("divergent cost vs token ranking uses priced midpoint bars, 1-block floor, 
         ],
       }),
     ],
-    pricer
+    testPricer()
   );
 
-  const drivers = defined(
-    defined(text.split("### Cost drivers")[1]).split("## ")[0]
-  );
+  const indexOf = (model: string) =>
+    costDrivers.findIndex((driver) =>
+      driver.models.some((used) => used.model === model)
+    );
 
-  const opusAt = drivers.indexOf("claude-opus-5-5");
-  const haikuAt = drivers.indexOf("claude-haiku-5");
+  const opus = indexOf("claude-opus-5-5");
+  const haiku = indexOf("claude-haiku-5");
   assert.ok(
-    opusAt > 0 && haikuAt > 0 && opusAt < haikuAt,
+    opus !== -1 && opus < haiku,
     "priced cost midpoint ranks opus ahead of higher-token haiku"
   );
-  assert.match(drivers, /█.*1%/u, "1% share renders at least one filled block");
-  assert.match(
-    drivers,
-    /░░░░░░░░░░ 0%/u,
-    "valid 0% share renders empty 10-char bar"
+  assert.deepEqual(
+    defined(costDrivers[indexOf("unpriced-model")]).cost,
+    UNAVAILABLE
   );
-  assert.match(drivers, /unpriced-model.*\| — \|/u);
 });
 
-test("Review health consolidates round timing and responder yield and omits empty review sections", () => {
+test("review health holds round timing and responder yield, and is empty without a review", () => {
   const pricer = testPricer();
 
-  const empty = renderDiagnostics(
+  const empty = reportOf(
     [facts({ reviews: [], roundTiming: [], roundWorkload: [] })],
     pricer
-  ).text;
+  ).reviewHealth;
 
-  assert.doesNotMatch(empty, /### Review health/u);
+  assert.deepEqual(
+    [empty.reviews, empty.rounds, empty.roundRows, empty.yields],
+    [0, 0, [], []]
+  );
   const review = "review-1234567890abcdef";
 
-  const withReview = renderDiagnostics(
+  const health = reportOf(
     [
       facts({
         invocations: [
@@ -3016,26 +2859,25 @@ test("Review health consolidates round timing and responder yield and omits empt
       }),
     ],
     pricer
-  ).text;
+  ).reviewHealth;
 
-  const health = defined(
-    defined(withReview.split("### Review health")[1]).split("\n## ")[0]
+  assert.deepEqual(health.reviewerTurns, {
+    state: "lowerBound",
+    value: 3,
+    unmeasured: 1,
+  });
+  assert.equal(health.yields.length, 1);
+  assert.deepEqual(
+    [health.yieldTotal.unique, health.yieldTotal.raised],
+    [3, { MUST: 0, SHOULD: 0, CONSIDER: 0 }]
   );
-
-  assert.match(health, /Reviewer turns ≥3 \(1 unmeasured\)/u);
-  assert.ok(
-    health.includes(
-      "| Platform | Model | Effort | Rounds | Raised (M/S/C) | Unique |"
-    )
-  );
-  assert.ok(health.includes("| Total | — | — | — | 0 (0/0/0) | 3 |"));
 });
 
-test("delegate-and-child turns reconcile Summary, Role, and Stage without cost duplication across shared, split, and Codex limited fixtures", () => {
+test("delegate-and-child turns reconcile the summary and roles without cost duplication across shared, split, and Codex limited fixtures", () => {
   const pricer = testPricer();
 
   // Shared model: root delegate + child subagent on gpt-6-sol
-  const shared = renderDiagnostics(
+  const sharedRender = renderDiagnostics(
     [
       facts({
         invocations: [
@@ -3087,39 +2929,55 @@ test("delegate-and-child turns reconcile Summary, Role, and Stage without cost d
       }),
     ],
     pricer
-  ).text;
+  );
 
-  assert.match(shared, /LLM ≥8 \(2 unmeasured\)/u);
-  assertRow(
-    shared,
-    "### Spend & Turns by Role",
-    { Role: "Subagents" },
-    {
-      Cost: "—",
-      "Tokens (all classes)": "—",
-      "Cache hit": "—",
-      "User turns": "n/a",
-      "LLM turns": "≥5 (1 unmeasured)",
-      "Tool calls (tool turns)": "≥4 (≥3) (1 unmeasured)",
-    }
+  const shared = sharedRender.model;
+
+  assert.deepEqual(shared.summary.llmTurns, lowerBound(8, 2));
+  const child = roleOf(shared, "subagent");
+  assert.deepEqual(
+    [child.cost, child.tokens, child.cacheHit],
+    [UNAVAILABLE, UNAVAILABLE, UNAVAILABLE]
   );
-  assertRow(
-    shared,
-    "### Spend & Turns by Role",
-    { Role: "Platform delegates" },
-    {
-      "User turns": "n/a",
-      "LLM turns": "3",
-      "Tool calls (tool turns)": "2 (2)",
-    }
+  assert.equal(child.userTurns.state, "notApplicable");
+  assert.deepEqual(
+    [child.llmTurns, child.toolCalls, child.toolTurns],
+    [lowerBound(5, 1), lowerBound(4, 1), lowerBound(3, 1)]
   );
+  const delegate = delegateRoleOf(shared);
+  assert.equal(delegate.userTurns.state, "notApplicable");
+  assert.deepEqual(
+    [delegate.llmTurns, delegate.toolCalls, delegate.toolTurns],
+    [exact(3), exact(2), exact(2)]
+  );
+
+  const [driver] = shared.costDrivers;
+  assert.deepEqual(
+    [
+      driver?.agent,
+      driver?.dispatchRoles,
+      driver?.tiers,
+      driver?.platform,
+      driver?.models.map(({ model, effort }) => `${model} ${effort}`),
+      driver?.stages,
+    ],
+    [
+      "delegate ×1",
+      ["unknown"],
+      ["reasoning"],
+      "claude",
+      ["gpt-6-sol medium"],
+      [{ stage: "code review", share: exact(100) }],
+    ]
+  );
+  // The model holds no readable name for a delegate driver.
   assert.match(
-    defined(shared.split("### Cost drivers")[1]),
-    /^\| delegate ×1 \| Unidentified helper on claude, gpt-6-sol medium, 1 delegate launch \| unknown \| reasoning \| claude \| gpt-6-sol medium \| code review 100% \|/mu
+    sharedRender.text,
+    /Unidentified helper on claude, gpt-6-sol medium, 1 delegate launch/u
   );
 
   // Root-A / Child-B different models: root gpt-6-sol, child-only claude-haiku-5 with known-zero root turns
-  const split = renderDiagnostics(
+  const split = reportOf(
     [
       facts({
         invocations: [
@@ -3178,22 +3036,17 @@ test("delegate-and-child turns reconcile Summary, Role, and Stage without cost d
       }),
     ],
     pricer
-  ).text;
+  );
 
-  assert.match(split, /LLM ≥7 \(2 unmeasured\)/u);
-  assertRow(
-    split,
-    "### Spend & Turns by Role",
-    { Role: "Platform delegates" },
-    {
-      "User turns": "n/a",
-      "LLM turns": "3",
-      "Tool calls (tool turns)": "2 (2)",
-    }
+  assert.deepEqual(split.summary.llmTurns, lowerBound(7, 2));
+  const root = delegateRoleOf(split);
+  assert.deepEqual(
+    [root.llmTurns, root.toolCalls, root.toolTurns],
+    [exact(3), exact(2), exact(2)]
   );
 
   // Codex session delegate+child with limited codex-token-count coverage
-  const codexLimited = renderDiagnostics(
+  const codexLimited = reportOf(
     [
       facts({
         invocations: [
@@ -3242,19 +3095,15 @@ test("delegate-and-child turns reconcile Summary, Role, and Stage without cost d
       }),
     ],
     pricer
-  ).text;
-
-  assert.match(codexLimited, /LLM ≥8 \(2 unmeasured, limited\)/u);
-  assert.match(
-    defined(codexLimited.split("### Spend & Turns by Role")[1]),
-    /\| Subagents \|[^\n]*limited/u
   );
+
+  assert.deepEqual(codexLimited.summary.llmTurns, lowerBound(8, 2));
+  assert.equal(codexLimited.summary.limited, true);
+  assert.equal(roleOf(codexLimited, "subagent").limited, true);
 });
 
-test("bounded-range waste cost, midpoint share, wrapUp, and writerRelaunches render in Summary and Tier 2", () => {
-  const pricer = testPricer();
-
-  const { text } = renderDiagnostics(
+test("bounded-range waste cost, midpoint share, wrapUp, and writerRelaunches reach the report", () => {
+  const { summary, recovery, invocations } = reportOf(
     [
       facts({
         relaunches: 2,
@@ -3289,59 +3138,41 @@ test("bounded-range waste cost, midpoint share, wrapUp, and writerRelaunches ren
         ],
       }),
     ],
-    pricer
+    testPricer()
   );
 
-  assert.match(
-    text,
-    /^- Waste \/ recovery: ~\$0\.03–\$0\.09 · share 67% \(partial\) · extra 1 · superseded 1 · nudge 1 · wrap-up 1 · writer relaunches 2$/mu
+  const { cost, share, sharePartial } = summary.waste;
+  assert.ok("low" in cost && cost.low < cost.high);
+  assert.ok(share.state === "exact" && Math.round(share.value * 100) === 67);
+  assert.equal(sharePartial, true);
+  assert.deepEqual(
+    [
+      recovery.extraLaunches,
+      recovery.reworkLaunches,
+      recovery.nudges,
+      recovery.wrapUps,
+      recovery.writerRelaunches,
+    ],
+    [exact(1), exact(1), exact(1), exact(1), exact(2)]
   );
-  assert.match(text, /wrapUp/u);
+  assert.ok(invocations.some((row) => row.outcome.includes("wrapUp")));
 });
 
-test("a single run prints its subagent depth, no Run column and no repeated reported model", () => {
-  const pricer = testPricer();
-  const { text } = renderDiagnostics([multiRoundFixture()], pricer);
-  assert.match(text, /Subagents: 2 · max depth 2/u);
-  assert.doesNotMatch(text, /\| Run \|/u);
-  assert.doesNotMatch(text, /gpt-6-sol \(reported: gpt-6-sol\)/u);
-  assert.doesNotMatch(text.slice(0, text.indexOf("<details>")), /^- Build:/mu);
-});
-
-test("yield-heavy overflow folds the token and phase tables before it cuts Responder yield, and keeps the tier rows", () => {
-  const seeds = Array.from({ length: 200 }, (_, i) => ({
-    row: { platform: `p${i}`, model: `model-${i}` },
-    // SAFETY: the literal tuple widens to string[] without the assertion.
-    issues: [["MUST", "accepted"]] as NonNullable<YieldSeed["issues"]>,
-  }));
-
-  const limit = 16_384;
-
-  const { model, text } = renderDiagnostics(
-    [facts(yieldFacts(seeds))],
-    testPricer(),
-    limit
+test("a single run holds its subagent depth and no repeated reported model", () => {
+  const { summary, invocations } = reportOf(
+    [multiRoundFixture()],
+    testPricer()
   );
 
-  assert.ok(Buffer.byteLength(text) <= limit);
-  assert.match(text, /## Summary/u);
-  assert.match(text, /### Spend & Turns by Role/u);
-  assert.match(text, /## Cost drivers/u);
-  assert.match(text, /yield rows omitted/u);
-
-  const { omitted, reviewHealth } = whole(model);
-
-  assert.ok(reviewHealth.yields.length > 0, "a part of the yield rows stays");
-  assert.deepEqual(Object.keys(omitted.tableRows), [
-    "responses",
-    "phase",
-    "stage",
-    "platform",
-    "yield",
-  ]);
+  assert.deepEqual(summary.subagents, exact(2));
+  assert.deepEqual(summary.maxSubagentDepth, exact(2));
+  assert.deepEqual(
+    invocations.map((row) => row.model),
+    ["gpt-6-sol", "gpt-6-sol"]
+  );
 });
 
-test("Context efficiency tables keep exact header-to-cell alignment with distinct Observed turns and Matched turns", () => {
+test("context efficiency keeps observed turns apart from matched turns", () => {
   const fixture = multiRoundFixture();
   defined(defined(fixture.hostUsages?.[0]).responses).push({
     stage: "plan",
@@ -3350,25 +3181,24 @@ test("Context efficiency tables keep exact header-to-cell alignment with distinc
     coverage: "partial",
     observed: 2,
   });
-  const { text } = renderDiagnostics([fixture], testPricer());
 
-  // The reader fails on a row whose cells do not fit the header.
-  assert.ok(
-    reportTable(text, "### Turns & context efficiency by agent").length > 0
+  const row = defined(
+    reportOf([fixture], testPricer()).contextEfficiency.find(
+      (r) => r.stage === "plan" && r.role === "host"
+    )
   );
-  assertRow(
-    text,
-    "### Context efficiency by stage and role",
-    { Stage: "plan", Role: "host" },
-    { "Observed turns": "7", Coverage: "partial", "Matched turns": "5" }
+
+  assert.deepEqual(
+    [row.observed, row.coverage, row.matchedObserved],
+    [exact(7), "partial", exact(5)]
   );
 });
 
-test("Summary qualifies missing host turns without degrading Platform delegates and preserves sparse zero User turns", () => {
+test("the summary qualifies missing host turns without degrading platform delegates and keeps sparse zero user turns", () => {
   const pricer = testPricer();
 
   // Missing host usage + session delegate -> Summary partial, Platform delegates and Stage unqualified
-  const delegateOnly = renderDiagnostics(
+  const delegateOnly = reportOf(
     [
       facts({
         collection: {
@@ -3401,35 +3231,31 @@ test("Summary qualifies missing host turns without degrading Platform delegates 
       }),
     ],
     pricer
-  ).text;
-
-  assert.match(
-    delegateOnly,
-    /LLM ≥4 \(2 unmeasured\) · Tool calls ≥2 \(≥1\) \(2 unmeasured\) · Captured toolkit calls 6 \(partial\) \(excl\. report\/diagnostics\)/u
-  );
-  assertRow(
-    delegateOnly,
-    "### Spend & Turns by Role",
-    { Role: "Platform delegates" },
-    {
-      "User turns": "n/a",
-      "LLM turns": "4",
-      "Tool calls (tool turns)": "2 (1)",
-    }
-  );
-  assert.match(
-    defined(delegateOnly.split("### Spend & Turns by Stage")[1]),
-    /Stage totals use measured usage groups\. The Summary flags missing host or subagent data\./u
-  );
-  assertRow(
-    delegateOnly,
-    "### Spend & Turns by Stage",
-    { Stage: "code review" },
-    { "User turns": "—", "LLM turns": "4", "Tool calls (tool turns)": "2 (1)" }
   );
 
-  // Incomplete host notes.host degrades Summary and Host role User turns to —, and marks Host/plan stage Cache hit & turns (partial)
-  const incompleteHost = renderDiagnostics(
+  const { summary } = delegateOnly;
+  assert.deepEqual(
+    [summary.llmTurns, summary.toolCalls, summary.toolTurns],
+    [lowerBound(4, 2), lowerBound(2, 2), lowerBound(1, 2)]
+  );
+  assert.deepEqual(summary.toolkitCalls, exact(6));
+  assert.equal(delegateOnly.provenance.collection.state, "partial");
+
+  const delegate = delegateRoleOf(delegateOnly);
+  assert.equal(delegate.userTurns.state, "notApplicable");
+  assert.deepEqual(
+    [delegate.llmTurns, delegate.toolCalls, delegate.toolTurns],
+    [exact(4), exact(2), exact(1)]
+  );
+
+  const review = stageOf(delegateOnly, "code review");
+  assert.deepEqual(
+    [review.userTurns, review.llmTurns, review.toolCalls, review.toolTurns],
+    [UNAVAILABLE, exact(4), exact(2), exact(1)]
+  );
+
+  // Incomplete host notes.host degrades the summary and host user turns, and marks host and plan cache hit partial
+  const incompleteHost = reportOf(
     [
       facts({
         hostUsages: [
@@ -3456,31 +3282,27 @@ test("Summary qualifies missing host turns without degrading Platform delegates 
       }),
     ],
     pricer
-  ).text;
-
-  assert.match(incompleteHost, /Turns: User — · LLM ≥2 \(1 unmeasured\)/u);
-  assertRow(
-    incompleteHost,
-    "### Spend & Turns by Role",
-    { Role: "Host" },
-    {
-      "Cache hit": "33% (partial)",
-      "User turns": "—",
-      "LLM turns": "≥2 (1 unmeasured)",
-    }
-  );
-  assertRow(
-    incompleteHost,
-    "### Spend & Turns by Stage",
-    { Stage: "plan" },
-    {
-      "Cache hit": "33% (partial)",
-      "User turns": "—",
-      "LLM turns": "≥2 (1 unmeasured)",
-    }
   );
 
-  // Sparse userTurnsByStage on complete host -> zero-turn stage renders 0; multi-run sums 2 + 0 = 2
+  assert.deepEqual(incompleteHost.summary.userTurns, UNAVAILABLE);
+  assert.deepEqual(incompleteHost.summary.llmTurns, lowerBound(2, 1));
+
+  for (const row of [
+    roleOf(incompleteHost, "host"),
+    stageOf(incompleteHost, "plan"),
+  ]) {
+    assert.deepEqual(row.cacheHit, {
+      state: "exact",
+      value: 1 / 3,
+      partial: true,
+    });
+    assert.deepEqual(
+      [row.userTurns, row.llmTurns],
+      [UNAVAILABLE, lowerBound(2, 1)]
+    );
+  }
+
+  // Sparse userTurnsByStage on complete host -> zero-turn stage counts 0; multi-run sums 2 + 0 = 2
   const runA = facts({
     hostUsages: [
       {
@@ -3525,27 +3347,16 @@ test("Summary qualifies missing host turns without degrading Platform delegates 
     invocations: [],
   });
 
-  const multiStage = renderDiagnostics([runA, runB], pricer).text;
-
-  assert.equal(
-    reportRow(multiStage, "### Spend & Turns by Stage", { Stage: "plan" })[
-      "User turns"
-    ],
-    "2"
-  );
-  assert.equal(
-    reportRow(multiStage, "### Spend & Turns by Stage", {
-      Stage: "implementation",
-    })["User turns"],
-    "1"
-  );
+  const multiStage = reportOf([runA, runB], pricer);
+  assert.deepEqual(stageOf(multiStage, "plan").userTurns, exact(2));
+  assert.deepEqual(stageOf(multiStage, "implementation").userTurns, exact(1));
 });
 
-test("Cache hit marks missing host usage (partial) in Summary only and distinguishes zero-token from unmeasured units", () => {
+test("cache hit marks missing host usage partial in the summary only and tells zero-token from unmeasured units", () => {
   const pricer = testPricer();
 
-  // Delegate cache counters with missing host -> Summary Cache hit (partial), Stage code review unqualified
-  const delegateCacheOnly = renderDiagnostics(
+  // Delegate cache counters with missing host -> summary partial, stage code review unqualified
+  const delegateCacheOnly = reportOf(
     [
       facts({
         invocations: [
@@ -3570,17 +3381,19 @@ test("Cache hit marks missing host usage (partial) in Summary only and distingui
       }),
     ],
     pricer
-  ).text;
-
-  assert.match(delegateCacheOnly, /Cache hit: 33% \(partial\)/u);
-  assert.equal(
-    reportRow(delegateCacheOnly, "### Spend & Turns by Stage", {
-      Stage: "code review",
-    })["Cache hit"],
-    "33%"
   );
 
-  // Measured zero-token unit does not mark Cache hit (partial); wholly unmeasured unit does
+  const third = { state: "exact", value: 1 / 3 };
+  assert.deepEqual(delegateCacheOnly.summary.cacheHit, {
+    ...third,
+    partial: true,
+  });
+  assert.deepEqual(stageOf(delegateCacheOnly, "code review").cacheHit, {
+    ...third,
+    partial: false,
+  });
+
+  // Measured zero-token unit does not mark cache hit partial; wholly unmeasured unit does
   const completeHost: HostUsageFacts = {
     platform: "claude",
     userTurns: 1,
@@ -3598,73 +3411,50 @@ test("Cache hit marks missing host usage (partial) in Summary only and distingui
     ],
   };
 
-  const withZeroToken = renderDiagnostics(
-    [
-      facts({
-        hostUsages: [completeHost],
-        invocations: [
-          invocation({
-            usageSource: "session",
-            usage: {
-              input: 1000,
-              cacheRead: 1000,
-              output: 100,
-              turns: 2,
-              models: {
-                "gpt-6-sol": {
-                  input: 1000,
-                  cacheRead: 1000,
-                  output: 100,
-                  turns: 2,
-                },
-              },
-            },
-          }),
-          invocation({
-            usageSource: "session",
-            usage: { input: 0, output: 0 },
-          }),
-        ],
-      }),
-    ],
-    pricer
-  ).text;
+  const session = invocation({
+    usageSource: "session",
+    usage: {
+      input: 1000,
+      cacheRead: 1000,
+      output: 100,
+      turns: 2,
+      models: {
+        "gpt-6-sol": {
+          input: 1000,
+          cacheRead: 1000,
+          output: 100,
+          turns: 2,
+        },
+      },
+    },
+  });
 
-  assert.match(withZeroToken, /Cache hit: 50%\n/u);
+  const cacheHitWith = (other: InvocationFacts) =>
+    reportOf(
+      [
+        facts({
+          hostUsages: [completeHost],
+          invocations: [session, other],
+        }),
+      ],
+      pricer
+    ).summary.cacheHit;
 
-  const withUnmeasured = renderDiagnostics(
-    [
-      facts({
-        hostUsages: [completeHost],
-        invocations: [
-          invocation({
-            usageSource: "session",
-            usage: {
-              input: 1000,
-              cacheRead: 1000,
-              output: 100,
-              turns: 2,
-              models: {
-                "gpt-6-sol": {
-                  input: 1000,
-                  cacheRead: 1000,
-                  output: 100,
-                  turns: 2,
-                },
-              },
-            },
-          }),
-          bare(),
-        ],
-      }),
-    ],
-    pricer
-  ).text;
-
-  assert.match(withUnmeasured, /Cache hit: 50% \(partial\)/u);
+  const half = { state: "exact", value: 0.5 };
+  assert.deepEqual(
+    cacheHitWith(
+      invocation({ usageSource: "session", usage: { input: 0, output: 0 } })
+    ),
+    { ...half, partial: false }
+  );
+  // SAFETY: bare omits usage on purpose; the report reads it as absent.
+  assert.deepEqual(cacheHitWith(bare() as InvocationFacts), {
+    ...half,
+    partial: true,
+  });
 });
 
-test("Cache hit distinguishes missing vs zero, waste qualifies incomplete denominator, and override rates warn in Summary", () => {
+test("cache hit distinguishes missing from zero, waste qualifies an incomplete denominator, and override rates warn", () => {
   const overridePricer = resolvePricing(
     {
       asOf: "2026-11-23",
@@ -3677,7 +3467,7 @@ test("Cache hit distinguishes missing vs zero, waste qualifies incomplete denomi
     { "tiny-override": { rates: { input: 0.01, output: 0.01 } } }
   );
 
-  const { text } = renderDiagnostics(
+  const { warnings, summary } = reportOf(
     [
       facts({
         invocations: [
@@ -3725,15 +3515,19 @@ test("Cache hit distinguishes missing vs zero, waste qualifies incomplete denomi
     overridePricer
   );
 
-  assert.match(text, /- Rate warning: 1 override rate applied/u);
-  assert.match(text, /Cache hit: 0% \(partial\)/u);
-  assert.match(text, /Waste \/ recovery:.*\(partial\)/u);
+  assert.ok(warnings.includes("- Rate warning: 1 override rate applied"));
+  assert.deepEqual(summary.cacheHit, {
+    state: "exact",
+    value: 0,
+    partial: true,
+  });
+  assert.equal(summary.waste.sharePartial, true);
 });
 
-test("Review health shows per-round rows, a measured native-then-CLI span, unmeasured hostTurns, and uncompacted empty phases", () => {
+test("review health holds per-round rows, a measured native-then-CLI span, unmeasured host turns, and phases without launches", () => {
   const review = "review-1234567890abcdef";
 
-  const { text } = renderDiagnostics(
+  const report = reportOf(
     [
       facts({
         phases: [
@@ -3791,22 +3585,40 @@ test("Review health shows per-round rows, a measured native-then-CLI span, unmea
     testPricer()
   );
 
-  assert.match(text, /Host turns ≥4 \(1 unmeasured\)/u);
-  assert.match(
-    text,
-    /\| review \| 1 \| 5s \| 1 \(0\/1\/0\) \| — \| 1 accepted \|/u
+  assert.deepEqual(report.reviewHealth.hostTurns, {
+    state: "lowerBound",
+    value: 4,
+    unmeasured: 1,
+  });
+  assert.deepEqual(
+    report.reviewHealth.roundRows.map((row) => [
+      row.round,
+      valueOf(row.wallMs),
+      row.raised,
+      valueOf(row.fromFixes),
+      valueOf(row.accepted),
+      valueOf(row.rejected),
+    ]),
+    [
+      [1, 5000, { MUST: 0, SHOULD: 1, CONSIDER: 0 }, undefined, 1, 0],
+      [2, 3000, { MUST: 0, SHOULD: 1, CONSIDER: 0 }, 0, 0, 1],
+    ]
   );
-  assert.match(
-    text,
-    /\| review \| 2 \| 3s \| 1 \(0\/1\/0\) \| 0 \| 1 rejected \|/u
+
+  const [first] = report.roundWorkload;
+  assert.deepEqual(
+    [first?.hostTokens, first?.hostTurns, first?.reviewerTurns],
+    [exact(100), exact(4), exact(2)]
   );
-  assertRow(
-    text,
-    "### Review round workload",
-    { Review: "review", Round: "1" },
-    { "Host tokens": "100", "Host turns": "4", "Reviewer turns": "2" }
+  assert.deepEqual(
+    report.phases
+      .slice(0, 2)
+      .map((row) => [row.phase, textCell(row.outcome), valueOf(row.wallMs)]),
+    [
+      ["plan", "ok", 400],
+      ["delegate", "ok", 300],
+    ]
   );
-  assert.match(text, /\| plan, delegate \| ok \| <1s \|/u);
 
   // Identical review and round ids of several runs keep separate round rows.
   const reviewRun = (n: number) =>
@@ -3839,36 +3651,38 @@ test("Review health shows per-round rows, a measured native-then-CLI span, unmea
       ],
     });
 
-  const multiRun = renderDiagnostics(
-    [reviewRun(2), reviewRun(3)],
-    testPricer()
-  ).text;
+  const multiRun = reportOf([reviewRun(2), reviewRun(3)], testPricer());
 
-  assert.match(
-    multiRun,
-    /Captured toolkit calls 4 \(partial\) \(excl\. report\/diagnostics\)/u
+  assert.deepEqual(multiRun.summary.toolkitCalls, exact(4));
+  assert.equal(multiRun.provenance.collection.state, "partial");
+
+  const { reviews, rounds, hostTurns, reviewerTurns, roundRows } =
+    multiRun.reviewHealth;
+
+  assert.deepEqual(
+    [reviews, rounds, hostTurns, reviewerTurns],
+    [2, 4, exact(7), exact(4)]
   );
-  assert.match(
-    multiRun,
-    /- 2 reviews · 4 rounds · Host turns 7 · Reviewer turns 4/u
-  );
-  assert.match(
-    multiRun,
-    /\| 1 \| review \| 1 \| — \| 2 \(0\/2\/0\) \| — \| 2 accepted \|/u
-  );
-  assert.match(
-    multiRun,
-    /\| 2 \| review \| 3 \| — \| 1 \(0\/1\/0\) \| 0 \| 1 rejected \|/u
+  assert.deepEqual(
+    roundRows.map((row) => [
+      row.run,
+      row.round,
+      valueOf(row.accepted),
+      valueOf(row.rejected),
+    ]),
+    [
+      [1, 1, 2, 0],
+      [1, 3, 0, 1],
+      [2, 1, 3, 0],
+      [2, 3, 0, 1],
+    ]
   );
 });
 
 // SECTION: Count values, markers, and response gap rows
 
-const sectionOf = (text: string, heading: string, next: string) =>
-  defined(defined(text.split(heading)[1]).split(next)[0]);
-
-test("count value: exact totals print the plain sum when every unit is measured", () => {
-  const { text } = renderDiagnostics([
+test("count value: exact totals hold the plain sum when every unit is measured", () => {
+  const report = reportOf([
     facts({
       hostUsages: [
         {
@@ -3905,19 +3719,20 @@ test("count value: exact totals print the plain sum when every unit is measured"
     }),
   ]);
 
-  assert.match(
-    text,
-    /^- Turns: User 5 · LLM 7 · Tool calls 3 \(2\) · Captured toolkit calls 0 \(excl\. report\/diagnostics\)$/mu
+  const { userTurns, llmTurns, toolCalls, toolTurns, toolkitCalls } =
+    report.summary;
+
+  assert.deepEqual(
+    [userTurns, llmTurns, toolCalls, toolTurns, toolkitCalls],
+    [exact(5), exact(7), exact(3), exact(2), exact(0)]
   );
 
-  const host = reportRow(text, "### Spend & Turns by Role", { Role: "Host" });
-
-  assert.equal(host["User turns"], "5");
-  assert.equal(host["LLM turns"], "3");
+  const host = roleOf(report, "host");
+  assert.deepEqual([host.userTurns, host.llmTurns], [exact(5), exact(3)]);
 });
 
 test("count value: a unit without the value gives a lower bound with its unmeasured count", () => {
-  const { text } = renderDiagnostics([
+  const { summary } = reportOf([
     facts({
       hostUsages: [
         {
@@ -3950,14 +3765,14 @@ test("count value: a unit without the value gives a lower bound with its unmeasu
     }),
   ]);
 
-  assert.match(
-    text,
-    /^- Turns: User 5 · LLM ≥3 \(1 unmeasured\) · Tool calls ≥2 \(≥1\) \(1 unmeasured\) · Captured toolkit calls 0 \(excl\. report\/diagnostics\)$/mu
+  assert.deepEqual(
+    [summary.userTurns, summary.llmTurns, summary.toolCalls, summary.toolTurns],
+    [exact(5), lowerBound(3), lowerBound(2), lowerBound(1)]
   );
 });
 
 test("count value: a host reader note counts the host role as one unmeasured unit", () => {
-  const { text } = renderDiagnostics([
+  const report = reportOf([
     facts({
       hostUsages: [
         {
@@ -3989,21 +3804,14 @@ test("count value: a host reader note counts the host role as one unmeasured uni
     }),
   ]);
 
-  assert.match(text, /^- Turns: User — · LLM ≥7 \(1 unmeasured\) · /mu);
-  assert.equal(
-    reportRow(text, "### Spend & Turns by Role", { Role: "Host" })["LLM turns"],
-    "≥3 (1 unmeasured)"
-  );
-  assert.equal(
-    reportRow(text, "### Spend & Turns by Role", { Role: "Subagents" })[
-      "LLM turns"
-    ],
-    "4"
-  );
+  assert.deepEqual(report.summary.userTurns, UNAVAILABLE);
+  assert.deepEqual(report.summary.llmTurns, lowerBound(7));
+  assert.deepEqual(roleOf(report, "host").llmTurns, lowerBound(3));
+  assert.deepEqual(roleOf(report, "subagent").llmTurns, exact(4));
 });
 
 test("count value: a failed host read adds two unmeasured units to each total and one to its rows", () => {
-  const { text } = renderDiagnostics([
+  const report = reportOf([
     facts({
       hostUsages: [
         {
@@ -4028,120 +3836,60 @@ test("count value: a failed host read adds two unmeasured units to each total an
     }),
   ]);
 
-  assert.match(text, /^- Turns: User — · LLM ≥7 \(2 unmeasured\) · /mu);
-  assert.equal(
-    reportRow(text, "### Spend & Turns by Role", { Role: "Host" })["LLM turns"],
-    "≥3 (1 unmeasured)"
-  );
-  assert.equal(
-    reportRow(text, "### Spend & Turns by Role", {
-      Role: "Platform delegates",
-    })["LLM turns"],
-    "4"
-  );
-  assert.equal(
-    reportRow(text, "### Spend & Turns by Stage", { Stage: "plan" })[
-      "LLM turns"
-    ],
-    "≥3 (1 unmeasured)"
-  );
-  assert.equal(
-    reportRow(text, "### Spend & Turns by Stage", { Stage: "code review" })[
-      "LLM turns"
-    ],
-    "4"
-  );
+  assert.deepEqual(report.summary.userTurns, UNAVAILABLE);
+  assert.deepEqual(report.summary.llmTurns, lowerBound(7, 2));
+  assert.deepEqual(roleOf(report, "host").llmTurns, lowerBound(3, 1));
+  assert.deepEqual(delegateRoleOf(report).llmTurns, exact(4));
+  assert.deepEqual(stageOf(report, "plan").llmTurns, lowerBound(3, 1));
+  assert.deepEqual(stageOf(report, "code review").llmTurns, exact(4));
 });
 
-test("count value: a total with no unit of the value prints a dash", () => {
-  const { text } = renderDiagnostics([
+test("count value: a total with no unit of the value is unavailable", () => {
+  const { summary } = reportOf([
     facts({
       invocations: [invocation({ usage: { input: 1000, output: 40 } })],
     }),
   ]);
 
-  assert.match(text, /^- Turns: User — · LLM — · Tool calls — · /mu);
-});
-
-test("count value: a tool cell states each side and the unmeasured count of each lower bound", () => {
-  const partialTools = renderDiagnostics([
-    facts({
-      hostUsages: [
-        {
-          platform: "claude",
-          rows: [
-            {
-              stage: "plan",
-              role: "host",
-              model: "m",
-              effort: null,
-              input: 1,
-              output: 1,
-              turns: 3,
-              toolCalls: 2,
-              toolTurns: 1,
-            },
-            {
-              stage: "plan",
-              role: "subagent",
-              model: "m",
-              effort: null,
-              input: 1,
-              output: 1,
-              turns: 4,
-              toolTurns: 1,
-            },
-            {
-              stage: "plan",
-              role: "subagent",
-              model: "m",
-              effort: null,
-              input: 1,
-              output: 1,
-              turns: 5,
-            },
-          ],
-        },
-      ],
-      invocations: [],
-    }),
-  ]).text;
-
-  assert.match(
-    partialTools,
-    /^- Turns: User — · LLM 12 · Tool calls ≥2 \(≥2\) \(2 \/ 1 unmeasured\) · /mu
-  );
-
-  const callsOnly = renderDiagnostics([
-    facts({
-      hostUsages: [
-        {
-          platform: "claude",
-          rows: [
-            {
-              stage: "plan",
-              role: "host",
-              model: "m",
-              effort: null,
-              input: 1,
-              output: 1,
-              toolCalls: 12,
-            },
-          ],
-        },
-      ],
-      invocations: [],
-    }),
-  ]).text;
-
-  assert.match(
-    callsOnly,
-    /^- Turns: User — · LLM — · Tool calls 12 \(—\) · /mu
+  assert.deepEqual(
+    [summary.userTurns, summary.llmTurns, summary.toolCalls],
+    [UNAVAILABLE, UNAVAILABLE, UNAVAILABLE]
   );
 });
 
-test("count value: n/a marks a visible cell with no meaning and — keeps a cell with no value", () => {
-  const { text } = renderDiagnostics([
+test("count value: tool calls and tool turns each state the unmeasured count of their lower bound", () => {
+  const summaryOf = (rows: ReturnType<typeof toolRow>[]) =>
+    reportOf([
+      facts({
+        hostUsages: [{ platform: "claude", rows }],
+        invocations: [],
+      }),
+    ]).summary;
+
+  const partialTools = summaryOf([
+    toolRow("host", { turns: 3, toolCalls: 2, toolTurns: 1 }),
+    toolRow("subagent", { turns: 4, toolTurns: 1 }),
+    toolRow("subagent", { turns: 5 }),
+  ]);
+
+  assert.deepEqual(
+    [partialTools.llmTurns, partialTools.toolCalls, partialTools.toolTurns],
+    [
+      exact(12),
+      { state: "lowerBound", value: 2, unmeasured: 2 },
+      { state: "lowerBound", value: 2, unmeasured: 1 },
+    ]
+  );
+
+  const callsOnly = summaryOf([toolRow("host", { toolCalls: 12 })]);
+  assert.deepEqual(
+    [callsOnly.llmTurns, callsOnly.toolCalls, callsOnly.toolTurns],
+    [UNAVAILABLE, exact(12), UNAVAILABLE]
+  );
+});
+
+test("count value: a value with no meaning is not applicable and a missing value is unavailable", () => {
+  const report = reportOf([
     facts({
       hostUsages: [
         {
@@ -4163,134 +3911,84 @@ test("count value: n/a marks a visible cell with no meaning and — keeps a cell
     }),
   ]);
 
-  const host = reportRow(text, "### Spend & Turns by Role", { Role: "Host" });
+  const notApplicable = { state: "notApplicable" };
+  const host = roleOf(report, "host");
+  const subagents = roleOf(report, "subagent");
 
-  const subagents = reportRow(text, "### Spend & Turns by Role", {
-    Role: "Subagents",
-  });
-
-  const delegates = reportRow(text, "### Spend & Turns by Role", {
-    Role: "Platform delegates",
-  });
-
-  assert.equal(host["Share"], "n/a", "zero-token share of a group with usage");
-  assert.equal(
-    host["Cache hit"],
-    "n/a",
+  assert.deepEqual(host.share, notApplicable, "zero-token share with usage");
+  assert.deepEqual(
+    host.cacheHit,
+    notApplicable,
     "cache hit over a measured zero denominator"
   );
-  assert.equal(host["User turns"], "—", "host user turns without a value");
-  assert.equal(subagents["Share"], "—", "share of a group without usage");
-  assert.equal(subagents["Cache hit"], "—", "cache hit with no reporting unit");
-  assert.equal(
-    subagents["User turns"],
-    "n/a",
-    "user turns of the subagent row"
-  );
-  assert.equal(
-    delegates["User turns"],
-    "n/a",
-    "user turns of the Platform delegates row"
-  );
+  assert.deepEqual(host.userTurns, UNAVAILABLE);
+  assert.deepEqual(subagents.share, UNAVAILABLE, "no usage");
+  assert.deepEqual(subagents.cacheHit, UNAVAILABLE, "no reporting unit");
+  assert.deepEqual(subagents.userTurns, notApplicable);
+  assert.deepEqual(delegateRoleOf(report).userTurns, notApplicable);
 });
 
-test("count value: a notes cell without a note prints none in Cost drivers and a dash in a collapsed table", () => {
-  const { text } = renderDiagnostics([
-    facts({
-      hostUsages: [
-        {
-          platform: "claude",
-          rows: [
-            {
-              stage: "plan",
-              role: "host",
-              model: "m",
-              effort: null,
-              input: 10,
-              output: 2,
-              turns: 1,
-            },
-          ],
-        },
-      ],
-      invocations: [],
-    }),
-  ]);
-
-  assert.equal(
-    reportRow(text, "### Cost drivers", { Agent: "host (no label)" })[
-      "Source and rate notes"
-    ],
-    "none"
-  );
-  assert.equal(
-    reportRow(text, "### Tokens by stage", { Model: "m" })["Cost notes"],
-    "—"
-  );
-});
-
-test("count value: two runs without a host read share one unavailable response row that prints an em dash", () => {
-  const { text } = renderDiagnostics([
+test("count value: two runs without a host read share one unavailable response row", () => {
+  const rows = reportOf([
     facts({ invocations: [] }),
     facts({ invocations: [] }),
-  ]);
+  ]).contextEfficiency.filter((row) => row.role === "host");
 
-  // A gap-only group has no measured unit, so its cell prints `—`; the two units stay in the row count.
-  assert.match(
-    text,
-    /^\| unattributed \| host \| unavailable \| — \| unavailable \| — \| — \| — \| — \|$/mu
+  // A gap-only group has no measured unit, so its count is unavailable.
+  assert.deepEqual(
+    rows.map((row) => [row.stage, row.basis, row.observed]),
+    [["unattributed", "unavailable", UNAVAILABLE]]
   );
 });
 
-test("count value: a response group with an unmeasured row prints lower bounds for observed turns and tool counts", () => {
-  const { text } = renderDiagnostics([
-    facts({
-      hostUsages: [
-        {
-          platform: "claude",
-          rows: [
-            {
-              stage: "plan",
-              role: "host",
-              model: "m",
-              effort: null,
-              input: 10,
-              output: 2,
-              turns: 3,
-            },
-          ],
-          responses: [
-            {
-              stage: "plan",
-              role: "host",
-              basis: "claude-assistant-message",
-              coverage: "complete",
-              agent: "host-1",
-              observed: 3,
-              uncachedInput: 10,
-              toolCalls: 2,
-              toolTurns: 1,
-            },
-            {
-              stage: "plan",
-              role: "host",
-              basis: "claude-assistant-message",
-              coverage: "unknown",
-            },
-          ],
-        },
-      ],
-      invocations: [],
-    }),
-  ]);
-
-  assert.match(
-    text,
-    /\| plan \| host \| claude-assistant-message \| ≥3 \(1 unmeasured\) \| partial \|/u
+test("count value: a response group with an unmeasured row holds lower bounds for observed turns and tool counts", () => {
+  const row = defined(
+    reportOf([
+      facts({
+        hostUsages: [
+          {
+            platform: "claude",
+            rows: [
+              {
+                stage: "plan",
+                role: "host",
+                model: "m",
+                effort: null,
+                input: 10,
+                output: 2,
+                turns: 3,
+              },
+            ],
+            responses: [
+              {
+                stage: "plan",
+                role: "host",
+                basis: "claude-assistant-message",
+                coverage: "complete",
+                agent: "host-1",
+                observed: 3,
+                uncachedInput: 10,
+                toolCalls: 2,
+                toolTurns: 1,
+              },
+              {
+                stage: "plan",
+                role: "host",
+                basis: "claude-assistant-message",
+                coverage: "unknown",
+              },
+            ],
+          },
+        ],
+        invocations: [],
+      }),
+    ]).contextEfficiency.find((r) => r.stage === "plan" && r.role === "host")
   );
-  assert.match(
-    text,
-    /\| plan \| host \| claude-assistant-message \|.* \| ≥2 \(≥1\) \(1 unmeasured\) \|/u
+
+  assert.equal(row.coverage, "partial");
+  assert.deepEqual(
+    [row.observed, row.toolCalls, row.toolTurns],
+    [lowerBound(3), lowerBound(2), lowerBound(1)]
   );
 });
 
@@ -4315,57 +4013,47 @@ test("count value: a host read without a subagent has no subagent gap row, and a
     uncachedInput: 10,
   };
 
-  const measured = renderDiagnostics([
-    facts({
-      hostUsages: [
-        {
-          platform: "claude",
-          rows: [hostRow],
-          responses: [hostResponse],
-          userTurns: 5,
-        },
-      ],
-      invocations: [],
-    }),
-  ]).text;
+  const reportWith = (rows: HostUsageFacts["rows"]) =>
+    reportOf([
+      facts({
+        hostUsages: [
+          {
+            platform: "claude",
+            rows,
+            responses: [hostResponse],
+            userTurns: 5,
+          },
+        ],
+        invocations: [],
+      }),
+    ]);
 
-  assert.match(measured, /^- Turns: User 5 · LLM 3 · /mu);
-  assert.ok(!measured.includes("| unattributed | subagent | unavailable |"));
-  assert.match(
-    measured,
-    /\| plan \| host \| claude-assistant-message \| 3 \| complete \|/u
+  const gapRows = (report: ReturnType<typeof reportWith>) =>
+    report.contextEfficiency.filter(
+      (row) => row.role === "subagent" && row.basis === "unavailable"
+    ).length;
+
+  const measured = reportWith([hostRow]);
+  assert.deepEqual(measured.summary.userTurns, exact(5));
+  assert.deepEqual(measured.summary.llmTurns, exact(3));
+  assert.equal(gapRows(measured), 0);
+
+  const [host] = measured.contextEfficiency;
+  assert.deepEqual(
+    [host?.stage, host?.observed, host?.coverage],
+    ["plan", exact(3), "complete"]
   );
 
-  const withSubagent = renderDiagnostics([
-    facts({
-      hostUsages: [
-        {
-          platform: "claude",
-          rows: [
-            hostRow,
-            {
-              stage: "plan",
-              role: "subagent",
-              model: "m",
-              effort: null,
-              input: 20,
-              output: 3,
-              turns: 4,
-            },
-          ],
-          responses: [hostResponse],
-          userTurns: 5,
-        },
-      ],
-      invocations: [],
-    }),
-  ]).text;
+  const withSubagent = reportWith([
+    hostRow,
+    { ...hostRow, role: "subagent", input: 20, output: 3, turns: 4 },
+  ]);
 
-  assert.ok(withSubagent.includes("| unattributed | subagent | unavailable |"));
+  assert.equal(gapRows(withSubagent), 1);
 });
 
-test("count value: limited joins the suffix beside a lower bound", () => {
-  const { text } = renderDiagnostics([
+test("count value: a lower bound keeps the limited mark", () => {
+  const { summary } = reportOf([
     facts({
       hostUsages: [
         {
@@ -4402,16 +4090,18 @@ test("count value: limited joins the suffix beside a lower bound", () => {
     }),
   ]);
 
-  assert.match(
-    text,
-    /^- Turns: User — · LLM ≥\d+ \(1 unmeasured, limited\) · /mu
+  assert.equal(summary.llmTurns.state, "lowerBound");
+  assert.equal(
+    summary.llmTurns.state === "lowerBound" && summary.llmTurns.unmeasured,
+    1
   );
+  assert.equal(summary.limited, true);
 });
 
-test("count value: the Review health bullet and workload cell state reviewer launches that were not measured", () => {
+test("count value: review health and workload state reviewer launches that were not measured", () => {
   const review = "review-1234567890abcdef";
 
-  const { text } = renderDiagnostics([
+  const report = reportOf([
     facts({
       roundWorkload: [
         {
@@ -4425,44 +4115,14 @@ test("count value: the Review health bullet and workload cell state reviewer lau
     }),
   ]);
 
-  assert.match(
-    text,
-    /^- 1 review · 1 round · Host turns 3 · Reviewer turns ≥4 \(2 unmeasured\)$/mu
-  );
-  assert.equal(
-    reportRow(text, "### Review round workload", {
-      Review: "review",
-      Round: "1",
-    })["Reviewer turns"],
-    "≥4 (2 unmeasured)"
-  );
-});
+  const bound = lowerBound(4, 2);
+  const { reviews, rounds, hostTurns, reviewerTurns } = report.reviewHealth;
 
-test("count value: no visible summary line nests one parenthesised qualifier in another", () => {
-  const { text } = renderDiagnostics(
-    [
-      facts({
-        invocations: [
-          invocation({
-            model: "bounded-model",
-            usageSource: "session",
-            usage: { input: 10_000, output: 1000, turns: 2 },
-            slot: "codex[0]",
-            subject: "1111222233334444",
-            attempt: 1,
-            wrapUp: true,
-            superseded: true,
-          }),
-        ],
-      }),
-    ],
-    testPricer()
+  assert.deepEqual(
+    [reviews, rounds, hostTurns, reviewerTurns],
+    [1, 1, exact(3), bound]
   );
-
-  assert.doesNotMatch(
-    sectionOf(text, "## Summary", "## Findings"),
-    /\([^()\n]*\(/u
-  );
+  assert.deepEqual(report.roundWorkload[0]?.reviewerTurns, bound);
 });
 
 // SECTION: Capture span and coverage gaps
@@ -4470,59 +4130,44 @@ test("count value: no visible summary line nests one parenthesised qualifier in 
 const SPAN_START = 1_700_000_000_000;
 const SPAN_3H58M = 14_280_000;
 
-test("capture span: one complete span prints beside the toolkit time", () => {
-  const text = render([
-    facts({ captureSpan: { start: SPAN_START, end: SPAN_START + SPAN_3H58M } }),
-  ]);
-
-  assert.match(text, /^- Time: 3h 58m 0s from the first to the last/mu);
-  assert.match(text, /· Toolkit time: 1h 2m 3s$/mu);
-});
-
-test("capture span: a lower-bound span prints with a ≥ marker", () => {
-  const text = render([
-    facts({
-      captureSpan: {
-        start: SPAN_START,
-        end: SPAN_START + SPAN_3H58M,
-        lowerBound: true,
-      },
-    }),
-  ]);
-
-  assert.match(text, /^- Time: ≥3h 58m 0s from the first/mu);
+test("capture span: a lower-bound span stays a lower bound", () => {
+  assert.deepEqual(
+    spanOf([
+      facts({
+        captureSpan: {
+          start: SPAN_START,
+          end: SPAN_START + SPAN_3H58M,
+          lowerBound: true,
+        },
+      }),
+    ]),
+    { state: "lowerBound", value: SPAN_3H58M, unmeasured: 1 }
+  );
 });
 
 test("capture span: two runs span the earliest start to the latest end, not the sum of their spans", () => {
-  const disjoint = render([
-    facts({ captureSpan: { start: 1000, end: 2000 } }),
-    facts({ captureSpan: { start: 5000, end: 9000 } }),
-  ]);
-
-  const overlapping = render([
-    facts({ captureSpan: { start: 1000, end: 6000 } }),
-    facts({ captureSpan: { start: 4000, end: 9000 } }),
-  ]);
-
-  for (const text of [disjoint, overlapping]) {
-    assert.match(
-      text,
-      /^- Time: 8s from the first to the last Dispatch record, over 2 runs; waiting for the user not measured$/mu
+  for (const spans of [
+    [
+      { start: 1000, end: 2000 },
+      { start: 5000, end: 9000 },
+    ],
+    [
+      { start: 1000, end: 6000 },
+      { start: 4000, end: 9000 },
+    ],
+  ]) {
+    const { summary } = reportOf(
+      spans.map((captureSpan) => facts({ captureSpan }))
     );
+
+    assert.equal(summary.runs, 2);
+    assert.deepEqual(summary.captureSpanMs, exact(8000));
+    assert.deepEqual(summary.userWaitMs, UNAVAILABLE);
   }
 });
 
-test("capture span: a run without a span beside a run with one prints a lower bound", () => {
-  const text = render([
-    facts({ captureSpan: { start: 1000, end: 2000 } }),
-    facts(),
-  ]);
-
-  assert.match(text, /^- Time: ≥1s from the first/mu);
-});
-
 const spanOf = (runs: RunFacts[]) =>
-  whole(renderDiagnostics(runs, testPricer()).model).summary.captureSpanMs;
+  renderDiagnostics(runs, testPricer()).model.summary.captureSpanMs;
 
 test("capture span: the JSON holds the span in milliseconds as an exact value, a lower bound or an unavailable state", () => {
   assert.deepEqual(
@@ -4595,9 +4240,9 @@ const measuredRun = (overrides: Partial<RunFacts> = {}) =>
   });
 
 const coverageWarnings = (subject: RunFacts) =>
-  renderDiagnostics([subject], testPricer())
-    .text.split("\n")
-    .filter((line) => line.startsWith("- Coverage warning:"));
+  reportOf([subject], testPricer()).warnings.filter((line) =>
+    line.startsWith("- Coverage warning:")
+  );
 
 test("coverage gap: a measured run shows no warning, also without a subagent row or with a second host name", () => {
   const hostRow = defined(measuredHostUsage().rows[0]);
@@ -4609,14 +4254,6 @@ test("coverage gap: a measured run shows no warning, also without a subagent row
   ]) {
     assert.deepEqual(coverageWarnings(subject), []);
   }
-
-  const { text } = renderDiagnostics([measuredRun()], testPricer());
-
-  assert.equal(
-    text.split("Full conversation totals:").length - 1,
-    1,
-    "the scope line prints once"
-  );
 });
 
 test("coverage gap: a subagent reader note is the only reason and sets partial", () => {
@@ -4660,25 +4297,24 @@ const twoHostRun = (overrides: Partial<RunFacts> = {}) =>
     ...overrides,
   });
 
-test("host usage records aggregate like runs: two platforms keep their own host segments in the platform table, Cost drivers and Summary", () => {
-  const { text, model } = renderDiagnostics([twoHostRun()], testPricer());
+test("host usage records aggregate like runs: two platforms keep their own platform rows, cost drivers and hosts", () => {
+  const report = reportOf([twoHostRun()], testPricer());
 
-  assert.match(text, /\| claude \|[^\n]*host measured/u);
-  assert.match(text, /\| opencode \|[^\n]*host measured/u);
-  assert.match(text, /- Host: claude, opencode/u);
+  for (const platform of ["claude", "opencode"]) {
+    assert.match(
+      defined(report.tokensByPlatform.find((row) => row.platform === platform))
+        .coverage,
+      /host measured/u
+    );
+    assert.ok(
+      report.costDrivers.some((driver) => driver.platform === platform)
+    );
+  }
 
-  const { summary } = whole(model);
-
-  assert.deepEqual(summary.userTurns, { state: "exact", value: 3 });
-  assert.deepEqual(summary.subagents, { state: "exact", value: 1 });
-  assert.deepEqual(summary.maxSubagentDepth, { state: "exact", value: 1 });
-
-  const drivers = defined(
-    defined(text.split("### Cost drivers")[1]).split("## Findings")[0]
-  );
-
-  assert.match(drivers, /claude/u);
-  assert.match(drivers, /opencode/u);
+  assert.deepEqual(report.provenance.hosts, ["claude", "opencode"]);
+  assert.deepEqual(report.summary.userTurns, exact(3));
+  assert.deepEqual(report.summary.subagents, exact(1));
+  assert.deepEqual(report.summary.maxSubagentDepth, exact(1));
 });
 
 const lowCacheUsage = (platform: string): HostUsageFacts => ({
@@ -4698,17 +4334,19 @@ const lowCacheUsage = (platform: string): HostUsageFacts => ({
 });
 
 test("host usage records aggregate like runs: an H10 finding names the platform of the record it comes from", () => {
-  const { text } = renderDiagnostics(
+  const evidence = findingsOf(
     [
       facts({
         hostUsages: [lowCacheUsage("claude"), lowCacheUsage("opencode")],
       }),
     ],
-    testPricer()
-  );
+    "H10"
+  )
+    .map((finding) => finding.evidence)
+    .join("\n");
 
-  assert.match(text, /claude host: cache-read share/u);
-  assert.match(text, /opencode host: cache-read share/u);
+  assert.match(evidence, /claude host: cache-read share/u);
+  assert.match(evidence, /opencode host: cache-read share/u);
 });
 
 test("host usage records aggregate like runs: each agent prices with its own record's platform", () => {
@@ -4763,7 +4401,7 @@ test("host usage records aggregate like runs: a record lacking user turns, subag
     testPricer()
   );
 
-  const { summary } = whole(model);
+  const { summary } = model;
 
   assert.deepEqual(summary.userTurns, {
     state: "lowerBound",
@@ -4932,15 +4570,8 @@ const hostIdentities = (count: number, overrides: JsonObject = {}) =>
 const delegateIdOf = (ordinal: number, child = false) =>
   `delegate-${child ? "child-" : ""}${ordinal.toString(16).padStart(16, "0")}`;
 
-const agentTableOf = (text: string) =>
-  defined(
-    defined(text.split("### Turns & context efficiency by agent")[1]).split(
-      "</details>"
-    )[0]
-  );
-
-test("dispatch role column: host and delegate rows print their launch role, and a record with no role prints unknown", () => {
-  const { text } = renderDiagnostics(
+test("dispatch role: host and delegate rows hold their launch role, and a record with no role reads unknown", () => {
+  const { agents } = reportOf(
     [
       facts({
         phases: agentPhases,
@@ -4971,22 +4602,24 @@ test("dispatch role column: host and delegate rows print their launch role, and 
     testPricer()
   );
 
-  const section = agentTableOf(text);
-
-  for (const [role, agent, dispatchRole] of [
-    ["subagent", "subagent-1", "explorer"],
-    ["subagent", "subagent-2", "unknown"],
-    ["delegate", "delegate-1", "reviewer"],
-    ["delegate", "delegate-2", "unknown"],
-    ["subagent", "delegate-child-1", "unknown"],
-  ] as const) {
-    assert.ok(
-      section.includes(
-        `| implementation | ${role} | ${agent} | ${dispatchRole} |`
-      ),
-      agent
-    );
-  }
+  assert.deepEqual(
+    agents.responseRows
+      .filter((row) => row.agent.state === "value")
+      .map((row) => [
+        row.stage,
+        row.role,
+        textCell(row.agent),
+        row.dispatchRole,
+      ])
+      .toSorted(byText),
+    [
+      ["implementation", "delegate", "delegate-1", "reviewer"],
+      ["implementation", "delegate", "delegate-2", "unknown"],
+      ["implementation", "subagent", "delegate-child-1", "unknown"],
+      ["implementation", "subagent", "subagent-1", "explorer"],
+      ["implementation", "subagent", "subagent-2", "unknown"],
+    ]
+  );
 });
 
 test("no-label count: native and delegate identities above the label cap count together, and one identity in two invocations counts once", () => {
@@ -5019,10 +4652,10 @@ test("no-label count: native and delegate identities above the label cap count t
     testPricer()
   );
 
-  assert.deepEqual(whole(model).agents.noLabel, { state: "exact", value: 4 });
+  assert.deepEqual(model.agents.noLabel, { state: "exact", value: 4 });
   // A cost driver never names a label that the agent table does not have.
   assert.deepEqual(
-    whole(model).costDrivers.flatMap((driver) =>
+    model.costDrivers.flatMap((driver) =>
       driver.groups.flatMap((g) => (g.role === "delegate" ? [g.agent] : []))
     ),
     ["—"]
@@ -5047,7 +4680,7 @@ test("no-label count: a host read that dropped agents makes the count a lower bo
     testPricer()
   );
 
-  assert.deepEqual(whole(model).agents.noLabel, {
+  assert.deepEqual(model.agents.noLabel, {
     state: "lowerBound",
     value: 1,
     unmeasured: 1,
@@ -5071,7 +4704,7 @@ test("no-label count: a capture that names no dropped agents keeps the count exa
     testPricer()
   );
 
-  assert.deepEqual(whole(model).agents.noLabel, { state: "exact", value: 1 });
+  assert.deepEqual(model.agents.noLabel, { state: "exact", value: 1 });
 });
 
 const priceableCounters = { input: 1000, output: 100 };
@@ -5082,7 +4715,7 @@ const agentRowOf = (
   pricer: Pricer | undefined
 ) =>
   defined(
-    whole(renderDiagnostics([subject], pricer).model).agents.rows.find(
+    renderDiagnostics([subject], pricer).model.agents.rows.find(
       (row) => row.id === id
     )
   );
@@ -5208,217 +4841,67 @@ const groundingOf = (ordinal: number) =>
     })
   );
 
-test("list cap: grounding rows stop at twenty for the report and print the omitted count", () => {
-  const { text, model } = renderDiagnostics(
-    [
-      listCapFacts({ observations: groundingOf(1) }),
-      listCapFacts({ observations: groundingOf(2) }),
-    ],
-    testPricer()
+test("the model holds every row of every list", () => {
+  const phaseIds = Array.from(
+    { length: 9 },
+    (_, index) => `review-${String(index).padStart(16, "a")}`
   );
 
-  const rows = defined(text.split("### Grounding")[1])
-    .split("\n")
-    .filter((line) => /^\| (?:\d \| )?r\d-\d+ \|/u.test(line));
-
-  assert.equal(rows.length, 20);
-  assert.match(text, /\+20 omitted at the list cap/u);
-  assert.equal(whole(model).omitted.groundingRows, 20);
-});
-
-test("list cap: rounds past cap, fix choices and step-backs stop at eight lines and print the omitted count", () => {
-  const reviews = Array.from({ length: 9 }, (_, index) => [
-    reviewRow({
-      phase: `review-${String(index).padStart(16, "a")}`,
-      round: 1,
-      accepted: 1,
-      rejected: 0,
-    }),
-    reviewRow({
-      phase: `review-${String(index).padStart(16, "a")}`,
-      round: 2,
-      accepted: 1,
-      rejected: 0,
-    }),
-  ]).flat();
-
-  const roundTiming = reviews.flatMap(({ phase, round }) =>
-    round === 1 ? capTiming(phase, 1) : []
+  const reviews = phaseIds.flatMap((phase) =>
+    [1, 2].map((round) => reviewRow({ phase, round, accepted: 1, rejected: 0 }))
   );
 
-  const reviewChoices = Array.from({ length: 9 }, (_, index) => ({
-    phase: `review-${String(index).padStart(16, "a")}`,
-    proposed: 1,
-    alternative: 0,
-    stepBacks: [{ round: 1, outcome: "patch" as const }],
-  }));
-
-  const { text, model } = renderDiagnostics(
-    [listCapFacts({ reviews, roundTiming, reviewChoices })],
-    testPricer()
-  );
-
-  assert.equal(
-    text.split("\n").filter((line) => /^- Rounds past cap: (?!\+)/u.test(line))
-      .length,
-    8
-  );
-  assert.equal(
-    text.split("\n").filter((line) => /^- Fix choices: (?!\+)/u.test(line))
-      .length,
-    8
-  );
-  assert.equal(
-    text.split("\n").filter((line) => /^- Step-backs: (?!\+)/u.test(line))
-      .length,
-    8
-  );
-  assert.match(text, /- Rounds past cap: \+1 omitted at the list cap/u);
-  assert.match(text, /- Fix choices: \+1 omitted at the list cap/u);
-  assert.match(text, /- Step-backs: \+1 omitted at the list cap/u);
-  assert.equal(whole(model).omitted.roundsPastCapLines, 1);
-  assert.equal(whole(model).omitted.fixChoiceLines, 1);
-  assert.equal(whole(model).omitted.stepBackLines, 1);
-});
-
-test("list cap: one step-back line keeps sixteen entries and prints the omitted count", () => {
   const stepBacks = Array.from({ length: 17 }, (_, index) => ({
     round: index + 1,
     outcome: "patch" as const,
   }));
 
-  const { text } = renderDiagnostics(
-    [
-      listCapFacts({
-        reviewChoices: [
-          {
-            phase: "review-aaaaaaaaaaaaaaaa",
-            proposed: 0,
-            alternative: 0,
-            stepBacks,
-          },
-        ],
-      }),
-    ],
-    testPricer()
-  );
-
-  assert.match(
-    text,
-    /^- Step-backs: .*R16 patch, \+1 omitted at the list cap$/mu
-  );
-  assert.doesNotMatch(text, /R17 patch/u);
-});
-
-test("list cap: hosts and operating systems stop at sixteen and eight values and print the omitted counts", () => {
   const runs = Array.from({ length: 17 }, (_, index) =>
     listCapFacts({
       hosts: [`host-${String(index).padStart(2, "0")}`],
       os: `os-${String(index).padStart(2, "0")}`,
+      ...(index < 2 && { observations: groundingOf(index) }),
+      ...(index === 0 && {
+        reviews,
+        roundTiming: phaseIds.flatMap((phase) => capTiming(phase, 1)),
+        reviewChoices: phaseIds.map((phase) => ({
+          phase,
+          proposed: 1,
+          alternative: 0,
+          stepBacks,
+        })),
+      }),
     })
   );
 
-  const { text } = renderDiagnostics(runs, testPricer());
-
-  assert.match(text, /- Host: .*host-15, \+1 omitted at the list cap/u);
-  assert.doesNotMatch(text, /host-16/u);
-  assert.match(text, /OS: .*os-07, \+9 omitted at the list cap/u);
-});
-
-test("list cap: a report with no list at its cap prints no omitted count", () => {
-  const { text } = renderDiagnostics([multiRoundFixture()], testPricer());
-
-  assert.doesNotMatch(text, /\+\d+ omitted at the list cap/u);
-});
-
-// A host or OS token at its 40-character bound, unique per run.
-const boundToken = (prefix: string, index: number) =>
-  `${prefix}-${index}`.padEnd(40, "x");
-
-const boundRun = (index: number) =>
-  listCapFacts({
-    hosts: [boundToken("host", index)],
-    os: boundToken("os", index),
-    observations: Array.from({ length: 20 }, (_, n) =>
-      observation({
-        id: `grounding-${index}-${n}`,
-        // The worst escape text of a 512-byte cell: each `<a` pair becomes `&lt;a`.
-        evidence: "<a".repeat(256),
-        impact: "<a".repeat(256),
-        proposedFix: "<a".repeat(256),
-      })
-    ),
-    hostUsages: [
-      hostUsageWith(
-        Array.from({ length: 32 }, (_, n) =>
-          hostAgent({
-            agent: `subagent-${n + 1}`,
-            models: { "claude-haiku-5": priceableCounters },
-          })
-        )
-      ),
-    ],
-    invocations: [
-      invocation({
-        phase: "build",
-        agentsDropped: false,
-        responses: Array.from({ length: 32 }, (_, n) =>
-          delegateAgent({
-            agent: delegateIdOf(n + 1),
-            dispatchRole: "reviewer",
-          })
-        ),
-      }),
-    ],
-    // Twenty rounds at cap 1 give nineteen past-cap causes, more than one line holds.
-    reviews: Array.from({ length: 9 }, (_, n) =>
-      Array.from({ length: 20 }, (__, round) =>
-        reviewRow({
-          phase: `review-${index.toString(16).padStart(2, "0")}${n.toString(16).padStart(14, "0")}`,
-          round: round + 1,
-          accepted: 1,
-          rejected: 0,
-        })
-      )
-    ).flat(),
-    roundTiming: Array.from({ length: 9 }, (_, n) =>
-      capTiming(
-        `review-${index.toString(16).padStart(2, "0")}${n.toString(16).padStart(14, "0")}`,
-        1
-      )
-    ).flat(),
-    reviewChoices: Array.from({ length: 9 }, (_, n) => ({
-      phase: `review-${index.toString(16).padStart(2, "0")}${n.toString(16).padStart(14, "0")}`,
-      proposed: 1,
-      alternative: 1,
-      stepBacks: Array.from({ length: 17 }, (__, round) => ({
-        round: round + 1,
-        outcome: "patch",
-      })),
-    })),
-  });
-
-test("fixed part: sixty-four runs at every bound stay within the report limit with each capped list marked", () => {
-  const runs = Array.from({ length: 64 }, (_, index) => boundRun(index));
-  const { text } = renderDiagnostics(runs, testPricer());
-
-  assert.ok(
-    Buffer.byteLength(text) <= 131_072,
-    `${Buffer.byteLength(text)} bytes`
+  const { grounding, reviewHealth, provenance, omitted } = reportOf(
+    runs,
+    testPricer()
   );
-  assert.ok(!text.includes("Truncated at the report size limit."));
-  assert.match(text, /\+1260 omitted at the list cap/u);
-  assert.match(text, /- Rounds past cap: \+568 omitted at the list cap/u);
-  assert.match(text, /- Fix choices: \+568 omitted at the list cap/u);
-  assert.match(text, /- Step-backs: \+568 omitted at the list cap/u);
-  assert.match(text, /Host: host-0x+, [^\n]*\+48 omitted at the list cap/u);
-  assert.match(text, /OS: os-0x+, [^\n]*\+56 omitted at the list cap/u);
-  assert.match(text, /R16 patch, \+1 omitted at the list cap/u);
-  assert.match(text, /R17 unrecorded, \+3 omitted at the list cap/u);
-});
 
-const sourceLinesOf = (text: string) =>
-  text.split("\n").filter((line) => line.startsWith("- Source: "));
+  const choicesOf = (kind: string) =>
+    reviewHealth.choices.filter((choice) => choice.kind === kind);
+
+  const [stepBack] = choicesOf("step-backs");
+  assert.ok(stepBack?.kind === "step-backs");
+  assert.deepEqual(
+    [
+      grounding.length,
+      reviewHealth.pastCap.length,
+      choicesOf("fix").length,
+      choicesOf("step-backs").length,
+      stepBack.steps.length,
+      provenance.hosts.length,
+      provenance.os.length,
+    ],
+    [40, 9, 9, 9, 17, 17, 17]
+  );
+  assert.deepEqual(omitted, {
+    costDrivers: 0,
+    costDriversUnpriced: 0,
+    remainderByTier: [],
+  });
+});
 
 // SAFETY: bare omits usage on purpose; a failed launch reports none, and the report reads it as absent.
 const failedInvocation = () => bare({ outcome: "timeout" }) as InvocationFacts;
@@ -5475,7 +4958,7 @@ test("diagnostics json: a finding's sources and the rows they cite hold run and 
 });
 
 test("finding sources: an attempt source lists the ordinal of an invocation row in print order", () => {
-  const { text } = renderDiagnostics(
+  const report = reportOf(
     [
       facts({
         invocations: [invocation(), failedInvocation(), failedInvocation()],
@@ -5484,14 +4967,20 @@ test("finding sources: an attempt source lists the ordinal of an invocation row 
     testPricer()
   );
 
-  assert.ok(
-    sourceLinesOf(text).includes("- Source: H1 · run 1 · attempts 2, 3")
+  assert.deepEqual(listedOf(report, "H1").attempts, [
+    { run: 1, id: "2" },
+    { run: 1, id: "3" },
+  ]);
+
+  const second = defined(report.invocations.find((row) => row.id === "2"));
+  assert.deepEqual(
+    [second.platform, second.model, second.outcome],
+    ["codex", "gpt-6-sol", "timeout"]
   );
-  assert.match(text, /\| code review \| 2 \| codex \| gpt-6-sol \|/u);
 });
 
-test("finding sources: a heuristic with no agent, review or attempt prints none", () => {
-  const { text } = renderDiagnostics(
+test("finding sources: a heuristic with no agent, review or attempt cites no row", () => {
+  const report = reportOf(
     [
       facts({
         hostUsages: [
@@ -5516,35 +5005,44 @@ test("finding sources: a heuristic with no agent, review or attempt prints none"
     testPricer()
   );
 
-  assert.ok(sourceLinesOf(text).includes("- Source: H10 · run 1 · none"));
+  const { reviews, attempts, agents, recordKind } = listedOf(report, "H10");
+  assert.deepEqual(
+    [reviews, attempts, agents ?? [], recordKind],
+    [[], [], [], undefined]
+  );
 });
 
 test("finding sources: H8 and H9 name their record kind and list no row id", () => {
   const refusal = { tool: "review", action: "run", cls: "invalid-input" };
 
-  const { text } = renderDiagnostics(
+  const report = reportOf(
     [facts({ rejectedTools: [refusal, refusal], relaunches: 2 })],
     testPricer()
   );
 
-  assert.ok(
-    sourceLinesOf(text).includes("- Source: H8 · run 1 · toolkit refusals")
-  );
-  assert.ok(
-    sourceLinesOf(text).includes("- Source: H9 · run 1 · writer launches")
-  );
+  for (const [source, kind] of [
+    ["H8", "toolkit refusals"],
+    ["H9", "writer launches"],
+  ] as const) {
+    const { reviews, attempts, recordKind } = listedOf(report, source);
+    assert.deepEqual([reviews, attempts, recordKind], [[], [], kind]);
+  }
 });
 
-test("finding sources: a retro finding prints not recorded for its sources", () => {
-  const { text } = renderDiagnostics(
+test("finding sources: a retro finding records no sources", () => {
+  const { findings } = reportOf(
     [facts({ observations: [observation({ id: "o1" })] })],
     testPricer()
   );
 
-  assert.ok(
-    sourceLinesOf(text).includes(
-      "- Source: host retro `o1` · run 1 · not recorded"
-    )
+  assert.deepEqual(
+    findings.map(({ source, code, run, sources }) => [
+      source,
+      code,
+      run,
+      sources,
+    ]),
+    [["retro", "o1", 1, { state: "notRecorded" }]]
   );
 });
 
@@ -5556,49 +5054,25 @@ test("finding sources: a two-run review source resolves to the round row of its 
       reviews: [reviewRow({ phase: key, round: 1, accepted: 1, rejected: 3 })],
     });
 
-  const { text } = renderDiagnostics(
-    [reviewFacts(), reviewFacts()],
-    testPricer()
-  );
+  const report = reportOf([reviewFacts(), reviewFacts()], testPricer());
 
-  assert.ok(
-    sourceLinesOf(text).includes("- Source: H3 · run 1 · reviews run 1 review")
-  );
-  assert.ok(
-    sourceLinesOf(text).includes("- Source: H3 · run 2 · reviews run 2 review")
+  assert.deepEqual(
+    only(report.findings, "H3").map(
+      ({ sources }) => sources.state === "listed" && sources.reviews
+    ),
+    [[{ run: 1, id: "review" }], [{ run: 2, id: "review" }]]
   );
   assert.equal(
-    text
-      .split("\n")
-      .filter(
-        (line) => line.startsWith("| 2 |") && line.includes("| review | 1 |")
-      ).length,
+    report.reviewHealth.roundRows.filter(
+      (row) => row.run === 2 && row.review === "review" && row.round === 1
+    ).length,
     1
   );
 });
 
-test("finding sources: attempt sources are counted as omitted when compaction drops the appendix", () => {
-  const { text } = renderDiagnostics(
-    [
-      facts({
-        invocations: [
-          failedInvocation(),
-          failedInvocation(),
-          // About 1,200 invocation rows fit the report limit today; two thousand rows drop the appendix with a wide margin.
-          ...Array.from({ length: 2000 }, () => invocation()),
-        ],
-      }),
-    ],
-    testPricer()
-  );
-
-  assert.match(text, /Omitted at the report size limit\./u);
-  assert.ok(sourceLinesOf(text).includes("- Source: H1 · run 1 · omitted 2"));
-});
-
-test("finding sources: invocation rows print an attempt id in print order and the stored launch ordinal as launch", () => {
+test("finding sources: invocation rows hold an attempt id in print order and the stored launch ordinal as launch", () => {
   // A review invocation's phase key is `review-<subject>`, so the subject is the key's 16-hex suffix.
-  const { text } = renderDiagnostics(
+  const { invocations } = reportOf(
     [
       facts({
         phases: [
@@ -5622,10 +5096,12 @@ test("finding sources: invocation rows print an attempt id in print order and th
     testPricer()
   );
 
-  assert.ok(text.includes("| Phase | Attempt id | Platform |"));
-  assert.ok(text.includes("| code review · launch 2 | 1 | codex |"));
-  assert.ok(
-    text.includes("| code review · launch 1234567890abcdef/1 | 2 | codex |")
+  assert.deepEqual(
+    invocations.map((row) => [row.phase, row.id]),
+    [
+      ["code review · launch 2", "1"],
+      ["code review · launch 1234567890abcdef/1", "2"],
+    ]
   );
 });
 
@@ -5646,18 +5122,6 @@ const serializeJson = (model: Parameters<typeof serializeDiagnostics>[0]) => {
   }
 
   return json;
-};
-
-const perTurnCell = (ratio: RatioValue) =>
-  ratio.state === "exact" ? ratio.value.toFixed(2) : "—";
-
-const cellFormatters = {
-  costValueText,
-  countText,
-  toolCellOf,
-  ratioText,
-  yieldCostText,
-  costPerAcceptedText,
 };
 
 const JSON_SECTIONS = [
@@ -5689,9 +5153,6 @@ const JSON_SECTIONS = [
   "omitted",
 ];
 
-const compactLimit = (text: string) =>
-  Math.max(DIAGNOSTIC_LIMITS.reportBytes / 32, Buffer.byteLength(text) - 2000);
-
 test("diagnostics json: a full report serialises schema version 7 with the listed sections only", () => {
   const { model } = renderDiagnostics([multiRoundFixture()], testPricer());
   const json = serializeJson(model);
@@ -5703,297 +5164,6 @@ test("diagnostics json: a full report serialises schema version 7 with the liste
     "truncated",
     ...JSON_SECTIONS,
   ]);
-});
-
-test("diagnostics json: role and stage numbers equal the report cells on a full and a compacted report", () => {
-  const pricer = testPricer();
-  const full = renderDiagnostics([multiRoundFixture()], pricer);
-
-  const compact = renderDiagnostics(
-    [multiRoundFixture()],
-    pricer,
-    compactLimit(full.text)
-  );
-
-  for (const { text, model } of [full, compact]) {
-    const json = serializeJson(model);
-    const rows = reportTable(text, "### Spend & Turns by Role");
-
-    assert.equal(rows.length, 3);
-    assert.equal(json.roles.length, 3);
-
-    for (const [index, cells] of rows.entries()) {
-      const expected = defined(json.roles[index]);
-
-      assert.equal(cells["Role"], expected.label);
-      assert.equal(expected.share.state, "exact");
-      assert.ok(
-        defined(cells["Share"]).endsWith(` ${String(expected.share.value)}%`),
-        cells["Share"]
-      );
-      assert.equal(
-        cells["User turns"],
-        cellFormatters.countText(expected.userTurns)
-      );
-      assert.equal(
-        cells["LLM turns"],
-        cellFormatters.countText(expected.llmTurns)
-      );
-      assert.equal(
-        cells["Tool calls (tool turns)"],
-        cellFormatters.toolCellOf(expected.toolCalls, expected.toolTurns)
-      );
-      assert.equal(
-        cells["Cache hit"],
-        cellFormatters.ratioText(expected.cacheHit)
-      );
-
-      const { usageGroups, sources } = expected.coverage;
-
-      if (usageGroups.state === "exact") {
-        assert.ok(
-          defined(cells["Coverage"]).startsWith(
-            `${usageGroups.value} usage groups`
-          ),
-          cells["Coverage"]
-        );
-      } else if ("state" in sources) {
-        assert.fail("the delegate row holds its usage source counts");
-      } else {
-        assert.equal(
-          cells["Coverage"],
-          `${String(sources["session"])} session`
-        );
-      }
-    }
-
-    const stageRows = reportTable(text, "### Spend & Turns by Stage");
-
-    assert.equal(stageRows.length, json.stages.length);
-
-    for (const [index, cells] of stageRows.entries()) {
-      const { share } = defined(json.stages[index]);
-
-      assert.equal(share.state, "exact");
-      assert.ok(
-        defined(cells["Share"]).endsWith(` ${String(share.value)}%`),
-        cells["Share"]
-      );
-    }
-  }
-});
-
-/** The agent fixture with findings, so that compaction has both kinds of row to drop. */
-const foldingFixture = () =>
-  facts({ ...agentFixture(), observations: findingObservations(3) });
-
-test("diagnostics json: a compacted report holds no finding, agent row or invocation row that its text omits", () => {
-  const pricer = testPricer();
-  const full = renderDiagnostics([foldingFixture()], pricer);
-  const all = serializeJson(full.model);
-  const kept = { findings: new Set<number>(), agents: new Set<number>() };
-
-  for (
-    let limit = Buffer.byteLength(full.text);
-    !kept.agents.has(0);
-    limit -= 100
-  ) {
-    const { model, text } = renderDiagnostics(
-      [foldingFixture()],
-      pricer,
-      limit
-    );
-
-    const json = serializeJson(model);
-
-    assert.equal(json.findings.length, findingNumbersOf(text).length);
-    assert.deepEqual(
-      json.agents.rows.map(({ id }) => id).toSorted(),
-      reportTable(text, "### Turns & context efficiency by agent")
-        .map((cells) => defined(cells["Agent"]))
-        .filter((id) => id !== "Unnamed or folded")
-        .toSorted()
-    );
-    assert.equal(
-      json.invocations.length === 0,
-      !text.includes("| Attempt id |")
-    );
-
-    kept.findings.add(json.findings.length);
-    kept.agents.add(json.agents.rows.length);
-  }
-
-  assert.deepEqual([...kept.findings], [3, 2, 1, 0]);
-  assert.ok(kept.agents.has(all.agents.rows.length));
-  assert.ok(kept.agents.size > 2, "some limit keeps a part of the agent rows");
-});
-
-test("diagnostics json: each omitted count equals the count its report line prints", () => {
-  const pricer = testPricer();
-  const full = renderDiagnostics([foldingFixture()], pricer);
-  const withoutFindings = renderDiagnostics([agentFixture()], pricer);
-
-  const compact = renderDiagnostics(
-    [foldingFixture()],
-    pricer,
-    compactLimit(withoutFindings.text)
-  );
-
-  const json = serializeJson(compact.model);
-  const { tableRows } = json.omitted;
-
-  assert.equal(
-    json.omitted.findings,
-    whole(full.model).findings.length - json.findings.length
-  );
-  assert.ok(json.omitted.findings > 0, "compaction drops a finding");
-  assert.ok(Object.keys(tableRows).length > 0, "compaction folds a table");
-
-  // Each folded table names its omitted rows in its own line; the Phase, Platform and Stage tables share the merged-row label.
-  const printedRows = new Map<string, (count: number) => string>([
-    ["health", (count) => `${count} review round rows omitted.`],
-    ["yield", (count) => `${count} yield rows omitted.`],
-    ["responses", (count) => `${count} response detail rows omitted.`],
-    ["timing", (count) => `${count} review timing rounds omitted`],
-    ["workload", (count) => `${count} workload rows omitted.`],
-  ]);
-
-  for (const [table, count] of Object.entries(tableRows)) {
-    const printed = (
-      printedRows.get(table) ?? ((n: number) => `${n} smaller rows`)
-    )(defined(count));
-
-    assert.ok(compact.text.includes(printed), `${table} prints ${printed}`);
-  }
-
-  for (const [field, marker] of [
-    ["roundsPastCapLines", "- Rounds past cap: +"],
-    ["fixChoiceLines", "- Fix choices: +"],
-    ["stepBackLines", "- Step-backs: +"],
-  ] as const) {
-    const count = json.omitted[field];
-
-    assert.equal(
-      compact.text.includes(`${marker}${count} omitted at the list cap`),
-      count > 0,
-      field
-    );
-  }
-
-  assert.equal(
-    compact.text.includes(`${json.omitted.findings} lower-ranked finding`),
-    json.omitted.findings > 0
-  );
-});
-
-const raisedCell = (raised: {
-  MUST: number;
-  SHOULD: number;
-  CONSIDER: number;
-}) =>
-  `${raised.MUST + raised.SHOULD + raised.CONSIDER} (${raised.MUST}/${raised.SHOULD}/${raised.CONSIDER})`;
-
-test("diagnostics json: review health numbers and rows equal the Review health cells on a full and a compacted report", () => {
-  const pricer = testPricer();
-  const full = renderDiagnostics([multiRoundFixture()], pricer);
-
-  const compact = renderDiagnostics(
-    [multiRoundFixture()],
-    pricer,
-    compactLimit(full.text)
-  );
-
-  for (const { text, model } of [full, compact]) {
-    const health = serializeJson(model).reviewHealth;
-
-    assert.ok(
-      text.includes(
-        `Host turns ${cellFormatters.countText(health.hostTurns)} · Reviewer turns ${cellFormatters.countText(health.reviewerTurns)}`
-      )
-    );
-
-    const rounds = reportTable(text, "### Review health");
-
-    assert.equal(rounds.length, health.roundRows.length);
-
-    for (const [index, cells] of rounds.entries()) {
-      const expected = defined(health.roundRows[index]);
-
-      assert.equal(cells["Review"], expected.review);
-      assert.equal(
-        cells["Round"],
-        expected.cap === undefined
-          ? String(expected.round)
-          : `${expected.round} (past cap ${expected.cap})`
-      );
-      assert.equal(
-        cells["Raised (M/S/C)"],
-        "state" in expected.raised ? "—" : raisedCell(expected.raised)
-      );
-      assert.equal(
-        cells["From fixes"],
-        "value" in expected.fromFixes ? String(expected.fromFixes.value) : "—"
-      );
-      assert.equal(
-        cells["Rulings"]?.includes("accepted"),
-        "value" in expected.accepted && expected.accepted.value > 0
-      );
-    }
-
-    // The last row is the Total row, which counts each distinct issue once.
-    const yieldRows = reportTable(text, "### Responder yield");
-    const total = defined(yieldRows.pop());
-
-    assert.equal(yieldRows.length, health.yields.length);
-
-    assert.deepEqual(
-      [
-        total["Platform"],
-        total["Raised (M/S/C)"],
-        total["Unique"],
-        total["Accepted"],
-        total["Rejected"],
-      ],
-      [
-        "Total",
-        raisedCell(health.yieldTotal.raised),
-        String(health.yieldTotal.unique),
-        String(health.yieldTotal.accepted),
-        String(health.yieldTotal.rejected),
-      ]
-    );
-
-    for (const [index, cells] of yieldRows.entries()) {
-      const expected = defined(health.yields[index]);
-
-      assert.equal(cells["Platform"], expected.platform);
-      assert.equal(cells["Model"], expected.model);
-      assert.equal(cells["Effort"], expected.effort);
-      assert.equal(cells["Rounds"], String(expected.rounds.value));
-      assert.equal(cells["Raised (M/S/C)"], raisedCell(expected.raised));
-      assert.equal(cells["Unique"], String(expected.unique));
-      assert.equal(cells["Exclusive"], String(expected.exclusive));
-      assert.equal(cells["Shared"], String(expected.shared));
-      assert.equal(expected.exclusive + expected.shared, expected.unique);
-      assert.equal(cells["Accepted"], String(expected.accepted));
-      assert.equal(cells["Rejected"], String(expected.rejected));
-      assert.equal(
-        cells["Cost"],
-        cellFormatters.yieldCostText(expected.cost, expected.costPartial)
-      );
-      assert.equal(
-        cells["Cost / accepted"],
-        cellFormatters.costPerAcceptedText(expected)
-      );
-
-      if ("low" in expected.cost && "low" in expected.costPerAccepted) {
-        assert.equal(
-          expected.costPerAccepted.low,
-          expected.cost.low / expected.accepted
-        );
-      }
-    }
-  }
 });
 
 // A small fixture with one row per state the yield and role JSON holds; the multi-round fixture keeps its defaults.
@@ -6151,107 +5321,59 @@ const stateFixture = () =>
     ]),
   });
 
-test("diagnostics json: each yield and role state holds the value its report cell formats", () => {
-  const { model, text } = renderDiagnostics([stateFixture()], testPricer());
+test("diagnostics json: each yield and role state holds an explicit value", () => {
+  const { model } = renderDiagnostics([stateFixture()], testPricer());
   const json = serializeJson(model);
   const { yields } = json.reviewHealth;
 
-  const yieldCells = reportTable(text, "### Responder yield");
+  assert.equal(yields.length, 3);
 
-  assert.equal(yieldCells.length, yields.length + 1);
-
-  const yieldOf = (platform: string, modelText: string) => {
-    const index = yields.findIndex(
-      (row) => row.platform === platform && row.model === modelText
+  const yieldOf = (platform: string, modelText: string) =>
+    defined(
+      yields.find(
+        (row) => row.platform === platform && row.model === modelText
+      ),
+      `yield row ${platform} ${modelText}`
     );
 
-    assert.ok(index !== -1, `yield row ${platform} ${modelText}`);
-
-    return { row: defined(yields[index]), cells: defined(yieldCells[index]) };
-  };
-
   const priced = yieldOf("codex", "gpt-6-sol");
-  const pricedCost = priced.row.cost;
 
-  assert.ok("low" in pricedCost);
-  assert.ok("low" in priced.row.costPerAccepted);
-  assert.equal(priced.row.costPerAccepted.low, pricedCost.low / 5);
-  assert.equal(priced.row.costPartial, true);
-  assert.equal(priced.cells["Accepted"], "5");
-  assert.equal(
-    priced.cells["Cost"],
-    cellFormatters.yieldCostText(priced.row.cost, true)
-  );
-  assert.equal(
-    priced.cells["Cost / accepted"],
-    cellFormatters.costPerAcceptedText(priced.row)
-  );
-  assert.ok(defined(priced.cells["Cost / accepted"]).endsWith(" partial"));
+  assert.ok("low" in priced.cost);
+  assert.ok("low" in priced.costPerAccepted);
+  assert.equal(priced.costPerAccepted.low, priced.cost.low / 5);
+  assert.equal(priced.accepted, 5);
+  assert.equal(priced.costPartial, true);
 
   const unpriced = yieldOf("claude", "unpriced-model");
 
-  assert.deepEqual(unpriced.row.cost, { state: "unavailable" });
-  assert.deepEqual(unpriced.row.costPerAccepted, { state: "unavailable" });
-  assert.equal(unpriced.row.costPartial, false);
-  assert.equal(unpriced.cells["Cost"], "—");
-  assert.equal(unpriced.cells["Cost / accepted"], "—");
+  assert.deepEqual(unpriced.cost, UNAVAILABLE);
+  assert.deepEqual(unpriced.costPerAccepted, UNAVAILABLE);
+  assert.equal(unpriced.costPartial, false);
 
-  // A native row with no accepted finding prints `0 accepted`, not `n/a`; its launch has no span.
+  // A native row with no accepted finding has no cost per accepted one; its launch has no span.
   const native = yieldOf("host (native)", "native-model");
 
-  assert.equal(native.row.accepted, 0);
-  assert.deepEqual(native.row.costPerAccepted, { state: "notApplicable" });
-  assert.equal(native.cells["Cost / accepted"], "0 accepted");
+  assert.equal(native.accepted, 0);
+  assert.deepEqual(native.costPerAccepted, { state: "notApplicable" });
 
-  const roleTable = reportTable(text, "### Spend & Turns by Role");
+  const host = defined(json.roles.find((row) => row.role === "host"));
+  const subagent = defined(json.roles.find((row) => row.role === "subagent"));
+  const delegate = defined(json.roles.find((row) => row.role === "delegate"));
 
-  const roleOf = (role: string) => {
-    const index = json.roles.findIndex((row) => row.role === role);
-
-    assert.ok(index !== -1, `role row ${role}`);
-
-    return {
-      row: defined(json.roles[index]),
-      cells: defined(roleTable[index]),
-    };
-  };
-
-  const host = roleOf("host");
-  const subagent = roleOf("subagent");
-  const delegate = roleOf("delegate");
-
-  assert.equal(host.row.limited, false);
-  assert.equal(host.row.coverage.unpricedUnits, 0);
-  assert.ok(
-    defined(host.cells["Coverage"]).startsWith("1 usage groups"),
-    host.cells["Coverage"]
-  );
-  assert.doesNotMatch(defined(host.cells["Coverage"]), /limited/u);
-
-  assert.equal(subagent.row.limited, true);
-  assert.equal(subagent.row.coverage.unpricedUnits, 1);
-  assert.ok(
-    defined(subagent.cells["Coverage"]).includes("1 observed unit unpriced"),
-    subagent.cells["Coverage"]
-  );
-  assert.ok(
-    defined(subagent.cells["Coverage"]).endsWith("limited"),
-    subagent.cells["Coverage"]
-  );
-
-  assert.equal(delegate.row.limited, false);
-  assert.equal(delegate.row.coverage.unpricedUnits, 1);
-  assert.equal(delegate.row.coverage.usageGroups.state, "notApplicable");
-  assert.deepEqual(delegate.row.coverage.sources, {
+  assert.equal(host.limited, false);
+  assert.equal(host.coverage.unpricedUnits, 0);
+  assert.deepEqual(host.coverage.usageGroups, exact(1));
+  assert.equal(subagent.limited, true);
+  assert.equal(subagent.coverage.unpricedUnits, 1);
+  assert.equal(delegate.limited, false);
+  assert.equal(delegate.coverage.unpricedUnits, 1);
+  assert.equal(delegate.coverage.usageGroups.state, "notApplicable");
+  assert.deepEqual(delegate.coverage.sources, {
     session: 2,
     stdout: 1,
     "stdout fallback": 0,
     unmeasured: 1,
   });
-  assert.ok(
-    defined(delegate.cells["Coverage"]).startsWith("2 session, 1 stdout"),
-    delegate.cells["Coverage"]
-  );
 });
 
 test("a launch that used two models counts once in the usage sources of every spend table", () => {
@@ -6288,7 +5410,7 @@ test("a launch that used two models counts once in the usage sources of every sp
 
 test("diagnostics json: 30 cost-driver groups list all 30 ranked, with the remainder's cost per tier", () => {
   // Group i takes 500k input tokens at $2 per million: $(30 - i), written to the cent.
-  const { text, model } = renderDiagnostics(
+  const { model } = renderDiagnostics(
     [
       facts({
         invocations: Array.from({ length: 30 }, (_, i) =>
@@ -6304,11 +5426,9 @@ test("diagnostics json: 30 cost-driver groups list all 30 ranked, with the remai
   );
 
   const json = serializeJson(model);
-  const printed = reportTable(text, "### Cost drivers");
 
   assert.equal(json.costDrivers.length, 30);
   assert.equal(json.omitted.costDrivers, 18);
-  assert.equal(printed.length, 13);
   assert.deepEqual(
     json.costDrivers.map((d) => d.models[0]?.effort).slice(0, 3),
     ["e00", "e01", "e02"]
@@ -6324,173 +5444,6 @@ test("diagnostics json: 30 cost-driver groups list all 30 ranked, with the remai
     { tier: "utility", cost: { low: 81, high: 81 } },
     { tier: "coding", cost: { low: 90, high: 90 } },
   ]);
-});
-
-test("diagnostics json: invocation rows equal the appendix rows the text prints", () => {
-  const { model, text } = renderDiagnostics(
-    [multiRoundFixture()],
-    testPricer()
-  );
-
-  const { invocations } = serializeJson(model);
-
-  const rows = reportTable(
-    text,
-    "Which launches ran, with which models and configuration?"
-  );
-
-  assert.ok(invocations.length > 0, "the fixture prints an appendix");
-  assert.equal(rows.length, invocations.length);
-
-  for (const [index, cells] of rows.entries()) {
-    const appendix = defined(invocations[index]);
-
-    assert.equal(cells["Phase"], appendix.phase);
-    assert.equal(cells["Attempt id"], appendix.id);
-    assert.equal(cells["Platform"], appendix.platform);
-    assert.equal(cells["Model"], appendix.model);
-  }
-});
-
-// The host responses give the agent table labelled rows; the multi-round fixture alone prints none.
-const agentFixture = () =>
-  facts({
-    ...multiRoundFixture(),
-    hostUsages: [
-      hostUsageWith([
-        hostAgent({ agent: "subagent-1" }),
-        hostAgent({ agent: "subagent-2", stage: "plan review", observed: 5 }),
-      ]),
-    ],
-  });
-
-test("diagnostics json: cost-driver and agent-table numbers equal their cells on a full and a compacted report", () => {
-  const pricer = testPricer();
-
-  const full = renderDiagnostics([agentFixture()], pricer);
-
-  const compact = renderDiagnostics(
-    [agentFixture()],
-    pricer,
-    compactLimit(full.text)
-  );
-
-  // The compacted report folds the agent table away, so only the full report proves non-empty agent rows.
-  assert.ok(
-    serializeJson(full.model).agents.responseRows.length > 0,
-    "the full fixture prints agent rows"
-  );
-
-  for (const { text, model } of [full, compact]) {
-    const json = serializeJson(model);
-    const drivers = json.costDrivers;
-    const driverRows = reportTable(text, "### Cost drivers");
-
-    assert.ok(drivers.length > 0, "the fixture lists cost drivers");
-    // The JSON holds every group; the text prints the first rows and one remainder row for the rest.
-    const printed = drivers.length - json.omitted.costDrivers;
-
-    assert.equal(
-      driverRows.length,
-      printed + (printed < drivers.length ? 1 : 0)
-    );
-
-    for (const [index, cells] of driverRows.slice(0, printed).entries()) {
-      const driver = defined(drivers[index]);
-
-      assert.equal(cells["Agent"], driver.agent);
-      assert.equal(cells["Dispatch role"], driver.dispatchRoles.join(", "));
-      assert.equal(cells["Tier"], driver.tiers.join(", "));
-      assert.equal(cells["Platform"], driver.platform);
-      assert.equal(cells["Cost"], cellFormatters.costValueText(driver.cost));
-      assert.equal(
-        cells["Cumulative"],
-        `${cellFormatters.countText(driver.cumulativeShare)}%`
-      );
-      assert.equal(
-        cells["Uncached input"],
-        cellFormatters.costValueText(driver.parts.input)
-      );
-      assert.equal(
-        cells["Output"],
-        cellFormatters.costValueText(driver.parts.output)
-      );
-    }
-
-    const agentRows = reportTable(
-      text,
-      "### Turns & context efficiency by agent"
-    );
-
-    const { responseRows } = json.agents;
-
-    assert.equal(agentRows.length, responseRows.length);
-
-    for (const [index, cells] of agentRows.entries()) {
-      const expected = defined(responseRows[index]);
-
-      assert.equal(cells["Stage"], expected.stage);
-      assert.equal(cells["Role"], expected.role);
-      assert.equal(
-        cells["Agent"],
-        expected.agent.state === "value"
-          ? expected.agent.value
-          : "Unnamed or folded"
-      );
-      assert.equal(cells["Dispatch role"], expected.dispatchRole);
-      assert.equal(
-        cells["Model"],
-        expected.model.state === "value" ? expected.model.value : "—"
-      );
-      assert.equal(cells["Cost"], cellFormatters.costValueText(expected.cost));
-      assert.equal(cells["Event basis"], expected.basis);
-      assert.equal(
-        cells["Observed turns"],
-        cellFormatters.countText(expected.observed)
-      );
-      assert.equal(
-        cells["Coverage"],
-        expected.coverage === "unknown" ? "unavailable" : expected.coverage
-      );
-      assert.equal(
-        cells["Matched turns"],
-        cellFormatters.countText(expected.matchedObserved)
-      );
-      assert.equal(
-        cells["Matched uncached input"],
-        cellFormatters.countText(expected.matchedUncachedInput)
-      );
-      assert.equal(
-        cells["New input / turn"],
-        perTurnCell(expected.newInputPerTurn)
-      );
-      assert.equal(
-        cells["Tool calls (tool turns)"],
-        cellFormatters.toolCellOf(expected.toolCalls, expected.toolTurns)
-      );
-      assert.equal(
-        cells["Tokens (all classes)"],
-        cellFormatters.countText(expected.tokens)
-      );
-      assert.equal(
-        cells["Cache hit"],
-        cellFormatters.ratioText(expected.cacheHit)
-      );
-      assert.equal(
-        cells["LLM turns"],
-        cellFormatters.countText(expected.llmTurns)
-      );
-    }
-  }
-});
-
-test("diagnostics json: a render forced through the byte cut keeps only schemaVersion and truncated", () => {
-  const cut = renderDiagnostics([multiRoundFixture()], testPricer(), 4096);
-
-  assert.deepEqual(serializeDiagnostics(cut.model), {
-    schemaVersion: 7,
-    truncated: true,
-  });
 });
 
 // SECTION: Recovery, review churn and cost heuristics
@@ -6539,7 +5492,7 @@ const churnFacts = (overrides: Partial<RunFacts> = {}) =>
   });
 
 const recoveryOfRun = (runs: RunFacts[], pricer = testPricer()) =>
-  whole(renderDiagnostics(runs, pricer).model).recovery;
+  renderDiagnostics(runs, pricer).model.recovery;
 
 const slottedLaunch = (overrides: Partial<InvocationFacts>) =>
   invocation({
@@ -6550,31 +5503,26 @@ const slottedLaunch = (overrides: Partial<InvocationFacts>) =>
   });
 
 test("recovery: failed attempts and driver time count every failed launch, apart from the cause groups", () => {
-  const { text, model } = renderDiagnostics(
-    [
-      facts({
-        invocations: [
-          slottedLaunch({ attempt: 1, outcome: "timeout", durationMs: 7000 }),
-          slottedLaunch({ attempt: 2, outcome: "ok" }),
-          slottedLaunch({
-            attempt: 3,
-            outcome: "ok",
-            slot: "codex[1]",
-            superseded: true,
-          }),
-          slottedLaunch({
-            attempt: 4,
-            outcome: "ok",
-            slot: "codex[2]",
-            nudge: true,
-          }),
-        ],
-      }),
-    ],
-    testPricer()
-  );
-
-  const { failedAttempts, failedDriverMs, byCause } = whole(model).recovery;
+  const { failedAttempts, failedDriverMs, byCause } = recoveryOfRun([
+    facts({
+      invocations: [
+        slottedLaunch({ attempt: 1, outcome: "timeout", durationMs: 7000 }),
+        slottedLaunch({ attempt: 2, outcome: "ok" }),
+        slottedLaunch({
+          attempt: 3,
+          outcome: "ok",
+          slot: "codex[1]",
+          superseded: true,
+        }),
+        slottedLaunch({
+          attempt: 4,
+          outcome: "ok",
+          slot: "codex[2]",
+          nudge: true,
+        }),
+      ],
+    }),
+  ]);
 
   // Only the timed-out first attempt failed; its cause group holds the retry that followed, so the two sets and their driver times differ.
   assert.deepEqual(failedAttempts, { state: "exact", value: 1 });
@@ -6588,15 +5536,9 @@ test("recovery: failed attempts and driver time count every failed launch, apart
     state: "exact",
     value: 10_000,
   });
-  assert.match(
-    text,
-    /^- Waste \/ recovery: .* · 1 failed · 7s/mu,
-    "the Summary prints the failed pair beside the waste figures"
-  );
-  assert.match(text, /^- CLI recovery: .* 1 failed · 7s/mu);
 });
 
-test("recovery: a cause with a retry that has no usage marks its cost partial in JSON and Markdown", () => {
+test("recovery: a cause with a retry that has no usage marks its cost partial", () => {
   const reportedModels = ["gpt-6-sol"];
   const usage = { input: 1000, cacheRead: 2000, output: 40 };
 
@@ -6638,48 +5580,35 @@ test("recovery: a cause with a retry that has no usage marks its cost partial in
 
   const { byCause } = recoveryOfRun(runs);
   const timeout = defined(byCause["timeout"]);
+  const nudge = defined(byCause["nudge"]);
 
-  assert.equal(timeout.partial, true);
+  assert.deepEqual([timeout.count, timeout.partial], [2, true]);
   assert.equal("low" in timeout.cost, true);
-  assert.equal(defined(byCause["nudge"]).partial, false);
-
-  const { text } = renderDiagnostics(runs, testPricer());
-
-  assert.match(
-    text,
-    /^ {2}- timeout · 2 launches · ~\$<0\.01 \(partial\) · /mu
-  );
-  assert.match(text, /^ {2}- nudge · 1 launches · ~\$<0\.01 · /mu);
+  assert.deepEqual([nudge.count, nudge.partial], [1, false]);
 });
 
-test("recovery: a run without a failed attempt prints no failed pair and keeps an exact zero", () => {
-  const { text, model } = renderDiagnostics(
-    [
-      facts({
-        invocations: [
-          invocation({
-            slot: "codex[0]",
-            subject: "1111222233334444",
-            attempt: 1,
-            outcome: "ok",
-          }),
-          invocation({
-            slot: "codex[0]",
-            subject: "1111222233334444",
-            attempt: 2,
-            outcome: "ok",
-          }),
-        ],
-      }),
-    ],
-    testPricer()
-  );
-
-  const { failedAttempts, failedDriverMs } = whole(model).recovery;
+test("recovery: a run without a failed attempt keeps an exact zero", () => {
+  const { failedAttempts, failedDriverMs } = recoveryOfRun([
+    facts({
+      invocations: [
+        invocation({
+          slot: "codex[0]",
+          subject: "1111222233334444",
+          attempt: 1,
+          outcome: "ok",
+        }),
+        invocation({
+          slot: "codex[0]",
+          subject: "1111222233334444",
+          attempt: 2,
+          outcome: "ok",
+        }),
+      ],
+    }),
+  ]);
 
   assert.deepEqual(failedAttempts, { state: "exact", value: 0 });
   assert.deepEqual(failedDriverMs, { state: "exact", value: 0 });
-  assert.doesNotMatch(text, /\d failed ·/u);
 });
 
 test("review churn: a round past the cap is churn, priced from the round's host counters", () => {
@@ -6691,10 +5620,7 @@ test("review churn: a round past the cap is churn, priced from the round's host 
   assert.deepEqual(defined(churn.byRun[0]).pastCapReviews.length, 1);
   assert.equal(defined(churn.byRun[0]).pastCapRounds, 1);
 
-  const { text } = renderDiagnostics([churnFacts()], testPricer());
-
-  assert.match(text, /review churn 1 round · ~\$1\.50 · share \d+%/u);
-  assert.match(text, /^- Review churn: 1 round · ~\$1\.50 · share \d+%/mu);
+  assert.equal(churn.share.state, "exact");
 });
 
 test("review churn: an under-cap fix-induced round is churn but not past the cap", () => {
@@ -6767,7 +5693,7 @@ test("review churn: an unmeasured slot in a round that is not churn leaves the c
   assert.equal(reviewChurn.partial, false);
 });
 
-test("review churn: an unattributed review launch on a churned review marks the churn partial and counts in Tier 2", () => {
+test("review churn: an unattributed review launch on a churned review marks the churn partial and is counted", () => {
   const scenario = churnFacts({
     invocations: [
       invocation({
@@ -6778,16 +5704,11 @@ test("review churn: an unattributed review launch on a churned review marks the 
     ],
   });
 
-  const { text, model } = renderDiagnostics([scenario], testPricer());
-  const { reviewChurn } = whole(model).recovery;
+  const { reviewChurn } = recoveryOfRun([scenario]);
 
+  assert.equal(reviewChurn.rounds, 1);
   assert.equal(reviewChurn.partial, true);
   assert.equal(reviewChurn.unattributedReviewLaunches, 1);
-  assert.match(text, /review churn 1 round · [^\n]* \(partial\) ·/u);
-  assert.match(
-    text,
-    /^- Review churn: [^\n]*\(partial\)[^\n]* · 1 unattributed review launch$/mu
-  );
 });
 
 const hotFacts = (overrides: Partial<RunFacts> = {}) =>
@@ -6799,7 +5720,7 @@ const hotFacts = (overrides: Partial<RunFacts> = {}) =>
   });
 
 const findingsOf = (runs: RunFacts[], source: string) =>
-  only(whole(renderDiagnostics(runs, testPricer()).model).findings, source);
+  only(renderDiagnostics(runs, testPricer()).model.findings, source);
 
 const subagentUsage = (input: number) => {
   const usage = churnHostUsage(input);
@@ -6911,11 +5832,9 @@ test("H11: one agent holding most of the run cost across two stages fires with a
 // SECTION: Reconciliation checks
 
 const reconcileOf = (runs: RunFacts[]) => {
-  const { model, text } = renderDiagnostics(runs, testPricer());
-  const { reconcile, warnings } = whole(model);
+  const { reconcile, warnings } = reportOf(runs, testPricer());
 
   return {
-    text,
     warnings: warnings.filter((w) => w.includes("reconcile ")),
     failed: reconcile.filter((c) => !c.passed),
     all: reconcile,
@@ -6959,8 +5878,8 @@ const rerunFixture = () => {
   };
 };
 
-test("reconcile: a consistent multi-group fixture with a re-run round records every check passed and prints no warning", () => {
-  const { all, failed, warnings, text } = reconcileOf([rerunFixture()]);
+test("reconcile: a consistent multi-group fixture with a re-run round records every check passed and no warning", () => {
+  const { all, failed, warnings } = reconcileOf([rerunFixture()]);
 
   assert.deepEqual(
     all.map(({ check, passed }) => [check, passed]),
@@ -6975,13 +5894,10 @@ test("reconcile: a consistent multi-group fixture with a re-run round records ev
     ]
   );
   assert.deepEqual([failed, warnings], [[], []]);
-  assert.equal(text.includes("reconcile"), false);
 });
 
 test("reconcile: a usage row found in two runs warns usage-counted-once with both values", () => {
-  const { failed, warnings, text } = reconcileOf([
-    facts({ usageCountedOnce: 2 }),
-  ]);
+  const { failed, warnings } = reconcileOf([facts({ usageCountedOnce: 2 })]);
 
   assert.deepEqual(failed, [
     { check: "usage-counted-once", passed: false, values: [2, 0] },
@@ -6989,7 +5905,6 @@ test("reconcile: a usage row found in two runs warns usage-counted-once with bot
   assert.deepEqual(warnings, [
     "- Coverage warning: reconcile usage-counted-once: 2 != 0",
   ]);
-  assert.ok(text.includes(defined(warnings[0])));
 });
 
 test("reconcile: a yield fold that drops a finding warns yield-total with both values", () => {
@@ -7189,7 +6104,7 @@ const pricedInvocation = () =>
   });
 
 test("summary and provenance: Verb and Level come from the first run with a value; startedAt is the earliest valid instant", () => {
-  const { text, model } = renderDiagnostics(
+  const json = reportOf(
     [
       // An empty verb and level do not pass the gate, so the run holds neither.
       sanitizeFacts({
@@ -7207,15 +6122,13 @@ test("summary and provenance: Verb and Level come from the first run with a valu
     testPricer()
   );
 
-  const json = serializeJson(model);
-
+  assert.equal(json.summary.runs, 3);
   assert.deepEqual(json.summary.verb, { state: "value", value: "design" });
   assert.deepEqual(json.summary.level, { state: "value", value: "high" });
   assert.deepEqual(json.provenance.startedAt, {
     state: "value",
     value: "2026-11-22T09:00:00.000Z",
   });
-  assert.match(text, /^- Runs: 3 · Verb: design · Level: high · /mu);
 });
 
 const rateDayRuns = (count: number) =>
@@ -7226,18 +6139,16 @@ const rateDayRuns = (count: number) =>
     })
   );
 
-test("provenance: the rate basis day joins up to eight days and counts more, as the rate basis line prints it", () => {
+test("provenance: the rate basis day joins up to eight days and counts more", () => {
   for (const [count, expected] of [
     [2, "2026-11-10, 2026-11-11"],
     [9, "9 rate days or base-rate fallbacks"],
   ] as const) {
-    const { text, model } = renderDiagnostics(rateDayRuns(count), testPricer());
-
-    assert.deepEqual(serializeJson(model).provenance.rateBasis.effectiveDay, {
-      state: "value",
-      value: expected,
-    });
-    assert.ok(text.includes(`UTC day ${expected}`), expected);
+    assert.deepEqual(
+      reportOf(rateDayRuns(count), testPricer()).provenance.rateBasis
+        .effectiveDay,
+      { state: "value", value: expected }
+    );
   }
 });
 
@@ -7263,26 +6174,28 @@ test("provenance: collection and retro state hold explicit states", () => {
   assert.equal(provenanceOf().retroState.state, "value");
 });
 
-const lifecyclePrinted = (outcome: string) =>
-  renderDiagnostics(
-    [
-      sanitizeFacts({
-        ...facts(),
-        invocations: [
-          {
-            ...bare({ outcome }),
-            lifecycleSteps: [step("debug-config", "ok")],
-          },
-        ],
-      }),
-    ],
-    testPricer()
-  ).text;
+const lifecycleOutcome = (outcome: string) =>
+  defined(
+    reportOf(
+      [
+        sanitizeFacts({
+          ...facts(),
+          invocations: [
+            {
+              ...bare({ outcome }),
+              lifecycleSteps: [step("debug-config", "ok")],
+            },
+          ],
+        }),
+      ],
+      testPricer()
+    ).invocations[0]
+  ).outcome;
 
-test("invocations: a healthy attempt prints no lifecycle text; a failed one prints each step", () => {
-  assert.doesNotMatch(lifecyclePrinted("ok"), /lifecycle debug-config/u);
+test("invocations: a healthy attempt holds no lifecycle steps; a failed one holds each step", () => {
+  assert.doesNotMatch(lifecycleOutcome("ok"), /lifecycle debug-config/u);
   assert.match(
-    lifecyclePrinted("timeout"),
+    lifecycleOutcome("timeout"),
     /lifecycle debug-config ok 120\/5000 ms/u
   );
 });
@@ -7298,16 +6211,14 @@ const subagentResponse = (overrides: Partial<HostResponseAggregate>) =>
 
 const responseRowOf = (coverage: "complete" | "partial") =>
   defined(
-    whole(
-      renderDiagnostics(
-        [
-          facts({
-            hostUsages: [hostUsageWith([subagentResponse({ coverage })])],
-          }),
-        ],
-        testPricer()
-      ).model
-    ).agents.responseRows.find(
+    renderDiagnostics(
+      [
+        facts({
+          hostUsages: [hostUsageWith([subagentResponse({ coverage })])],
+        }),
+      ],
+      testPricer()
+    ).model.agents.responseRows.find(
       (row) => row.agent.state === "value" && row.agent.value === "subagent-1"
     )
   );
@@ -7341,7 +6252,7 @@ const agentEntry = (
   });
 
 test("agent rows: one agent over two stages prices each row from its own entries and sorts by cost", () => {
-  const { text, model } = renderDiagnostics(
+  const { agents } = reportOf(
     [
       facts({
         hostUsages: [
@@ -7355,7 +6266,7 @@ test("agent rows: one agent over two stages prices each row from its own entries
     testPricer()
   );
 
-  const rows = whole(model).agents.responseRows.filter(
+  const rows = agents.responseRows.filter(
     (row) => row.agent.state === "value" && row.agent.value === "subagent-1"
   );
 
@@ -7375,15 +6286,10 @@ test("agent rows: one agent over two stages prices each row from its own entries
     ]
   );
 
-  const [agent] = whole(model).agents.rows;
+  const [agent] = agents.rows;
 
   assert.deepEqual(defined(agent).cost, { low: 1.75, high: 1.75 });
   assert.equal(defined(agent).costPartial, false);
-  assert.ok(
-    agentTableOf(text).indexOf("claude-opus-5-5") <
-      agentTableOf(text).indexOf("claude-haiku-5"),
-    "the table sorts the dearer row first"
-  );
 });
 
 const smallInvocation = (id: string) =>
@@ -7481,31 +6387,8 @@ const spendRun = (launches: InvocationFacts[] = []) =>
     ],
   });
 
-const SPEND_HEADINGS = [
-  "### Spend & Turns by Role",
-  "### Spend & Turns by Tier",
-  "### Spend & Turns by Stage",
-];
-
-test("spend tables: equal headers, equal Cost and Tokens totals, and User turns on the host alone", () => {
-  const { text, model } = renderDiagnostics([spendRun()], testPricer());
-  const json = whole(model);
-
-  // Only the Stage table holds clock time and the cost of each kind of agent.
-  const headers = SPEND_HEADINGS.map((heading) =>
-    Object.keys(defined(reportTable(text, heading)[0]))
-      .slice(1)
-      .filter(
-        (column) =>
-          !(
-            heading.endsWith("Stage") &&
-            ["Time", "Host", "Subagents", "Delegates"].includes(column)
-          )
-      )
-      .join(" | ")
-  );
-
-  assert.equal(new Set(headers).size, 1, headers.join("\n"));
+test("roles, tiers and stages hold equal cost and token totals, and user turns on the host alone", () => {
+  const json = reportOf([spendRun()], testPricer());
 
   const totals = [json.roles, json.tiers, json.stages].map((rows) => [
     rows.reduce((n, r) => n + ("low" in r.cost ? r.cost.low : 0), 0),
@@ -7517,28 +6400,31 @@ test("spend tables: equal headers, equal Cost and Tokens totals, and User turns 
   assert.deepEqual(totals[2], totals[0]);
 
   assert.deepEqual(
-    json.tiers.map((row) => [row.tier, row.userTurns]),
-    [
-      ["host", { state: "exact", value: 3 }],
-      ["unknown", { state: "notApplicable" }],
-      ["reasoning", { state: "notApplicable" }],
-    ]
-  );
-  assert.deepEqual(
-    reportTable(text, "### Spend & Turns by Tier").map((row) => [
-      row["Tier"],
-      row["User turns"],
-      row["Coverage"],
+    json.tiers.map((row) => [
+      row.tier,
+      row.userTurns,
+      row.coverage.usageGroups,
+      row.coverage.sources,
     ]),
     [
-      ["Host", "3", "host · 1 usage groups"],
-      ["Unknown", "n/a", "unknown · 1 usage groups"],
-      ["Reasoning", "n/a", "unknown · 1 session"],
+      ["host", exact(3), exact(1), { state: "notApplicable" }],
+      [
+        "unknown",
+        { state: "notApplicable" },
+        exact(1),
+        { state: "notApplicable" },
+      ],
+      [
+        "reasoning",
+        { state: "notApplicable" },
+        { state: "notApplicable" },
+        { session: 1, stdout: 0, "stdout fallback": 0, unmeasured: 0 },
+      ],
     ]
   );
 });
 
-test("tier table: a tier that holds only a usage gap starts its Coverage cell with the gap", () => {
+test("a usage gap reaches the reader once, in the measurement gaps line", () => {
   const { text } = renderDiagnostics([
     facts({
       hostUsages: [],
@@ -7551,21 +6437,12 @@ test("tier table: a tier that holds only a usage gap starts its Coverage cell wi
     }),
   ]);
 
-  assert.deepEqual(
-    reportTable(text, "### Spend & Turns by Tier").map((row) => [
-      row["Tier"],
-      row["Coverage"],
-    ]),
-    [
-      ["Reasoning", "unknown · 1 session"],
-      ["Host", "host usage unavailable"],
-      ["Unknown", "subagent usage unavailable"],
-    ]
-  );
+  assert.equal(text.match(/the host's usage was not read/gu)?.length, 1);
+  assert.match(text, /^- Measurement gaps: .*the host's usage was not read/mu);
 });
 
-test("spend tables: a Stage row names its unpriced and unmeasured usage and no gap of a role it lacks", () => {
-  const { text, model } = renderDiagnostics(
+test("a stage counts its unpriced and unmeasured usage", () => {
+  const { stages } = reportOf(
     [
       spendRun([
         invocation({
@@ -7580,61 +6457,17 @@ test("spend tables: a Stage row names its unpriced and unmeasured usage and no g
     testPricer()
   );
 
-  const { stages } = whole(model);
-
-  const unpriced = stages.findIndex((row) => row.coverage.unpricedUnits > 0);
-
-  const cell = defined(
-    reportTable(text, "### Spend & Turns by Stage")[unpriced]?.["Coverage"]
+  const unpriced = defined(
+    stages.find((row) => row.coverage.unpricedUnits > 0)
   );
 
-  assert.equal(stages[unpriced]?.coverage.unpricedUnits, 1);
-  assert.match(cell, /1 session, 1 unmeasured/u);
-  assert.match(cell, /1 observed unit unpriced/u);
-  assert.doesNotMatch(cell, /usage unavailable/u);
-});
-
-test("tier table: compaction folds the tier rows only after the other tables are dropped", () => {
-  const pricer = testPricer();
-  const full = renderDiagnostics([multiRoundFixture()], pricer);
-  const fullTiers = whole(full.model).tiers.length;
-
-  assert.ok(fullTiers > 1, "the fixture holds several tiers");
-
-  let folded = 0;
-
-  for (
-    let limit = Buffer.byteLength(full.text);
-    limit >= DIAGNOSTIC_LIMITS.reportBytes / 64;
-    limit -= 100
-  ) {
-    const { model, text } = renderDiagnostics(
-      [multiRoundFixture()],
-      pricer,
-      limit
-    );
-
-    if (model.truncated) {
-      break;
-    }
-
-    if (model.tiers.length < fullTiers) {
-      folded += 1;
-      assert.ok(text.includes("tier rows"), "the fold names the tier rows");
-      // A table folded to zero kept rows still prints its one folded row.
-      assert.ok(
-        model.tokensByStage.length <= 1 &&
-          model.tokensByPlatform.length <= 1 &&
-          model.roundTiming.length === 0 &&
-          model.roundWorkload.length === 0 &&
-          model.reviewHealth.roundRows.length === 0 &&
-          model.reviewHealth.yields.length === 0,
-        "every table that folds before the tier table is already at its minimum"
-      );
-    }
-  }
-
-  assert.ok(folded > 0, "some limit folds the tier rows without truncating");
+  assert.equal(unpriced.coverage.unpricedUnits, 1);
+  assert.deepEqual(unpriced.coverage.sources, {
+    session: 1,
+    stdout: 0,
+    "stdout fallback": 0,
+    unmeasured: 1,
+  });
 });
 
 const runWithDelegateCoverage = (coverage: InvocationFacts["coverage"]) =>
@@ -7693,42 +6526,40 @@ const runWithDelegateCoverage = (coverage: InvocationFacts["coverage"]) =>
     ],
   });
 
-const oneUnmeasured = (value: number) => ({
-  state: "lowerBound",
-  value,
-  unmeasured: 1,
-});
-
 test("a delegate with an unrecorded step makes each turn and tool count that includes it a lower bound", () => {
-  const { text, model } = renderDiagnostics(
+  const report = reportOf(
     [runWithDelegateCoverage(["unrecorded steps"])],
     testPricer()
   );
 
-  const report = whole(model);
-  assert.deepEqual(report.summary.llmTurns, oneUnmeasured(4));
-  assert.deepEqual(report.summary.toolCalls, oneUnmeasured(3));
-  assert.deepEqual(report.summary.toolTurns, oneUnmeasured(3));
+  assert.deepEqual(report.summary.llmTurns, lowerBound(4));
+  assert.deepEqual(report.summary.toolCalls, lowerBound(3));
+  assert.deepEqual(report.summary.toolTurns, lowerBound(3));
   assert.ok(report.summary.cacheHit.state === "exact");
   assert.equal(report.summary.cacheHit.partial, true);
+  assert.ok(
+    report.summary.gaps.some((gap) =>
+      gap.includes("delegate's usage is incomplete: unrecorded steps")
+    )
+  );
 
-  const role = defined(report.roles.find((r) => r.role === "delegate"));
-  assert.deepEqual(role.llmTurns, oneUnmeasured(3));
-  assert.deepEqual(role.toolCalls, oneUnmeasured(2));
+  const role = delegateRoleOf(report);
+  assert.deepEqual(role.llmTurns, lowerBound(3));
+  assert.deepEqual(role.toolCalls, lowerBound(2));
 
   const review = report.stages.flatMap((s) =>
     s.llmTurns.state === "lowerBound" ? [s.llmTurns] : []
   );
 
-  assert.deepEqual(review, [oneUnmeasured(3)]);
+  assert.deepEqual(review, [lowerBound(3)]);
 
   const tiers = report.tiers.flatMap((t) =>
     t.llmTurns.state === "lowerBound" ? [t.llmTurns] : []
   );
 
-  assert.deepEqual(tiers, [oneUnmeasured(3)]);
+  assert.deepEqual(tiers, [lowerBound(3)]);
 
-  const drivers = serializeJson(model).costDrivers.flatMap((r) =>
+  const drivers = report.costDrivers.flatMap((r) =>
     r.llmTurns.state === "lowerBound" ? [r.llmTurns.value] : []
   );
 
@@ -7736,18 +6567,14 @@ test("a delegate with an unrecorded step makes each turn and tool count that inc
     drivers.toSorted((a, b) => a - b),
     [1, 2]
   );
-  assert.ok(text.includes("delegate coverage: unrecorded steps"), text);
-  assert.ok(text.includes("≥4 (1 unmeasured)"), text);
 
-  const plain = whole(
-    renderDiagnostics([runWithDelegateCoverage(undefined)], testPricer()).model
-  );
+  const plain = reportOf([runWithDelegateCoverage(undefined)], testPricer());
 
-  assert.deepEqual(plain.summary.llmTurns, { state: "exact", value: 4 });
+  assert.deepEqual(plain.summary.llmTurns, exact(4));
 });
 
 test("stdout usage beside an unrecorded step is a stdout fallback and one unmeasured unit", () => {
-  const { text, model } = renderDiagnostics([
+  const report = reportOf([
     facts({
       hostUsages: [
         {
@@ -7776,12 +6603,13 @@ test("stdout usage beside an unrecorded step is a stdout fallback and one unmeas
     }),
   ]);
 
-  assert.deepEqual(whole(model).summary.llmTurns, {
-    state: "lowerBound",
-    value: 1,
-    unmeasured: 1,
+  assert.deepEqual(report.summary.llmTurns, lowerBound(1));
+  assert.deepEqual(delegateRoleOf(report).coverage.sources, {
+    session: 0,
+    stdout: 0,
+    "stdout fallback": 1,
+    unmeasured: 0,
   });
-  assert.ok(text.includes("delegate stdout fallback"), text);
 });
 
 test("the agent table shows tokens, cache hit and LLM turns, and a delegate row its launch cost", () => {
@@ -7811,7 +6639,7 @@ test("the agent table shows tokens, cache hit and LLM turns, and a delegate row 
     testPricer()
   );
 
-  const rows = whole(model).agents.responseRows;
+  const rows = model.agents.responseRows;
   const host = defined(rows.find((r) => r.role === "subagent"));
   const delegate = defined(rows.find((r) => r.role === "delegate"));
 
@@ -7916,7 +6744,7 @@ test("H13 names the agent that paid most of the run's cache rebuilds", () => {
     testPricer()
   );
 
-  const found = only(whole(model).findings, "H13");
+  const found = only(model.findings, "H13");
 
   assert.equal(found.length, 1);
   assert.match(
@@ -7935,10 +6763,8 @@ const failedTwice = (outcome: string, model: string, count = 2) =>
     })
   );
 
-const findingRows = (text: string) => reportTable(text, "## Findings");
-
 test("findings rank retro notes first, then by cost, then time", () => {
-  const { text } = renderDiagnostics(
+  const { findings } = reportOf(
     [
       facts({
         invocations: [
@@ -7951,127 +6777,28 @@ test("findings rank retro notes first, then by cost, then time", () => {
     testPricer()
   );
 
-  const rows = findingRows(text);
-
-  assert.equal(rows.length, 3);
-  assert.equal(
-    defined(rows[0])["At stake"],
-    "—",
-    "the note leads a costed finding"
-  );
-  assert.match(defined(rows[1])["At stake"] ?? "", /^~\$/u);
-  assert.match(defined(rows[2])["At stake"] ?? "", /^\d+m/u);
+  assert.equal(findings.length, 3);
+  const [note, costed, timed] = findings;
+  assert.equal(note?.source, "retro", "the note leads a costed finding");
+  assert.ok(costed && "low" in costed.stake);
+  assert.ok(timed && "ms" in timed.stake);
 });
 
-test("the report size limit drops automatic findings before retro notes", () => {
-  const note = observation({ rule: "none" });
-
-  const scenario = facts({
-    invocations: failedTwice("quota", "gpt-6-sol"),
-    observations: [note],
-  });
-
-  const full = renderDiagnostics([scenario], testPricer()).text;
-  assert.equal(findingRows(full).length, 2);
-  assert.match(full, /^- Rule: none$/mu);
-
-  // The largest limit that drops a finding.
-  let limit = Buffer.byteLength(full);
-  let cut = full;
-
-  while (!cut.includes("lower-ranked finding omitted")) {
-    limit -= 250;
-    cut = renderDiagnostics([scenario], testPricer(), limit).text;
-  }
-
-  assert.equal(findingRows(cut).length, 1);
-  assert.match(
-    defined(findingRows(cut)[0])["Finding"] ?? "",
-    /reply template/u
-  );
-});
-
-test("findings of one heuristic and component print once with every cause, the costliest first", () => {
-  const { model, text } = renderDiagnostics(
-    [
-      facts({ invocations: failedTwice("quota", "gpt-6-sol") }),
-      facts({ invocations: failedTwice("quota", "gpt-6-sol", 3) }),
-    ],
-    testPricer()
+test("findings of one heuristic and component keep every cause with its stake, the costliest first", () => {
+  const causes = only(
+    reportOf(
+      [
+        facts({ invocations: failedTwice("quota", "gpt-6-sol") }),
+        facts({ invocations: failedTwice("quota", "gpt-6-sol", 3) }),
+      ],
+      testPricer()
+    ).findings,
+    "H1"
   );
 
-  const rows = findingRows(text);
-  const causes = only(whole(model).findings, "H1");
-
-  assert.equal(rows.length, 1);
-  assert.match(
-    defined(rows[0])["Finding"] ?? "",
-    /^`quota`: 3 of 3 .*\(\+1 more cause\)$/u
-  );
-  assert.ok(
-    defined(causes[0]).proposedFix.startsWith(
-      defined(rows[0]?.["Proposed fix"]).replace(/…$/u, "")
-    )
-  );
+  const lows = causes.map(({ stake }) => ("low" in stake ? stake.low : -1));
   assert.equal(causes.length, 2);
-
-  for (const cause of causes) {
-    assert.ok("low" in cause.stake, "each cause keeps its stake in JSON");
-    assert.ok(text.includes(cause.evidence), cause.evidence);
-  }
-
-  const details = sectionOf(text, "## Findings", "## Spend by stage").split(
-    "\n"
-  );
-
-  const count = (label: string) =>
-    details.filter((line) => line.startsWith(label)).length;
-
-  assert.equal(count("- Proposed fix (unverified):"), 1);
-  assert.equal(count("- Evidence:"), 2);
-  assert.equal(count("- Source:"), 2);
-});
-
-const timedPhase = (key: string, outcome: string, wallMs: number) => ({
-  key,
-  name: key,
-  outcome,
-  wallMs,
-});
-
-test("short successful phases fold into one row of the Phases table", () => {
-  const { model, text } = renderDiagnostics(
-    [
-      facts({
-        invocations: [],
-        phases: [
-          timedPhase("plan", "ok", 400),
-          timedPhase("delegate", "ok", 300),
-          timedPhase("lint", "failed", 200),
-          timedPhase("review", "ok", 5000),
-        ],
-      }),
-    ],
-    testPricer()
-  );
-
-  assert.deepEqual(
-    reportTable(text, "### Phases").map((row) => [
-      row["Phase"],
-      row["Outcome"],
-    ]),
-    [
-      ["plan, delegate", "ok"],
-      ["— · lint", "failed"],
-      ["— · review", "ok"],
-      ["all phases", "complete"],
-    ]
-  );
-  assert.equal(
-    serializeJson(model).phases?.length,
-    5,
-    "each phase and all phases"
-  );
+  assert.ok(defined(lows[1]) >= 0 && defined(lows[0]) > defined(lows[1]));
 });
 
 // SECTION: Report signals
@@ -8101,19 +6828,18 @@ test("a retro rule is kept only as none or a shipped-style heading reference", (
   );
 });
 
-test("a checked rule prints in the finding details and in the JSON", () => {
+test("a checked rule stays on its finding", () => {
   const rule = "references/review-rules.md#adjudicate";
 
-  const { text, model } = renderDiagnostics(
+  const { findings } = reportOf(
     [facts({ observations: [observation({ rule })] })],
     testPricer()
   );
 
-  assert.ok(text.split("\n").includes(`- Rule: \`${rule}\``), text);
-  assert.equal(only(serializeJson(model).findings, "retro")[0]?.rule, rule);
+  assert.equal(only(findings, "retro")[0]?.rule, rule);
 });
 
-test("the round table shows past-cap, fix-induced and each ruling, per review of one kind in start order", () => {
+test("round rows hold past-cap, fix-induced and each ruling, per review of one kind in start order", () => {
   // The review that started first has the key that sorts last.
   const first = "review-bbbbbbbbbbbbbbbb";
   const second = "review-aaaaaaaaaaaaaaaa";
@@ -8130,7 +6856,7 @@ test("the round table shows past-cap, fix-induced and each ruling, per review of
 
   const slots = [{ slot: "codex[0]", attempts: [{ startMs: 0, endMs: 1000 }] }];
 
-  const { text, model } = renderDiagnostics(
+  const { model, output } = scanned(
     [
       facts({
         phases: [first, second].map((key) => ({ key, name: "code review" })),
@@ -8176,42 +6902,64 @@ test("the round table shows past-cap, fix-induced and each ruling, per review of
   );
 
   assert.deepEqual(
-    reportTable(text, "### Review health").map((row) => Object.values(row)),
+    model.reviewHealth.roundRows.map((row) => [
+      row.review,
+      row.round,
+      row.cap,
+      valueOf(row.wallMs),
+      row.raised,
+      valueOf(row.fromFixes),
+      [
+        valueOf(row.accepted),
+        valueOf(row.rejected),
+        valueOf(row.duplicate),
+        valueOf(row.deferred),
+        valueOf(row.open),
+      ],
+    ]),
     [
-      ["code review", "1", "1s", "17 (8/9/0)", "—", "9 accepted · 8 duplicate"],
       [
         "code review",
-        "2",
-        "—",
-        "3 (0/2/1)",
-        "1",
-        "1 rejected · 1 deferred · 1 open",
+        1,
+        undefined,
+        1000,
+        { MUST: 8, SHOULD: 9, CONSIDER: 0 },
+        undefined,
+        [9, 0, 8, 0, 0],
       ],
-      ["code review 2", "1", "1s", "—", "—", "—"],
-      ["code review 2", "3 (past cap 2)", "—", "0", "0", "none"],
+      [
+        "code review",
+        2,
+        undefined,
+        undefined,
+        { MUST: 0, SHOULD: 2, CONSIDER: 1 },
+        1,
+        [0, 1, 0, 1, 1],
+      ],
+      [
+        "code review 2",
+        1,
+        undefined,
+        1000,
+        UNAVAILABLE,
+        undefined,
+        [undefined, undefined, undefined, undefined, undefined],
+      ],
+      ["code review 2", 3, 2, undefined, none, 0, [0, 0, 0, 0, 0]],
     ]
   );
 
-  for (const heading of [
-    "### Review round timing",
-    "### Review round workload",
-  ]) {
+  for (const rows of [model.roundTiming, model.roundWorkload]) {
     assert.deepEqual(
-      reportTable(text, heading).map((row) => row["Review"]),
-      ["code review", "code review 2"],
-      heading
+      rows.map((row) => row.review),
+      ["code review", "code review 2"]
     );
   }
 
-  assert.doesNotMatch(text, /review-[a-f0-9]{16}/u);
+  assert.doesNotMatch(output, /review-[a-f0-9]{16}/u);
   assert.deepEqual(
-    serializeJson(model).phases?.map((phase) => phase.phase),
+    model.phases.map((phase) => phase.phase),
     ["code review", "code review 2", "all phases"]
-  );
-  assert.ok(
-    text.includes(
-      "- Responder yield: Raised: every finding in the row's own replies"
-    )
   );
 });
 
@@ -8228,8 +6976,8 @@ const stageResponse = (
   uncachedInput: 1,
 });
 
-test("the stage and role context table lists the most observed turns first and unattributed last", () => {
-  const text = render([
+test("stage and role context rows list the most observed turns first and unattributed last", () => {
+  const { contextEfficiency } = reportOf([
     facts({
       hostUsages: [
         {
@@ -8246,9 +6994,7 @@ test("the stage and role context table lists the most observed turns first and u
   ]);
 
   assert.deepEqual(
-    reportTable(text, "### Context efficiency by stage and role").map(
-      (row) => row["Stage"]
-    ),
+    contextEfficiency.map((row) => row.stage),
     [
       // An unmeasured row follows the measured ones; the unattributed rows stay last.
       "implementation",
@@ -8280,10 +7026,17 @@ const sourcedRun = (overrides: Partial<RunFacts> = {}) => {
               name: "review run",
               tokens: 300,
               calls: 2,
+              rereadTokens: 900,
             },
-            { group: "own-output", tokens: 100, calls: 1 },
+            { group: "own-output", tokens: 100, calls: 1, rereadTokens: 0 },
           ],
           rewritten: 50,
+          turns: 4,
+          averageContext: 500,
+          largestContext: 700,
+          compactions: 1,
+          toolTurns: 3,
+          singleCallTurns: 2,
         },
       },
     ],
@@ -8292,20 +7045,16 @@ const sourcedRun = (overrides: Partial<RunFacts> = {}) => {
 };
 
 test("diagnostics report: names the calls priced too low without partial, the largest new context and the comparison", () => {
-  const { text, model } = renderDiagnostics(
-    [sourcedRun()],
-    testPricer(),
-    DIAGNOSTIC_LIMITS.reportBytes,
-    {
-      state: "compared",
-      count: 3,
-      partial: 1,
-      cost: { low: 1, high: 1 },
-      spanMs: 60_000,
-    }
-  );
+  const { text, model } = renderDiagnostics([sourcedRun()], testPricer(), {
+    state: "compared",
+    count: 3,
+    partial: 1,
+    cost: { low: 1, high: 1 },
+    spanMs: 60_000,
+    stages: [],
+  });
 
-  const { summary, contextSources } = whole(model);
+  const { summary, contextSources } = model;
 
   assert.match(
     text,
@@ -8315,15 +7064,10 @@ test("diagnostics report: names the calls priced too low without partial, the la
     [summary.surchargedCalls, summary.costPartial, summary.gaps],
     [{ state: "lowerBound", value: 2, unmeasured: 2 }, false, []]
   );
-  assert.match(
-    text,
-    /- Largest new context: results of Dispatch toolkit commands \(review run\), 300 tokens/u
-  );
   assert.equal(contextSources.state, "measured");
-  assert.match(text, /estimate by text length/u);
   assert.match(
     text,
-    /- Against earlier runs: cost .+ against a median of ~\$1\.00 · time .+ · 3 earlier runs \(1 partial\)/u
+    /- Cost .+, median of 3 earlier \S+ runs \$1\.00, 1 partial/u
   );
 });
 
@@ -8333,9 +7077,8 @@ test("diagnostics report: another host reads context not measured", () => {
     testPricer()
   );
 
-  assert.deepEqual(whole(model).contextSources, { state: "notMeasured" });
-  assert.match(text, /- Largest new context: not measured/u);
-  assert.match(text, /- Against earlier runs: —/u);
+  assert.deepEqual(model.contextSources, { state: "notMeasured" });
+  assert.doesNotMatch(text, /## Main agent context|median of/u);
 });
 
 const stageTimesCheck = (planMs: number) => {
@@ -8349,8 +7092,7 @@ const stageTimesCheck = (planMs: number) => {
     testPricer()
   );
 
-  return whole(model).reconcile.find(({ check }) => check === "stage-times")
-    ?.passed;
+  return model.reconcile.find(({ check }) => check === "stage-times")?.passed;
 };
 
 test("reconcile: stage times that miss the capture span warn stage-times", () => {
@@ -8432,38 +7174,143 @@ test("an idle day before a follow-up request waits in the stage of the delivery"
   });
 });
 
-test("the report shows the waiting time in total and for each stage, also for a stage without usage", () => {
+test("the report holds the waiting time in total and for each stage, also for a stage without usage", () => {
   const timed = measuredRun({
     captureSpan: { start: 0, end: 20 * MINUTE },
     stageTimes: { spec: 15 * MINUTE, plan: 5 * MINUTE },
     userWaits: { spec: 4 * MINUTE },
   });
 
-  const { text, model } = renderDiagnostics([timed], testPricer());
-  const { summary, stages } = whole(model);
+  const report = reportOf([timed], testPricer());
+  const waitOf = (name: string) => stageOf(report, name).userWaitMs;
 
-  const waitOf = (name: string) =>
-    stages.find((row) => row.stage === name)?.userWaitMs;
+  assert.deepEqual(report.summary.userWaitMs, exact(4 * MINUTE));
+  assert.deepEqual(waitOf("spec"), exact(4 * MINUTE));
+  assert.deepEqual(waitOf("plan"), exact(0));
+  assert.deepEqual(stageOf(report, "plan").timeMs, exact(5 * MINUTE));
 
-  assert.deepEqual(summary.userWaitMs, { state: "exact", value: 4 * MINUTE });
-  assert.deepEqual(waitOf("spec"), { state: "exact", value: 4 * MINUTE });
-  assert.deepEqual(waitOf("plan"), { state: "exact", value: 0 });
-  assert.match(text, /^- Time: 20m 0s .*; waiting for the user 4m 0s$/mu);
-  assert.match(text, /^\| plan \|.*\| 5m 0s \| <1s \|/mu);
-
-  const mixed = whole(
-    renderDiagnostics([timed, measuredRun()], testPricer()).model
-  );
-
+  const mixed = reportOf([timed, measuredRun()], testPricer());
   assert.equal(mixed.summary.userWaitMs.state, "lowerBound");
 
-  const unmeasured = renderDiagnostics(
+  const unmeasured = reportOf(
     [measuredRun({ stageTimes: { plan: MINUTE } })],
     testPricer()
   );
 
-  assert.deepEqual(whole(unmeasured.model).summary.userWaitMs, {
-    state: "unavailable",
+  assert.deepEqual(unmeasured.summary.userWaitMs, UNAVAILABLE);
+  assert.deepEqual(stageOf(unmeasured, "plan").userWaitMs, UNAVAILABLE);
+  assert.deepEqual(stageOf(unmeasured, "plan").timeMs, exact(MINUTE));
+});
+
+/** A main agent on two models whose transcript reads more context than its usage states. */
+const contextRun = (models: readonly string[]) =>
+  measuredRun({
+    hostUsages: [
+      {
+        ...measuredHostUsage(),
+        rows: models.map((model) => ({
+          stage: "plan",
+          role: "host",
+          model,
+          effort: null,
+          input: 1000,
+          output: 1000,
+          cacheRead: 100_000,
+          cacheWrite: 10_000,
+          cacheWrite5m: 10_000,
+        })),
+        contextSources: {
+          rows: [
+            {
+              group: "own-output",
+              tokens: 15_000,
+              calls: 1,
+              rereadTokens: 300_000,
+            },
+            {
+              group: "user-messages",
+              tokens: 15_000,
+              calls: 1,
+              rereadTokens: 100_000,
+            },
+          ],
+          rewritten: 0,
+          turns: 2,
+          averageContext: 800,
+          largestContext: 900,
+          compactions: 0,
+          toolTurns: 0,
+          singleCallTurns: 0,
+        },
+      },
+    ],
   });
-  assert.match(unmeasured.text, /^\| plan \|.*\| 1m 0s \| — \|/mu);
+
+const contextOf = (run: RunFacts) => {
+  const { contextSources, roles } = renderDiagnostics(
+    [run],
+    testPricer()
+  ).model;
+
+  if (contextSources.state !== "measured") {
+    throw new Error("context was not measured");
+  }
+
+  return { contextSources, roles };
+};
+
+const lowOf = (cost: CostValue | undefined) => {
+  if (cost === undefined || !("low" in cost)) {
+    throw new Error("no cost");
+  }
+
+  return cost.low;
+};
+
+test("diagnostics report: the source costs stay within the main agent's cost, which its token classes add up to", () => {
+  const { contextSources, roles } = contextOf(
+    contextRun(["claude-opus-5-5", "claude-haiku-5"])
+  );
+
+  const main = lowOf(defined(roles.find((r) => r.role === "host")).cost);
+
+  const classes = Object.values(contextSources.costByClass).reduce(
+    (n, cost) => n + lowOf(cost),
+    0
+  );
+
+  const rows = contextSources.rows.reduce((n, row) => n + lowOf(row.cost), 0);
+
+  assert.ok(Math.abs(classes - main) < 1e-9);
+
+  // Sources hold more than the usage states, so they take all of the cache cost and no more.
+  const cache =
+    lowOf(contextSources.costByClass.cacheWrite) +
+    lowOf(contextSources.costByClass.cacheRead);
+
+  assert.ok(Math.abs(rows - cache) < 1e-9);
+  assert.ok(rows < main);
+  assert.deepEqual(
+    [contextSources.averageContext, contextSources.largestContext],
+    [800, 900]
+  );
+});
+
+test("diagnostics report: an unpriced main agent leaves the context costs unavailable and keeps the tokens", () => {
+  const { contextSources } = contextOf(contextRun(["unknown-model"]));
+  const unavailable = { state: "unavailable" };
+
+  assert.deepEqual(
+    contextSources.rows.map(({ tokens, cost }) => [tokens, cost]),
+    [
+      [15_000, unavailable],
+      [15_000, unavailable],
+    ]
+  );
+  assert.deepEqual(Object.values(contextSources.costByClass), [
+    unavailable,
+    unavailable,
+    unavailable,
+    unavailable,
+  ]);
 });

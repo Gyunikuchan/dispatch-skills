@@ -183,6 +183,8 @@ export interface ContextCause {
   skill?: string;
   /** The shell command that ran, or the path of the file read. */
   target?: string;
+  /** The name of the tool whose result it is. */
+  tool?: string;
   /** The length of its text, which weighs its share of the new context. */
   textLength: number;
 }
@@ -192,7 +194,11 @@ export interface ContextMessage {
   atMs: number;
   prompt: number;
   cacheWrite: number;
+  cacheRead: number;
   previousOutput: number;
+  toolCalls: number;
+  /** The transcript marks a compaction between the previous message and this one. */
+  compacted: boolean;
   /** What entered the session since the previous message. */
   causes: ContextCause[];
 }

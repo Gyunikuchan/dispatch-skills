@@ -1,6 +1,6 @@
 # Visual-aid & readability guide
 
-Read this when you author or review a visual in a canonical document (`spec`, `design`, `plan` or `diagnostics`). The [authoring rules](quality-bar.md#spec) state the principle; this guide gives the layout and syntax rules.
+Read this when you author or review a visual in a canonical document (`spec`, `design` or `plan`). The [authoring rules](quality-bar.md#spec) state the principle; this guide gives the layout and syntax rules.
 
 ## Decide
 
@@ -33,6 +33,5 @@ Every canonical Markdown document runs one progression: visible orientation and 
 | Spec        | Outcome, orientation visual, REQs, each DEC's Choice and Rationale            | `Spec constraints`, DEC `Options & audit`, `Discussion log`                  |
 | Design      | Boundary view, each AD's **Decision** and **Rationale**                       | AD `Trade-offs & rejected alternatives`, `Increment contract`                |
 | Plan        | Task Map, task behaviour and view, one-line `[SC<n>]` outcomes                | `Worker spec & file changes`, `Agent Details`                                 |
-| Diagnostics | `Summary`, findings, spend by stage, costliest agents, reviewers, follow-ups  | Folds titled by the question they answer                                      |
 
 Label a proposal as proposed, an unrun check as planned or unrun and a missing baseline as missing, so no reader takes one for a verified result.

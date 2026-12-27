@@ -79,17 +79,18 @@ export const stageTimesOf = (
   return times;
 };
 
+type Span = Readonly<{ start: number; end: number }>;
+
 /**
- * The milliseconds that the run waited for the user, by the stage that the clock reads, within `span`.
+ * The times within `span` that the run waited for the user.
  * A wait runs to a message from the end of the work that had started before it. There is none while that work still runs, or after an earlier message of the same gap.
  */
-export const userWaitsOf = (
-  clock: readonly Milestone[],
-  span: { start: number; end: number },
+export const userWaitSpansOf = (
+  span: Span,
   messages: readonly number[],
-  work: readonly { start: number; end: number }[]
+  work: readonly Span[]
 ) => {
-  const waits: Partial<Record<HostStage, number>> = {};
+  const waits: Span[] = [];
   let previous = -Infinity;
 
   for (const atMs of messages.toSorted((a, b) => a - b)) {
@@ -102,17 +103,11 @@ export const userWaitsOf = (
     }
 
     if (previous < workEnd) {
-      const times = stageTimesOf(clock, {
-        start: Math.max(workEnd, span.start),
-        end: Math.min(atMs, span.end),
-      });
+      const start = Math.max(workEnd, span.start);
+      const end = Math.min(atMs, span.end);
 
-      for (const stage of STAGE_ORDER) {
-        const ms = times[stage];
-
-        if (ms !== undefined) {
-          waits[stage] = (waits[stage] ?? 0) + ms;
-        }
+      if (end > start) {
+        waits.push({ start, end });
       }
     }
 
@@ -120,6 +115,66 @@ export const userWaitsOf = (
   }
 
   return waits;
+};
+
+/** The milliseconds of the waits for the user within `span`, by the stage that the clock reads. */
+export const userWaitsOf = (
+  clock: readonly Milestone[],
+  span: Span,
+  messages: readonly number[],
+  work: readonly Span[]
+) => {
+  const waits: Partial<Record<HostStage, number>> = {};
+
+  for (const wait of userWaitSpansOf(span, messages, work)) {
+    const times = stageTimesOf(clock, wait);
+
+    for (const stage of STAGE_ORDER) {
+      const ms = times[stage];
+
+      if (ms !== undefined) {
+        waits[stage] = (waits[stage] ?? 0) + ms;
+      }
+    }
+  }
+
+  return waits;
+};
+
+/** The milliseconds of `span` that at least one of `spans` covers. */
+const coveredMs = (spans: readonly Span[], span: Span) => {
+  let covered = 0;
+  let until = span.start;
+
+  for (const { start, end } of spans.toSorted((a, b) => a.start - b.start)) {
+    const from = Math.max(start, until);
+    const to = Math.min(end, span.end);
+
+    if (to > from) {
+      covered += to - from;
+      until = to;
+    }
+  }
+
+  return covered;
+};
+
+/** The time of `span` without the waits, split in this order: an agent ran, else a toolkit call ran, else the main agent alone. */
+export const workingTimeOf = (
+  span: Span,
+  waits: readonly Span[],
+  agents: readonly Span[],
+  calls: readonly Span[]
+) => {
+  const waited = coveredMs(waits, span);
+  const delegated = coveredMs([...waits, ...agents], span);
+  const busy = coveredMs([...waits, ...agents, ...calls], span);
+
+  return {
+    agentsMs: delegated - waited,
+    toolkitMs: busy - delegated,
+    mainMs: span.end - span.start - busy,
+  };
 };
 
 export const phaseAt = (phases: readonly PhaseMilestone[], ms: number) => {

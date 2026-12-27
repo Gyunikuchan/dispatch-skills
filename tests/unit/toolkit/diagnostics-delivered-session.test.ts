@@ -6,6 +6,7 @@ import { test } from "node:test";
 
 import { parseJson } from "../../../skills/dispatch/scripts/lib/json.ts";
 import { hostThreadOf } from "../../../skills/dispatch/scripts/toolkit/capture-store.ts";
+import { parseDiagnostics } from "../../../skills/dispatch/scripts/toolkit/domain/diagnostics-json.ts";
 import { launchDigest } from "../../../skills/dispatch/scripts/toolkit/domain/dispatch-role.ts";
 import { appendRecords } from "../../../skills/dispatch/scripts/toolkit/ledger-append.ts";
 import { FILE_PLAN } from "../../helpers/artifacts.ts";
@@ -24,7 +25,6 @@ import { minimalConfig } from "../../helpers/skill-copy.ts";
 import { writeStory } from "../../helpers/story.ts";
 import { usageFs } from "../../helpers/usage-fs.ts";
 import { diagnosedSession } from "./helpers/diagnosed-session.ts";
-import { reportRow } from "./helpers/report-table.ts";
 import { resumeSession } from "./helpers/resume-session.ts";
 import { patchManifest, writeCapture, captureBody } from "./helpers/session.ts";
 
@@ -267,18 +267,28 @@ const designWithIncrements = async (windows: [number, number][]) => {
 
     await expectCall(f, 0, ["diagnostics", "render", "--session", dir]);
 
-    return fs.readFileSync(path.join(dir, "diagnostics.md"), "utf-8");
+    const stored = parseDiagnostics(
+      fs.readFileSync(path.join(dir, "diagnostics.json"), "utf-8")
+    );
+
+    assert.ok("report" in stored);
+
+    return stored.report;
   };
 
   return { f, designName, increments, render };
 };
 
-const stageTokens = (report: string) =>
-  Number(
-    reportRow(report, "### Spend & Turns by Stage", { Stage: "spec" })[
-      "Tokens (all classes)"
-    ]
-  );
+type Report = Awaited<
+  ReturnType<Awaited<ReturnType<typeof designWithIncrements>>["render"]>
+>;
+
+const stageTokens = (report: Report) => {
+  const tokens = report.stages?.find((row) => row.stage === "spec")?.tokens;
+  assert.ok(tokens && "value" in tokens);
+
+  return tokens.value;
+};
 
 // Host rows: 11, 22, 33, 44 and 55 tokens at 1500, 3000, 3500, 4000 and 5000. Subagent rows sit in 3000..4000.
 const hostTranscript = (...extra: string[]) =>
@@ -326,36 +336,51 @@ test("a design report counts a host session once with its increment report and l
     [standalone, ""],
     [combined, "run 2 "],
   ] as const) {
-    assert.match(
-      report,
-      new RegExp(`\\| spec \\| host \\| ${run}host-1 \\| host \\|`, "u")
-    );
-    assert.match(
-      report,
-      new RegExp(
-        `\\| spec \\| subagent \\| ${run}subagent-1 \\| child-orchestrator \\|`,
-        "u"
-      )
-    );
-    assert.match(
-      report,
-      new RegExp(
-        `\\| spec \\| subagent \\| ${run}subagent-2 \\| writer \\| m \\| — \\| claude-assistant-message \\| 2 \\|`,
-        "u"
-      )
-    );
-    assert.match(
-      report,
-      /\| Orchestrator \|[^\n]*\| 143 \|[^\n]*child-orchestrator/u
+    const responseOf = (agent: string) =>
+      report.agents?.responseRows?.find(
+        (row) =>
+          row.stage === "spec" &&
+          row.agent?.state === "value" &&
+          row.agent.value === `${run}${agent}`
+      );
+
+    assert.partialDeepStrictEqual(responseOf("host-1"), {
+      role: "host",
+      dispatchRole: "host",
+    });
+    assert.partialDeepStrictEqual(responseOf("subagent-1"), {
+      role: "subagent",
+      dispatchRole: "child-orchestrator",
+    });
+    assert.partialDeepStrictEqual(responseOf("subagent-2"), {
+      role: "subagent",
+      dispatchRole: "writer",
+      model: { state: "value", value: "m" },
+      cost: { state: "unavailable" },
+      basis: "claude-assistant-message",
+      observed: { state: "exact", value: 2 },
+    });
+
+    const orchestrator = report.tiers?.find(
+      (row) => row.tier === "orchestrator"
     );
 
+    assert.deepEqual(orchestrator?.tokens, { state: "exact", value: 143 });
+    assert.deepEqual(orchestrator?.roles, ["child-orchestrator"]);
+
     // The advisor call keeps its parent's agent, role and tier, and adds no turn.
-    assert.match(
-      report,
-      new RegExp(
-        `\\| ${run}subagent-2 \\| [^|]+ \\| writer \\| coding \\| claude \\| [^|]*advisor-model \\(advisor\\) —`,
-        "u"
-      )
+    const advisedDriver = report.costDrivers?.find(
+      (row) => row.agent === `${run}subagent-2`
+    );
+
+    assert.partialDeepStrictEqual(advisedDriver, {
+      dispatchRoles: ["writer"],
+      tiers: ["coding"],
+      platform: "claude",
+    });
+    assert.partialDeepStrictEqual(
+      advisedDriver?.models?.filter((used) => used.advisor === true),
+      [{ model: "advisor-model" }]
     );
   }
 });
@@ -379,5 +404,5 @@ test("parallel increments with overlapping windows count a shared row once", asy
 
   // All six host rows count once: 11 + 22 + 33 + 44 + 99 + 55.
   assert.equal(stageTokens(combined), 264);
-  assert.match(combined, /- Runs: 3 /u);
+  assert.equal(combined.summary?.runs, 3);
 });

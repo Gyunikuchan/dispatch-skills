@@ -641,7 +641,7 @@ const written = (id: string, at: number, cacheWrite: number, read: number) =>
     },
   });
 
-const contextTokens = (excluded: boolean) => {
+const contextSharesOf = (excluded: boolean) => {
   const { contextSources } = readRaw(
     "claude",
     {
@@ -665,11 +665,23 @@ const contextTokens = (excluded: boolean) => {
     })
   );
 
-  return defined(contextSources).rows.reduce((n, row) => n + row.tokens, 0);
+  const { turns, rows } = defined(contextSources);
+
+  return [
+    turns,
+    rows.reduce((n, row) => n + row.tokens, 0),
+    rows.reduce((n, row) => n + row.rereadTokens, 0),
+  ];
 };
 
 test("context that another run's window counts adds to no source of this run", () => {
-  assert.deepEqual([contextTokens(false), contextTokens(true)], [400, 300]);
+  assert.deepEqual(
+    [contextSharesOf(false), contextSharesOf(true)],
+    [
+      [2, 400, 100],
+      [1, 300, 0],
+    ]
+  );
 });
 
 const userLine = (at: number, content: unknown = "go on") =>
@@ -691,12 +703,12 @@ const questionLine = (id: string, at: number) =>
     },
   });
 
-const waitingRun = (withUnread: boolean) => {
+const waitingRun = (fault?: "unread session" | "unparsed subagent line") => {
   const f = sessionFixture({ memory: true });
   hostCapture(f, "a", 200, 1000);
   hostCapture(f, "a", 20_000, 21_000);
 
-  if (withUnread) {
+  if (fault === "unread session") {
     hostCapture(f, "gone", 1000, 1100);
   }
 
@@ -715,7 +727,11 @@ const waitingRun = (withUnread: boolean) => {
         ],
         // The subagent runs one long command between its two calls.
         agents: {
-          worker: [usageLine("w1", 4000, 1, 1), usageLine("w2", 10_000, 1, 1)],
+          worker: [
+            usageLine("w1", 4000, 1, 1),
+            ...(fault === "unparsed subagent line" ? ["{"] : []),
+            usageLine("w2", 10_000, 1, 1),
+          ],
         },
       },
     })
@@ -723,17 +739,28 @@ const waitingRun = (withUnread: boolean) => {
 };
 
 test("an answer and a message end a wait, and time with a running subagent is none", () => {
-  const facts = waitingRun(false);
+  const facts = waitingRun();
 
   // 1500 to the answer at 3000, and from the subagent's last call to the message at 14 000.
   assert.deepEqual(facts.userWaits, { spec: 1500 + 4000 });
   assert.equal(facts.usageUntil, 21_000);
+  // The subagent runs 6000 ms and the two calls 1800 ms of the 20 800 ms span.
+  assert.deepEqual(facts.workingTime, {
+    agentsMs: 6000,
+    toolkitMs: 1800,
+    mainMs: 7500,
+  });
 });
 
 test("an unread host session leaves the waiting time unmeasured", () => {
-  const facts = waitingRun(true);
+  const facts = waitingRun("unread session");
 
   assert.equal(facts.unreadHostSessions, 1);
   assert.ok(facts.stageTimes);
   assert.equal(facts.userWaits, undefined);
+  assert.equal(facts.workingTime, undefined);
+});
+
+test("a subagent transcript read in part leaves the working-time split unmeasured", () => {
+  assert.equal(waitingRun("unparsed subagent line").workingTime, undefined);
 });

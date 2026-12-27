@@ -61,6 +61,7 @@ import {
   someOf,
 } from "./gate.ts";
 import type { FieldsOf, Gate, Infer } from "./gate.ts";
+import { TOOL_LABEL_NAMES } from "./host-context.ts";
 import type { ContextRow, ContextSources } from "./host-context.ts";
 import type {
   HostResponseAggregate,
@@ -460,9 +461,10 @@ const CONTEXT_GROUPS = [
   "mixed-or-unknown",
 ] as const;
 
-/** Only a toolkit action or a shipped rule path can be a name, so no other text reaches the report. */
+/** Only a toolkit action, a shipped rule path or a tool label can be a name, so no other text reaches the report. */
 const contextName: Gate<string> = (raw) =>
-  typeof raw === "string" && (isToolAction(raw) || COMPONENTS.has(raw))
+  typeof raw === "string" &&
+  (isToolAction(raw) || COMPONENTS.has(raw) || TOOL_LABEL_NAMES.has(raw))
     ? raw
     : undefined;
 
@@ -471,11 +473,18 @@ const contextRow: Gate<ContextRow> = object({
   name: optional(contextName),
   tokens: count,
   calls: count,
+  rereadTokens: count,
 } satisfies FieldsOf<ContextRow>);
 
 const contextSources: Gate<ContextSources> = object({
   rows: listOf(contextRow),
   rewritten: count,
+  turns: count,
+  averageContext: count,
+  largestContext: count,
+  compactions: count,
+  toolTurns: count,
+  singleCallTurns: count,
 } satisfies FieldsOf<ContextSources>);
 
 export const hostUsage: Gate<HostUsageFacts> = refine(

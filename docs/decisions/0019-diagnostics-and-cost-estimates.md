@@ -2,17 +2,17 @@
 
 - **Status**: Accepted
 - **Date**: 2026-11-15
-- **Updated**: 2026-12-26
+- **Updated**: 2026-12-27
 - **Audience**: Maintainers
 - **Absorbs**: ADR 0020 (diagnostics.json)
 
 ## Context
 
-Maintainers tune routing (cheaper explorer, utility and writer models) for efficiency, but raw token counts hide a 5× to 50× spread in model rates and prompt-size pricing tiers. Host transcripts and platform delegate output count usage differently, and route prefixes and version suffixes hinder model matching. Agents that analyse a run cannot work from Markdown tables, and a finding must name the agent or review that caused it.
+Maintainers tune routing (cheaper explorer, utility and writer models) for efficiency, but raw token counts hide a 5× to 50× spread in model rates and prompt-size pricing tiers. Host transcripts and platform delegate output count usage differently, and route prefixes and version suffixes hinder model matching. A finding must name the agent or review that caused it. The maintainer acts on reports that users share: a fresh agent on another machine, with no session folder, transcript, configuration or repository, and it pays for every byte it reads.
 
 ## Decision
 
-[Diagnostics format](../../skills/dispatch/references/diagnostics-format.md) owns the report layout, columns, field semantics, JSON contract, markers and reasons. The decisions below give the why.
+[Diagnostics format](../../skills/dispatch/references/diagnostics-format.md) owns how figures are estimated, their limits, the JSON keys and states, and the gap reasons; the report states its own layout. The decisions below give the why.
 
 ### Recording and the setting
 
@@ -36,27 +36,35 @@ Maintainers tune routing (cheaper explorer, utility and writer models) for effic
 - **Aggregator routes:** The [refresh-pricing skill](../../.agents/skills/refresh-pricing/SKILL.md) owns how to price them, and why.
 - **Ranges over guesses:** Where the data cannot fix a tier or cache lifetime, the report shows a range with a named reason.
 
-### One model, two formatters
+### A digest for agents over a complete JSON
 
-- **One compacted model:** `diagnostics.md` and `diagnostics.json` format the same report model, so a JSON number is the value that the table cell formats.
-- **No compatibility promise across schema versions:** A reader takes one version and checks it and `truncated` first. The triage retro view reads only two keys whose shape every version shares, so it reads any version.
+- **Agents are the only reader:** People read the [walkthrough page](0027-portable-html-walkthrough.md). One reader allows one layout: no folds, glossary or first screen.
+- **Each fact once:** `diagnostics.md` states each figure and finding once, cuts small rows with a line that gives their number and total, and names the JSON key with all rows. It states the Dispatch build, the system and the settings that shaped the run, because a shared report's reader cannot look them up.
+- **One report model:** `diagnostics.json` holds every row of that model and the full configuration, so the size of the Markdown never removes data. No size cap or compaction: the section cuts bound the digest.
+- **Rejected: keep a first screen for people.** It serves both readers and keeps the repeated tables; the walkthrough page serves people.
+- **Rejected: only remove the duplicates.** It needs no second step and stays several times larger, and most rows never lead to a fix.
+- **No compatibility promise across schema versions:** A reader takes one version and skips a stored `truncated: true` report, which an earlier build cut. The triage retro view reads only two keys of the report whose shape every version shares, so it reads any version.
 - **Explicit value states:** A lower bound, an unavailable value and a not-applicable value are separate states, never a formatted string or a bare `0`.
 - **Never stale:** No JSON from an earlier render stays beside a newer report, and a failed JSON write never loses the report.
-- **Byte cut as a guard:** Lists that compaction cannot fold have caps with an omitted count, so the cut does not fire for the measured fixtures.
+
+### Cost of the main agent's context
+
+- **Why:** The main agent is often the largest cost, and context is paid again on every later call, so new tokens alone rank the sources wrongly.
+- **Estimate:** Each source costs its first write plus its share of each later cache read until a compaction, at the main agent's average rates, so the sources never add up to more than its cost. Built-in tools are named; other tools share one name, so no command, path or server name is recorded.
+- **Claude Code only:** The split needs per-message context from the transcript; other hosts read as not measured.
+- **Rejected: metrics for repeated reads and the largest single results.** Measured repeats are too small to matter, and the host already caps result size.
 
 ### Attribution and layout
 
 - **Count once:** Each usage row counts in one run, and a host session that another captured session spawned is read once, so no usage counts twice. Copilot stays a documented telemetry gap there.
-- **Cost survives compaction:** Cost totals sit in visible executive sections ahead of the collapsed breakdowns.
 - **Reconciliation never blocks:** A failed check between independent sources adds a Coverage warning, because a telemetry gap must not lose the report.
 - **Tier rollup:** Spend rolls up by Dispatch tier, so a maintainer sees which tier tuning moves.
 - **Reviewer yield:** Raised findings measure thoroughness, accepted and exclusive issues measure usefulness, and a cumulative total compares fairly only beside the rounds behind it.
-- **Shared columns:** The Role, Tier and Stage tables share their columns, so a reader compares one measure across them. A cache-read share column is left out because it nearly repeats `Cache hit`.
-- **Rejected: attributing host and subagent spend to a phase by time.** Phase spans can overlap and leave gaps, so it guesses; that spend is not in the Phases table. A follow-up differs: its borders are recorded and its spans never overlap, so each turn falls in at most one.
-- **Stages say what the work was, the Follow-ups table says when:** A follow-up holds several kinds of work, so `lite review` is a stage of its own and the table splits each follow-up by stage. One `follow-up` stage would hide the lite-review and walkthrough parts.
+- **Rejected: attributing host and subagent spend to a phase by time.** Phase spans can overlap and leave gaps, so it guesses; that spend is not in the `phases` rows. A follow-up differs: its borders are recorded and its spans never overlap, so each turn falls in at most one.
+- **Stages say what the work was, follow-up rows say when:** A follow-up holds several kinds of work, so `lite review` is a stage of its own and each follow-up splits by stage. One `follow-up` stage would hide the lite-review and walkthrough parts.
 - **A follow-up starts at the user's request:** Reading and thinking about the request belong to its cost, while the closing report of the delivery before it and earlier talk do not.
 - **Walkthrough turns come from recorded renders:** The walkthrough step has no fixed place in a run, so a time window misses story writing, and transcript text also matches mentions of a render and needs a reader per platform. Recording the render and the story write time needs only the time of each turn.
-- **One driver row per agent:** A row per agent and stage splits one costly agent into rows that each look small. Cost parts show what to change.
+- **One driver row per agent in the JSON:** A row per agent and stage alone splits one costly agent into rows that each look small, so `costDrivers` keeps the agent with its stage groups; the digest prints rows per stage, to show where an agent spent.
 - **Notes first, then findings by stake:** A retro note names a cause and a file to change, while an automatic finding names a symptom. Among automatic findings, an order by category puts seconds of lost time above most of a run's cost.
 - **No host cost finding:** It fired in every run and repeated the cost tables, and Dispatch controls neither the host's brief nor its model.
 - **Review names, not keys:** A review key leads the reader to no file, and its folder name can hold private text, so a review prints as its kind and number.
@@ -89,7 +97,7 @@ Maintainers tune routing (cheaper explorer, utility and writer models) for effic
 ## Consequences
 
 - Maintainers compare estimated dollar cost across phases, platforms, roles, models and efforts, and see each approximation or telemetry gap.
-- Agents read rows, numbers, value states and findings as data; each finding lists the reviews and attempts it cites.
+- An agent triages a shared report from `diagnostics.md` alone, and asks for `diagnostics.json` for more rows; each finding in it lists the reviews and attempts it cites.
 - A re-render after the host deleted old transcripts loses host spend; a longer transcript retention keeps old sessions re-renderable.
 - Roles on Codex, which encrypts the launch prompt, and of agents that a child orchestrator launched in its own session show `unknown`; the increment session's report has the latter.
 - `diagnostics.json` has no run-time size cap.

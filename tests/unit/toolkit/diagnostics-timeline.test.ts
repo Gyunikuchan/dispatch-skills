@@ -1005,7 +1005,7 @@ test("reviewers and a verifier lead count to the stage they serve, stage times s
     stageMin(36) - stageMin(4)
   );
 
-  const { model, text } = renderDiagnostics(
+  const { model } = renderDiagnostics(
     [facts],
     resolvePricing(PRICES, undefined)
   );
@@ -1018,10 +1018,6 @@ test("reviewers and a verifier lead count to the stage they serve, stage times s
 
   assert.ok("low" in walkthrough.cost);
   assert.deepEqual(walkthrough.timeMs, { state: "unavailable" });
-  assert.match(
-    text,
-    /Host cost counts to the stage that was open at that time\. Walkthrough work is counted on its own/u
-  );
 });
 
 const rulingRow = (seq: number, minutes: number) =>

@@ -18,7 +18,9 @@ import { serializeDiagnostics } from "../../skills/dispatch/scripts/toolkit/doma
 import { renderDiagnostics } from "../../skills/dispatch/scripts/toolkit/domain/diagnostics-render.ts";
 import { EMPTY_RUN, facts, invocation } from "../helpers/run-facts.ts";
 
-const { schemaVersion } = serializeDiagnostics({ truncated: true });
+const { schemaVersion } = serializeDiagnostics(
+  renderDiagnostics([EMPTY_RUN]).model
+);
 
 const unchanged: ChangedSince = () => ({ state: "no" });
 
@@ -273,6 +275,45 @@ test("triage reads the run start from provenance and falls back to the folder ti
     invalid && "skipped" in invalid ? invalid.skipped : "",
     /^malformed: /u
   );
+});
+
+test("triage reads a report stored in the old form and one in the new form", () => {
+  const component = "scripts/toolkit/records.ts";
+
+  const { model } = renderDiagnostics([
+    facts({
+      observations: [
+        {
+          id: "o1",
+          component,
+          category: "instruction-clarity",
+          evidence: "a reply template omits a value",
+          impact: "a second turn",
+          proposedFix: "list the values",
+        },
+      ],
+    }),
+  ]);
+
+  const { ports } = fakePorts({
+    files: {
+      // The old form counts the rows that its caps left out.
+      "root/20261201T0000Z-old/diagnostics.json": JSON.stringify({
+        schemaVersion,
+        truncated: false,
+        findings: [finding("o1", component)],
+        omitted: { costDrivers: 0, followUpRows: 2 },
+      }),
+      "root/20261201T0100Z-new/diagnostics.json": JSON.stringify(
+        serializeDiagnostics(model)
+      ),
+    },
+  });
+
+  assert.deepEqual(firstRow(loadSessions(ports, "root"))?.sessions, [
+    "20261201T0000Z-old",
+    "20261201T0100Z-new",
+  ]);
 });
 
 test("triage lists skipped sessions with reasons", () => {

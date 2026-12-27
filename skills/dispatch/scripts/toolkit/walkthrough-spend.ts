@@ -38,6 +38,9 @@ type StageValues = StageRow["value"];
 
 type Summary = ReportData["summaryValues"];
 
+/** The follow-ups that the page lists; one line counts the rest. */
+const FOLLOW_UPS_LISTED = 20;
+
 /** The agents that the fold lists; one line sums the rest. */
 const AGENTS_LISTED = 7;
 
@@ -445,39 +448,37 @@ const stageList = (stageRows: ReportData["stageRows"], summary: Summary) => {
   ];
 };
 
-const followUps = ({ followUpCut }: ReportData) => {
-  if (followUpCut.kept.length === 0) {
+const followUps = ({ followUps: all }: ReportData) => {
+  if (all.length === 0) {
     return [];
   }
 
-  const lines = followUpCut.kept.map(
-    ({ value: { followUp, state, cost, requestToCommitMs }, lowerBound }) => {
-      const span =
-        requestToCommitMs.state === "notApplicable"
-          ? "no commit"
-          : `${countText(requestToCommitMs, formatDuration)} from request to commit`;
+  const omitted = all.length - FOLLOW_UPS_LISTED;
 
-      return el(
-        "li",
-        {},
-        `Change ${followUp}, ${FOLLOW_UP_WORDS[state]}: cost `,
-        ...markedCost(cost, lowerBound),
-        `, ${span}`
-      );
-    }
-  );
+  const lines = all
+    .slice(0, FOLLOW_UPS_LISTED)
+    .map(
+      ({ value: { followUp, state, cost, requestToCommitMs }, lowerBound }) => {
+        const span =
+          requestToCommitMs.state === "notApplicable"
+            ? "no commit"
+            : `${countText(requestToCommitMs, formatDuration)} from request to commit`;
+
+        return el(
+          "li",
+          {},
+          `Change ${followUp}, ${FOLLOW_UP_WORDS[state]}: cost `,
+          ...markedCost(cost, lowerBound),
+          `, ${span}`
+        );
+      }
+    );
 
   return [
     el("h3", {}, "Changes after delivery"),
     el("ul", {}, ...lines),
-    ...(followUpCut.omitted > 0
-      ? [
-          el(
-            "p",
-            {},
-            `${plural(followUpCut.omitted, "more change")} not listed.`
-          ),
-        ]
+    ...(omitted > 0
+      ? [el("p", {}, `${plural(omitted, "more change")} not listed.`)]
       : []),
   ];
 };

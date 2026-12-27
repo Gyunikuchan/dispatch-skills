@@ -3,7 +3,7 @@ import { escapeRegExp } from "../lib/escape-regexp.ts";
 import { toPosixPath } from "../lib/fs-ext.ts";
 import { STATE_DIR } from "../lib/session-paths.ts";
 import type { Coverage } from "./coverage.ts";
-import { readingOrder } from "./delivered-diff.ts";
+import { lineTotal, readingOrder } from "./delivered-diff.ts";
 import { el, styleElement } from "./domain/html.ts";
 import type { HtmlElement, HtmlNode } from "./domain/html.ts";
 import type { DeliveredFile } from "./domain/patch.ts";
@@ -684,11 +684,6 @@ const GROUP_TITLES = {
   tests: "Tests",
   generated: "Generated",
 } as const;
-
-const lineTotal = (
-  files: readonly DeliveredFile[],
-  side: "added" | "removed"
-) => files.reduce((sum, file) => sum + (file[side] ?? 0), 0);
 
 const groupHeading = (title: string, files: readonly DeliveredFile[]) => [
   `${title} `,

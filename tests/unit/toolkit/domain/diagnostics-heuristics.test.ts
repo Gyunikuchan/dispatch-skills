@@ -663,13 +663,13 @@ test("H8 emits one finding per refusal class and names its refusal as the fix lo
   ]);
 
   for (const item of found) {
-    assert.match(item.proposedFix, /host transcript/u);
+    assert.match(item.proposedFix, /ask the user for/u);
   }
 
   assert.match(
     defined(found.find((item) => item.evidence.includes("approval-stale")))
       .proposedFix,
-    /`ledger append` refusal `approval-stale` in the host transcript/u
+    /`ledger append` refusal `approval-stale`; its message was not stored, so ask the user for that refusal text/u
   );
 
   // Messages split a tool, action and reason code into classes by their stable prefix.
@@ -691,6 +691,53 @@ test("H8 emits one finding per refusal class and names its refusal as the fix lo
       .proposedFix,
     /`check run` refusal `invalid-input` \("Missing required key"\)/u
   );
+});
+
+test("no finding tells the reader to read a local log, transcript, brief or ledger without asking the user for it", () => {
+  const outcomes: InvocationFacts["outcome"][] = [
+    "quota",
+    "capacity",
+    "timeout",
+    "blocked",
+    "model-not-found",
+    "model-not-loaded",
+    "context-overflow",
+    "auth",
+    "buffer",
+    "empty-output",
+    "refusal",
+    "launch-error",
+  ];
+
+  const found = unpricedFindings(
+    facts({
+      invocations: [
+        ...outcomes.flatMap((outcome) => repeated({ outcome })),
+        ...repeated({ outcome: "ok", validationOutcome: "no-report" }),
+      ],
+      reviews: [
+        reviewRow({ phase: "review", round: 1, accepted: 1, rejected: 3 }),
+      ],
+      rejectedTools: [
+        ...rejections("check", "run", "invalid-input"),
+        ...rejections("ledger", "append", "approval-stale"),
+      ],
+      relaunches: 2,
+    })
+  );
+
+  for (const source of ["H1", "H3", "H8", "H9"]) {
+    assert.notEqual(only(found, source).length, 0, `${source} fires`);
+  }
+
+  const readsLocalEvidence =
+    /\b(?:read|inspect|open)\b.*\b(?:logs?|transcripts?|briefs?|ledgers?)\b/iu;
+
+  for (const item of found) {
+    if (readsLocalEvidence.test(item.proposedFix)) {
+      assert.match(item.proposedFix, /ask the user for/u, item.source);
+    }
+  }
 });
 
 test("H2 reports no continuation label for a past-cap round whose recurrences were all accepted", () => {

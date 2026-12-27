@@ -180,7 +180,7 @@ const toolCause = (use: JsonObject | undefined): CauseFacts => {
   const input = row(use?.["input"]);
 
   if (tool === "Skill" && typeof input?.["skill"] === "string") {
-    return { kind: "tool-result", skill: input["skill"] };
+    return { kind: "tool-result", tool, skill: input["skill"] };
   }
 
   const target =
@@ -190,6 +190,7 @@ const toolCause = (use: JsonObject | undefined): CauseFacts => {
 
   return {
     kind: "tool-result",
+    ...(typeof tool === "string" && { tool }),
     ...(typeof target === "string" && { target }),
   };
 };
@@ -250,6 +251,7 @@ const attachmentCauses = (entry: JsonObject): ContextCause[] => {
 const causeCollector = () => {
   const uses = new Map<unknown, JsonObject>();
   let pending: ContextCause[] = [];
+  let compacted = false;
 
   return {
     called(content: readonly unknown[]) {
@@ -262,6 +264,12 @@ const causeCollector = () => {
       }
     },
     received(entry: JsonObject) {
+      if (entry["type"] === "system") {
+        compacted ||= entry["subtype"] === "compact_boundary";
+
+        return;
+      }
+
       if (entry["type"] === "attachment") {
         pending.push(...attachmentCauses(entry));
 
@@ -296,8 +304,9 @@ const causeCollector = () => {
       }
     },
     take() {
-      const taken = pending;
+      const taken = { causes: pending, compacted };
       pending = [];
+      compacted = false;
 
       return taken;
     },
@@ -320,26 +329,30 @@ const contextMessagesOf = (
   messages: readonly {
     time: RecordTime;
     calls: ClaudeCalls;
-    causes: ContextCause[];
+    entered: Pick<ContextMessage, "causes" | "compacted">;
+    toolCalls: number;
   }[]
 ): ContextMessage[] => {
   let previousOutput = 0;
 
-  return messages.map(({ time, calls, causes }) => {
+  return messages.map(({ time, calls, entered, toolCalls }) => {
     const last = calls.main.at(-1);
 
     const message = {
       atMs: time.atMs,
       prompt: last ? promptOf(last) : 0,
       cacheWrite: 0,
+      cacheRead: 0,
       previousOutput,
-      causes,
+      toolCalls,
+      ...entered,
     };
 
     previousOutput = 0;
 
     for (const call of calls.main) {
       message.cacheWrite += call.cacheWrite ?? 0;
+      message.cacheRead += call.cacheRead ?? 0;
       previousOutput += call.output;
     }
 
@@ -392,7 +405,7 @@ const parseTranscript = (text: string, gap: (count?: number) => void) => {
       effort: string | null;
       calls: ClaudeCalls;
       surcharged: boolean;
-      causes: ContextCause[];
+      entered: Pick<ContextMessage, "causes" | "compacted">;
     }
   >();
 
@@ -414,7 +427,7 @@ const parseTranscript = (text: string, gap: (count?: number) => void) => {
 
     const time = recordTime(entry["timestamp"]);
 
-    if (entry["type"] === "attachment") {
+    if (entry["type"] === "attachment" || entry["type"] === "system") {
       causes.received(entry);
       continue;
     }
@@ -483,10 +496,12 @@ const parseTranscript = (text: string, gap: (count?: number) => void) => {
       effort: typeof entry["effort"] === "string" ? entry["effort"] : null,
       calls,
       surcharged: isSurcharged(message["usage"]),
-      // A `<synthetic>` record is no API call, so its causes stay for the next one.
-      causes:
-        messages.get(id)?.causes ??
-        (model === "<synthetic>" ? [] : causes.take()),
+      // A `<synthetic>` record is no API call, so what entered stays for the next one.
+      entered:
+        messages.get(id)?.entered ??
+        (model === "<synthetic>"
+          ? { causes: [], compacted: false }
+          : causes.take()),
     });
   }
 
@@ -526,7 +541,11 @@ const parseTranscript = (text: string, gap: (count?: number) => void) => {
   });
 
   const context = contextMessagesOf(
-    [...messages.values()].filter(({ model }) => model !== "<synthetic>")
+    [...messages].flatMap(([id, message]) =>
+      message.model === "<synthetic>"
+        ? []
+        : [{ ...message, toolCalls: tools.count(id) }]
+    )
   );
 
   return { calls, prompts, answers, context };

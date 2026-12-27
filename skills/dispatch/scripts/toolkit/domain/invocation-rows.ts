@@ -74,7 +74,7 @@ const modelOf = (i: InvocationFacts) => {
     : i.model;
 };
 
-/** The attempt id of an invocation: its ordinal in the appendix, which prints every row of the run in order. */
+/** The attempt id of an invocation: its ordinal in the run's `invocations` rows. */
 export const attemptIdOf = (run: RunFacts, i: InvocationFacts) =>
   String(run.invocations.indexOf(i) + 1);
 

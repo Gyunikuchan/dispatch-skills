@@ -7,13 +7,13 @@ import type {
   ReconcileValues,
   SummaryValues,
 } from "./diagnostics-types.ts";
-import { num } from "./format.ts";
-import { cappedText, plainText } from "./report-values.ts";
+import { DASH, num } from "./format.ts";
+import { plainText } from "./report-values.ts";
 import { plural } from "./sanitize.ts";
 
 const PARTIAL_COVERAGE = "- Coverage warning: partial";
 
-export const collectionCountsText = (collection: CollectionHealthValues) =>
+const collectionCountsText = (collection: CollectionHealthValues) =>
   `corrupt ${num(collection.corrupt)} · unreadable ${num(collection.unreadable)} · incomplete ${num(collection.incomplete)} · storage-failed ${num(collection.storageFailed)}`;
 
 interface WarningFacts {
@@ -22,7 +22,6 @@ interface WarningFacts {
   cover: CostCoverage;
   reconcile: readonly ReconcileValues[];
   provenance: ProvenanceValues;
-  hostCut: Parameters<typeof cappedText>[0];
   summaryValues: Pick<SummaryValues, "surchargedCalls">;
 }
 
@@ -49,8 +48,7 @@ export const warningsOf = ({
   pricer,
   cover: { coverage, rateBasis },
   reconcile,
-  provenance: { collection, retroState },
-  hostCut,
+  provenance: { collection, retroState, hosts },
   summaryValues,
 }: WarningFacts): Warning[] => {
   const overrides = rateBasis.originCounts.override;
@@ -87,7 +85,7 @@ export const warningsOf = ({
     )
       ? [
           {
-            line: `- Host warning: ${cappedText(hostCut)}`,
+            line: `- Host warning: ${hosts.join(", ") || DASH}`,
             detail: true as const,
           },
         ]

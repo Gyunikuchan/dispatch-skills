@@ -101,7 +101,7 @@ Note script faults; conflicting, stale, missing or guessed rules; misleading ref
 
 Add one item per grounding round (request, scope, increment): id `grounding-<phase>`, component `references/grounding.md`, category `information-access`, evidence `changed <n>, missed <n>, host <model>, explorer <model>; <main fact>`. It takes no `rule`. `changed` counts facts that altered a REQ, DEC, scope or plan; `missed`, facts a later step found wrong or absent in the round's result, without the items the result listed as not covered. `impact` and `proposedFix` say what the main fact changed or suggests.
 
-Report only Dispatch issues, with fixes that hold on any repository, and no user source, objective, absolute paths, URLs, emails, UUIDs or secrets. Collection failures never stop the workflow.
+The maintainer may have only the report, so each note must make sense without this session's files. Report only Dispatch issues, with fixes that hold on any repository, and no user source, objective, absolute paths, URLs, emails, UUIDs or secrets. Collection failures never stop the workflow.
 
 ## Increment instructions
 
