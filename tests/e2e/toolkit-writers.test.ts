@@ -101,7 +101,7 @@ describe("toolkit writer worktrees", () => {
     assert.equal(r.git(["status", "--porcelain"], cwd), "");
     assert.equal(
       r.git(["log", "-1", "--format=%s"], cwd),
-      "chore(dispatch): T1 launch 1"
+      "chore(dispatch): land T1 launch 1"
     );
     assert.deepEqual(
       r

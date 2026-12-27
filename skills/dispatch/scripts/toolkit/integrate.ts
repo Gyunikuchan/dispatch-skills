@@ -247,7 +247,10 @@ export const continueIntegration = async (ctx: HandlerContext) => {
     const unmerged = await unmergedPaths(ctx.deps, cwd);
 
     if (unmerged.length > 0) {
-      refuse("unresolved-conflict");
+      refuse(
+        "unresolved-conflict",
+        `Resolve and stage each path in the integration worktree, then rerun: ${JSON.stringify({ paths: unmerged })}`
+      );
     }
 
     await gitOk(ctx.deps, cwd, ["add", "-A"]);

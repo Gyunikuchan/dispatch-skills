@@ -7,6 +7,7 @@ import { parseConfig } from "../lib/config.ts";
 import { nodeErrorCode } from "../lib/fs-ext.ts";
 import { sortedJson } from "../lib/json.ts";
 import type { JsonObject } from "../lib/json.ts";
+import { DEFAULT_LEVEL } from "../lib/level.ts";
 import type { Level } from "../lib/level.ts";
 import { writeAtomic, writeJsonAtomic } from "../lib/node-fs-ext.ts";
 import type { PlatformId } from "../lib/platform-registry.ts";
@@ -80,7 +81,6 @@ import {
   workingTimeOf,
 } from "./domain/stages.ts";
 import type { Milestone, PhaseMilestone } from "./domain/stages.ts";
-import { recordedLevel } from "./gates.ts";
 import type { CliDeps, HandlerContext } from "./handler.ts";
 import { diagnosticsOn } from "./host-config.ts";
 import { droppedSpans, foldLedger } from "./ledger.ts";
@@ -371,10 +371,14 @@ const settingsOf = (
   };
 };
 
+/** A standalone review takes its level from a flag, which only its round records. */
+const levelOf = (fold: Fold, rounds: readonly ReviewedRound[]) =>
+  latest(fold, "level")?.data.level ?? rounds.at(-1)?.level;
+
 const runSettingsOf = (
   captures: readonly StoredCapture[],
-  level: Level,
-  host: PlatformId | null
+  host: PlatformId | null,
+  level: Level = DEFAULT_LEVEL
 ) => {
   const snapshot = captures.findLast(({ config }) => config)?.config;
 
@@ -597,14 +601,11 @@ const readRun = (
     ({ result }) => result?.recoveryExecution ?? []
   );
 
-  const level = latest(fold, "level")?.data.level;
+  const level = levelOf(fold, rounds);
 
   const facts: RunFacts = {
     ...opt("level", level),
-    ...opt(
-      "settings",
-      runSettingsOf(captures, recordedLevel(fold), hostContext.host)
-    ),
+    ...opt("settings", runSettingsOf(captures, hostContext.host, level)),
     ...opt(
       "workingTime",
       splitOf(captureSpan, stages, hosts, invocations, toolkit)

@@ -160,7 +160,7 @@ Refusals write no brief: `design-approval-pending`; `increment-not-seeded` (run 
 
 ### worktree continue
 
-Arguments: <!-- GENERATED: action:worktree-continue -->`worktree continue <task> --session <session>`<!-- END GENERATED: action:worktree-continue -->. Result: completed integration commit after a retained conflict. Refusals: `missing-approval` or `missing-confirmation` gate, `wrong-task`, `no-pending-integration`, `unresolved-conflict`.
+Arguments: <!-- GENERATED: action:worktree-continue -->`worktree continue <task> --session <session>`<!-- END GENERATED: action:worktree-continue -->. First resolve and stage every conflicted path in the integration worktree. Result: completed integration commit after a retained conflict. Refusals: `missing-approval` or `missing-confirmation` gate, `wrong-task`, `no-pending-integration`, `unresolved-conflict`.
 
 ### worktree commit
 

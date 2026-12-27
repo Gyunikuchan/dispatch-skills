@@ -1,3 +1,5 @@
+import { isLevel } from "../lib/level.ts";
+import type { Level } from "../lib/level.ts";
 import { opt } from "./domain/defined.ts";
 import {
   diagnosticSubject,
@@ -51,6 +53,7 @@ export interface ReviewedRound extends Pick<
 > {
   key: string;
   kind: ReturnType<typeof reviewKindOf>;
+  level?: Level;
   current: RoundGeneration;
   generations: RoundGeneration[];
 }
@@ -128,6 +131,7 @@ export const readReviewedRounds = (
           kind: reviewKindOf(scanned.review),
           round: round.round,
           cap: round.cap,
+          ...(isLevel(round.level) && { level: round.level }),
           roster: round.roster,
           findings:
             scanned.findings.state === "missing"

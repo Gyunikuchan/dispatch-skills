@@ -18,6 +18,7 @@ import { defined } from "../../helpers/guards.ts";
 import { recordLevel } from "../../helpers/ledger-setup.ts";
 import { facts, invocation } from "../../helpers/run-facts.ts";
 import { sessionFixture } from "../../helpers/session-world.ts";
+import { saveReviewedRound } from "./helpers/diagnosed-round.ts";
 import { captureBody, writeCapture } from "./helpers/session.ts";
 
 const pricer = defined(
@@ -51,6 +52,20 @@ test("working time counts overlapping work once, delegates before toolkit calls,
   );
 
   assert.deepEqual(parts, { agentsMs: 35, toolkitMs: 20, mainMs: 35 });
+});
+
+test("the printed parts of the working time add up to the printed whole", () => {
+  const { text } = renderDiagnostics([
+    facts({
+      captureSpan: { start: 0, end: 10_000 },
+      workingTime: { agentsMs: 2900, toolkitMs: 3800, mainMs: 3300 },
+    }),
+  ]);
+
+  assert.match(
+    text,
+    /Working time: 2s with a subagent or delegate running · 3s in toolkit calls only · 5s main agent alone/u
+  );
 });
 
 test("the split and the size are unmeasured over several runs, and a partial span gives lower bounds", () => {
@@ -200,7 +215,14 @@ test("the configuration holds each snapshot, and the settings are the last one's
     phases: [{ phase: "plan-review", reviewers: 1 }, { phase: "code-review" }],
   });
 
-  await recordLevel(f, "high");
+  // Only the round records the level flag of a standalone review: high here.
+  saveReviewedRound({
+    session: f.session,
+    review: "code-worktree",
+    round: 1,
+    roster: [],
+    outcomes: [],
+  });
 
   const { config, settings } = modelOf(factsOf()).provenance;
 
@@ -220,4 +242,8 @@ test("the configuration holds each snapshot, and the settings are the last one's
     ],
   });
   assert.ok(!JSON.stringify(config).includes("private"));
+
+  await recordLevel(f, "low");
+
+  assert.equal(factsOf().level, "low");
 });

@@ -30,6 +30,7 @@ Finish any open session on the version that started it.
 - Diagnostics: the report compares the run cost with the median of earlier runs of the same verb, once enough reports of the current format exist.
 - Fewer context map checks are refused: outside `Coverage` and `Precedent`, only a backticked path with a line number is checked. `lint run --edit` also works beside `--class`, `--rationale`, `--affects` and `--diff-ref`.
 - `report render` now says why a story is invalid.
+- Landing a task after a merge conflict no longer fails on a commit linter that wants a lower-case title.
 - Your agent no longer repairs a native review reply that only has text before its JSON.
 - A stopped launch ends on time, even when a leftover process still holds its output or a tree kill hangs, so a run no longer waits past its deadline for it.
 - A check command that exits while a leftover process still holds its output counts as finished soon after its exit, with its real exit code and all its output.

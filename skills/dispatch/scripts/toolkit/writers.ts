@@ -341,7 +341,7 @@ export const submit = async (ctx: HandlerContext, id: string) => {
         "-p",
         base,
         "-m",
-        `chore(dispatch): ${id} launch ${launch.launch}`,
+        `chore(dispatch): land ${id} launch ${launch.launch}`,
       ]);
       await gitOk(ctx.deps, cwd, ["reset", "--soft", head]);
       await ctx.deps.hook?.("submit:after-commit");

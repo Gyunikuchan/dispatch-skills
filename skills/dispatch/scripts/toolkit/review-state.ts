@@ -279,6 +279,7 @@ type StoredRosterSlot = Partial<RosterSlot> & { slot: string };
 
 type RoundFile = Pick<Round, "round" | "generation" | "cap"> & {
   roster: StoredRosterSlot[];
+  level?: unknown;
 };
 
 interface FindingsFileEntry {

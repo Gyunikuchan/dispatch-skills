@@ -84,7 +84,7 @@ For a scope round, use the confirmed spec's REQs and DECs as the baseline, then 
 <!-- nesting -->
 When you nest and the change touches a shared contract, schema or predicate with consumers in several areas, assign one explorer the objective and the covered paths, not the findings, to report surfaces absent from them.
 
-Assign each explorer a partial map path in the session directory `{{session}}`. Consolidate the partial maps into the one phase map at `{{outputPath}}`; keep partial maps as evidence.
+Assign each explorer a partial map path in the session directory `{{session}}` and an agent type that can write files. Consolidate the partial maps into the one phase map at `{{outputPath}}`; keep partial maps as evidence.
 
 <!-- /nesting -->
 ## Reply

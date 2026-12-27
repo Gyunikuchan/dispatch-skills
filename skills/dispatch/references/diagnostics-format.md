@@ -82,7 +82,7 @@ A rebuild is a call that writes again what its agent had cached on the previous 
 - Stage time is the time that the run's clock read that stage; stage times of one run sum to its capture span (first to last toolkit record).
 - `Waited` is the part that waited for the user, from the end of running work to a user message. It needs a host that dates user messages (not Copilot) and every host session read.
 - It reads too short for permission prompts and, outside Claude Code, question-tool waits, and after a resumed subagent; too long when the main agent ran a program as a message arrived or a subagent's records were read in part.
-- Working time (time minus waits) splits in this order: a subagent or platform delegate ran, else a toolkit call ran, else the main agent alone. It needs one run with every host session read in full.
+- Working time (time minus waits) splits in this order: a subagent or platform delegate ran, else a toolkit call ran, else the main agent alone. So a toolkit action beside a subagent counts to the subagent, and one slow action can outlast the toolkit part. It needs one run with every host session read in full.
 
 ### Stage attribution
 
@@ -102,7 +102,7 @@ States: a measured value is `{"state":"exact","value":12}` or `{"state":"lowerBo
 | --- | --- |
 | Run totals, clock, working-time split, delivery size, comparison | `summary` (`comparison.stages`, `workingTime`, `delivered`, `cacheRebuilds`, `largestCost`, `largestContext`: largest by new tokens) |
 | Which version, hosts, OS, rate table, rates used | `provenance`: `version`, `build`, `hosts`, `os`, `startedAt`, `rateBasis` |
-| Which models, effort, reviewers and round limits | `provenance`: `settings` (last snapshot, resolved at the run's level), `config` (each distinct snapshot) |
+| Which models, effort, reviewers and round limits | `provenance`: `settings` (last snapshot, resolved at the run's level: the recorded one, else that of its last review round, else `medium`), `config` (each distinct snapshot) |
 | Is the collection or note list complete | `provenance`: `collection`, `retroState`, `retro` (accepted and rejected notes, `rejectedBy` reason) |
 | Warnings and identity checks | `warnings`, `reconcile` |
 | Findings and their cited rows | `findings` (one per cause; `sources` cites reviews, attempts and agents) |

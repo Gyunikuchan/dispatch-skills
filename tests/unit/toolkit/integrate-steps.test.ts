@@ -111,6 +111,7 @@ describe("integrate steps on the Git model", () => {
     const unresolved = await r.run(["worktree", "continue", "T1"]);
 
     assert.equal(unresolved.output.reason, "unresolved-conflict");
+    assert.match(unresolved.output.summary, /stage each path.*src\/file\.ts/u);
 
     fs.writeFileSync(path.join(r.integration, "src/file.ts"), "resolved\n");
 

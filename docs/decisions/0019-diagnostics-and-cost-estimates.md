@@ -40,6 +40,7 @@ Maintainers tune routing (cheaper explorer, utility and writer models) for effic
 
 - **Agents are the only reader:** People read the [walkthrough page](0027-portable-html-walkthrough.md). One reader allows one layout: no folds, glossary or first screen.
 - **Each fact once:** `diagnostics.md` states each figure and finding once, cuts small rows with a line that gives their number and total, and names the JSON key with all rows. It states the Dispatch build, the system and the settings that shaped the run, because a shared report's reader cannot look them up.
+- **No finding needs the user's machine:** A finding names a shipped file and carries its evidence, and a fix asks for data by its `diagnostics.json` key, never for a session file, log or transcript that the reader cannot open. The host agent writes its notes to the same standard. What a report may hold is limited too, because it leaves the machine: no project content, path, command or identity.
 - **One report model:** `diagnostics.json` holds every row of that model and the full configuration, so the size of the Markdown never removes data. No size cap or compaction: the section cuts bound the digest.
 - **Rejected: keep a first screen for people.** It serves both readers and keeps the repeated tables; the walkthrough page serves people.
 - **Rejected: only remove the duplicates.** It needs no second step and stays several times larger, and most rows never lead to a fix.

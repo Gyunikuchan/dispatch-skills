@@ -313,13 +313,33 @@ const warningLines = (data: ReportData) =>
     )
     .map(({ line }) => line);
 
+/** Each part prints in whole seconds, so the last one takes what rounding drops from the others. */
+const workingTimeLines = ({
+  workingTime: { agentsMs, toolkitMs, mainMs },
+}: SummaryValues) => {
+  const agents = measuredValue(agentsMs);
+  const toolkit = measuredValue(toolkitMs);
+  const main = measuredValue(mainMs);
+
+  if (agents === undefined || toolkit === undefined || main === undefined) {
+    return [];
+  }
+
+  const rest = main + (agents % 1000) + (toolkit % 1000);
+  const bound = mainMs.state === "lowerBound" ? "≥" : "";
+
+  return [
+    `- Working time: ${timeText(agentsMs)} with a subagent or delegate running · ${timeText(toolkitMs)} in toolkit calls only · ${bound}${formatDuration(rest)} main agent alone`,
+  ];
+};
+
 const summaryLines = (
   data: ReportData,
   model: ReportModel,
   warnings: readonly string[]
 ) => {
   const { summary, contextSources: context } = model;
-  const { delivered, workingTime, cacheHit, llmTurns, gaps } = summary;
+  const { delivered, cacheHit, llmTurns, gaps } = summary;
 
   const cost = data.pricer
     ? `${partialText(summary.cost, summary.costPartial)}${medianText(summary)}`
@@ -331,7 +351,6 @@ const summaryLines = (
       : "";
 
   const files = measuredValue(delivered.files);
-  const parts = ["agentsMs", "toolkitMs", "mainMs"] as const;
 
   return [
     `- Cost ${cost} · ${clockText(summary)} · ${countText(llmTurns)} turns${hit}`,
@@ -347,11 +366,7 @@ const summaryLines = (
           `- Main agent: ${tokensText(context.averageContext)} tokens of context per turn on average, ${tokensText(context.largestContext)} at most, ${plural(context.compactions, "compaction")} · ${context.singleCallTurns} of ${context.toolTurns} tool turns made one call${context.partial ? " (one host session gives no context data)" : ""}`,
         ]
       : []),
-    ...(parts.every((key) => measuredValue(workingTime[key]) !== undefined)
-      ? [
-          `- Working time: ${timeText(workingTime.agentsMs)} subagents or delegates · ${timeText(workingTime.toolkitMs)} toolkit calls · ${timeText(workingTime.mainMs)} main agent alone`,
-        ]
-      : []),
+    ...workingTimeLines(summary),
     ...wasteLine(model),
     ...(gaps.length > 0
       ? [
