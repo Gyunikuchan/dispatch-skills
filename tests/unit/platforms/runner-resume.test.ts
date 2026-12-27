@@ -25,6 +25,8 @@ import {
   withSettings,
   flush,
   harness,
+  idleReq,
+  idleStop,
   makeNudgeSpec,
   nudgeOutcome,
   ok,
@@ -120,7 +122,7 @@ test("resume: stall resumes once after idle or empty-output with continue prompt
     const run = launchDelegate(
       spec,
       // eslint-disable-next-line typescript/strict-void-return -- mock callback intentionally returns void through a wrapper.
-      { ...req, onInvocation: (row) => rows.push(row) },
+      { ...idleReq, onInvocation: (row) => rows.push(row) },
       "cli",
       h.ports
     );
@@ -128,21 +130,14 @@ test("resume: stall resumes once after idle or empty-output with continue prompt
     await flush();
 
     if (first === "idle") {
-      h.finish(
-        ok({
-          exit: null,
-          stdout: "SESS partial",
-          timedOut: true,
-          idleMs: IDLE_TIMEOUT_MS,
-        })
-      );
+      await idleStop(h);
     } else {
       h.clock.advance(10);
       h.finish(ok({ exit: 1, stdout: "no answer", stderrTail: "boom" }));
+      await flush();
+      await flush();
     }
 
-    await flush();
-    await flush();
     h.clock.advance(10);
     h.finish(ok({ stdout: "FINAL answer" }));
     const done = await run;
@@ -153,8 +148,8 @@ test("resume: stall resumes once after idle or empty-output with continue prompt
       rows.map(({ startMs, endMs }) => [startMs, endMs]),
       first === "idle"
         ? [
-            [0, 0],
-            [1, 10],
+            [0, IDLE_TIMEOUT_MS],
+            [IDLE_TIMEOUT_MS + 1, IDLE_TIMEOUT_MS + 10],
           ]
         : [
             [0, 10],
@@ -171,21 +166,13 @@ test("resume: stall resumes once after idle or empty-output with continue prompt
   }
 });
 
-const idleStall = () =>
-  ok({
-    exit: null,
-    stdout: "partial",
-    timedOut: true,
-    idleMs: IDLE_TIMEOUT_MS,
-  });
-
 test("resume: idle stall retries to the cap with the last valid session id", async () => {
   for (const launches of [3, 4]) {
     const h = harness(posix);
 
     const run = launchDelegate(
       makeNudgeSpec("sess1"),
-      { ...req, resumesUsed: 4 - launches },
+      { ...idleReq, resumesUsed: 4 - launches },
       "cli",
       h.ports
     );
@@ -193,13 +180,17 @@ test("resume: idle stall retries to the cap with the last valid session id", asy
     await flush();
 
     for (let i = 0; i < launches - 1; i += 1) {
-      h.finish(idleStall());
-      await flush();
-      await flush();
+      await idleStop(h);
     }
 
     const terminal = launches === 4;
-    h.finish(terminal ? idleStall() : ok({ stdout: "FINAL answer" }));
+
+    if (terminal) {
+      await idleStop(h);
+    } else {
+      h.finish(ok({ stdout: "FINAL answer" }));
+    }
+
     const done = await run;
     assert.equal(h.launches.length, launches);
     assert.equal(done.outcome.status, terminal ? "fail" : "ok");
@@ -213,21 +204,16 @@ test("resume: idle stall retries to the cap with the last valid session id", asy
   }
 
   const h = harness(posix);
-  let call = 0;
 
   const spec: PlatformSpec = withReport(makeNudgeSpec("sess1"), {
-    session: () => ((call += 1) === 1 ? "sess1" : null),
+    session: (stdout) => (stdout === "names it" ? "sess1" : null),
   });
 
-  const run = launchDelegate(spec, req, "cli", h.ports);
+  const run = launchDelegate(spec, idleReq, "cli", h.ports);
   await flush();
-  h.finish(idleStall());
-  await flush();
-  await flush();
+  await idleStop(h, "names it");
   assert.match(h.launches[1]?.argv[1] ?? "", /resume:sess1/u);
-  h.finish(idleStall());
-  await flush();
-  await flush();
+  await idleStop(h);
   assert.match(h.launches[2]?.argv[1] ?? "", /resume:sess1/u);
   h.finish(ok({ stdout: "FINAL answer" }));
   // eslint-disable-next-line eslint/no-await-expression-member -- direct await member access is intentional in this assertion.
@@ -256,17 +242,55 @@ test("resume: empty-output caps consecutive resumes at one even with a session i
   );
 });
 
+test("a stopped Copilot launch resumes its preset session after silence, but not at the deadline or with an inactive sandbox", async () => {
+  for (const [timeoutMs, stderrTail, ending] of [
+    [idleReq.timeoutMs, "", "resumed"],
+    [idleReq.timeoutMs, "sandbox is disabled", "sandbox-unsupported"],
+    [IDLE_TIMEOUT_MS - 1, "", "timeout"],
+  ] as const) {
+    const h = harness(posix);
+
+    const run = launchDelegate(
+      copilot,
+      { ...req, timeoutMs, sandbox: true },
+      "cli",
+      h.ports
+    );
+
+    await flush();
+    h.clock.advance(Math.min(timeoutMs, IDLE_TIMEOUT_MS));
+    assert.deepEqual(h.signals, ["-50:SIGTERM"], ending);
+    h.finish(ok({ exit: null, stdout: "partial", stderrTail }));
+    await flush();
+    await flush();
+
+    if (ending === "resumed") {
+      assert.ok(defined(h.launches[1]).argv.includes("--resume"));
+      h.finish(ok({ stdout: "answer" }));
+      await run;
+      continue;
+    }
+
+    assert.equal(h.launches.length, 1, ending);
+    const { outcome } = await run;
+    assert.equal(outcome.status === "fail" && outcome.cls, ending);
+    assert.equal(
+      outcome.sessionId,
+      ending === "timeout" ? undefined : "N0NCE",
+      ending
+    );
+  }
+});
+
 test("resume: empty-output streak restarts after an idle stall", async () => {
   const h = harness(posix);
-  const run = launchDelegate(makeNudgeSpec("sess1"), req, "cli", h.ports);
+  const run = launchDelegate(makeNudgeSpec("sess1"), idleReq, "cli", h.ports);
 
   await flush();
   h.finish(ok({ exit: 1, stdout: "empty one" }));
   await flush();
   await flush();
-  h.finish(idleStall());
-  await flush();
-  await flush();
+  await idleStop(h);
   h.finish(ok({ exit: 1, stdout: "empty two" }));
   await flush();
   await flush();
@@ -277,53 +301,21 @@ test("resume: empty-output streak restarts after an idle stall", async () => {
   assert.equal(h.launches.length, 4);
 });
 
-test("resume: a requested resume is marked as a nudge and an effort retry is not", async () => {
-  const initial = harness(posix);
-
-  const initialRun = launchDelegate(
-    makeNudgeSpec("sess1"),
-    { ...req, resume: "prior" },
-    "cli",
-    initial.ports
-  );
-
-  await flush();
-  initial.finish(ok({ stdout: "FINAL answer" }));
-  const initialDone = await initialRun;
-  assert.match(initial.launches[0]?.argv[1] ?? "", /resume:prior/u);
-  assert.equal(initialDone.invocations[0]?.nudge, true);
-
+test("resume: a requested resume is marked as a nudge", async () => {
   const h = harness(posix);
 
-  const spec = withReport(claude, {
-    session: () => "sess1",
-    outcome: (out, launch) =>
-      launch.effort === null
-        ? claude.report(out.stdout).outcome(out, launch)
-        : {
-            status: "fail",
-            cls: "config",
-            detail: "effort unsupported",
-            retryWithoutEffort: true,
-          },
-  });
-
   const run = launchDelegate(
-    spec,
-    { ...req, model: "m", effort: "high" },
+    makeNudgeSpec("sess1"),
+    { ...req, resume: "prior" },
     "cli",
     h.ports
   );
 
   await flush();
-  h.finish(ok({ durationMs: 7 }));
-  await flush();
-  await flush();
-  h.finish(ok({ durationMs: 9 }));
+  h.finish(ok({ stdout: "FINAL answer" }));
   const done = await run;
-  assert.equal(done.outcome.status, "ok");
-  assert.equal(h.launches.length, 2);
-  assert.equal(done.invocations[1]?.nudge, undefined);
+  assert.match(h.launches[0]?.argv[1] ?? "", /resume:prior/u);
+  assert.equal(done.invocations[0]?.nudge, true);
 });
 
 test("resume: capacity waits out the hint, then resumes with the continue prompt", async () => {
@@ -997,13 +989,11 @@ test("step-phase silence budgets stop idle launches and reset on activity", asyn
   {
     // a resumed launch starts inside a step
     const h = harness(posix);
-    let sessions = 0;
 
     const spec = {
-      ...makeNudgeSpec("sess1"),
-      report: withReport(makeNudgeSpec("sess1"), {
-        session: () => ((sessions += 1) === 1 ? "sess1" : null),
-      }).report,
+      ...withReport(makeNudgeSpec("sess1"), {
+        session: (stdout) => (stdout === "partial" ? "sess1" : null),
+      }),
       endsStep: (line: string) => line === "end",
     };
 

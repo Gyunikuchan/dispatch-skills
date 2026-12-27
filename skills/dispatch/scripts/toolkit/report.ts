@@ -73,9 +73,9 @@ import {
   openRechecks,
 } from "./verification-state.ts";
 import { renderVerificationSummary } from "./verification-summary.ts";
+import { measuredSections } from "./walkthrough-measured.ts";
 import { walkthroughPage } from "./walkthrough-page.ts";
 import type { WalkthroughView } from "./walkthrough-page.ts";
-import { walkthroughSpend } from "./walkthrough-spend.ts";
 
 interface ReviewFixReport {
   commit: string;
@@ -516,19 +516,6 @@ const writeColdRead = (
   return file;
 };
 
-/** A fault gives the section that says that nothing was measured, so it never stops the report. */
-const spendOf = (measurement: ReturnType<typeof measureRun>) => {
-  if ("failure" in measurement) {
-    return walkthroughSpend();
-  }
-
-  try {
-    return walkthroughSpend(measurement.runs, measurement.pricer);
-  } catch {
-    return walkthroughSpend();
-  }
-};
-
 /** The page is written first, so a failed later write leaves it in place and the next run rewrites all of them from the ledger. */
 const publishReport = (
   ctx: HandlerContext,
@@ -548,7 +535,7 @@ const publishReport = (
     deps: ctx.deps,
   });
 
-  const page = walkthroughPage(view, spendOf(measurement));
+  const page = walkthroughPage(view, measuredSections(measurement));
 
   writeAtomic(file, `<!doctype html>${renderHtml(page)}`);
 

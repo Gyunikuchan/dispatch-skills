@@ -5,9 +5,10 @@ import type { InvocationFacts, RunFacts } from "./diagnostics-facts.ts";
 import type { RoleCoverageValues } from "./diagnostics-types.ts";
 import { DASH } from "./format.ts";
 import type { HostUsageFacts } from "./host-usage.ts";
+import { couldSpend, measured } from "./launch-facts.ts";
 import { NOT_APPLICABLE_COUNT } from "./report-values.ts";
 import { ROLE_KEYS } from "./report-vocabulary.ts";
-import { measured, sum, isLaunchedCli, isQuotaRefusal } from "./usage-math.ts";
+import { sum } from "./usage-math.ts";
 import {
   costBasisOf,
   costsOf,
@@ -99,75 +100,110 @@ export const coverageCountsOf = (
   };
 };
 
-const GAP_TEXTS = new Map<string, string>([
-  ["rate table unavailable", "no rate table, so no cost is estimated"],
-  ["captures partial", "some toolkit call records are missing or unreadable"],
-  ["delegate usage unavailable", "a platform delegate left no usage"],
-  [
-    "delegate stdout fallback",
-    "a platform delegate's usage comes from its printed output only",
-  ],
-  ["host usage unavailable", "the host's usage was not read"],
-  ["subagent usage unavailable", "the subagents' usage was not read"],
-]);
+/** Why a total is partial: `reason` is the term that `diagnostics.json` holds, `text` its plain words. */
+interface Gap {
+  reason: string;
+  text: string;
+}
 
-const DELEGATE_REASON = "delegate coverage: ";
-const UNREAD_SESSIONS = "host sessions unread ";
+const NO_RATE_TABLE: Gap = {
+  reason: "rate table unavailable",
+  text: "no rate table, so no cost is estimated",
+};
 
-/** The plain words of a reason that marks a total partial. */
-const gapText = (reason: string) => {
-  if (reason.startsWith(DELEGATE_REASON)) {
-    return `a platform delegate's usage is incomplete: ${reason.slice(DELEGATE_REASON.length)}`;
-  }
+const PARTIAL_CAPTURES: Gap = {
+  reason: "captures partial",
+  text: "some toolkit call records are missing or unreadable",
+};
 
-  if (reason.startsWith(UNREAD_SESSIONS)) {
-    return `host sessions that could not be read: ${reason.slice(UNREAD_SESSIONS.length)}`;
-  }
-
-  return GAP_TEXTS.get(reason) ?? `host records are incomplete: ${reason}`;
+const UNREAD_USAGE: Readonly<Record<HostRole, Gap>> = {
+  host: {
+    reason: "host usage unavailable",
+    text: "the host's usage was not read",
+  },
+  subagent: {
+    reason: "subagent usage unavailable",
+    text: "the subagents' usage was not read",
+  },
 };
 
 const delegateReasonsOf = (launches: readonly InvocationFacts[]) =>
   [...new Set(launches.flatMap((i) => i.coverage ?? []))].toSorted();
 
 /** What the records of these delegate launches lack. */
-const delegateGapsOf = (launches: readonly InvocationFacts[]) => {
+const delegateGapsOf = (launches: readonly InvocationFacts[]): Gap[] => {
   const sources = sourcesOf(launches);
 
-  return new Set([
-    ...(sources.unmeasured ? ["delegate usage unavailable"] : []),
-    ...(sources["stdout fallback"] ? ["delegate stdout fallback"] : []),
-    ...delegateReasonsOf(launches).map(
-      (reason) => `${DELEGATE_REASON}${reason}`
-    ),
-  ]);
+  return [
+    ...(sources.unmeasured
+      ? [
+          {
+            reason: "delegate usage unavailable",
+            text: "a platform delegate left no usage",
+          },
+        ]
+      : []),
+    ...(sources["stdout fallback"]
+      ? [
+          {
+            reason: "delegate stdout fallback",
+            text: "a platform delegate's usage comes from its printed output only",
+          },
+        ]
+      : []),
+    ...delegateReasonsOf(launches).map((reason) => ({
+      reason: `delegate coverage: ${reason}`,
+      text: `a platform delegate's usage is incomplete: ${reason}`,
+    })),
+  ];
 };
 
 /** What the host records of these runs lack for one role. */
-const hostGapsOf = (role: HostRole, runs: readonly RunFacts[]) => {
+const hostGapsOf = (role: HostRole, runs: readonly RunFacts[]): Gap[] => {
   const coverage = runs.flatMap(hostRecordsOf).map(hostCoverageOf);
-  const gaps = new Set<string>();
-
-  if (coverage.some((record) => record[role].missing)) {
-    gaps.add(
-      role === "host" ? "host usage unavailable" : "subagent usage unavailable"
-    );
-  }
-
   const unread = sum(runs.map((run) => run.unreadHostSessions)) ?? 0;
 
-  if (role === "host" && unread > 0) {
-    gaps.add(`${UNREAD_SESSIONS}${unread}`);
-  }
-
-  for (const note of coverage.flatMap((record) => record[role].notes)) {
-    gaps.add(note);
-  }
-
-  return gaps;
+  return [
+    ...(coverage.some((record) => record[role].missing)
+      ? [UNREAD_USAGE[role]]
+      : []),
+    ...(role === "host" && unread > 0
+      ? [
+          {
+            reason: `host sessions unread ${unread}`,
+            text: `host sessions that could not be read: ${unread}`,
+          },
+        ]
+      : []),
+    ...[...new Set(coverage.flatMap((record) => record[role].notes))].map(
+      (note) => ({
+        reason: note,
+        text: `host records are incomplete: ${note}`,
+      })
+    ),
+  ];
 };
 
-const isCapturePartial = (runs: readonly RunFacts[]) =>
+/** Why a figure that needs the host records is missing. */
+export const hostReasonOf = (runs: readonly RunFacts[]) => {
+  const records = runs.flatMap(hostRecordsOf);
+
+  const read = records.filter(
+    (record) => record !== undefined && record.unavailable === undefined
+  ).length;
+
+  if (read === 0) {
+    return UNREAD_USAGE.host.text;
+  }
+
+  return read < records.length ||
+    runs.some((run) => (run.unreadHostSessions ?? 0) > 0)
+    ? "the host's usage was read only in part"
+    : "the host's records do not date the user's messages";
+};
+
+/** A toolkit call record is missing or unreadable, which can hide a launch, a host session or the start of the run. */
+export const hasPartialCaptures = (runs: readonly RunFacts[]) =>
   runs.some((run) => run.collection.partial > 0);
 
 /** Whether the amount of one role's units is a lower bound, by the gaps that also mark the total partial. */
@@ -176,11 +212,11 @@ export const isLowerBound = (
   units: readonly Unit[],
   runs: readonly RunFacts[]
 ) =>
-  // A lost call record can hide a launch, a host session or the start of the run.
-  isCapturePartial(runs) ||
+  hasPartialCaptures(runs) ||
   units.some((unit) => unit.cost?.priced !== true) ||
-  delegateGapsOf(units.flatMap((unit) => unit.launch ?? [])).size > 0 ||
-  ((role === "host" || role === "subagent") && hostGapsOf(role, runs).size > 0);
+  delegateGapsOf(units.flatMap((unit) => unit.launch ?? [])).length > 0 ||
+  ((role === "host" || role === "subagent") &&
+    hostGapsOf(role, runs).length > 0);
 
 export const costCoverage = (
   priced: readonly PricedRun[],
@@ -192,52 +228,19 @@ export const costCoverage = (
 
   const total = sumCost(costs);
 
-  const delegates = runs.flatMap((run) =>
-    run.invocations.filter((i) => isLaunchedCli(i) && !isQuotaRefusal(i))
-  );
+  const delegates = runs.flatMap((run) => run.invocations.filter(couldSpend));
 
   const sources = sourcesOf(delegates);
 
   const delegateReasons = delegateReasonsOf(delegates);
 
   const pricedUnits = costs.filter((c) => c.priced).length;
-  const reasons = new Set<string>(total.reasons);
-  let partial = !pricer || pricedUnits < costs.length;
-  const gapTexts = new Set<string>();
-
-  if (!pricer) {
-    reasons.add("rate table unavailable");
-    gapTexts.add(gapText("rate table unavailable"));
-  } else if (pricedUnits < costs.length) {
-    gapTexts.add(
-      `usage records without a price: ${costs.length - pricedUnits}`
-    );
-  }
-
-  if (total.priced && total.low < total.high) {
-    reasons.add("bounded cost range");
-  }
-
-  if (isCapturePartial(runs)) {
-    partial = true;
-    reasons.add("captures partial");
-    gapTexts.add(gapText("captures partial"));
-  }
 
   const roles = ROLE_KEYS.map((role) => {
     const own = units.filter((u) => u.role === role);
 
     const gaps =
       role === "delegate" ? delegateGapsOf(delegates) : hostGapsOf(role, runs);
-
-    if (gaps.size > 0) {
-      partial = true;
-    }
-
-    for (const gap of gaps) {
-      reasons.add(gap);
-      gapTexts.add(gapText(gap));
-    }
 
     const counts = coverageCountsOf(
       own,
@@ -247,6 +250,27 @@ export const costCoverage = (
 
     return { role, basis: costBasisOf(own), gaps, counts };
   });
+
+  const gaps = [
+    ...(pricer ? [] : [NO_RATE_TABLE]),
+    ...(hasPartialCaptures(runs) ? [PARTIAL_CAPTURES] : []),
+    ...roles.flatMap((role) => role.gaps),
+  ];
+
+  const unpriced = costs.length - pricedUnits;
+
+  const reasons = new Set([
+    ...total.reasons,
+    ...(total.priced && total.low < total.high ? ["bounded cost range"] : []),
+    ...gaps.map(({ reason }) => reason),
+  ]);
+
+  const texts = new Set([
+    ...(pricer && unpriced > 0
+      ? [`usage records without a price: ${unpriced}`]
+      : []),
+    ...gaps.map(({ text }) => text),
+  ]);
 
   const bases = basesOf(units);
   const days = [...new Set(bases.map((b) => b.effectiveDay))].toSorted(byText);
@@ -274,11 +298,11 @@ export const costCoverage = (
   return {
     total,
     priced: pricedUnits,
-    unpriced: costs.length - pricedUnits,
+    unpriced,
     coverage: {
-      partial,
+      partial: gaps.length > 0 || unpriced > 0,
       reasons: [...reasons].toSorted(),
-      gaps: [...gapTexts].toSorted(),
+      gaps: [...texts].toSorted(),
       sources,
     },
     rateBasis,
@@ -325,7 +349,7 @@ export const measuredText = (
 };
 
 export const delegateCoverageOf = (items: readonly InvocationFacts[]) => {
-  const launched = items.filter((i) => isLaunchedCli(i) && !isQuotaRefusal(i));
+  const launched = items.filter(couldSpend);
 
   return launched.length
     ? measuredText(

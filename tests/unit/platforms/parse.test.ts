@@ -6,6 +6,7 @@ import { SPECS } from "../../../skills/dispatch/scripts/platforms/index.ts";
 import { reportedSession } from "../../../skills/dispatch/scripts/platforms/response.ts";
 import { launchDelegate } from "../../../skills/dispatch/scripts/platforms/runner.ts";
 import type {
+  AttemptIds,
   LaunchRequest,
   ProcessResult,
   RunOutcome,
@@ -40,7 +41,6 @@ const out = (stdout: string, exit: number | null = 0, stderrTail = "") => ({
   stdout,
   stderrTail,
   durationMs: 1,
-  timedOut: false,
   truncated: false,
 });
 
@@ -66,14 +66,10 @@ const parse = (
 
 const attempt = (
   id: PlatformId,
-  result: ProcessResult,
-  over: Partial<LaunchRequest> = {}
+  { stdout, stderrTail }: ProcessResult,
+  ids: AttemptIds = {}
 ): string | null =>
-  reportedSession(SPECS[id].report(result.stdout), {
-    ...req,
-    ...over,
-    ...result,
-  });
+  reportedSession(SPECS[id].report(stdout), { stderrTail, ...ids });
 
 const settled = (id: PlatformId, result: ProcessResult) => ({
   ...parse(id, result),
@@ -368,7 +364,7 @@ test("attempt session: opencode returns last sessionID", () => {
   );
 });
 
-test("attempt session: copilot prefers resume, extracts id, presets only after idle output", () => {
+test("attempt session: copilot prefers resume and extracts id", () => {
   assert.equal(
     attempt("copilot", out(""), { resume: "preset-id-1" }),
     "preset-id-1"
@@ -379,14 +375,6 @@ test("attempt session: copilot prefers resume, extracts id, presets only after i
       out("R\n\nTo resume: copilot --resume 0123456789abcdef")
     ),
     "0123456789abcdef"
-  );
-  assert.equal(
-    attempt(
-      "copilot",
-      { ...out("partial"), idleMs: 120_000 },
-      { sessionPreset: "preset-id-2" }
-    ),
-    "preset-id-2"
   );
   assert.equal(attempt("copilot", out("", 1)), null);
   assert.equal(
@@ -424,63 +412,53 @@ test("session preset: claude argv presets its session on a fresh launch only", (
   assert.ok(!resumed.includes("--session-id"));
 });
 
-test("wrap-up: claude names the preset on a wrap-up stop", () => {
+test("early stop: claude names the preset", () => {
   assert.equal(
     attempt(
       "claude",
-      {
-        ...out('{"type":"result","result":"R","session_id":"abc123"}'),
-        wrapUpStop: true as const,
-      },
-      { sessionPreset: "preset-id-9" }
+      out('{"type":"result","result":"R","session_id":"abc123"}'),
+      { stoppedEarly: true, sessionPreset: "preset-id-9" }
     ),
     "abc123"
   );
   assert.equal(
-    attempt(
-      "claude",
-      { ...out("partial"), wrapUpStop: true as const },
-      { sessionPreset: "preset-id-9" }
-    ),
+    attempt("claude", out("partial"), {
+      stoppedEarly: true,
+      sessionPreset: "preset-id-9",
+    }),
     "preset-id-9"
   );
-  assert.equal(
-    attempt("claude", { ...out("partial"), wrapUpStop: true as const }),
-    null
-  );
+  assert.equal(attempt("claude", out("partial"), { stoppedEarly: true }), null);
   assert.equal(
     attempt("claude", out("partial"), { sessionPreset: "preset-id-9" }),
     null
   );
   assert.equal(
-    attempt(
-      "claude",
-      { ...out("partial"), wrapUpStop: true as const },
-      { sessionPreset: "../evil" }
-    ),
+    attempt("claude", out("partial"), {
+      stoppedEarly: true,
+      sessionPreset: "../evil",
+    }),
     null
   );
 });
 
-test("wrap-up: copilot names the preset on a wrap-up stop after streamed output", () => {
+test("early stop: copilot names the preset after streamed output", () => {
   assert.equal(
-    attempt(
-      "copilot",
-      { ...out("partial"), wrapUpStop: true as const },
-      { sessionPreset: "preset-id-2" }
-    ),
+    attempt("copilot", out("partial"), {
+      stoppedEarly: true,
+      sessionPreset: "preset-id-2",
+    }),
     "preset-id-2"
   );
   assert.equal(
-    attempt(
-      "copilot",
-      { ...out(""), wrapUpStop: true as const },
-      { sessionPreset: "preset-id-2" }
-    ),
+    attempt("copilot", out(""), {
+      stoppedEarly: true,
+      sessionPreset: "preset-id-2",
+    }),
     null
   );
   assert.equal(
-    attempt("copilot", { ...out("partial"), wrapUpStop: true as const }),
+    attempt("copilot", out("partial"), { stoppedEarly: true }),
     null
   );
   assert.equal(
@@ -490,11 +468,8 @@ test("wrap-up: copilot names the preset on a wrap-up stop after streamed output"
   assert.equal(
     attempt(
       "copilot",
-      {
-        ...out("R\n\nTo resume: copilot --resume 0123456789abcdef"),
-        wrapUpStop: true as const,
-      },
-      { sessionPreset: "preset-id-2" }
+      out("R\n\nTo resume: copilot --resume 0123456789abcdef"),
+      { stoppedEarly: true, sessionPreset: "preset-id-2" }
     ),
     "0123456789abcdef"
   );

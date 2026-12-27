@@ -15,7 +15,13 @@ import {
   ref,
   subject,
 } from "./helpers/deliver-fixture.ts";
-import { rows, deliveredGuard, gitHook } from "./helpers/delivery-run.ts";
+import {
+  rows,
+  deliveredGuard,
+  gitHook,
+  head,
+  integrationHead,
+} from "./helpers/delivery-run.ts";
 
 describe("toolkit delivery and cleanup", () => {
   it("lands the verified tree as one caller commit of exactly the delivered paths, runs hooks and retains the source ref", async () => {
@@ -46,7 +52,7 @@ describe("toolkit delivery and cleanup", () => {
       deliveredPaths(r, from, source).toSorted()
     );
 
-    const commit = r.git(["rev-parse", "HEAD"]);
+    const commit = head(r);
 
     assert.equal(firstValue.commit, commit);
     assert.equal(r.git(["rev-parse", "HEAD^"]), from);
@@ -62,7 +68,7 @@ describe("toolkit delivery and cleanup", () => {
     assertMatchesSource(r, from, source);
     assert.equal(r.git(["diff", "--cached", "--name-only"]), "");
     assert.equal(r.git(["diff", "--name-only"]), "keep.txt");
-    assert.equal(r.git(["rev-parse", "HEAD"], r.integration), source);
+    assert.equal(integrationHead(r), source);
 
     if (process.platform !== "win32") {
       let executable = false;
@@ -116,7 +122,7 @@ describe("toolkit delivery and cleanup", () => {
 
     assert.equal(againValue.committed, false);
     assert.equal(againValue.commit, commit);
-    assert.equal(r.git(["rev-parse", "HEAD"]), commit);
+    assert.equal(head(r), commit);
     assert.equal(
       fs.readFileSync(path.join(r.root, "src/file.ts"), "utf-8"),
       "later edit"

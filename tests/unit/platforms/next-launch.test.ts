@@ -17,24 +17,20 @@ const HOUR = 60 * 60_000;
 const decide = (
   outcome: Ended["outcome"],
   {
-    result = {},
+    launch = {},
     run = {},
-    sessionId = "s",
+    session = "s",
   }: {
-    result?: Partial<Ended["result"]>;
+    launch?: Partial<Ended["launch"]>;
     run?: Partial<Run>;
-    sessionId?: string | null;
+    session?: string | null;
   } = {}
 ) =>
   nextLaunch(
     {
       outcome,
-      sessionId,
-      result: {
-        timedOut: false,
-        truncated: false,
-        ...result,
-      },
+      session,
+      launch: { result: { truncated: false }, ...launch },
     },
     {
       attempts: 1,
@@ -42,7 +38,6 @@ const decide = (
       resumesUsed: 0,
       resumed: undefined,
       wrappingUp: false,
-      stoppedEarly: false,
       deadline: HOUR,
       now: 0,
       logPath: "out.log",
@@ -84,7 +79,7 @@ test("a stall resumes its session until the resumes are spent", () => {
     decide(empty, { run: { resumesUsed: MAX_RESUMES } }),
     finished
   );
-  assert.deepEqual(decide(empty, { sessionId: null }), finished);
+  assert.deepEqual(decide(empty, { session: null }), finished);
   assert.deepEqual(decide(empty, { run: { resumed: empty } }), finished);
   assert.equal(decide(empty, { run: { resumed: timeout } }).kind, "resume");
 });
@@ -107,22 +102,23 @@ test("a capacity wait is 30 s or the hint up to its cap, and never passes the de
 });
 
 test("a wrap-up stop resumes for the report, and an early stop gives it the lead time at most", () => {
-  const stopped = { timedOut: true, wrapUpStop: true } as const;
+  for (const [early, runDeadline, deadline] of [
+    [false, HOUR, HOUR],
+    [true, HOUR, WRAP_UP_LEAD_MS],
+    [true, 5, 5],
+    [false, 0, null],
+  ] as const) {
+    const next = decide(timeout, {
+      launch: { stop: { by: "wrap-up", sessionId: "named", early } },
+      session: null,
+      run: { deadline: runDeadline },
+    });
 
-  const wrapUp = (run: Partial<Run>) => {
-    const next = decide(timeout, { result: stopped, run });
-
-    return next.kind === "resume" && next.wrapUp ? next.deadline : null;
-  };
-
-  assert.equal(wrapUp({}), HOUR);
-  assert.equal(wrapUp({ stoppedEarly: true }), WRAP_UP_LEAD_MS);
-  assert.equal(wrapUp({ stoppedEarly: true, deadline: 5 }), 5);
-  assert.equal(wrapUp({ deadline: 0 }), null);
-  assert.equal(
-    decide(timeout, { result: stopped, sessionId: null }).kind,
-    "finish"
-  );
+    assert.deepEqual(
+      next.kind === "resume" && [next.wrapUp, next.sessionId, next.deadline],
+      deadline !== null && [true, "named", deadline]
+    );
+  }
 });
 
 test("a failed wrap-up launch is the last and names the partial output", () => {
@@ -134,12 +130,15 @@ test("a failed wrap-up launch is the last and names the partial output", () => {
 });
 
 test("cut output, a teardown fault and the run deadline end the run", () => {
-  for (const [outcome, result] of [
-    [empty, { truncated: true }],
-    [empty, { lifecycleError: "still running" }],
-    [timeout, { timedOut: true }],
+  for (const [outcome, launch] of [
+    [empty, { result: { truncated: true } }],
+    [
+      empty,
+      { teardown: { elapsedMs: 0, budgetMs: 0, unconfirmed: "still running" } },
+    ],
+    [timeout, { stop: { by: "deadline" } }],
   ] as const) {
-    assert.deepEqual(decide(outcome, { result }), {
+    assert.deepEqual(decide(outcome, { launch }), {
       kind: "finish",
       outcome,
       stalled: false,
@@ -147,7 +146,7 @@ test("cut output, a teardown fault and the run deadline end the run", () => {
   }
 
   assert.equal(
-    decide(timeout, { result: { timedOut: true, idleMs: 1 } }).kind,
+    decide(timeout, { launch: { stop: { by: "idle", silentMs: 1 } } }).kind,
     "resume"
   );
 });

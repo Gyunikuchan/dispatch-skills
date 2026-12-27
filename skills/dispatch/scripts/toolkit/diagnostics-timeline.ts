@@ -18,9 +18,9 @@ import {
   reviewStageOf,
   reviewSubjectPrefix,
 } from "./domain/ids.ts";
+import { isLaunchedCli } from "./domain/launch-facts.ts";
 import { stageAt, STAGE_ORDER } from "./domain/stages.ts";
 import type { HostStage, Milestone, PhaseMilestone } from "./domain/stages.ts";
-import { isLaunchedCli } from "./domain/usage-math.ts";
 import { launchActivityOf } from "./domain/usage-units.ts";
 import { followUpLandings } from "./integration-state.ts";
 import { droppedSpans } from "./ledger.ts";
@@ -296,7 +296,6 @@ const droppedVerificationIntervals = (fold: Fold) =>
     })
   );
 
-/** A call that renders a lite-review brief, if it renders one. */
 export const isLiteBriefCall = (capture: StoredCapture) =>
   isCall(capture, "brief fix-review-lite") || isCall(capture, "lint run");
 

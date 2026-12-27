@@ -860,7 +860,7 @@ const PRICES = {
   },
 };
 
-test("reviewers count to their review, stage times sum to the capture span, and a helper without a brief is ad hoc", () => {
+test("reviewers and a verifier lead count to the stage they serve, stage times sum to the capture span, and a helper without a brief is ad hoc", () => {
   const f = sessionFixture({ memory: true });
   const name = path.basename(f.session);
 
@@ -887,6 +887,7 @@ test("reviewers count to their review, stage times sum to the capture span, and 
     "lint.json",
     captureBody("lint-run", { start: stageMin(8), end: stageMin(9) })
   );
+  launchedBy("brief-verifier", 10, "verifier-lead", "lead");
   launchedBy("review-run-code", 12, "reviewer", "coder");
   writeCapture(
     f.session,
@@ -938,10 +939,11 @@ test("reviewers count to their review, stage times sum to the capture span, and 
 
   const files = Object.fromEntries<string>([
     [`${project}/host-1.jsonl`, usageLine("host", stageMin(31), 100, 1)],
-    // The plan reviewer ends after approval, and both others run beside the verification.
+    // The plan reviewer ends after approval, both others run beside the verification, and the verifier lead ends after it.
     subagent("planner", 3, `Read ${name}/${briefPath("planner")}`),
     subagent("coder", 15, `Read ${name}/${briefPath("coder")}`),
     subagent("lite", 16, `Read ${name}/${briefPath("lite-reviewer")}`),
+    subagent("lead", 22, `Read ${name}/${briefPath("lead")}`),
     subagent("cold", 33, `Read ${name}/${briefPath("cold-reader")}`),
     subagent("helper", 17, "Find the configuration loader."),
     subagent("stray", 18, `Read ${name}/${briefPath("unrecorded")}`),
@@ -989,6 +991,7 @@ test("reviewers count to their review, stage times sum to the capture span, and 
       "plan review: reviewer",
       "verification: ad hoc",
       "verification: unknown",
+      "verification: verifier-lead",
       "walkthrough: voice",
     ]
   );

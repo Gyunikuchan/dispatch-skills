@@ -26,7 +26,7 @@ export interface LaunchRecord {
   file: string;
 }
 
-/** `stage` is that of the review that the launch serves; it is read from the launch's capture and never stored. */
+/** `stage` is where the agent's calls count whenever it runs; without one they follow the clock. It is read from the launch's capture and never stored. */
 export type ScopedLaunch = LaunchRecord & { stage?: HostStage };
 
 /** A digest keeps the file name out of stored facts; the path is session-relative with forward slashes. */

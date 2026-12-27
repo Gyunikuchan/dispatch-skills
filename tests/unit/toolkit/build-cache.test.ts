@@ -107,7 +107,6 @@ for (const [label, change] of [
   [
     "an edited file",
     (x: ReturnType<typeof fixture>) => {
-      // The memory file system reports no timestamps, so the edit changes the size.
       fs.writeFileSync(
         path.join(x.skill, "scripts", "a.ts"),
         "export const x = 1;\n"

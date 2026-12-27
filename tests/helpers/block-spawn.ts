@@ -1,4 +1,4 @@
-// Preloaded by `npm test` (`--import`): tiers 1–5 spawn nothing. Test workers outside
+// Preloaded by `npm test` (`--import`): every tier except e2e spawns nothing. Test workers outside
 // tests/e2e/ get child_process launchers that throw; the runner process stays unpatched so it can fork workers.
 
 import { createRequire, syncBuiltinESMExports } from "node:module";
@@ -16,7 +16,7 @@ export const BLOCKED_LAUNCHERS = [
 ] as const;
 
 export const SPAWN_RULE =
-  "test rule: tiers 1-5 spawn no processes (incl. git); inject a fake Ports.spawn/Ports.git, or move the test under tests/e2e/";
+  "test rule: every tier except e2e spawns no processes (incl. git); inject a fake Ports.spawn/Ports.git, or move the test under tests/e2e/";
 
 if (inHermeticWorker()) {
   // NOTE: `node:child_process` and `child_process` resolve to this one module object; patch it, then

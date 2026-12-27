@@ -26,13 +26,16 @@ import {
 } from "../helpers/guards.ts";
 import { saveIntegrationRound } from "../helpers/review-round.ts";
 import { copySkill } from "../helpers/skill-copy.ts";
-import { refused, callerCommit } from "./helpers/delivery-run.ts";
+import {
+  refused,
+  callerCommit,
+  integrationHead,
+} from "./helpers/delivery-run.ts";
 import { runRepoCli } from "./helpers/repo-cli.ts";
 import { cleanReviewer } from "./helpers/review-run.ts";
 import {
   prepared,
   base,
-  integrationHead,
   parentsOf,
   repair,
   resolveInIntegration,
@@ -40,10 +43,9 @@ import {
   sectionTitles,
 } from "./helpers/sync-fixture.ts";
 import { deliver, toolkitRepo } from "./helpers/toolkit-repo.ts";
+import type { ToolkitRepo } from "./helpers/toolkit-repo.ts";
 
-type Repo = Awaited<ReturnType<typeof toolkitRepo>>;
-
-type Second = Awaited<ReturnType<Repo["second"]>>;
+type Second = Awaited<ReturnType<ToolkitRepo["second"]>>;
 
 const REPORT = JSON.stringify({
   status: "FINDINGS",
@@ -114,7 +116,7 @@ const startRepo = async () => {
 };
 
 // Reviews the plan from the second session and accepts its only finding; the caller then appends the fix.
-const reviewAndAccept = async (f: Repo, g: Second) => {
+const reviewAndAccept = async (f: ToolkitRepo, g: Second) => {
   const reviewed = await g.run([
     "review",
     "run",
@@ -144,9 +146,9 @@ const reviewAndAccept = async (f: Repo, g: Second) => {
   );
 };
 
-const planFile = (f: Repo) => path.join(f.root, "work.plan.md");
+const planFile = (f: ToolkitRepo) => path.join(f.root, "work.plan.md");
 
-const fixPlan = (f: Repo, g: Second) => {
+const fixPlan = (f: ToolkitRepo, g: Second) => {
   const before = currentHashes(f.root, binding(foldLedger(g.session))).plan;
 
   fs.writeFileSync(
@@ -192,7 +194,7 @@ const FIXED_FINDING = {
 const reviewedIntegration = async (files?: Record<string, string>) => {
   const r = await prepared(files);
 
-  saveIntegrationRound(r, r.git(["rev-parse", "HEAD"], r.integration), {
+  saveIntegrationRound(r, integrationHead(r), {
     findings: [FIXED_FINDING],
   });
   await appendRecords(
@@ -214,8 +216,11 @@ const reviewedIntegration = async (files?: Record<string, string>) => {
   return r;
 };
 
-const reviewFix = async (r: Repo, files: Record<string, string | null>) => {
-  const from = r.git(["rev-parse", "HEAD"], r.integration);
+const reviewFix = async (
+  r: ToolkitRepo,
+  files: Record<string, string | null>
+) => {
+  const from = integrationHead(r);
 
   for (const [name, content] of Object.entries(files)) {
     const file = path.join(r.integration, name);
@@ -244,10 +249,10 @@ const reviewFix = async (r: Repo, files: Record<string, string | null>) => {
 
   assert.equal(fixed.exit, 0, JSON.stringify(fixed));
 
-  return r.git(["rev-parse", "HEAD"], r.integration);
+  return integrationHead(r);
 };
 
-const noteLite = async (r: Repo, key: string, commits: string) => {
+const noteLite = async (r: ToolkitRepo, key: string, commits: string) => {
   await appendRecords(
     r.session,
     {
@@ -308,7 +313,7 @@ const reviewingRepo = async () => {
   return { r, review, lite };
 };
 
-const writeRoot = (r: Repo, files: Record<string, string>) => {
+const writeRoot = (r: ToolkitRepo, files: Record<string, string>) => {
   for (const [name, content] of Object.entries(files)) {
     fs.writeFileSync(path.join(r.root, name), content);
   }
@@ -533,7 +538,7 @@ test("brief fix-review-lite without a target renders the owed sync merge with it
 
   assert.equal(committed.exit, 0, JSON.stringify(committed));
 
-  const plain = r.git(["rev-parse", "HEAD"], r.integration);
+  const plain = integrationHead(r);
 
   // A sync resolved by hand and a repair follow the fixes; both are sync debt, which comes first.
   callerCommit(r, { "src/file.ts": "caller\n" });

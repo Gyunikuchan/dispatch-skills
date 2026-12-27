@@ -163,6 +163,10 @@ export interface StoreQuery {
   storeDir?: string;
 }
 
+/** A read without a budget gets the default one. */
+export type SessionQuery = Omit<StoreQuery, "budget"> &
+  Partial<Pick<StoreQuery, "budget">>;
+
 export interface HostUsageFs {
   list: (dir: string) => string[];
   stat: (file: string) => { size: number; mtimeMs: number } | null;
@@ -172,18 +176,13 @@ export interface HostUsageFs {
   readDb: <T>(file: string, use: (db: DatabaseSync) => T) => T;
 }
 
-export type CauseGroup =
-  | "dispatch-rules"
-  | "toolkit-results"
-  | "other-tool-results"
-  | "agent-replies"
-  | "user-messages"
-  | "mixed-or-unknown";
-
-/** `name` is a toolkit `<tool> <action>` pair or a shipped rule path, never other text of the record. */
+/** What brought text into a session. `skill` and `target` are text of the record, so a cause stays in memory and a stored fact names only what Dispatch itself ships. */
 export interface ContextCause {
-  group: CauseGroup;
-  name?: string;
+  kind: "tool-result" | "agent-reply" | "user-message" | "other";
+  /** The skill whose text entered. */
+  skill?: string;
+  /** The shell command that ran, or the path of the file read. */
+  target?: string;
   /** The length of its text, which weighs its share of the new context. */
   textLength: number;
 }

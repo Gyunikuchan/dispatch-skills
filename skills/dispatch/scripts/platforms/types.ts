@@ -120,21 +120,14 @@ export interface ProcessResult {
   stdout: string;
   stderrTail: string;
   durationMs: number;
-  timedOut: boolean;
   truncated: boolean;
-  /** Silence length when the runner stopped the process for idleness. */
-  idleMs?: number;
-  /** Set when the wrap-up timer stopped the launch; the session may still be resumable. */
-  wrapUpStop?: true;
-  /** The process tree is not proven gone; callers must retain the path and report the unconfirmed exit. */
-  lifecycleError?: string;
 }
 
 /** What an attempt shows about its session beside stdout; a saved log alone carries none of it. */
 export interface AttemptIds {
   stderrTail?: string | undefined;
-  idleMs?: number | undefined;
-  wrapUpStop?: true | undefined;
+  /** Dispatch stopped the launch before its deadline, for silence or for wrap-up. */
+  stoppedEarly?: boolean;
   resume?: string | null | undefined;
   sessionPreset?: string | null | undefined;
 }
@@ -266,7 +259,7 @@ export interface PlatformSpec {
   argv: (req: LaunchRequest) => readonly string[];
   /** Variables the CLI needs in `mode` beside the sanitized host environment. */
   env?: (mode: ModeId) => Launch["env"];
-  /** `stdout` is whole or cut; the runner calls this once per launch. */
+  /** `stdout` is whole or cut. */
   report: (stdout: string) => StdoutReport;
   /** Each launch must prove that its whole process tree is gone; ADR 0021 states which platforms need the proof. */
   confirmTeardown?: true;

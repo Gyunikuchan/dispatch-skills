@@ -7,15 +7,11 @@ import {
   rows,
   deliveredGuard,
   head,
+  integrationHead,
   tree,
   refused,
 } from "./helpers/delivery-run.ts";
-import {
-  prepared,
-  integrationHead,
-  parentsOf,
-  checked,
-} from "./helpers/sync-fixture.ts";
+import { prepared, parentsOf, checked } from "./helpers/sync-fixture.ts";
 import { deliver } from "./helpers/toolkit-repo.ts";
 
 describe("caller sync into integration, caller already holds the commit", () => {

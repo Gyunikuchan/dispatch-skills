@@ -27,9 +27,6 @@ const opened = async () => {
   const f = await reportFixture(reportPlan(1));
   const repo = await openIntegration(f);
 
-  // The model keeps no Git folder, and the delivery lock is a file in it.
-  fs.mkdirSync(path.join(f.root, ".git"));
-
   const git = async (cwd: string, ...args: string[]) => {
     const out = await repo.git.run(["git", ...args], { cwd });
 

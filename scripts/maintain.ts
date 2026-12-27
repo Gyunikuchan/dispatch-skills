@@ -13,8 +13,7 @@ import {
 } from "../skills/dispatch/scripts/toolkit/contracts.ts";
 import { headingSlug } from "../skills/dispatch/scripts/toolkit/domain/markdown-structure.ts";
 import { briefGolden } from "./brief-golden.ts";
-import { pointerErrors, rebaseLinks, TOOLKIT } from "./doc-links.ts";
-import { VERB_READS, VERBS } from "./reading-size.ts";
+import { rebaseLinks, TOOLKIT } from "./doc-links.ts";
 
 const HEURISTICS = "scripts/toolkit/domain/diagnostics-heuristics.ts";
 const COMPONENTS = "scripts/toolkit/domain/components.ts";
@@ -391,30 +390,17 @@ const syncQualityBarCopy = (skillDir: string, check: boolean) => {
 };
 
 export const maintain = (skillDir: string, check: boolean) => {
-  const read = (relative: string) =>
-    fs.readFileSync(path.join(skillDir, relative), "utf-8");
-
-  // The copy is written first so that the links to it resolve in the same run that creates it.
   const copyErrors = syncQualityBarCopy(skillDir, check);
 
-  const markdown = read(TOOLKIT);
-  const result = renderContractRegions(markdown);
+  const file = path.join(skillDir, TOOLKIT);
+  const markdown = fs.readFileSync(file, "utf-8");
+  const { text, errors, drift } = renderContractRegions(markdown);
 
-  const errors = [
-    ...copyErrors,
-    ...result.errors,
-    ...[
-      "SKILL.md",
-      ...VERBS.flatMap((verb) => VERB_READS[verb].guides),
-    ].flatMap((guide) => pointerErrors(guide, read)),
-    ...(check ? result.drift : []),
-  ];
-
-  if (errors.length === 0 && !check && result.text !== markdown) {
-    fs.writeFileSync(path.join(skillDir, TOOLKIT), result.text);
+  if (!check && text !== markdown) {
+    fs.writeFileSync(file, text);
   }
 
-  return errors;
+  return [...copyErrors, ...errors, ...(check ? drift : [])];
 };
 
 const main = async (args: readonly string[]) => {

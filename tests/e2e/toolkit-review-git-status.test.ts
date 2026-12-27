@@ -18,6 +18,7 @@ import {
   text,
   withFields,
 } from "../helpers/guards.ts";
+import { CLEAN } from "../helpers/review-fixture.ts";
 import {
   createdPath,
   isRepositoryChange,
@@ -26,7 +27,6 @@ import {
 } from "../helpers/session-results.ts";
 import { copySkill } from "../helpers/skill-copy.ts";
 import { taskStep } from "../helpers/task-step.ts";
-import { CLEAN } from "./helpers/e2e.ts";
 import { reviewRepo, cleanReviewer } from "./helpers/review-run.ts";
 import type { ReviewRepo } from "./helpers/review-run.ts";
 
@@ -128,7 +128,7 @@ const finishNativeRound = async (
 ) => {
   await Promise.all(
     pendingRun(waved).pending.map(async (slot) => {
-      await fs.promises.writeFile(slot.replyPath, JSON.stringify(CLEAN));
+      await fs.promises.writeFile(slot.replyPath, CLEAN);
     })
   );
 

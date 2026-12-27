@@ -1,12 +1,12 @@
 import fs from "node:fs";
 import path from "node:path";
 
+import { median } from "../lib/median.ts";
 import { DIAGNOSTICS_FILE } from "../lib/session-paths.ts";
 import { sessionFolders } from "../lib/session.ts";
 import { parseDiagnostics } from "./domain/diagnostics-json.ts";
 import type { StoredReport } from "./domain/diagnostics-json.ts";
 import { EARLIER_RUNS_NEEDED } from "./domain/diagnostics-types.ts";
-import { median } from "./domain/usage-math.ts";
 
 interface Run {
   verb: string;

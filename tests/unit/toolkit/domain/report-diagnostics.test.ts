@@ -7030,7 +7030,7 @@ test("reconcile: a round with no critical slot and no reason warns round-critica
   ]);
 });
 
-test("reconcile: the check function fails drivers that miss the priced total by a cent", () => {
+test("reconcile: the check function fails drivers that miss the priced total by a cent and a stage that its parts miss", () => {
   const clean = {
     usageCountedOnce: 0,
     driverCents: [100, 100],
@@ -7050,6 +7050,10 @@ test("reconcile: the check function fails drivers that miss the priced total by 
       (c) => !c.passed
     ),
     [{ check: "drivers-sum", passed: false, values: [99, 100] }]
+  );
+  assert.deepEqual(
+    reconcileChecks({ ...clean, stagesSplitWrong: 1 }).filter((c) => !c.passed),
+    [{ check: "stage-split", passed: false, values: [1, 0] }]
   );
 });
 
@@ -8334,7 +8338,7 @@ test("diagnostics report: another host reads context not measured", () => {
   assert.match(text, /- Against earlier runs: —/u);
 });
 
-const stageChecks = (planMs: number) => {
+const stageTimesCheck = (planMs: number) => {
   const { model } = renderDiagnostics(
     [
       measuredRun({
@@ -8345,20 +8349,13 @@ const stageChecks = (planMs: number) => {
     testPricer()
   );
 
-  return whole(model)
-    .reconcile.filter(({ check }) => check.startsWith("stage-"))
-    .map(({ check, passed }) => [check, passed]);
+  return whole(model).reconcile.find(({ check }) => check === "stage-times")
+    ?.passed;
 };
 
-test("reconcile: stage times that miss the capture span warn stage-times, and a matching split passes", () => {
-  assert.deepEqual(stageChecks(60_000), [
-    ["stage-split", true],
-    ["stage-times", true],
-  ]);
-  assert.deepEqual(stageChecks(1000), [
-    ["stage-split", true],
-    ["stage-times", false],
-  ]);
+test("reconcile: stage times that miss the capture span warn stage-times", () => {
+  assert.equal(stageTimesCheck(60_000), true);
+  assert.equal(stageTimesCheck(1000), false);
 });
 
 const MINUTE = 60_000;

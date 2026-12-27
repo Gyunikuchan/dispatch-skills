@@ -52,33 +52,39 @@ const threeAssistantMessages: MessageSeed[] = [
   },
 ];
 
-const expectedMessagesWithoutToolCounts = [
+const expectedCallsWithoutToolCounts = [
   {
+    role: "host",
     depth: 0,
-    sessionId: "root",
-    createdMs: 1000,
-    model: null,
+    responseActor: "root",
+    atMs: 1000,
+    model: "",
     effort: null,
     input: 10,
     output: 2,
+    turns: 1,
   },
   {
+    role: "host",
     depth: 0,
-    sessionId: "root",
-    createdMs: 2000,
-    model: null,
+    responseActor: "root",
+    atMs: 2000,
+    model: "",
     effort: null,
     input: 20,
     output: 4,
+    turns: 1,
   },
   {
+    role: "host",
     depth: 0,
-    sessionId: "root",
-    createdMs: 3000,
-    model: null,
+    responseActor: "root",
+    atMs: 3000,
+    model: "",
     effort: null,
     input: 30,
     output: 6,
+    turns: 1,
   },
 ];
 
@@ -126,11 +132,12 @@ test("readOpencodeMessages returns root and nested descendant messages with mode
   assert.deepEqual(
     readOpencodeMessages(db, "root", { fromMs: 0, toMs: 5000 }),
     {
-      messages: [
+      calls: [
         {
+          role: "host",
           depth: 0,
-          sessionId: "root",
-          createdMs: 1000,
+          responseActor: "root",
+          atMs: 1000,
           model: "opencode-go/deepseek-v4.1-flash",
           effort: "max",
           input: 10,
@@ -138,35 +145,42 @@ test("readOpencodeMessages returns root and nested descendant messages with mode
           reasoning: 2,
           cacheRead: 3,
           cacheWrite: 1,
+          turns: 1,
         },
         {
+          role: "subagent",
           depth: 1,
-          sessionId: "child",
-          createdMs: 2000,
+          responseActor: "child",
+          atMs: 2000,
           model: "opencode-go/muse-spark",
           effort: "high",
           input: 20,
           output: 5,
+          turns: 1,
         },
         {
+          role: "subagent",
           depth: 2,
-          sessionId: "grandchild",
-          createdMs: 3000,
+          responseActor: "grandchild",
+          atMs: 3000,
           model: "opencode-go/muse-spark",
           effort: null,
           input: 30,
           output: 6,
+          turns: 1,
         },
       ],
-      skipped: 0,
-      truncated: null,
-      userMessageTimes: [],
-      userTexts: new Map(),
+      userMessages: [],
+      agents: [
+        { id: "child", launchPrompt: undefined },
+        { id: "grandchild", launchPrompt: undefined },
+      ],
+      notes: {},
     }
   );
 });
 
-test("readOpencodeMessages filters to the window and counts rows without valid counters as skipped", (t) => {
+test("readOpencodeMessages filters to the window and notes the rows without valid counters", (t) => {
   const db = openDatabase(t);
 
   const model = {
@@ -226,27 +240,28 @@ test("readOpencodeMessages filters to the window and counts rows without valid c
   assert.deepEqual(
     readOpencodeMessages(db, "root", { fromMs: 1000, toMs: 3000 }),
     {
-      messages: [
+      calls: [
         {
+          role: "host",
           depth: 0,
-          sessionId: "root",
-          createdMs: 1500,
+          responseActor: "root",
+          atMs: 1500,
           model: "opencode-go/deepseek-v4.1-flash",
           effort: "max",
           input: 5,
           output: 1,
+          turns: 1,
         },
       ],
-      skipped: 3,
-      unrecorded: 1,
-      truncated: null,
-      userMessageTimes: [2000],
-      userTexts: new Map(),
+      limited: true,
+      userMessages: [2000],
+      agents: [],
+      notes: { host: { "unparsed lines": 3, "unrecorded steps": 1 } },
     }
   );
 });
 
-test("readOpencodeMessages returns a compaction record with tokens as compaction and passes over one without tokens", (t) => {
+test("readOpencodeMessages returns a compaction record with tokens as a call of another context and passes over one without tokens", (t) => {
   const db = openDatabase(t);
   const model = { providerID: "opencode-go", id: "deepseek-v4.1-flash" };
 
@@ -279,30 +294,32 @@ test("readOpencodeMessages returns a compaction record with tokens as compaction
 
   const read = readOpencodeMessages(db, "root", { fromMs: 0, toMs: 5000 });
 
-  assert.deepEqual(read.messages, [
+  assert.deepEqual(read.calls, [
     {
+      role: "host",
       depth: 0,
-      sessionId: "root",
-      createdMs: 1000,
+      responseActor: "root",
+      atMs: 1000,
       model: "opencode-go/deepseek-v4.1-flash",
       effort: null,
       input: 10,
       output: 2,
+      turns: 1,
     },
     {
+      role: "host",
       depth: 0,
-      sessionId: "root",
-      createdMs: 2000,
+      responseActor: "root",
+      atMs: 2000,
       model: "opencode-go/deepseek-v4.1-flash",
       effort: null,
       input: 40,
       output: 8,
       cacheRead: 5,
-      compaction: true,
+      skip: "other-context",
     },
   ]);
-  assert.equal(read.skipped, 0);
-  assert.equal(read.truncated, null);
+  assert.deepEqual(read.notes, {});
 });
 
 test("readOpencodeMessages returns descendant messages when the root has none", (t) => {
@@ -334,25 +351,29 @@ test("readOpencodeMessages returns descendant messages when the root has none", 
   );
 
   assert.deepEqual(
-    readOpencodeMessages(db, "root", { fromMs: 0, toMs: 5000 }).messages,
+    readOpencodeMessages(db, "root", { fromMs: 0, toMs: 5000 }).calls,
     [
       {
+        role: "subagent",
         depth: 1,
-        sessionId: "child",
-        createdMs: 2000,
+        responseActor: "child",
+        atMs: 2000,
         model: "opencode-go/child-model",
         effort: null,
         input: 8,
         output: 3,
+        turns: 1,
       },
       {
+        role: "subagent",
         depth: 1,
-        sessionId: "child",
-        createdMs: 3000,
-        model: null,
+        responseActor: "child",
+        atMs: 3000,
+        model: "",
         effort: null,
         input: 9,
         output: 2,
+        turns: 1,
       },
     ]
   );
@@ -404,13 +425,9 @@ test("readOpencodeMessages caps descendant sessions with one session cap across 
     maxSessions: 2,
   });
 
-  assert.equal(breadth.truncated, "sessions");
+  assert.deepEqual(breadth.notes, { subagent: { "too many candidates": 1 } });
   assert.deepEqual(
-    breadth.messages.map((message) => [
-      message.sessionId,
-      message.depth,
-      message.input,
-    ]),
+    breadth.calls.map((call) => [call.responseActor, call.depth, call.input]),
     [
       ["root", 0, 1],
       ["a", 1, 2],
@@ -457,9 +474,9 @@ test("readOpencodeMessages caps descendant sessions with one session cap across 
     maxSessions: 2,
   });
 
-  assert.equal(chain.truncated, "sessions");
+  assert.deepEqual(chain.notes, { subagent: { "too many candidates": 1 } });
   assert.deepEqual(
-    chain.messages.map((message) => [message.depth, message.input]),
+    chain.calls.map((call) => [call.depth, call.input]),
     [
       [0, 1],
       [1, 2],
@@ -487,11 +504,10 @@ test("readOpencodeMessages caps message rows and reports row truncation", (t) =>
   });
 
   assert.deepEqual(
-    read.messages.map((message) => message.createdMs),
+    read.calls.map((call) => call.atMs),
     [1000, 2000]
   );
-  assert.equal(read.truncated, "rows");
-  assert.equal(read.skipped, 0);
+  assert.deepEqual(read.notes, { host: { "read budget reached": 1 } });
 
   assert.deepEqual(
     readOpencodeMessages(db, "root", {
@@ -500,11 +516,11 @@ test("readOpencodeMessages caps message rows and reports row truncation", (t) =>
       maxRows: 0,
     }),
     {
-      messages: [],
-      skipped: 0,
-      truncated: "rows",
-      userMessageTimes: [],
-      userTexts: new Map(),
+      calls: [],
+      limited: true,
+      userMessages: [],
+      agents: [],
+      notes: { host: { "read budget reached": 1 } },
     }
   );
 });
@@ -528,7 +544,7 @@ test("readOpencodeMessages resolves its database under XDG_DATA_HOME or the home
   );
 });
 
-test("readOpencodeMessages queries root userMessageTimes independently of assistant row truncation", (t) => {
+test("readOpencodeMessages reads the times of the root's user messages independently of assistant row truncation", (t) => {
   const db = openDatabase(t);
   seedOpencodeDb(
     db,
@@ -573,9 +589,9 @@ test("readOpencodeMessages queries root userMessageTimes independently of assist
     maxRows: 2,
   });
 
-  assert.equal(cappedUsers.truncated, null);
-  assert.equal(cappedUsers.userMessageTimes, undefined);
-  assert.equal(cappedUsers.messages.length, 1);
+  assert.deepEqual(cappedUsers.notes, {});
+  assert.equal(cappedUsers.userMessages, undefined);
+  assert.equal(cappedUsers.calls.length, 1);
 
   const uncapped = readOpencodeMessages(db, "root", {
     fromMs: 0,
@@ -583,11 +599,11 @@ test("readOpencodeMessages queries root userMessageTimes independently of assist
     maxRows: 3,
   });
 
-  assert.equal(uncapped.truncated, null);
-  assert.deepEqual(uncapped.userMessageTimes, [1000, 2000, 3000]);
+  assert.deepEqual(uncapped.notes, {});
+  assert.deepEqual(uncapped.userMessages, [1000, 2000, 3000]);
 });
 
-test("readOpencodeMessages returns the first user text of each child session that has one and none of the root", (t) => {
+test("readOpencodeMessages names each child session that made a call, with its own first user text", (t) => {
   const db = openDatabase(t);
   seedOpencodeDb(
     db,
@@ -622,6 +638,11 @@ test("readOpencodeMessages returns the first user text of each child session tha
         data: { text: "child-second" },
       },
       {
+        sessionId: "child",
+        createdMs: 1900,
+        data: assistant({ input: 1, output: 1 }),
+      },
+      {
         sessionId: "silent",
         createdMs: 1200,
         data: assistant({ input: 1, output: 1 }),
@@ -634,7 +655,10 @@ test("readOpencodeMessages returns the first user text of each child session tha
     toMs: 5000,
   });
 
-  assert.deepEqual(read.userTexts, new Map([["child", "child-first"]]));
+  assert.deepEqual(read.agents, [
+    { id: "silent", launchPrompt: undefined },
+    { id: "child", launchPrompt: "child-first" },
+  ]);
 });
 
 test("readOpencodeMessages keeps the first 16384 bytes of a user text", (t) => {
@@ -650,16 +674,24 @@ test("readOpencodeMessages keeps the first 16384 bytes of a user text", (t) => {
         type: "user",
         data: { text: longText },
       },
+      {
+        sessionId: "child",
+        createdMs: 2000,
+        data: assistant({ input: 1, output: 1 }),
+      },
     ]
   );
 
-  const kept = readOpencodeMessages(db, "root", {
-    fromMs: 0,
-    toMs: 5000,
-  }).userTexts.get("child");
+  const [child] =
+    readOpencodeMessages(db, "root", {
+      fromMs: 0,
+      toMs: 5000,
+    }).agents ?? [];
 
-  assert.equal(Buffer.byteLength(kept ?? ""), 16_384);
-  assert.equal(kept?.includes("explorer-1.md"), false);
+  const kept = child?.launchPrompt ?? "";
+
+  assert.equal(Buffer.byteLength(kept), 16_384);
+  assert.equal(kept.includes("explorer-1.md"), false);
 });
 
 test("readOpencodeMessages reads the messages and no user texts when a user text is unreadable", (t) => {
@@ -667,7 +699,14 @@ test("readOpencodeMessages reads the messages and no user texts when a user text
   seedOpencodeDb(
     db,
     [{ id: "root" }, { id: "child", parentId: "root" }],
-    threeAssistantMessages
+    [
+      ...threeAssistantMessages,
+      {
+        sessionId: "child",
+        createdMs: 4000,
+        data: assistant({ input: 1, output: 1 }),
+      },
+    ]
   );
   execSql(db, [
     "INSERT INTO session_message VALUES ('u1', 'child', 'user', 900, 'not json')",
@@ -678,8 +717,8 @@ test("readOpencodeMessages reads the messages and no user texts when a user text
     toMs: 5000,
   });
 
-  assert.equal(read.messages.length, 3);
-  assert.deepEqual(read.userTexts, new Map());
+  assert.equal(read.calls.length, 4);
+  assert.deepEqual(read.agents, [{ id: "child", launchPrompt: undefined }]);
 });
 
 const PART = "CREATE TABLE part (id TEXT, message_id TEXT, data TEXT)";
@@ -693,12 +732,12 @@ const partRow = (id: string, messageId: string, type = "tool") =>
 const sessionPartRow = (id: string, messageId: string, type = "tool") =>
   `INSERT INTO session_part VALUES ('${id}', '${messageId}', '${type}')`;
 
-const messagesWithParts = (t: TestContext, statements: string[]) => {
+const callsWithParts = (t: TestContext, statements: string[]) => {
   const db = openDatabase(t);
   seedOpencodeDb(db, [{ id: "root" }], threeAssistantMessages);
   execSql(db, statements);
 
-  return readOpencodeMessages(db, "root", { fromMs: 0, toMs: 5000 }).messages;
+  return readOpencodeMessages(db, "root", { fromMs: 0, toMs: 5000 }).calls;
 };
 
 test("readOpencodeMessages takes each message's greatest tool part count over the parts tables that exist", (t) => {
@@ -754,7 +793,7 @@ test("readOpencodeMessages takes each message's greatest tool part count over th
 
   for (const { label, statements, toolCalls } of cases) {
     assert.deepEqual(
-      messagesWithParts(t, statements).map((message) => message.toolCalls),
+      callsWithParts(t, statements).map((call) => call.toolCalls),
       toolCalls,
       label
     );
@@ -788,8 +827,8 @@ test("readOpencodeMessages omits tool counts from every message without a parts 
 
   for (const { label, statements } of cases) {
     assert.deepEqual(
-      messagesWithParts(t, statements),
-      expectedMessagesWithoutToolCounts,
+      callsWithParts(t, statements),
+      expectedCallsWithoutToolCounts,
       label
     );
   }

@@ -40,6 +40,13 @@ const waitWithin = async <T>(clock: Clock, promise: Promise<T>, ms: number) => {
   }
 };
 
+/** Why Dispatch stopped a launch that had not ended. */
+export type Stop =
+  | { by: "deadline" }
+  | { by: "idle"; silentMs: number }
+  /** `early`: at the time that the caller armed, not at the lead time before the deadline. */
+  | { by: "wrap-up"; sessionId: string; early: boolean };
+
 interface OwnedOptions {
   io: Parameters<ProcessPort["start"]>[1];
   timeoutMs: number;
@@ -56,8 +63,10 @@ interface Teardown {
   unconfirmed?: string;
 }
 
-interface Settled {
+export interface Settled {
   result: ProcessResult;
+  /** Absent when the process ended by itself. */
+  stop?: Stop | undefined;
   /** Present when the exit of the whole tree was checked. */
   teardown?: Teardown;
 }
@@ -70,7 +79,7 @@ export const startOwned = (
   const { process, clock, os } = ports;
   const windows = os === "win32";
   const { pid, done } = process.start(launch, io);
-  let stopped = false;
+  let stopped: Stop | undefined;
   let exited = false;
   let killer: Promise<ProcessResult> | null = null;
   let killerFailed = false;
@@ -82,7 +91,7 @@ export const startOwned = (
     markStopped = resolve;
   });
 
-  const stop = () => {
+  const stop = (reason: Stop) => {
     if (stopped || exited || pid <= 1) {
       cancelDeadline();
 
@@ -107,7 +116,7 @@ export const startOwned = (
     }
 
     cancelDeadline();
-    stopped = true;
+    stopped = reason;
     markStopped();
 
     if (!windows && graceMs > 0) {
@@ -118,7 +127,9 @@ export const startOwned = (
   };
 
   // oxlint-disable-next-line unicorn/no-array-method-this-argument -- clock.every is a timer, not Array#every; no thisArg is passed.
-  const cancelDeadline = clock.every(timeoutMs, stop);
+  const cancelDeadline = clock.every(timeoutMs, () => {
+    stop({ by: "deadline" });
+  });
 
   const teardownOf = (
     since: number,
@@ -165,16 +176,14 @@ export const startOwned = (
     }
 
     return {
-      result: {
-        ...(result ?? {
-          exit: null,
-          stdout: "",
-          stderrTail: "",
-          durationMs: timeoutMs + KILL_ESCALATION_MS,
-          truncated: false,
-        }),
-        timedOut: true,
+      result: result ?? {
+        exit: null,
+        stdout: "",
+        stderrTail: "",
+        durationMs: timeoutMs + KILL_ESCALATION_MS,
+        truncated: false,
       },
+      stop: stopped,
       teardown: teardownOf(since, budgetMs, unconfirmed),
     };
   };
@@ -185,9 +194,7 @@ export const startOwned = (
 
       exited = true;
 
-      return {
-        result: { ...result, timedOut: result.timedOut || stopped },
-      };
+      return { result, stop: stopped };
     }
 
     const result = await Promise.race([done, stopStarted]);
@@ -223,9 +230,9 @@ export const startOwned = (
   };
 
   return {
-    /** A process that never started or already ended is left alone. */
+    /** A process that never started or already ended is left alone; the first reason stands. */
     stop,
-    isOver: () => stopped || exited,
+    isOver: () => stopped !== undefined || exited,
     settled: settleAndRelease(),
   };
 };

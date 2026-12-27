@@ -8,7 +8,6 @@ import { writeFiles } from "../helpers/files.ts";
 import { narrow, numeric, optional, withFields } from "../helpers/guards.ts";
 import { writeStory } from "../helpers/story.ts";
 import { caller } from "./helpers/deliver-fixture.ts";
-import type { Repo } from "./helpers/deliver-fixture.ts";
 import {
   head,
   refused,
@@ -29,9 +28,10 @@ import {
   twice,
 } from "./helpers/follow-up-fixture.ts";
 import { DELIVER } from "./helpers/toolkit-repo.ts";
+import type { ToolkitRepo } from "./helpers/toolkit-repo.ts";
 
 /** Completes the report; returns the number of commits that it offers to squash. */
-const complete = async (r: Repo) =>
+const complete = async (r: ToolkitRepo) =>
   narrow(
     await succeeds(r, ["report", "complete"]),
     withFields({ squash: optional(withFields({ commits: numeric })) })
@@ -39,7 +39,7 @@ const complete = async (r: Repo) =>
 
 const short = (commit: string) => commit.slice(0, 12);
 
-const nameCommits = async (r: Repo, named: readonly string[]) => {
+const nameCommits = async (r: ToolkitRepo, named: readonly string[]) => {
   const { included } = await reopen(r, "--include", named.join(","));
 
   await appendRecords(

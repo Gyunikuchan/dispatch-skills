@@ -73,6 +73,15 @@ export const mapCounters = (
   return out;
 };
 
+/** For a store that gives null for a counter that it leaves out. */
+export const mapNullableCounters = (value: unknown, names: FieldMap) =>
+  mapCounters(
+    Object.fromEntries(
+      Object.entries(row(value) ?? {}).filter(([, counter]) => counter !== null)
+    ),
+    names
+  );
+
 /** An invalid split, or one above `cacheWrite`, leaves the total alone. */
 export const cacheSplit = (target: Counters, short: unknown, long: unknown) => {
   if (

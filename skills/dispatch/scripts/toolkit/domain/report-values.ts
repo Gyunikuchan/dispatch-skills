@@ -15,6 +15,8 @@ export const capList = <T>(items: readonly T[], cap: number) => ({
   omitted: Math.max(0, items.length - cap),
 });
 
+export const listText = (values: readonly string[]) => values.join(", ") || NA;
+
 export const UNAVAILABLE_COUNT: CountValue = { state: "unavailable" };
 
 export const NOT_APPLICABLE_COUNT: CountValue = { state: "notApplicable" };

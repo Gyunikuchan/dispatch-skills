@@ -4,7 +4,13 @@ import type { Pricer } from "../../lib/pricing.ts";
 import { splitUsageKey } from "../../lib/usage/counters.ts";
 import type { DiagnosticModelUsage } from "../../lib/usage/counters.ts";
 import type { ResponseCoverage } from "../../lib/usage/store.ts";
-import { hostRecordsOf, hostCoverageOf } from "./cost-coverage.ts";
+import { agentKeyOf, agentLabelOf } from "./agent-names.ts";
+import type { AgentRef } from "./agent-names.ts";
+import {
+  hasPartialCaptures,
+  hostRecordsOf,
+  hostCoverageOf,
+} from "./cost-coverage.ts";
 import type { HostRecord } from "./cost-coverage.ts";
 import { defined, opt } from "./defined.ts";
 import { DELEGATE_CHILD_PREFIX } from "./diagnostic-events.ts";
@@ -18,6 +24,7 @@ import type {
 } from "./diagnostics-types.ts";
 import type { DelegateResponseFacts } from "./diagnostics-usage.ts";
 import { DASH } from "./format.ts";
+import { isLaunchedCli } from "./launch-facts.ts";
 import {
   NOT_APPLICABLE_TEXT,
   costValueOf,
@@ -27,13 +34,12 @@ import {
   perTurnRatio,
 } from "./report-values.ts";
 import { isUnattributed, namedStage } from "./stages.ts";
-import { billedTokens, sum, isLaunchedCli } from "./usage-math.ts";
+import { billedTokens, sum } from "./usage-math.ts";
 import {
   cacheHitOf,
   groupDispatchRole,
   hostStageOfPhase,
   priceUnit,
-  runPrefixOf,
   tokensOf,
   unitTurnsOf,
   unrecordedOf,
@@ -49,11 +55,11 @@ export const agentValuesOf = (agentRow: AgentRow): AgentRowValues => ({
   costPartial: agentRow.costPartial,
 });
 
-export type ResponseEvidence = Omit<DelegateResponseFacts, "role"> & {
+export type ResponseEvidence = Omit<DelegateResponseFacts, "role" | "agent"> & {
   role: "host" | "subagent" | "delegate";
   models?: Record<string, DiagnosticModelUsage>;
-  run?: number;
-  id?: string;
+  /** Absent without a label. */
+  ref?: AgentRef;
   // The platform of the entry's host record; a delegate entry has no counters to price.
   platform?: string | null;
   // The pricing day of the entry's run; set on every entry, labelled or not.
@@ -62,10 +68,9 @@ export type ResponseEvidence = Omit<DelegateResponseFacts, "role"> & {
 
 /** An identity past the label cap has no label, so its row is partial. */
 const labelledEntry = (
-  { agent, ...entry }: ResponseEvidence,
+  { agent, ...entry }: ResponseEvidence & { agent?: string },
   labels: ReadonlyMap<string, string>,
-  runCount: number,
-  index: number
+  run: number
 ): ResponseEvidence => {
   if (!hasText(agent)) {
     return entry;
@@ -78,12 +83,7 @@ const labelledEntry = (
         ...entry,
         coverage: entry.coverage === "complete" ? "partial" : entry.coverage,
       }
-    : {
-        ...entry,
-        agent: `${runPrefixOf(index, runCount)}${id}`,
-        run: index + 1,
-        id,
-      };
+    : { ...entry, ref: { run, id } };
 };
 
 const recordsHidingAgentsOf = (run: RunFacts) =>
@@ -123,12 +123,11 @@ export const responseEvidence = (runs: readonly RunFacts[]) => {
   for (const [index, run] of runs.entries()) {
     const agents = agentLabelsOf(run);
 
-    const register = (entry: ResponseEvidence) =>
+    const register = (entry: Parameters<typeof labelledEntry>[0]) =>
       labelledEntry(
         { ...entry, ...opt("startedAt", run.startedAt) },
         agents.labels,
-        runs.length,
-        index
+        index + 1
       );
 
     for (const record of run.hostUsages ?? []) {
@@ -160,7 +159,7 @@ export const responseEvidence = (runs: readonly RunFacts[]) => {
       }
     }
 
-    if (run.collection.partial > 0) {
+    if (hasPartialCaptures([run])) {
       unknown("delegate");
     }
 
@@ -232,12 +231,14 @@ const groupResponseRows = (
   rows: readonly ResponseEvidence[],
   agentDetail: boolean
 ) => {
-  const agentOf = (entry: ResponseEvidence) =>
-    agentDetail ? entry.agent : undefined;
+  const refOf = (entry: ResponseEvidence) =>
+    agentDetail ? entry.ref : undefined;
 
-  const groups = Map.groupBy(rows, (entry) =>
-    [entry.stage, entry.role, entry.basis, agentOf(entry)].join("|")
-  );
+  const groups = Map.groupBy(rows, (entry) => {
+    const ref = refOf(entry);
+
+    return [entry.stage, entry.role, entry.basis, ref?.run, ref?.id].join("|");
+  });
 
   return [...groups.values()].map((entries) => {
     const first = defined(entries[0]);
@@ -246,7 +247,7 @@ const groupResponseRows = (
       stage: first.stage,
       role: first.role,
       basis: first.basis,
-      ...opt("agent", agentOf(first)),
+      ...opt("ref", refOf(first)),
       entries,
     };
   });
@@ -340,25 +341,33 @@ const launchUsageOf = (units: readonly Unit[]) => ({
   llmTurns: unitTurnsOf(units),
 });
 
-/** `entries` are the evidence of a row; `agent` is `notApplicable` in every row without `agentDetail`. */
+/** `entries` are the evidence of a row. Without `agents`, the rows of all agents fold into one per stage, role and basis. */
 export const responseTableRows = (
   rows: readonly ResponseEvidence[],
-  agentDetail: boolean,
-  pricer?: Pricer,
-  units: readonly Unit[] = []
+  agents?: {
+    pricer: Pricer | undefined;
+    units: readonly Unit[];
+    runCount: number;
+  }
 ) => {
-  const rowGroups = groupResponseRows(rows, agentDetail);
+  const rowGroups = groupResponseRows(rows, agents !== undefined);
 
-  const delegateUnitsOf = (agent: string | undefined, stage: string) => {
+  const delegateUnitsOf = (ref: AgentRef | undefined, stage: string) => {
+    if (agents === undefined || ref === undefined) {
+      return [];
+    }
+
     const split =
-      rowGroups.filter((g) => g.role === "delegate" && g.agent === agent)
-        .length > 1;
+      rowGroups.filter(
+        (g) =>
+          g.role === "delegate" && g.ref?.run === ref.run && g.ref.id === ref.id
+      ).length > 1;
 
-    return units.filter(
+    return agents.units.filter(
       (u) =>
         u.launch !== undefined &&
-        u.agent !== undefined &&
-        u.agent === agent &&
+        u.run === ref.run &&
+        u.agent === ref.id &&
         (!split || namedStage(u.stage) === stage)
     );
   };
@@ -367,24 +376,24 @@ export const responseTableRows = (
     stage,
     role,
     basis,
-    agent,
+    ref,
     entries,
   }: (typeof rowGroups)[number]): AgentResponseRowValues => {
     const matched = responseTotals(entries);
 
     const usage =
       role === "delegate"
-        ? launchUsageOf(delegateUnitsOf(agent, stage))
-        : entriesUsageOf(entries, pricer);
+        ? launchUsageOf(delegateUnitsOf(ref, stage))
+        : entriesUsageOf(entries, agents?.pricer);
 
     return {
       stage,
       role,
       basis,
       agent:
-        agent === undefined
+        agents === undefined || ref === undefined
           ? NOT_APPLICABLE_TEXT
-          : { state: "value", value: agent },
+          : { state: "value", value: agentLabelOf(ref, agents.runCount) },
       dispatchRole: groupDispatchRole(entries),
       observed: countOf(entries.map((entry) => entry.observed)),
       coverage: matched.coverage,
@@ -409,7 +418,7 @@ export const responseTableRows = (
   return rowGroups
     .map((group) => ({ value: valueOf(group), entries: group.entries }))
     .toSorted(
-      agentDetail
+      agents
         ? ({ value: a }, { value: b }) =>
             (midOrNone(b.cost) ?? -1) - (midOrNone(a.cost) ?? -1) ||
             turnsOf(b.observed) - turnsOf(a.observed)
@@ -421,49 +430,28 @@ export const responseTableRows = (
 
 export type ResponseRow = ReturnType<typeof responseTableRows>[number];
 
-const identityGroupsOf = (rows: readonly ResponseEvidence[]) => {
-  const identities = new Map<
-    string,
-    { run: number; id: string; entries: ResponseEvidence[] }
-  >();
-
-  for (const entry of rows) {
-    if (entry.run === undefined || entry.id === undefined) {
-      continue;
-    }
-
-    const key = `${entry.run}\0${entry.id}`;
-
-    const identity = identities.get(key) ?? {
-      run: entry.run,
-      id: entry.id,
-      entries: [],
-    };
-
-    identity.entries.push(entry);
-    identities.set(key, identity);
-  }
-
-  return [...identities.values()];
-};
-
 /** A delegate's subagent has no cost. */
 export const agentRowsOf = (
   rows: readonly ResponseEvidence[],
   pricer: Pricer | undefined
 ): AgentRow[] =>
-  identityGroupsOf(rows).map(({ run, id, entries }) => {
-    const counted = entries.filter(
-      (entry) => entry.id?.startsWith(DELEGATE_CHILD_PREFIX) !== true
-    );
+  [
+    ...Map.groupBy(
+      rows.flatMap((entry) => (entry.ref ? [{ entry, ref: entry.ref }] : [])),
+      ({ ref }) => agentKeyOf(ref)
+    ).values(),
+  ].map((labelled) => {
+    const { ref } = defined(labelled[0]);
+    const entries = labelled.map(({ entry }) => entry);
 
-    const cost = entriesCostOf(counted, pricer);
+    const cost = ref.id.startsWith(DELEGATE_CHILD_PREFIX)
+      ? undefined
+      : entriesCostOf(entries, pricer);
 
     return {
-      run,
-      id,
+      ...ref,
       dispatchRole: groupDispatchRole(entries),
       ...opt("cost", cost),
-      costPartial: cost === undefined || counted.length < entries.length,
+      costPartial: cost === undefined,
     };
   });

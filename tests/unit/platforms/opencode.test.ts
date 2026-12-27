@@ -16,16 +16,13 @@ import {
   PROXY_TRAP,
 } from "../../../skills/dispatch/scripts/platforms/opencode.ts";
 import { launchDelegate } from "../../../skills/dispatch/scripts/platforms/runner.ts";
-import type { RunnerPorts } from "../../../skills/dispatch/scripts/platforms/runner.ts";
 import type {
   DelegateRequest,
   LaunchRequest,
-  Launch,
   ProcessResult,
 } from "../../../skills/dispatch/scripts/platforms/types.ts";
 import { parseReport } from "../../../skills/dispatch/scripts/toolkit/domain/review-reply.ts";
-import { defined } from "../../helpers/guards.ts";
-import { withSettings, tickingElapsed } from "./helpers/runner-harness.ts";
+import { immediatePorts, withSettings } from "./helpers/runner-harness.ts";
 
 const EMPTY_TOKENS: JsonObject = {
   input: 0,
@@ -76,51 +73,11 @@ test("opencode takes the effort as a variant of the model and the prompt after t
   }
 });
 
-const ports = (results: ProcessResult[]) => {
-  const launches: Launch[] = [];
-
-  const p: RunnerPorts & { launches: Launch[] } = {
-    launches,
-    readSession: () => ({ complete: false }),
-    process: {
-      start: (launch) => {
-        launches.push(launch);
-
-        return {
-          pid: 1,
-          done: Promise.resolve(results.shift() ?? defined(results[0])),
-        };
-      },
-      signal: () => {},
-      settleGroup: async () => await Promise.resolve(true),
-    },
-    clock: {
-      now: () => 0,
-      elapsed: tickingElapsed(),
-      every: () => () => {},
-      after: () => () => {},
-    },
-    fs: {
-      readText: () => "body",
-      writeText: () => {},
-      realpath: (f) => f,
-      readdir: () => [],
-    },
-    env: { HTTP_PROXY: "http://corp:8080", OPENAI_API_KEY: "sk-x" },
-    osEnv,
-    binary: "opencode",
-    nonce: () => "n",
-  };
-
-  return p;
-};
-
 const result = (stdout: string, exit = 0, stderrTail = "") => ({
   exit,
   stdout,
   stderrTail,
   durationMs: 1,
-  timedOut: false,
   truncated: false,
 });
 
@@ -163,10 +120,11 @@ test("`Variant unavailable` retries once without effort", async () => {
     /effort variant "high" unavailable/u
   );
 
-  const p = ports([
+  const p = immediatePorts(
+    osEnv,
     result("", 1, "Error: Variant unavailable for model"),
-    result(jsonText("R")),
-  ]);
+    result(jsonText("R"))
+  );
 
   const run = await launchDelegate(withSettings(opencode), base, "cli", p);
   assert.equal(run.outcome.status, "ok");
@@ -208,7 +166,10 @@ test("local endpoint: /models preflight, GPU lock held for the launch, WAN proxy
     },
   };
 
-  const p = ports([result(jsonText("R"))]);
+  const p = {
+    ...immediatePorts(osEnv, result(jsonText("R"))),
+    env: { HTTP_PROXY: "http://corp:8080", OPENAI_API_KEY: "sk-x" },
+  };
 
   const run = await launchDelegate(
     withSettings(
@@ -321,7 +282,7 @@ test("unsupported standalone parser variants fail config without effort retry or
       parsed.status === "fail" && parsed.retryWithoutEffort,
       undefined
     );
-    const p = ports([result("", 2, diagnostic)]);
+    const p = immediatePorts(osEnv, result("", 2, diagnostic));
     const run = await launchDelegate(withSettings(opencode), base, "cli", p);
     assert.equal(run.outcome.status === "fail" && run.outcome.cls, "config");
     assert.equal(p.launches.length, 1);
@@ -485,7 +446,7 @@ test("opencode unavailable model and rejected login launch once; an unrecognized
   ];
 
   for (const [stream, launches] of cases) {
-    const p = ports([result(stream, 1)]);
+    const p = immediatePorts(osEnv, result(stream, 1));
     const run = await launchDelegate(withSettings(opencode), base, "cli", p);
     assert.equal(run.outcome.status, "fail", stream);
     assert.equal(p.launches.length, launches, stream);

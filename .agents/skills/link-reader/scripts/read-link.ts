@@ -7,9 +7,15 @@ import { pathToFileURL } from "node:url";
 
 type Link = { site: "x"; id: string } | { site: "youtube"; id: string };
 
+/** A json3 caption file; `auto` marks captions that YouTube generated. */
+interface Captions {
+  file: string;
+  auto: boolean;
+}
+
 interface Deps {
   fetch: typeof globalThis.fetch;
-  runYtDlp: (url: string, outDir: string) => Promise<string | null>;
+  runYtDlp: (url: string, outDir: string) => Promise<Captions | null>;
   writeTemp: (name: string, text: string) => string;
   stdout: (text: string) => void;
   stderr: (text: string) => void;
@@ -49,7 +55,6 @@ const YOUTUBE_ID_RE = /^[A-Za-z0-9_-]{11}$/u;
 const DIGITS_RE = /^\d+$/u;
 const SPACES_RE = /\s+/gu;
 const LEAD_SURROGATE_RE = /[\uD800-\uDBFF]$/u;
-const YT_ASR_RE = /\.(?<lang>[^.]+)\.asr\.json3$/iu;
 const YT_LANG_RE = /\.(?<lang>[^.]+)\.json3$/iu;
 
 type JsonValue = string | number | boolean | null | JsonValue[] | JsonRecord;
@@ -355,8 +360,7 @@ const renderXPost = (
 
     const message =
       (payload === null ? null : strField(payload, "message")) ??
-      response.statusText ??
-      "unavailable";
+      response.statusText;
 
     deps.stderr(`cannot read X post ${id}: ${code} ${message}\n`);
 
@@ -702,37 +706,27 @@ const videoHeader = (id: string, player: JsonRecord) => {
   return headerLines.join("\n");
 };
 
-const labelForFile = (json3Path: string) => {
-  const base = path.basename(json3Path);
-  const asrMatch = YT_ASR_RE.exec(base);
-  const asrLang = asrMatch?.groups?.["lang"];
-
-  if (asrLang !== undefined && asrLang !== "") {
-    return `${asrLang}, auto-generated`;
-  }
-
-  const langMatch = YT_LANG_RE.exec(base);
-  const lang = langMatch?.groups?.["lang"];
-
-  return lang ?? "en";
-};
+const labelOf = (language: string, auto: boolean) =>
+  auto ? `${language}, auto-generated` : language;
 
 const ytdlpTranscript = async (id: string, deps: Deps) => {
   const ytDlpDir = fs.mkdtempSync(path.join(os.tmpdir(), "link-reader-ytdlp-"));
 
   try {
-    const json3Path = await deps.runYtDlp(
+    const captions = await deps.runYtDlp(
       `https://www.youtube.com/watch?v=${id}`,
       ytDlpDir
     );
 
-    if (json3Path !== null && json3Path !== "" && fs.existsSync(json3Path)) {
-      const paragraphs = parseJson3Transcript(
-        fs.readFileSync(json3Path, "utf-8")
-      );
+    if (captions !== null) {
+      const { file, auto } = captions;
+      const paragraphs = parseJson3Transcript(fs.readFileSync(file, "utf-8"));
 
       if (paragraphs.length > 0) {
-        return { paragraphs, label: labelForFile(json3Path) };
+        const language =
+          YT_LANG_RE.exec(path.basename(file))?.groups?.["lang"] ?? "en";
+
+        return { paragraphs, label: labelOf(language, auto) };
       }
     }
   } finally {
@@ -813,9 +807,7 @@ const handleYouTube = async (id: string, deps: Deps) => {
   let failureReason = "no caption tracks";
 
   if (track !== null) {
-    label = track.isAsr
-      ? `${track.languageCode}, auto-generated`
-      : track.languageCode;
+    label = labelOf(track.languageCode, track.isAsr);
 
     const { paragraphs: fetchedParagraphs, reason } = await fetchCaptionJson3(
       track,
@@ -903,11 +895,11 @@ const runYtDlpPass = async (
   return { file, missingBinary: false };
 };
 
-const defaultRunYtDlp = async (url: string, outDir: string) => {
+const defaultRunYtDlp: Deps["runYtDlp"] = async (url, outDir) => {
   const manual = await runYtDlpPass(url, outDir, "--write-subs");
 
   if (manual.file !== null) {
-    return manual.file;
+    return { file: manual.file, auto: false };
   }
 
   if (manual.missingBinary) {
@@ -916,15 +908,7 @@ const defaultRunYtDlp = async (url: string, outDir: string) => {
 
   const auto = await runYtDlpPass(url, outDir, "--write-auto-subs");
 
-  if (auto.file === null) {
-    return null;
-  }
-
-  const asrPath = auto.file.replace(/\.json3$/iu, ".asr.json3");
-
-  fs.renameSync(auto.file, asrPath);
-
-  return asrPath;
+  return auto.file === null ? null : { file: auto.file, auto: true };
 };
 
 const defaultWriteTemp = (name: string, text: string) => {

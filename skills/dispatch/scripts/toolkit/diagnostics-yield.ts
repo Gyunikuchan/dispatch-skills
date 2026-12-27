@@ -11,7 +11,6 @@ import type {
   RunFacts,
   YieldRowFacts,
 } from "./domain/diagnostics-facts.ts";
-import { yieldRowKey, yieldRowOf } from "./domain/diagnostics-facts.ts";
 import {
   matchFinding,
   collectFindings,
@@ -20,6 +19,11 @@ import {
 } from "./domain/finding-identity.ts";
 import type { reviewKindOf } from "./domain/ids.ts";
 import { reviewSubject } from "./domain/ids.ts";
+import {
+  isLaunchedCli,
+  yieldRowKey,
+  yieldRowOf,
+} from "./domain/launch-facts.ts";
 import { parseReport } from "./domain/review-reply.ts";
 import {
   duplicateOriginal,
@@ -30,7 +34,6 @@ import {
   noSeverities,
 } from "./domain/severity.ts";
 import type { DecisiveRuling, Severity } from "./domain/severity.ts";
-import { isLaunchedCli } from "./domain/usage-math.ts";
 import type { SlotOutcome } from "./fanout/store.ts";
 import { present } from "./narrow.ts";
 import type { Fold } from "./records.ts";

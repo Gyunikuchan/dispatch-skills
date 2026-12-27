@@ -60,7 +60,7 @@ import type {
   ScopedLaunch,
 } from "./domain/dispatch-role.ts";
 import { joinWarnings } from "./domain/format.ts";
-import { clockFromRequests } from "./domain/host-calls.ts";
+import { clockFromRequests, followUpStartOf } from "./domain/host-calls.ts";
 import { reviewStageOf } from "./domain/ids.ts";
 import { DROPPED_PHASE, stageTimesOf, userWaitsOf } from "./domain/stages.ts";
 import type { Milestone, PhaseMilestone } from "./domain/stages.ts";
@@ -179,33 +179,40 @@ interface RunRead {
 const isRender = (capture: StoredCapture) => isCall(capture, "report render");
 
 /** Only a finished render marks turns, because the store may not yet hold the turn of an open one. */
-const rendersOf = (session: string, captures: readonly StoredCapture[]) => ({
-  marks: captures.flatMap(({ walkthrough, result, start, host, hostId }) =>
+const renderMarksOf = (renders: readonly StoredCapture[]) =>
+  renders.flatMap(({ walkthrough, result, start, host, hostId }) =>
     walkthrough && result
       ? [
           start,
           ...(walkthrough.storyAt === undefined ? [] : [walkthrough.storyAt]),
         ].map((atMs) => ({ atMs, host, hostId }))
       : []
-  ),
-  launches: {
-    sessionName: path.basename(session),
-    launches: captures.flatMap((capture) => capture.launches ?? []),
-  },
-});
+  );
 
-/** A review's reviewers and a light reviewer belong to the stage of their review, whenever they run. */
-const scopedLaunchesOf = (capture: StoredCapture): ScopedLaunch[] => {
-  const stageOfRole: Partial<Record<LaunchRole, ScopedLaunch["stage"]>> = {
-    ...(isCall(capture, "review run") && { reviewer: callStageOf(capture) }),
-    ...(isLiteBriefCall(capture) && { utility: "lite review" }),
-  };
+/** An agent that serves one review, a verification or a render counts to that stage, because it also runs while the clock reads another. */
+const launchStageOf = (
+  capture: StoredCapture,
+  role: LaunchRole
+): ScopedLaunch["stage"] => {
+  if (
+    isRender(capture) ||
+    (role === "reviewer" && isCall(capture, "review run"))
+  ) {
+    return callStageOf(capture);
+  }
 
-  return (capture.launches ?? []).map((launch) => ({
-    ...launch,
-    ...opt("stage", stageOfRole[launch.role]),
-  }));
+  if (role === "utility" && isLiteBriefCall(capture)) {
+    return "lite review";
+  }
+
+  return role === "verifier-lead" ? "verification" : undefined;
 };
+
+const scopedLaunchesOf = (capture: StoredCapture): ScopedLaunch[] =>
+  (capture.launches ?? []).map((launch) => ({
+    ...launch,
+    ...opt("stage", launchStageOf(capture, launch.role)),
+  }));
 
 /** A read failure leaves the record unavailable and never gates rendering. */
 const hostsOf = (
@@ -214,7 +221,7 @@ const hostsOf = (
   captures: readonly StoredCapture[],
   phases: readonly PhaseMilestone[],
   roundPhases: readonly PhaseMilestone[],
-  renders: ReturnType<typeof rendersOf>,
+  renders: readonly StoredCapture[],
   followUps: ReturnType<typeof followUpsOf>,
   stages: readonly Milestone[],
   context: HostRenderContext
@@ -230,12 +237,9 @@ const hostsOf = (
     phases,
     launches: {
       sessionName: path.basename(session),
-      launches: [
-        ...captures.flatMap(scopedLaunchesOf),
-        ...renders.launches.launches,
-      ],
+      launches: [...captures, ...renders].flatMap(scopedLaunchesOf),
     },
-    renders,
+    renderMarks: renderMarksOf(renders),
     parentLaunches: designScopeOf(fold, context),
     excludeWindows,
     roundPhases,
@@ -391,7 +395,6 @@ const readRun = (
   const dropped = droppedSpans(fold);
   const { captures: stored, ...store } = readStore();
 
-  // Render captures feed only the walkthrough stage and the roles of their agents.
   const captures = detachDropped(
     stored.filter((capture) => !isRender(capture)),
     dropped
@@ -414,7 +417,7 @@ const readRun = (
     captures,
     milestones,
     roundMilestones(windows),
-    rendersOf(session, stored.filter(isRender)),
+    stored.filter(isRender),
     followUps,
     stages,
     hostContext
@@ -524,9 +527,7 @@ const readRun = (
     ...(hosts.unread > 0 && { unreadHostSessions: hosts.unread }),
     ...(followUps.length > 0 && {
       followUps: followUps.map(({ reopenedMs, state, landedMs }) => ({
-        startMs:
-          hosts.followUpStarts.find((start) => start.reopenedMs === reopenedMs)
-            ?.startMs ?? reopenedMs,
+        startMs: followUpStartOf(hosts.followUpStarts, reopenedMs),
         state,
         ...opt("landedMs", landedMs),
       })),

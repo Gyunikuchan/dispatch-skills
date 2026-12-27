@@ -2,8 +2,8 @@ import { hasText } from "../lib/json.ts";
 import type { PlatformId } from "../lib/platform-registry.ts";
 import { rawHostSessionId, validSessionId } from "../lib/session-id.ts";
 import { readSessionTree } from "../lib/usage/adapters.ts";
-import { MAX_TOTAL_BYTES, readErrorReason } from "../lib/usage/read.ts";
-import type { ContextMessage, HostUsageFs } from "../lib/usage/store.ts";
+import { readErrorReason } from "../lib/usage/read.ts";
+import type { HostUsageFs, SessionTree } from "../lib/usage/store.ts";
 import { placeCalls } from "./domain/host-calls.ts";
 import type {
   UsageRow,
@@ -31,29 +31,7 @@ interface HostReadInput extends PlacementInput {
   hostModel?: string | undefined;
 }
 
-/** A message that another run counts keeps its prompt, which sizes the growth of the next one, and writes nothing here. A failed fold leaves the context unmeasured. */
-const contextOf = (
-  messages: readonly ContextMessage[],
-  countedElsewhere: (atMs: number) => boolean,
-  window: { startMs: number; endMs: number }
-) => {
-  try {
-    return {
-      contextSources: contextSources(
-        messages.map((message) =>
-          countedElsewhere(message.atMs)
-            ? { ...message, cacheWrite: 0 }
-            : message
-        ),
-        window
-      ),
-    };
-  } catch {
-    return {};
-  }
-};
-
-/** A failed check or read gives a rowless result that names why. `childSessionIds` and `followUpStarts` never reach the folded facts. */
+/** A failed check or read gives a rowless result that names why. */
 export const readHostRaw = (
   platform: PlatformId | null,
   input: HostReadInput,
@@ -88,8 +66,10 @@ export const readHostRaw = (
         atMs <= window.endMs
     );
 
+  let read: SessionTree;
+
   try {
-    const read = readSessionTree(
+    read = readSessionTree(
       platform,
       {
         sessionId,
@@ -98,26 +78,28 @@ export const readHostRaw = (
         home: query.home,
         env: query.env,
         hostModel: query.hostModel,
-        budget: { remaining: MAX_TOTAL_BYTES },
       },
       fsPort
     );
-
-    const placed = placeCalls(read, { ...input, sessionId });
-
-    const context =
-      read.contextMessages &&
-      contextOf(read.contextMessages, (atMs) => owned({ atMs }), {
-        startMs: query.startMs,
-        endMs: query.endMs,
-      });
-
-    return {
-      ...placed,
-      rows: placed.rows.filter((row) => !owned(row)),
-      ...context,
-    };
   } catch (error) {
     return { rows: [], unavailable: readErrorReason(error) };
   }
+
+  const placed = placeCalls(read, { ...input, sessionId });
+
+  return {
+    ...placed,
+    rows: placed.rows.filter((row) => !owned(row)),
+    ...(read.contextMessages && {
+      contextSources: contextSources(
+        // A message that another run counts keeps its prompt, which sizes the growth of the next one, and writes nothing here.
+        read.contextMessages.map((message) =>
+          owned({ atMs: message.atMs })
+            ? { ...message, cacheWrite: 0 }
+            : message
+        ),
+        query
+      ),
+    }),
+  };
 };

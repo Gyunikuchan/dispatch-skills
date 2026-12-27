@@ -7,6 +7,7 @@ import { caller } from "./helpers/deliver-fixture.ts";
 import {
   gitHook,
   head,
+  integrationHead,
   refused,
   succeeds,
   callerCommit,
@@ -35,10 +36,10 @@ describe("refusals of reopen and drop", { concurrency: true }, () => {
     callerCommit(r, { "src/file.ts": "changed\n" }, "in between");
     writeFiles(r.integration, { "src/file.ts": "stray\n" });
 
-    const source = r.git(["rev-parse", "HEAD"], r.integration);
+    const source = integrationHead(r);
 
     refused(await r.run(REOPEN), "integration-dirty");
-    assert.equal(r.git(["rev-parse", "HEAD"], r.integration), source);
+    assert.equal(integrationHead(r), source);
     assert.equal(read(path.join(r.integration, "src/file.ts")), "stray\n");
     await resumesAt(r, "delivered");
   });

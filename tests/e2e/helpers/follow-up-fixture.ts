@@ -22,10 +22,17 @@ import {
 import { doneSlot, saveRound } from "../../helpers/review-round.ts";
 import { writeStory } from "../../helpers/story.ts";
 import { prepared, ref as sourceRef } from "./deliver-fixture.ts";
-import type { Repo } from "./deliver-fixture.ts";
-import { gitHook, head, refused, resume, succeeds } from "./delivery-run.ts";
+import {
+  gitHook,
+  head,
+  integrationHead,
+  refused,
+  resume,
+  succeeds,
+} from "./delivery-run.ts";
 import { snapshot } from "./repo-snapshot.ts";
 import { DELIVER, ruleFixesUnaffected } from "./toolkit-repo.ts";
+import type { ToolkitRepo } from "./toolkit-repo.ts";
 
 export const REOPEN = ["worktree", "reopen"];
 export const DROP = ["worktree", "drop", "--reason", "not wanted"];
@@ -55,23 +62,23 @@ const droppedGuard = withFields({
   removed: listOf(text),
 });
 
-export const reopen = async (r: Repo, ...args: string[]) =>
+export const reopen = async (r: ToolkitRepo, ...args: string[]) =>
   narrow(await succeeds(r, [...REOPEN, ...args]), reopenedGuard);
 
-export const drop = async (r: Repo) =>
+export const drop = async (r: ToolkitRepo) =>
   narrow(await succeeds(r, DROP), droppedGuard);
 
-export const squash = async (r: Repo) =>
+export const squash = async (r: ToolkitRepo) =>
   narrow(await succeeds(r, SQUASH), squashedGuard);
 
-export const resumesAt = async (r: Repo, reason: string) => {
+export const resumesAt = async (r: ToolkitRepo, reason: string) => {
   const step = await resume(r);
 
   assert.equal(step.reason, reason);
 };
 
 /** Expects a refusal for a malformed or impossible request, and returns its message. */
-export const rejects = async (r: Repo, args: string[]) => {
+export const rejects = async (r: ToolkitRepo, args: string[]) => {
   const { exit, output } = await r.run(args);
 
   assert.equal(output.reason, "invalid-input", JSON.stringify(output));
@@ -80,7 +87,7 @@ export const rejects = async (r: Repo, args: string[]) => {
   return output.summary ?? "";
 };
 
-export const stopAt = async (r: Repo, args: string[], point: string) => {
+export const stopAt = async (r: ToolkitRepo, args: string[], point: string) => {
   let reached = false;
 
   const stopped = await r.run(args, (name) => {
@@ -96,7 +103,7 @@ export const stopAt = async (r: Repo, args: string[], point: string) => {
 };
 
 /** Saves a clean integration review round that `status show --resume` can read, reviewed at the integration HEAD. */
-export const reviewRound = (r: Repo, round: number) => {
+export const reviewRound = (r: ToolkitRepo, round: number) => {
   const fold = foldLedger(r.session);
   const hashes = currentHashes(r.root, binding(fold));
   const slot = "codex[0]";
@@ -112,7 +119,7 @@ export const reviewRound = (r: Repo, round: number) => {
       artifacts: hashes,
       target: {
         base: currentBase(fold),
-        head: r.git(["rev-parse", "HEAD"], r.integration),
+        head: integrationHead(r),
       },
       roster: [{ slot, platform: "codex", native: false, reserve: false }],
     },
@@ -126,9 +133,9 @@ export const reviewRound = (r: Repo, round: number) => {
 };
 
 /** Lands the integration as `worktree deliver` leaves it: one caller commit, the source ref and the records. The real call takes about 70 Git processes, and the tests make it where they judge it. */
-const recordLanding = async (r: Repo) => {
+const recordLanding = async (r: ToolkitRepo) => {
   const from = head(r);
-  const source = r.git(["rev-parse", "HEAD"], r.integration);
+  const source = integrationHead(r);
 
   r.git(["read-tree", "-m", "-u", "HEAD", source]);
   r.git(["commit", "-qm", "deliver the increment"]);
@@ -169,15 +176,15 @@ export const finished = snapshot("follow-up-finished", async () => {
   return { r };
 });
 
-export const tweak = async (r: Repo, content: string) => {
+export const tweak = async (r: ToolkitRepo, content: string) => {
   writeFiles(r.integration, { "src/file.ts": content });
   await succeeds(r, ["worktree", "commit", "--reason", "tweak the file"]);
 
-  return r.git(["rev-parse", "HEAD"], r.integration);
+  return integrationHead(r);
 };
 
 /** Gives the follow-up its checks, light review, proof rulings and story. */
-export const settle = async (r: Repo) => {
+export const settle = async (r: ToolkitRepo) => {
   await ruleFixesUnaffected(r);
   await writeStory(r);
 };
@@ -194,7 +201,7 @@ export const read = (file: string) =>
   fs.existsSync(file) ? fs.readFileSync(file, "utf-8") : null;
 
 /** What a drop must bring back: the next step, the live records, the artifacts and the integration position. */
-export const state = async (r: Repo) => ({
+export const state = async (r: ToolkitRepo) => ({
   resume: await resume(r),
   records: foldLedger(r.session).records.map(({ seq }) => seq),
   files: ARTIFACTS.map((name) => read(path.join(r.session, name))),
@@ -217,7 +224,7 @@ export const settled = snapshot("follow-up-settled", async () => {
 });
 
 /** Delivers `settled` work up to a caller commit that a hook refuses, which leaves its files in the caller. */
-export const failCommit = async (r: Repo) => {
+export const failCommit = async (r: ToolkitRepo) => {
   gitHook(r, "pre-commit", "exit 1");
   refused(await r.run(DELIVER), "commit-failed");
   fs.rmSync(path.join(r.root, ".git/hooks/pre-commit"));

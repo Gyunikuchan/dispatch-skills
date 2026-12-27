@@ -26,17 +26,25 @@ interface WarningFacts {
   summaryValues: Pick<SummaryValues, "surchargedCalls">;
 }
 
+interface Warning {
+  line: string;
+  /** The Gaps line of the summary already states it in plain words. */
+  detail?: true;
+}
+
 /** A lower bound where some usage does not tell. */
 const surchargeLines = ({
   surchargedCalls: calls,
-}: WarningFacts["summaryValues"]) =>
+}: WarningFacts["summaryValues"]): Warning[] =>
   (calls.state === "exact" || calls.state === "lowerBound") && calls.value > 0
     ? [
-        `- Cost warning: the cost is too low, ${calls.state === "lowerBound" ? "at least " : ""}${plural(calls.value, "call")} priced at the standard rate (fast mode, US-only inference or paid web search)`,
+        {
+          line: `- Cost warning: the cost is too low, ${calls.state === "lowerBound" ? "at least " : ""}${plural(calls.value, "call")} priced at the standard rate (fast mode, US-only inference or paid web search)`,
+        },
       ]
     : [];
 
-export const warningLines = ({
+export const warningsOf = ({
   runs,
   pricer,
   cover: { coverage, rateBasis },
@@ -44,37 +52,57 @@ export const warningLines = ({
   provenance: { collection, retroState },
   hostCut,
   summaryValues,
-}: WarningFacts) => {
+}: WarningFacts): Warning[] => {
   const overrides = rateBasis.originCounts.override;
 
   return [
-    ...(pricer ? [] : ["- Rate warning: rate table unavailable"]),
+    ...(pricer ? [] : [{ line: "- Rate warning: rate table unavailable" }]),
     ...(overrides > 0
-      ? [`- Rate warning: ${plural(overrides, "override rate")} applied`]
+      ? [
+          {
+            line: `- Rate warning: ${plural(overrides, "override rate")} applied`,
+          },
+        ]
       : []),
     ...surchargeLines(summaryValues),
     ...(coverage.partial
-      ? [`${PARTIAL_COVERAGE} (${coverage.reasons.join(", ")})`]
+      ? [
+          {
+            line: `${PARTIAL_COVERAGE} (${coverage.reasons.join(", ")})`,
+            detail: true as const,
+          },
+        ]
       : []),
     ...reconcile.flatMap((r) =>
       r.passed
         ? []
         : [
-            `- Coverage warning: reconcile ${r.check}: ${r.values[0]} != ${r.values[1]}`,
+            {
+              line: `- Coverage warning: reconcile ${r.check}: ${r.values[0]} != ${r.values[1]}`,
+            },
           ]
     ),
     ...(runs.some((r) =>
       (r.hostUsages ?? []).some((host) => host.unavailable !== undefined)
     )
-      ? [`- Host warning: ${cappedText(hostCut)}`]
+      ? [
+          {
+            line: `- Host warning: ${cappedText(hostCut)}`,
+            detail: true as const,
+          },
+        ]
       : []),
     ...(collection.state === "partial"
-      ? [`- Collection warning: partial · ${collectionCountsText(collection)}`]
+      ? [
+          {
+            line: `- Collection warning: partial · ${collectionCountsText(collection)}`,
+          },
+        ]
       : []),
     ...(runs.some((r) =>
       ["invalid", "malformed", "unreadable"].includes(r.retroState)
     )
-      ? [`- Retro warning: ${plainText(retroState)}`]
+      ? [{ line: `- Retro warning: ${plainText(retroState)}` }]
       : []),
   ];
 };

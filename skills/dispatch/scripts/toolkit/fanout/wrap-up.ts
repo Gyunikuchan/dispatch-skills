@@ -1,5 +1,5 @@
+import { median } from "../../lib/median.ts";
 import type { WrapUpPolicy } from "../../policy/roster.ts";
-import { median } from "../domain/usage-math.ts";
 import type { SoftWrapUp, WrapUpRecord } from "./store.ts";
 
 /** The share of a round's voices that must settle before the others are stragglers. */

@@ -1,0 +1,76 @@
+import type { CoverageReason } from "../../lib/usage/launch-usage.ts";
+import type { InvocationFacts, YieldRowFacts } from "./diagnostics-facts.ts";
+import type { DelegateResponseFacts } from "./diagnostics-usage.ts";
+import { totals } from "./usage-math.ts";
+
+/** A native reviewer run and a skipped attempt have no usage of their own. */
+export const isLaunchedCli = ({ surface, launched }: InvocationFacts) =>
+  surface === "cli" && launched;
+
+/** The provider refused the launch before any response, so it spent nothing; an `unknown` response row records none. */
+export const isQuotaRefusal = (i: InvocationFacts) =>
+  isLaunchedCli(i) &&
+  i.outcome === "quota" &&
+  i.usage === undefined &&
+  (i.responses ?? []).every(({ coverage }) => coverage === "unknown");
+
+/** A launch that owes a cost: one without usage is unmeasured, not free. */
+export const couldSpend = (i: InvocationFacts) =>
+  isLaunchedCli(i) && !isQuotaRefusal(i);
+
+export const measured = (i: InvocationFacts) =>
+  isLaunchedCli(i) ? i.usage : undefined;
+
+/** The counters of a measured launch, with the total that its platform bills. */
+export const launchTotalsOf = (i: InvocationFacts) => {
+  const usage = measured(i);
+
+  return usage && totals([{ usage, platform: i.platform }]);
+};
+
+interface InvocationResponses {
+  usageSource?: InvocationFacts["usageSource"] | undefined;
+  coverage?: readonly CoverageReason[] | undefined;
+  responses?: readonly DelegateResponseFacts[] | undefined;
+}
+
+export const isSessionDelegate = (invocation: InvocationResponses) =>
+  invocation.usageSource !== "stdout" &&
+  invocation.coverage?.includes("transcript unavailable") !== true;
+
+const isObservedResponse = (
+  response: DelegateResponseFacts
+): response is DelegateResponseFacts & { observed: number } =>
+  response.coverage === "complete" && response.observed !== undefined;
+
+export const completeDelegateResponses = (invocation: InvocationResponses) => {
+  const delegates = isSessionDelegate(invocation)
+    ? invocation.responses?.filter((response) => response.role === "delegate")
+    : undefined;
+
+  return delegates !== undefined &&
+    delegates.length > 0 &&
+    delegates.every(isObservedResponse)
+    ? delegates
+    : undefined;
+};
+
+export const yieldRowKey = (
+  row: Pick<YieldRowFacts, "kind" | "platform" | "model" | "effort">
+) => [row.kind, row.platform, row.model, row.effort ?? ""].join("\0");
+
+/** `undefined` outside the review rounds and for a launch that never ran or was refused for quota. */
+export const yieldRowOf = (i: InvocationFacts) => {
+  const native = i.surface === "native";
+
+  return i.reviewRound === undefined ||
+    isQuotaRefusal(i) ||
+    !(native ? i.nativeState === "completed" : i.launched)
+    ? undefined
+    : {
+        kind: native ? ("native" as const) : ("platform" as const),
+        platform: i.platform,
+        model: i.model,
+        effort: i.effort ?? null,
+      };
+};

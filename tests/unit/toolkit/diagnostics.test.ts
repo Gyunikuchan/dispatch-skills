@@ -129,8 +129,7 @@ test("provenance holds one snapshot per toolkit version, build and configuration
   for (const [version, concurrency] of [
     ["1.2.3", 2],
     ["1.2.3", 2],
-    // The memory file system reports no timestamps, so the cached build only refreshes when the size changes.
-    ["1.2.40", 3],
+    ["1.2.4", 3],
   ] as const) {
     fs.writeFileSync(path.join(skill, "SKILL.md"), `skill ${version}`);
     writeJson(path.join(skill, "skill-hashes.json"), { $version: version });
@@ -157,7 +156,7 @@ test("provenance holds one snapshot per toolkit version, build and configuration
       ),
     [
       ["1.2.3", 2],
-      ["1.2.40", 3],
+      ["1.2.4", 3],
     ]
   );
   assert.equal(new Set(provenance.map((p) => p.build)).size, 2);

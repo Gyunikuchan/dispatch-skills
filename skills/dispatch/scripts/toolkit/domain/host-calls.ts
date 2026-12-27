@@ -21,10 +21,13 @@ export interface HostUsageResult {
   childSessionIds?: string[];
   /** The follow-up starts that this read took from a user message; in memory only. */
   followUpStarts?: { reopenedMs: number; startMs: number }[];
-  /** Per host subagent whose first prompt names launched prompt files: those files' digests, and its first and last message time where the store dates them; in memory only, so a native slot can find its subagent. */
-  subagentSpans?: { files: string[]; startMs?: number; endMs?: number }[];
-  /** The raw id of each `subagentSpans` entry, in the same order; in memory only. */
-  subagentActors?: string[];
+  /** Per host subagent whose first prompt names launched prompt files: its raw id, those files' digests, and its first and last message time where the store dates them; in memory only, so a native slot can find its subagent. */
+  subagentSpans?: {
+    actor: string;
+    files: string[];
+    startMs?: number;
+    endMs?: number;
+  }[];
   /** When the user wrote or answered a question; absent as `userTurns` is. In memory only. */
   userMessageTimes?: number[];
   /** When the host model or a subagent ran; in memory only. */
@@ -53,8 +56,7 @@ export interface PlacementInput {
   launches?: LaunchScope | undefined;
   /** The design session of an increment: its `child-orchestrator` launches also match. */
   parentLaunches?: LaunchScope | undefined;
-  /** The marks of this session's renders, and the launch records of the render calls, whose agents did walkthrough work. */
-  renders?: { marks: readonly RenderMark[]; launches: LaunchScope } | undefined;
+  renderMarks?: readonly RenderMark[];
 }
 
 const userTurnsOf = (
@@ -114,6 +116,14 @@ const keepsItsStage = (stage: HostStage) =>
 
 type FollowUpStart = NonNullable<HostUsageResult["followUpStarts"]>[number];
 
+/** A follow-up whose request no session dated starts at its reopening. */
+export const followUpStartOf = (
+  starts: readonly FollowUpStart[],
+  reopenedMs: number
+) =>
+  starts.find((start) => start.reopenedMs === reopenedMs)?.startMs ??
+  reopenedMs;
+
 const clockFromRequest = (
   clock: readonly Milestone[],
   { startMs, reopenedMs }: FollowUpStart
@@ -164,13 +174,11 @@ const spansOf = (
     return files.size > 0
       ? {
           actor: id,
-          span: {
-            files: [...files],
-            ...(times.length > 0 && {
-              startMs: Math.min(...times.map((time) => time.firstAtMs)),
-              endMs: Math.max(...times.map((time) => time.atMs)),
-            }),
-          },
+          files: [...files],
+          ...(times.length > 0 && {
+            startMs: Math.min(...times.map((time) => time.firstAtMs)),
+            endMs: Math.max(...times.map((time) => time.atMs)),
+          }),
         }
       : [];
   });
@@ -238,7 +246,7 @@ export const placeCalls = (
     followUps = [],
     launches,
     parentLaunches,
-    renders,
+    renderMarks = [],
     sessionId,
     endMs,
   }: PlacementInput & { sessionId: string }
@@ -256,11 +264,8 @@ export const placeCalls = (
 
   const stages = clockFromRequests(clock, followUpStarts);
 
-  // A session that dated no request for a follow-up counts it from the reopening.
-  const followUpStartMs = followUps.map(
-    ({ reopenedMs }) =>
-      followUpStarts.find((start) => start.reopenedMs === reopenedMs)
-        ?.startMs ?? reopenedMs
+  const followUpStartMs = followUps.map(({ reopenedMs }) =>
+    followUpStartOf(followUpStarts, reopenedMs)
   );
 
   const pinned = new Map(
@@ -270,35 +275,17 @@ export const placeCalls = (
     ])
   );
 
-  const spans = spansOf(agents, calls, launches);
+  const subagentSpans = spansOf(agents, calls, launches);
 
-  const marked = markedMessages(calls, roles, renders?.marks ?? [], {
+  const marked = markedMessages(calls, roles, renderMarks, {
     sessionId,
     endMs,
   });
 
-  const renderAgents = new Set(
-    agents.flatMap(({ id, launchPrompt }) =>
-      launchesIn(launchPrompt ?? "", renders?.launches).length > 0 ? [id] : []
-    )
-  );
-
-  const stageOf = (call: ModelCall, role: DispatchRole | undefined) => {
-    // A verifier-lead turn belongs to verification wherever the clock puts it, since its re-checks also run inside implementation and code review.
-    if (role === "verifier-lead") {
-      return "verification";
-    }
-
-    if (
-      marked.has(messageKey(call)) ||
-      renderAgents.has(call.responseActor ?? "")
-    ) {
-      return "walkthrough";
-    }
-
-    // A reviewer counts to the stage of its own review, whatever else runs then.
-    return pinned.get(call.responseActor ?? "") ?? stageAt(stages, call.atMs);
-  };
+  const stageOf = (call: ModelCall) =>
+    marked.has(messageKey(call))
+      ? "walkthrough"
+      : (pinned.get(call.responseActor ?? "") ?? stageAt(stages, call.atMs));
 
   return {
     rows: calls.map((call) => {
@@ -312,15 +299,12 @@ export const placeCalls = (
       return {
         ...call,
         ...(followUp !== undefined && { followUp }),
-        stage: stageOf(call, dispatchRole),
+        stage: stageOf(call),
         ...(dispatchRole !== undefined && { dispatchRole }),
       };
     }),
     ...(agents.length > 0 && { childSessionIds: agents.map(({ id }) => id) }),
-    ...(spans.length > 0 && {
-      subagentSpans: spans.map(({ span }) => span),
-      subagentActors: spans.map(({ actor }) => actor),
-    }),
+    ...(subagentSpans.length > 0 && { subagentSpans }),
     ...(followUpStarts.length > 0 && { followUpStarts }),
     activity: activityOf(calls),
     response,

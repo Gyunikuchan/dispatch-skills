@@ -396,10 +396,7 @@ const recordPassingChecks = async (r: {
 
 // The orchestrator rules each integration fix unaffected, as a re-check does when a repair leaves proof intact, and notes its lite review.
 export const ruleFixesUnaffected = async (
-  r: Pick<
-    Awaited<ReturnType<typeof toolkitRepo>>,
-    "session" | "deps" | "integration"
-  >
+  r: Pick<ToolkitRepo, "session" | "deps" | "integration">
 ) => {
   await recordPassingChecks(r);
 

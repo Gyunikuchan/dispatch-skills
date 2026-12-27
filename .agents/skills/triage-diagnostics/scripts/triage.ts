@@ -6,10 +6,7 @@ import { formatCost } from "../../../../skills/dispatch/scripts/lib/cost.ts";
 import type { CostRange } from "../../../../skills/dispatch/scripts/lib/cost.ts";
 import { errorMessage } from "../../../../skills/dispatch/scripts/lib/fs-ext.ts";
 import { isRecord } from "../../../../skills/dispatch/scripts/lib/json.ts";
-import type {
-  JsonObject,
-  JsonValue,
-} from "../../../../skills/dispatch/scripts/lib/json.ts";
+import type { JsonObject } from "../../../../skills/dispatch/scripts/lib/json.ts";
 import {
   isEntry,
   readTextIfPresent,
@@ -120,42 +117,29 @@ const EVIDENCE_PER_GROUP = 3;
 const SESSIONS_SHOWN = 3;
 
 /** Section keys whose name differs from the stored key; any other key names the top-level `reportData` key of the same name. */
-const SECTION_MAP = new Map<string, (report: JsonObject) => JsonValue>([
+const SECTION_MAP = new Map<string, (report: StoredReport) => unknown>([
   [
     "yield",
-    (report) => {
-      const health = report["reviewHealth"];
-
-      return isRecord(health)
-        ? {
-            yields: health["yields"] ?? null,
-            yieldTotal: health["yieldTotal"] ?? null,
-          }
-        : null;
-    },
+    ({ reviewHealth }) =>
+      reviewHealth && {
+        yields: reviewHealth.yields ?? null,
+        yieldTotal: reviewHealth.yieldTotal ?? null,
+      },
   ],
-  ["drivers", (report) => report["costDrivers"] ?? null],
-  ["timing", (report) => report["roundTiming"] ?? null],
-  ["context", (report) => report["contextSources"] ?? null],
+  ["drivers", ({ costDrivers }) => costDrivers],
+  ["timing", ({ roundTiming }) => roundTiming],
+  ["context", ({ contextSources }) => contextSources],
   [
     "stage-split",
     ({ stages }) =>
-      Array.isArray(stages)
-        ? stages.flatMap((row) =>
-            isRecord(row)
-              ? [
-                  {
-                    stage: row["stage"] ?? null,
-                    cost: row["cost"] ?? null,
-                    hostCost: row["hostCost"] ?? null,
-                    subagentCost: row["subagentCost"] ?? null,
-                    delegateCost: row["delegateCost"] ?? null,
-                    timeMs: row["timeMs"] ?? null,
-                  },
-                ]
-              : []
-          )
-        : null,
+      stages?.map((row) => ({
+        stage: row.stage ?? null,
+        cost: row.cost ?? null,
+        hostCost: row.hostCost ?? null,
+        subagentCost: row.subagentCost ?? null,
+        delegateCost: row.delegateCost ?? null,
+        timeMs: row.timeMs ?? null,
+      })),
   ],
 ]);
 
@@ -244,7 +228,7 @@ const loadReports = (
     readSessionFile(ports, target, DIAGNOSTICS_FILE, parseReport)
   );
 
-const sectionOf = (report: JsonObject, key: string): JsonValue =>
+const sectionOf = (report: JsonObject & StoredReport, key: string): unknown =>
   SECTION_MAP.get(key)?.(report) ?? report[key] ?? null;
 
 const unknownSection = (key: string, entries: ReportEntry[]) => {

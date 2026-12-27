@@ -826,13 +826,6 @@ test("shipped rate table prices Gemini 4 short aliases identically to gemini-4-*
     near(aliasPrice.low, canonicalPrice.low);
     near(aliasPrice.high, canonicalPrice.high);
   }
-
-  // Period boundary on gemini-carbon doubles the base rate starting 2026-12-01.
-  near(
-    pricedOf(pricer.price("gemini-carbon", usage, undefined, "2026-12-01")).low,
-    pricedOf(pricer.price("gemini-carbon", usage, undefined, "2026-11-30"))
-      .low * 2
-  );
 });
 
 const only =

@@ -2,11 +2,13 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import { opencodeDbPath } from "../../../../skills/dispatch/scripts/lib/usage/opencode-db.ts";
-import type { OpencodeMessage } from "../../../../skills/dispatch/scripts/lib/usage/opencode-db.ts";
 import { launchDigest } from "../../../../skills/dispatch/scripts/toolkit/domain/dispatch-role.ts";
 import { readHostUsage, readStore } from "../../../helpers/host-usage.ts";
 import { opencodeDb } from "../../../helpers/usage-db.ts";
-import type { OpencodeStore } from "../../../helpers/usage-db.ts";
+import type {
+  OpencodeMessage,
+  OpencodeStore,
+} from "../../../helpers/usage-db.ts";
 import { usageFs, query } from "../../../helpers/usage-fs.ts";
 
 const session = (name: string) =>

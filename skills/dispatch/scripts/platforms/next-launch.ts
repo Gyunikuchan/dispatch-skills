@@ -1,5 +1,6 @@
 // What a run does after one of its launches ended: a pure choice, so every policy is testable without a process.
 import { hasText } from "../lib/json.ts";
+import type { Settled, Stop } from "./owned-process.ts";
 import { failOutcome } from "./response.ts";
 import { MAX_RESUMES } from "./types.ts";
 import type { ProcessResult, RunOutcome } from "./types.ts";
@@ -14,11 +15,11 @@ type Failure = Extract<RunOutcome, { status: "fail" }>;
 
 interface EndedLaunch {
   outcome: RunOutcome;
-  result: Pick<
-    ProcessResult,
-    "idleMs" | "lifecycleError" | "timedOut" | "truncated" | "wrapUpStop"
-  >;
-  sessionId: string | null;
+  launch: Pick<Settled, "stop" | "teardown"> & {
+    result: Pick<ProcessResult, "truncated">;
+  };
+  /** The session that the launch reported, else the one it resumed. */
+  session: string | null;
 }
 
 interface RunSoFar {
@@ -30,8 +31,6 @@ interface RunSoFar {
   resumed: RunOutcome | undefined;
   /** The wrap-up launch is always the last. */
   wrappingUp: boolean;
-  /** The caller's armed time, not the deadline, stopped the launch for wrap-up. */
-  stoppedEarly: boolean;
   deadline: number;
   now: number;
   logPath: string;
@@ -58,30 +57,13 @@ const wrapUpTimeout = (logPath: string) =>
     `wrap-up resume did not complete; partial output at ${logPath}`
   );
 
-const isStall = (outcome: Failure, result: EndedLaunch["result"]) => {
-  const idle = result.idleMs !== undefined;
-
-  return (
-    (idle || outcome.cls === "empty-output" || outcome.cls === "capacity") &&
-    (idle || !result.timedOut) &&
-    outcome.retryWithoutEffort !== true
-  );
-};
-
 const wrapUpAfter = (
-  { outcome, sessionId }: EndedLaunch,
-  { stoppedEarly, deadline: runDeadline, now, logPath }: RunSoFar
+  outcome: Failure,
+  { sessionId, early }: Extract<Stop, { by: "wrap-up" }>,
+  { deadline: runDeadline, now, logPath }: RunSoFar
 ): NextLaunch => {
-  if (
-    outcome.status === "ok" ||
-    outcome.cls !== "timeout" ||
-    sessionId === null
-  ) {
-    return { kind: "finish", outcome, stalled: false };
-  }
-
   // An early stop must shorten the wait, so its resume gets the lead time at most.
-  const deadline = stoppedEarly
+  const deadline = early
     ? Math.min(runDeadline, now + WRAP_UP_LEAD_MS)
     : runDeadline;
 
@@ -130,8 +112,10 @@ const continueAfter = (
       };
 };
 
-export const nextLaunch = (ended: EndedLaunch, run: RunSoFar): NextLaunch => {
-  const { outcome, result, sessionId } = ended;
+export const nextLaunch = (
+  { outcome, launch, session }: EndedLaunch,
+  run: RunSoFar
+): NextLaunch => {
   const finish = { kind: "finish", outcome, stalled: false } as const;
 
   if (outcome.status === "ok") {
@@ -150,15 +134,28 @@ export const nextLaunch = (ended: EndedLaunch, run: RunSoFar): NextLaunch => {
     return { kind: "without-effort", stalled: false };
   }
 
-  if (hasText(result.lifecycleError) || result.truncated) {
+  if (
+    launch.teardown?.unconfirmed !== undefined ||
+    launch.result.truncated ||
+    outcome.retryWithoutEffort === true
+  ) {
     return finish;
   }
 
-  if (result.wrapUpStop) {
-    return wrapUpAfter(ended, run);
+  const { stop } = launch;
+
+  if (!stop) {
+    return outcome.cls === "empty-output" || outcome.cls === "capacity"
+      ? continueAfter(outcome, session, run)
+      : finish;
   }
 
-  return isStall(outcome, result)
-    ? continueAfter(outcome, sessionId, run)
-    : finish;
+  // A stopped launch with another class has a fault that its resume would repeat: an inactive sandbox.
+  if (stop.by === "deadline" || outcome.cls !== "timeout") {
+    return finish;
+  }
+
+  return stop.by === "idle"
+    ? continueAfter(outcome, session, run)
+    : wrapUpAfter(outcome, stop, run);
 };

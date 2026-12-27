@@ -2,14 +2,14 @@ import path from "node:path";
 
 import { hasText, isCount, row } from "../json.ts";
 import type { JsonObject } from "../json.ts";
-import { BASE_COUNTER_KEYS } from "./counters.ts";
 import {
+  mapNullableCounters,
   note,
   readErrorReason,
   readRoleTranscript,
   recordTime,
 } from "./read.ts";
-import type { RecordTime } from "./read.ts";
+import type { FieldMap, RecordTime } from "./read.ts";
 import { billingCoverageOf } from "./store.ts";
 import type {
   CallEvidence,
@@ -191,11 +191,7 @@ const readCopilotStore = (query: StoreQuery, fs: HostUsageFs): StoreRead => {
       [
         "model",
         "reasoningEffort",
-        "inputTokens",
-        "outputTokens",
-        "cacheReadTokens",
-        "cacheWriteTokens",
-        "reasoningTokens",
+        ...Object.values(COPILOT_FIELDS),
         "cost",
         "aiCreditsStatus",
       ].map((k) => [k, raw[k]])
@@ -317,14 +313,6 @@ const readCopilotStore = (query: StoreQuery, fs: HostUsageFs): StoreRead => {
   const agents = new Set<string>();
   const tokenLimited = new Set<HostRole>();
 
-  const totals = {
-    input: 0,
-    output: 0,
-    cacheRead: 0,
-    cacheWrite: 0,
-    reasoning: 0,
-  };
-
   for (const receipt of receipts.values()) {
     const { actor, time } = receipt;
 
@@ -343,55 +331,16 @@ const readCopilotStore = (query: StoreQuery, fs: HostUsageFs): StoreRead => {
 
     const u = receipt.usage;
 
-    const input = u["inputTokens"];
-    const output = u["outputTokens"];
-
-    const read = u["cacheReadTokens"] ?? 0;
-    const write = u["cacheWriteTokens"] ?? 0;
-    const reasoning = u["reasoningTokens"] ?? 0;
+    const counters = mapNullableCounters(u, COPILOT_FIELDS);
+    const cached = (counters?.cacheRead ?? 0) + (counters?.cacheWrite ?? 0);
 
     if (
-      !isCount(input) ||
-      !isCount(output) ||
-      !isCount(read) ||
-      !isCount(write) ||
-      !isCount(reasoning) ||
-      !Number.isSafeInteger(read + write) ||
-      read + write > input ||
-      reasoning > output
+      !counters ||
+      cached > counters.input ||
+      (counters.reasoning ?? 0) > counters.output
     ) {
       note(notes, role, "unparsed lines");
       continue;
-    }
-
-    const counters = {
-      input: input - read - write,
-      output,
-      ...(!(u["cacheReadTokens"] === undefined) && { cacheRead: read }),
-      ...(!(u["cacheWriteTokens"] === undefined) && { cacheWrite: write }),
-      ...(!(u["reasoningTokens"] === undefined) && { reasoning }),
-    };
-
-    if (
-      BASE_COUNTER_KEYS.some(
-        (k) => !Number.isSafeInteger(totals[k] + (counters[k] ?? 0))
-      ) ||
-      !Number.isSafeInteger(input + output) ||
-      !Number.isSafeInteger(
-        totals.input +
-          totals.cacheRead +
-          totals.cacheWrite +
-          totals.output +
-          input +
-          output
-      )
-    ) {
-      note(notes, role, "unparsed lines");
-      continue;
-    }
-
-    for (const k of BASE_COUNTER_KEYS) {
-      totals[k] += counters[k] ?? 0;
     }
 
     let graph: ReturnType<typeof lineage>;
@@ -435,6 +384,8 @@ const readCopilotStore = (query: StoreQuery, fs: HostUsageFs): StoreRead => {
 
     calls.push({
       ...counters,
+      // Copilot counts cached tokens inside `inputTokens`.
+      input: counters.input - cached,
       role,
       ...(graph.depth !== undefined && { depth: graph.depth }),
       ...time,
@@ -476,6 +427,14 @@ const readCopilotStore = (query: StoreQuery, fs: HostUsageFs): StoreRead => {
   };
 };
 /* oxlint-enable eslint/complexity */
+
+const COPILOT_FIELDS: FieldMap = {
+  input: "inputTokens",
+  output: "outputTokens",
+  cacheRead: "cacheReadTokens",
+  cacheWrite: "cacheWriteTokens",
+  reasoning: "reasoningTokens",
+};
 
 interface Link {
   parent?: string;

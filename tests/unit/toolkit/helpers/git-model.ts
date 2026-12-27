@@ -3,6 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 
 import type { CliDeps } from "../../../../skills/dispatch/scripts/toolkit/handler.ts";
+import { writeFiles } from "../../../helpers/files.ts";
 
 // SECTION: object ids
 // Blob and tree ids are Git's own (SHA-1 over the typed object), so equal content gives the id real Git gives.
@@ -699,6 +700,44 @@ export const gitModel = (ignored: readonly string[] = []) => {
     return checkout;
   };
 
+  const mainCheckout = () => {
+    const main = [...checkouts.values()].find((one) => !one.linked);
+
+    if (main === undefined) {
+      throw new Error("The Git model has no repository yet");
+    }
+
+    return main;
+  };
+
+  const controlFolder = (name: string) =>
+    posix(path.join(mainCheckout().dir, ".git", "worktrees", name));
+
+  /** A linked checkout with its files and the control files that tie it to the repository. Its `HEAD` file keeps the state of this moment. */
+  const link = (dir: string, commit: string, head: Head) => {
+    checkOut(dir, commit);
+
+    const { admin, dir: checkout } = register(dir, head, true);
+    const folder = controlFolder(admin);
+
+    writeFiles(folder, {
+      HEAD: head.ref === undefined ? `${head.commit}\n` : `ref: ${head.ref}\n`,
+      commondir: "../..\n",
+      gitdir: `${checkout}/.git\n`,
+    });
+    writeFiles(dir, { ".git": `gitdir: ${folder}\n` });
+  };
+
+  /** Git also removes the folder of the control files with its last entry. */
+  const unlink = ({ dir, admin }: Checkout) => {
+    checkouts.delete(keyOf(dir));
+    fs.rmSync(controlFolder(admin), { recursive: true, force: true });
+
+    if (![...checkouts.values()].some((one) => one.linked)) {
+      fs.rmSync(controlFolder(""), { recursive: true, force: true });
+    }
+  };
+
   // The working tree of `cwd`: every file except `.git`, nested checkouts and (unless `withIgnored`) ignored paths.
   const workingFiles = (cwd: string, withIgnored = false) => {
     const files = new Map<string, Buffer>();
@@ -1117,9 +1156,7 @@ export const gitModel = (ignored: readonly string[] = []) => {
       args[0] === "--path-format=absolute" &&
       args[1] === "--git-common-dir"
     ) {
-      const main = [...checkouts.values()].find((one) => !one.linked);
-
-      return ok(`${(main ?? checkout).dir}/.git\n`);
+      return ok(`${mainCheckout().dir}/.git\n`);
     }
 
     let verify = false;
@@ -1588,7 +1625,6 @@ export const gitModel = (ignored: readonly string[] = []) => {
 
   const storeIndex = (file: string, tree: string) => {
     indexes.set(keyOf(file), tree);
-    fs.mkdirSync(path.dirname(file), { recursive: true });
     fs.writeFileSync(file, "");
   };
 
@@ -2434,7 +2470,6 @@ export const gitModel = (ignored: readonly string[] = []) => {
     return ok(quiet ? "" : committed(checkout, id));
   };
 
-  // `log -1` prints the whole message or the subject of HEAD.
   // `log -c --format=//%H --name-only --no-renames -z` of one linear range after `--topo-order`, or of the named commits in their order after `--no-walk=unsorted`: each commit with the paths that differ from all its parents.
   const logPaths = (
     checkout: Checkout,
@@ -2490,6 +2525,7 @@ export const gitModel = (ignored: readonly string[] = []) => {
     );
   };
 
+  // `log -1` prints the whole message or the subject of HEAD.
   const log = (checkout: Checkout, args: readonly string[]) => {
     if (args.slice(0, LOG_PATHS.length).join(" ") === LOG_PATHS.join(" ")) {
       return logPaths(checkout, args.slice(LOG_PATHS.length));
@@ -2781,8 +2817,7 @@ export const gitModel = (ignored: readonly string[] = []) => {
       refs.set(ref, commit);
     }
 
-    checkOut(dir, commit);
-    register(dir, ref === undefined ? { commit } : { ref }, true);
+    link(dir, commit, ref === undefined ? { commit } : { ref });
 
     const [subject] = (commits.get(commit)?.message ?? "").split("\n");
 
@@ -2793,15 +2828,13 @@ export const gitModel = (ignored: readonly string[] = []) => {
     };
   };
 
-  const worktreeList = (checkout: Checkout) => {
-    const main = [...checkouts.values()].find((one) => !one.linked) ?? checkout;
-
+  const worktreeList = () => {
     const linked = [...checkouts.values()]
       .filter((one) => one.linked)
       .toSorted((a, b) => (a.admin < b.admin ? -1 : 1));
 
     return ok(
-      [main, ...linked]
+      [mainCheckout(), ...linked]
         .map((one) => {
           const lines = [
             `worktree ${one.dir}`,
@@ -2846,7 +2879,7 @@ export const gitModel = (ignored: readonly string[] = []) => {
     }
 
     fs.rmSync(dir, { recursive: true, force: true });
-    checkouts.delete(keyOf(dir));
+    unlink(registered);
 
     return ok();
   };
@@ -2863,7 +2896,7 @@ export const gitModel = (ignored: readonly string[] = []) => {
     }
 
     if (sub === "list" && rest.length === 1 && rest[0] === "--porcelain") {
-      return worktreeList(checkout);
+      return worktreeList();
     }
 
     if (sub === "remove") {
@@ -2871,9 +2904,9 @@ export const gitModel = (ignored: readonly string[] = []) => {
     }
 
     if (sub === "prune" && rest.length === 0) {
-      for (const [key, one] of checkouts) {
+      for (const one of checkouts.values()) {
         if (one.linked && !fs.existsSync(one.dir)) {
-          checkouts.delete(key);
+          unlink(one);
         }
       }
 
@@ -3081,8 +3114,7 @@ export const gitModel = (ignored: readonly string[] = []) => {
     },
     /** Checks `commit` out into a new detached checkout at `cwd`, as `git worktree add --detach` does. */
     worktree: (cwd: string, commit: string) => {
-      checkOut(cwd, commit);
-      register(cwd, { commit }, true);
+      link(cwd, commit, { commit });
     },
   };
 };

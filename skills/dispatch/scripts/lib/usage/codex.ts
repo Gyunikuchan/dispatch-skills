@@ -56,6 +56,19 @@ const producedAt = (
   return time?.wholeSecond ? undefined : time?.atMs;
 };
 
+/** The parent thread that the first record names; undefined when the file is no subagent's. */
+const parentIdOf = (first: JsonObject | null | undefined) => {
+  const payload = row(first?.["payload"]);
+  const parentId = payload?.["parent_thread_id"];
+
+  return first?.["type"] === "session_meta" &&
+    payload?.["thread_source"] === "subagent" &&
+    typeof parentId === "string" &&
+    parentId
+    ? parentId
+    : undefined;
+};
+
 // oxlint-disable-next-line eslint/complexity -- temporal session replay mirrors the JSONL schema; refactor deferred to avoid behavior drift.
 const readCodexStore = (query: StoreQuery, fs: HostUsageFs) => {
   const notes: HostNotes = {};
@@ -149,14 +162,6 @@ const readCodexStore = (query: StoreQuery, fs: HostUsageFs) => {
   const seen = new Set<number>();
   const userMessages: number[] = [];
   const acceptedDepths = new Map<string, number>([[query.sessionId, 0]]);
-
-  interface Deferred {
-    f: File;
-    parentId: string;
-  }
-
-  const deferred: Deferred[] = [];
-  const deferredIds = new Set<string>();
 
   // oxlint-disable-next-line eslint/complexity -- line-event classifier has one branch per recorded Codex event type; refactor deferred.
   const parseLines = (
@@ -275,91 +280,24 @@ const readCodexStore = (query: StoreQuery, fs: HostUsageFs) => {
     }
   };
 
-  const read = (
-    f: File,
-    role: HostRole,
-    totals: Set<number>,
-    verify: boolean,
-    forcedDepth?: number
-  ) => {
-    try {
-      const text = readRoleTranscript(
-        fs,
-        f.file,
-        query.budget,
-        result,
-        role,
-        "unverified candidates"
-      );
+  const readText = (file: string, role: HostRole) =>
+    readRoleTranscript(
+      fs,
+      file,
+      query.budget,
+      result,
+      role,
+      "unverified candidates"
+    );
 
-      if (text === undefined) {
-        return false;
-      }
+  for (const { file, id, failed } of sortedHosts) {
+    const text = failed === true ? undefined : readText(file, "host");
 
-      const rows = transcriptRows(text);
-
-      if (!verify) {
-        parseLines(rows, role, forcedDepth ?? 0, totals, f.id);
-
-        return true;
-      }
-
-      // The first record must be the subagent's session_meta; `parseLines` reads the rest.
-      const first = rows.next();
-
-      if (first.done === true) {
-        return false;
-      }
-
-      const entry = first.value;
-
-      if (entry === undefined) {
-        note(notes, role, "unparsed lines");
-
-        return false;
-      }
-
-      const payload = row(entry?.["payload"]);
-      const parentId = payload?.["parent_thread_id"];
-
-      if (
-        entry?.["type"] !== "session_meta" ||
-        payload?.["thread_source"] !== "subagent" ||
-        typeof parentId !== "string" ||
-        !parentId
-      ) {
-        return false;
-      }
-
-      const parentDepth = acceptedDepths.get(parentId);
-
-      if (parentDepth === undefined || deferredIds.has(f.id)) {
-        deferredIds.add(f.id);
-        deferred.push({ f, parentId });
-
-        return true;
-      }
-
-      const depth = parentDepth + 1;
-      acceptedDepths.set(f.id, depth);
-      parseLines(rows, role, depth, totals, f.id);
-
-      return true;
-    } catch (error) {
-      readFailed(result, role, readErrorReason(error));
-
-      return false;
-    }
-  };
-
-  for (const host of sortedHosts) {
-    if (host.failed === true || !read(host, "host", seen, false)) {
+    if (text === undefined) {
       break;
     }
 
-    if (readGap(notes, "host") === "stopped") {
-      return result;
-    }
+    parseLines(transcriptRows(text), "host", 0, seen, id);
   }
 
   if (readGap(notes, "host") === "stopped") {
@@ -424,54 +362,74 @@ const readCodexStore = (query: StoreQuery, fs: HostUsageFs) => {
   }
 
   const childSeen = new Map<string, Set<number>>();
+  const parentIds = new Map<File, string>();
 
-  // Failed history blocks later files of the same thread.
-  for (const f of selected.toReversed()) {
-    if (incomplete.has(f.id)) {
-      continue;
+  const readChild = (f: File): "accepted" | "waits" | "failed" => {
+    const knownParentId = parentIds.get(f);
+
+    if (knownParentId !== undefined && !acceptedDepths.has(knownParentId)) {
+      return "waits";
+    }
+
+    const text = f.failed === true ? undefined : readText(f.file, "subagent");
+
+    const rows = transcriptRows(text ?? "");
+    const first = rows.next();
+
+    if (first.done === true) {
+      return "failed";
+    }
+
+    if (first.value === undefined) {
+      note(notes, "subagent", "unparsed lines");
+    }
+
+    const parentId = parentIdOf(first.value);
+
+    if (parentId === undefined) {
+      return "failed";
+    }
+
+    const parentDepth = acceptedDepths.get(parentId);
+
+    if (parentDepth === undefined) {
+      parentIds.set(f, parentId);
+
+      return "waits";
     }
 
     const totals = childSeen.get(f.id) ?? new Set<number>();
+    childSeen.set(f.id, totals);
+    acceptedDepths.set(f.id, parentDepth + 1);
+    parseLines(rows, "subagent", parentDepth + 1, totals, f.id);
 
-    if (f.failed !== true && read(f, "subagent", totals, true)) {
-      childSeen.set(f.id, totals);
-    } else {
-      incomplete.add(f.id);
-    }
+    return "accepted";
+  };
 
-    if (readGap(notes, "subagent") === "stopped") {
-      break;
-    }
-  }
+  let queue = selected.toReversed();
+  let accepted = true;
 
-  let pending = deferred;
-  const deferredIncomplete = new Set<string>();
+  // A parent's file can sort after its child's, so a file whose parent is not accepted yet waits for the next round.
+  while (accepted && readGap(notes, "subagent") !== "stopped") {
+    const waiting: File[] = [];
+    const waitingIds = new Set<string>();
+    accepted = false;
 
-  while (pending.length > 0 && readGap(notes, "subagent") !== "stopped") {
-    const next: Deferred[] = [];
-    let added = false;
-
-    for (const item of pending) {
-      if (deferredIncomplete.has(item.f.id)) {
+    for (const f of queue) {
+      // Failed history blocks later files of the same thread.
+      if (incomplete.has(f.id)) {
         continue;
       }
 
-      const parentDepth = acceptedDepths.get(item.parentId);
+      const outcome = waitingIds.has(f.id) ? "waits" : readChild(f);
 
-      if (parentDepth === undefined) {
-        next.push(item);
-        continue;
-      }
-
-      const depth = parentDepth + 1;
-      const totals = childSeen.get(item.f.id) ?? new Set<number>();
-
-      if (read(item.f, "subagent", totals, false, depth)) {
-        acceptedDepths.set(item.f.id, depth);
-        childSeen.set(item.f.id, totals);
-        added = true;
+      if (outcome === "accepted") {
+        accepted = true;
+      } else if (outcome === "waits") {
+        waiting.push(f);
+        waitingIds.add(f.id);
       } else {
-        deferredIncomplete.add(item.f.id);
+        incomplete.add(f.id);
       }
 
       if (readGap(notes, "subagent") === "stopped") {
@@ -479,11 +437,7 @@ const readCodexStore = (query: StoreQuery, fs: HostUsageFs) => {
       }
     }
 
-    if (!added) {
-      break;
-    }
-
-    pending = next;
+    queue = waiting;
   }
 
   return {

@@ -10,7 +10,6 @@ import type { PlatformId } from "../lib/platform-registry.ts";
 import { currentOs } from "../lib/platform.ts";
 import { readDelegateSession } from "../lib/usage/delegate.ts";
 import { nodeHostUsageFs } from "../lib/usage/node-usage-fs.ts";
-import { MAX_TOTAL_BYTES } from "../lib/usage/read.ts";
 import { createNodeDiscovery } from "../platforms/discovery.ts";
 import { SPECS } from "../platforms/index.ts";
 import {
@@ -64,11 +63,7 @@ export const nodeDeps = (): CliDeps => {
         nonce: crypto.randomUUID,
         clock: nodeClock,
         readSession: (query) =>
-          readDelegateSession({
-            ...query,
-            fs: nodeHostUsageFs,
-            budget: { remaining: MAX_TOTAL_BYTES },
-          }),
+          readDelegateSession({ ...query, fs: nodeHostUsageFs }),
       }),
     run: async (argv, options) =>
       // oxlint-disable-next-line promise/avoid-new -- the executor bridges child-process events to promise settlement; no promise API covers it.

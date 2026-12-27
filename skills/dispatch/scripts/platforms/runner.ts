@@ -20,6 +20,7 @@ import {
 import { measureLaunch } from "./measure.ts";
 import { nextLaunch, WRAP_UP_LEAD_MS } from "./next-launch.ts";
 import { startOwned } from "./owned-process.ts";
+import type { Settled, Stop } from "./owned-process.ts";
 import { KILL_ESCALATION_MS, sanitizeEnv } from "./process-policy.ts";
 import { failOutcome, reportedSession } from "./response.ts";
 import { launchMarksOf, NEW_SESSION, stalledLogOf } from "./types.ts";
@@ -48,7 +49,7 @@ export interface RunnerPorts {
   process: ProcessPort;
   clock: Clock;
   fs: RunnerFs;
-  readSession: (query: Omit<DelegateQuery, "fs" | "budget">) => SessionRead;
+  readSession: (query: Omit<DelegateQuery, "fs">) => SessionRead;
   env: Readonly<Record<string, string | undefined>>;
   osEnv: OsEnv;
   /** Null when discovery finds none. */
@@ -61,7 +62,7 @@ type Failure = Extract<RunOutcome, { status: "fail" }>;
 interface Call {
   spec: PlatformSpec;
   mode: ModeId;
-  /** The caller's request, or the effective one once the CLI's own settings are known. Its effort is null once the CLI rejected the requested one. */
+  /** The caller's request, or the effective one once the CLI's own settings are known. */
   req: DelegateRequest;
   ports: RunnerPorts;
   /** One row per launch attempt, including the effort retry and attempts that never launched. */
@@ -73,12 +74,14 @@ interface Call {
 }
 
 interface Run extends Call {
-  current: LaunchRequest;
+  /** The request of the current launch; its effort is null once the CLI rejected the requested one. */
+  req: LaunchRequest;
   attempts: number;
   deadline: number;
   wrapUpPossible: boolean;
   wrappingUp: boolean;
-  softState: "triggered" | "skipped" | null;
+  /** One call takes at most one early stop. */
+  earlyStopSpent: boolean;
   baseline: SessionBaseline;
   previousEndMs: number | null;
 }
@@ -166,31 +169,24 @@ const refuse = (
 
 // SECTION: Sessions
 
-interface Ended {
-  result: ProcessResult;
-  report: StdoutReport;
-}
-
 const sessionOf = (
-  { current }: Run,
-  stdout: StdoutReport,
-  stop: Pick<ProcessResult, "stderrTail" | "idleMs" | "wrapUpStop">
+  { req: { resume, sessionPreset } }: Run,
+  report: StdoutReport,
+  stderrTail: string,
+  stop: Pick<Stop, "by"> | undefined
 ) =>
-  reportedSession(stdout, {
-    stderrTail: stop.stderrTail,
-    idleMs: stop.idleMs,
-    wrapUpStop: stop.wrapUpStop,
-    resume: current.resume,
-    sessionPreset: current.sessionPreset,
+  reportedSession(report, {
+    stderrTail,
+    stoppedEarly: stop !== undefined && stop.by !== "deadline",
+    resume,
+    sessionPreset,
   });
 
-const wrapUpSession = (
-  run: Run,
-  stdout: StdoutReport,
-  stop: Parameters<typeof sessionOf>[2]
-) =>
-  sessionOf(run, stdout, stop) ??
-  (run.spec.stopHidesSession ? null : run.current.resume);
+/** The session that a wrap-up stop of the running launch could resume. */
+const wrapUpSession = (run: Run) =>
+  sessionOf(run, run.spec.report(run.ports.fs.readText(run.req.logPath)), "", {
+    by: "wrap-up",
+  }) ?? (run.spec.stopHidesSession ? null : run.req.resume);
 
 const readSession = (
   { spec, mode, req, ports }: Run,
@@ -248,7 +244,7 @@ const reportInterrupted = (run: Run, open: LaunchStart, sessionId: string) => {
 // SECTION: One launch
 
 const patchLaunch = (run: Run, fields: Partial<LaunchRequest>) => {
-  run.current = { ...run.current, ...fields };
+  run.req = { ...run.req, ...fields };
 };
 
 const prepareOutcomeOf = (
@@ -282,12 +278,11 @@ const clockBehind = ({ ports: { clock }, deadline, previousEndMs }: Run) => {
 
 interface Launched {
   kind: "ended";
-  result: ProcessResult;
+  launch: Settled;
   startMs: number;
   endMs: number;
   /** The start time cannot separate this launch's records from the previous launch's. */
   unseparated: boolean;
-  named: string | null;
 }
 
 type Attempt =
@@ -300,7 +295,7 @@ const launchCurrent = async (
   marks: ReturnType<typeof launchMarksOf>,
   steps: LifecycleStep[] | undefined
 ): Promise<Attempt> => {
-  const { spec, req, mode, ports } = run;
+  const { spec, mode, ports } = run;
   const { clock } = ports;
   const isResume = marks.nudge === true;
   let pre: Prelaunch | undefined;
@@ -350,8 +345,8 @@ const launchCurrent = async (
 
     patchLaunch(run, { timeoutMs: remaining });
 
-    const argv = spec.argv(run.current);
-    let named: string | null = null;
+    const { req } = run;
+    const argv = spec.argv(req);
 
     run.attempts += 1;
 
@@ -367,28 +362,20 @@ const launchCurrent = async (
       });
     }
 
-    const result = await launchOnce(
+    const launch = await launchOnce(
       {
         argv,
         env: { ...sanitizeEnv(ports.env), ...spec.env?.(mode), ...pre?.env },
-        cwd: run.current.cwd,
+        cwd: req.cwd,
       },
-      run.current,
+      req,
       ports,
       spec,
       steps,
       {
         runDeadline: run.deadline,
         enabled: run.wrapUpPossible && !run.wrappingUp,
-        nameSession: () => {
-          named = wrapUpSession(
-            run,
-            spec.report(ports.fs.readText(run.current.logPath)),
-            { stderrTail: "", wrapUpStop: true }
-          );
-
-          return named;
-        },
+        nameSession: () => wrapUpSession(run),
         soft: isResume ? undefined : softStopOf(run),
       }
     );
@@ -397,11 +384,10 @@ const launchCurrent = async (
 
     return {
       kind: "ended",
-      result,
+      launch,
       startMs,
       endMs: run.previousEndMs,
       unseparated,
-      named,
     };
   } catch (error) {
     return { kind: "threw", error };
@@ -410,11 +396,10 @@ const launchCurrent = async (
   }
 };
 
-/** One call takes at most one early stop. */
 const softStopOf = (run: Run): WrapUpPort["soft"] => {
   const { softWrapUp } = run.req;
 
-  return softWrapUp === undefined || run.softState !== null
+  return softWrapUp === undefined || run.earlyStopSpent
     ? undefined
     : {
         cutoffMs: run.wrapUpPossible
@@ -422,7 +407,7 @@ const softStopOf = (run: Run): WrapUpPort["soft"] => {
           : run.deadline,
         subscribe: (arm) => softWrapUp.subscribe(arm),
         onOutcome: (outcome) => {
-          run.softState = outcome.state;
+          run.earlyStopSpent = true;
           notifyObserver(() => {
             softWrapUp.onOutcome(outcome);
           });
@@ -430,8 +415,11 @@ const softStopOf = (run: Run): WrapUpPort["soft"] => {
       };
 };
 
-const responseOutcomeOf = (result: ProcessResult): LifecycleStep["outcome"] => {
-  if (result.timedOut) {
+const responseOutcomeOf = ({
+  result,
+  stop,
+}: Settled): LifecycleStep["outcome"] => {
+  if (stop) {
     return "timeout";
   }
 
@@ -440,27 +428,27 @@ const responseOutcomeOf = (result: ProcessResult): LifecycleStep["outcome"] => {
 
 const recordLaunch = (
   run: Run,
-  ended: Ended,
-  { startMs, endMs, unseparated }: Launched,
+  { launch, startMs, endMs, unseparated }: Launched,
   marks: ReturnType<typeof launchMarksOf>,
   steps: LifecycleStep[] | undefined
 ) => {
-  const { spec, req, current } = run;
-  const { result } = ended;
-  const outcome = settle(spec, current, ended);
-  const sessionId = sessionOf(run, ended.report, result);
+  const { spec, req } = run;
+  const { result } = launch;
+  const report = spec.report(result.stdout);
+  const outcome = settle(spec, req, launch, report);
+  const reported = sessionOf(run, report, result.stderrTail, launch.stop);
 
   steps?.push({
     step: "response",
     elapsedMs: Math.round(result.durationMs),
-    budgetMs: current.timeoutMs,
-    outcome: responseOutcomeOf(result),
+    budgetMs: req.timeoutMs,
+    outcome: responseOutcomeOf(launch),
   });
 
   // Cut output can end before the session id, so the ids the runner holds back it up.
   const measuredId = result.truncated
-    ? (sessionId ?? current.resume ?? current.sessionPreset ?? null)
-    : sessionId;
+    ? (reported ?? req.resume ?? req.sessionPreset ?? null)
+    : reported;
 
   let read: SessionRead | undefined;
 
@@ -478,7 +466,7 @@ const recordLaunch = (
 
   const { usage, coverage, baseline } = measureLaunch({
     read,
-    stdout: result.truncated ? undefined : ended.report.usage,
+    stdout: result.truncated ? undefined : report.usage,
     ok: outcome.status === "ok",
     baseline: run.baseline,
   });
@@ -511,7 +499,7 @@ const recordLaunch = (
     }),
   });
 
-  return { outcome, sessionId };
+  return { outcome, session: reported ?? req.resume };
 };
 
 // SECTION: One call
@@ -540,7 +528,7 @@ const startRun = (call: Call, binary: string): Run => {
   const baseline = req.baseline ?? NEW_SESSION;
 
   return Object.assign(call, {
-    current: withPrompt(
+    req: withPrompt(
       spec,
       {
         ...req,
@@ -558,21 +546,20 @@ const startRun = (call: Call, binary: string): Run => {
     deadline,
     wrapUpPossible,
     wrappingUp: false,
-    softState: null,
+    earlyStopSpent: false,
     baseline,
     previousEndMs: baseline.endMs ?? null,
   });
 };
 
-const finish = (run: Run, outcome: RunOutcome, ended: Ended): RunResult => {
-  const sessionId =
-    sessionOf(run, ended.report, ended.result) ?? run.current.resume;
-
-  return {
-    outcome: sessionId === null ? outcome : { ...outcome, sessionId },
-    invocations: run.invocations,
-  };
-};
+const finish = (
+  { invocations }: Run,
+  outcome: RunOutcome,
+  sessionId: string | null
+): RunResult => ({
+  outcome: sessionId === null ? outcome : { ...outcome, sessionId },
+  invocations,
+});
 
 const copyStalled = (
   { spec, req, ports: { fs } }: Run,
@@ -611,9 +598,9 @@ const resumeCurrent = (run: Run, resume: string, wrapUp: boolean) => {
       : undefined
   );
 
-  run.current = withPrompt(
+  run.req = withPrompt(
     spec,
-    { ...run.current, resume, timeoutMs },
+    { ...run.req, resume, timeoutMs },
     nudgeLine(notice, wrapUp ? WRAP_UP_PROMPT : CONTINUE_PROMPT),
     ports.fs
   );
@@ -650,19 +637,20 @@ const setUpResume = async (
 };
 
 const runLaunches = async (run: Run) => {
-  const { spec, req, ports } = run;
-  let resumesUsed = req.resumesUsed ?? 0;
-  /** The launch that the current one resumes, and how the call ends when the current one cannot start. */
-  let resumed: { outcome: RunOutcome; ended: Ended } | undefined;
+  const { spec, ports } = run;
+  const { onResume, collectDiagnostics } = run.req;
+  let resumesUsed = run.req.resumesUsed ?? 0;
+  /** How the call ends when the current launch, which resumes another one, cannot start. */
+  let resumed: { outcome: RunOutcome; session: string } | undefined;
 
   for (;;) {
     const steps: LifecycleStep[] | undefined =
-      req.collectDiagnostics === true && spec.confirmTeardown === true
+      collectDiagnostics === true && spec.confirmTeardown === true
         ? []
         : undefined;
 
     const marks = launchMarksOf({
-      nudge: run.current.resume !== null,
+      nudge: run.req.resume !== null,
       wrapUp: run.wrappingUp,
     });
 
@@ -671,7 +659,7 @@ const runLaunches = async (run: Run) => {
 
     if (attempt.kind !== "ended") {
       if (resumed) {
-        return finish(run, resumed.outcome, resumed.ended);
+        return finish(run, resumed.outcome, resumed.session);
       }
 
       if (attempt.kind === "threw") {
@@ -681,49 +669,33 @@ const runLaunches = async (run: Run) => {
       return refuse(run, attempt.outcome, steps);
     }
 
-    const { result, named } = attempt;
-    const ended: Ended = { result, report: spec.report(result.stdout) };
-
-    const { outcome, sessionId } = recordLaunch(
-      run,
-      ended,
-      attempt,
-      marks,
-      steps
-    );
+    const { launch } = attempt;
+    const { outcome, session } = recordLaunch(run, attempt, marks, steps);
 
     const next = nextLaunch(
-      {
-        outcome,
-        result,
-        sessionId: result.wrapUpStop
-          ? (named ?? wrapUpSession(run, ended.report, result))
-          : (sessionId ?? run.current.resume),
-      },
+      { outcome, launch, session },
       {
         attempts: run.attempts,
         effort: run.req.effort,
         resumesUsed,
         resumed: resumed?.outcome,
         wrappingUp: run.wrappingUp,
-        stoppedEarly: run.softState === "triggered",
         deadline: run.deadline,
         now: ports.clock.now(),
-        logPath: run.current.logPath,
+        logPath: run.req.logPath,
       }
     );
 
     if (next.stalled) {
-      copyStalled(run, result);
+      copyStalled(run, launch.result);
     }
 
     if (next.kind === "finish") {
-      return finish(run, next.outcome, ended);
+      return finish(run, next.outcome, session);
     }
 
     if (next.kind === "without-effort") {
       patchLaunch(run, { effort: null });
-      run.req = { ...run.req, effort: null };
       continue;
     }
 
@@ -731,16 +703,16 @@ const runLaunches = async (run: Run) => {
     const blocked = await setUpResume(run, next, outcome);
 
     if (blocked) {
-      return finish(run, blocked, ended);
+      return finish(run, blocked, next.sessionId);
     }
 
-    resumed = { outcome: next.fallback, ended };
+    resumed = { outcome: next.fallback, session: next.sessionId };
 
     if (!next.wrapUp) {
       resumesUsed += 1;
       const spent = resumesUsed;
       notifyObserver(() => {
-        req.onResume?.(next.sessionId, spent);
+        onResume?.(next.sessionId, spent);
       });
     }
   }
@@ -757,12 +729,13 @@ const sleep = async (clock: Clock, ms: number) => {
 const settle = (
   spec: PlatformSpec,
   req: LaunchRequest,
-  { result, report }: Ended
+  { result, stop, teardown }: Settled,
+  report: StdoutReport
 ): RunOutcome => {
-  if (hasText(result.lifecycleError)) {
+  if (teardown?.unconfirmed !== undefined) {
     return failOutcome(
       "timeout",
-      `${result.lifecycleError}; partial output at ${req.logPath}`
+      `${spec.id} ${teardown.unconfirmed}; partial output at ${req.logPath}`
     );
   }
 
@@ -773,18 +746,13 @@ const settle = (
     );
   }
 
-  if (result.timedOut && result.idleMs !== undefined) {
-    return failOutcome(
-      "timeout",
-      `idle ${Math.round(result.idleMs / 1000)}s; partial output at ${req.logPath}`
-    );
-  }
+  if (stop) {
+    const cause =
+      stop.by === "idle"
+        ? `idle ${Math.round(stop.silentMs / 1000)}s`
+        : `timed out after ${req.timeoutMs} ms`;
 
-  if (result.timedOut) {
-    return failOutcome(
-      "timeout",
-      `timed out after ${req.timeoutMs} ms; partial output at ${req.logPath}`
-    );
+    return failOutcome("timeout", `${cause}; partial output at ${req.logPath}`);
   }
 
   if (result.truncated) {
@@ -833,11 +801,10 @@ const launchOnce = async (
   spec: PlatformSpec,
   steps: LifecycleStep[] | undefined,
   wrapUp: WrapUpPort
-): Promise<ProcessResult> => {
+): Promise<Settled> => {
   const { endsStep } = spec;
   let lastActivity = ports.clock.now();
   let betweenSteps = false;
-  const cause: Pick<ProcessResult, "idleMs" | "wrapUpStop"> = {};
 
   const owned = startOwned(
     launch,
@@ -866,19 +833,16 @@ const launchOnce = async (
       ? noop
       : // oxlint-disable-next-line unicorn/no-array-method-this-argument -- clock.every is a timer, not Array#every; no thisArg is passed.
         ports.clock.every(IDLE_CHECK_MS, () => {
-          const silent = ports.clock.now() - lastActivity;
+          const silentMs = ports.clock.now() - lastActivity;
           let idleLimit = IDLE_TIMEOUT_MS;
 
           if (endsStep !== undefined) {
             idleLimit = betweenSteps ? BETWEEN_STEPS_MS : IN_STEP_MS;
           }
 
-          if (silent < idleLimit || owned.isOver()) {
-            return;
+          if (silentMs >= idleLimit && !owned.isOver()) {
+            owned.stop({ by: "idle", silentMs });
           }
-
-          cause.idleMs = silent;
-          owned.stop();
         });
 
   // Stops a nameable launch once, before the deadline, so that it can resume with `WRAP_UP_PROMPT`.
@@ -888,31 +852,29 @@ const launchOnce = async (
   let stopArmedTimer: () => void = noop;
   let unsubscribe: () => void = noop;
 
-  const fire = () => {
+  const fire = (early: boolean) => {
     if (owned.isOver()) {
       return null;
     }
 
-    let id: string | null;
+    let sessionId: string | null;
 
     try {
-      id = wrapUp.nameSession();
+      sessionId = wrapUp.nameSession();
     } catch {
-      id = null;
+      sessionId = null;
     }
 
-    if (!hasText(id)) {
+    if (!hasText(sessionId)) {
       return "skipped" as const;
     }
 
     try {
-      owned.stop();
+      owned.stop({ by: "wrap-up", sessionId, early });
     } catch {
       /* the deadline still kills a launch whose stop failed */
       return null;
     }
-
-    cause.wrapUpStop = true;
 
     return "triggered" as const;
   };
@@ -922,7 +884,7 @@ const launchOnce = async (
 
     if (fireIn > 0) {
       stopDeadlineTimer = ports.clock.after(fireIn, () => {
-        fire();
+        fire(false);
       });
     }
   }
@@ -932,7 +894,7 @@ const launchOnce = async (
 
     const fireArmed = () => {
       fired = true;
-      const state = fire();
+      const state = fire(true);
 
       if (state === "triggered") {
         soft.onOutcome({ state });
@@ -975,25 +937,19 @@ const launchOnce = async (
   };
 
   try {
-    const { result, teardown } = await owned.settled;
-    const unconfirmed = teardown?.unconfirmed;
+    const settled = await owned.settled;
+    const { teardown } = settled;
 
     if (teardown) {
       steps?.push({
         step: "teardown",
         elapsedMs: teardown.elapsedMs,
         budgetMs: teardown.budgetMs,
-        outcome: unconfirmed === undefined ? "ok" : "unconfirmed",
+        outcome: teardown.unconfirmed === undefined ? "ok" : "unconfirmed",
       });
     }
 
-    return {
-      ...result,
-      ...(result.timedOut && cause),
-      ...(unconfirmed !== undefined && {
-        lifecycleError: `${spec.id} ${unconfirmed}`,
-      }),
-    };
+    return settled;
   } finally {
     stopIdle();
     stopWrapUp();
@@ -1067,9 +1023,9 @@ export const launchDelegate = async (
     if (
       call.req.collectDiagnostics === true &&
       call.req.openLaunch !== undefined &&
-      run.current.resume !== null
+      run.req.resume !== null
     ) {
-      reportInterrupted(run, call.req.openLaunch, run.current.resume);
+      reportInterrupted(run, call.req.openLaunch, run.req.resume);
     }
 
     return await runLaunches(run);

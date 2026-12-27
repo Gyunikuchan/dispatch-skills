@@ -49,7 +49,7 @@ export type Step =
   | { remove: string }
   /** Commits the working tree of `main` on top of its HEAD; `as` binds the new commit id. */
   | { commit: string; as: string }
-  /** A file under the root holds `content`, or is absent when `content` is null. */
+  /** A file under the root holds `content`, whose placeholders are known by then, or is absent when `content` is null. */
   | { file: string; content: string | null };
 
 export interface Scenario {
@@ -175,7 +175,11 @@ const run = async (scenario: Scenario, driver: GitDriver) => {
           `${where}: ${step.file} exists`
         );
       } else {
-        assert.equal(fs.readFileSync(file, "utf-8"), step.content, where);
+        assert.equal(
+          fs.readFileSync(file, "utf-8"),
+          expand(step.content, where),
+          where
+        );
       }
     } else {
       const args = step.git.map((arg) => expand(arg, where));
@@ -858,6 +862,31 @@ export const scenarios: readonly Scenario[] = [
           "worktree <@main>\nHEAD <c2>\nbranch refs/heads/main\n\n" +
           "worktree <@wex2>\nHEAD <c2>\nbranch refs/heads/ex2\n\n",
       }),
+    ],
+  },
+  {
+    name: "a linked worktree and the repository name each other in control files",
+    steps: [
+      write("a.txt", "one\n"),
+      commit("c1", "one"),
+      git(["worktree", "add", "-b", "nb", "<@w>"], { stderr: "text" }),
+      // A second folder of the same name takes the next free entry.
+      git(["worktree", "add", "--detach", "<@deep/w>", "<c1>"], {
+        stderr: "text",
+      }),
+      { file: "w/.git", content: "gitdir: <@main/.git/worktrees/w>\n" },
+      { file: "main/.git/worktrees/w/gitdir", content: "<@w/.git>\n" },
+      { file: "main/.git/worktrees/w/commondir", content: "../..\n" },
+      { file: "main/.git/worktrees/w/HEAD", content: "ref: refs/heads/nb\n" },
+      { file: "deep/w/.git", content: "gitdir: <@main/.git/worktrees/w1>\n" },
+      { file: "main/.git/worktrees/w1/gitdir", content: "<@deep/w/.git>\n" },
+      { file: "main/.git/worktrees/w1/HEAD", content: "<c1>\n" },
+      git(["worktree", "remove", "<@w>"]),
+      { file: "main/.git/worktrees/w", content: null },
+      { file: "main/.git/worktrees/w1/commondir", content: "../..\n" },
+      { remove: "deep/w" },
+      git(["worktree", "prune"]),
+      { file: "main/.git/worktrees", content: null },
     ],
   },
   {

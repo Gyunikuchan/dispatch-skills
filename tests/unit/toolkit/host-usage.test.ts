@@ -882,7 +882,7 @@ const stagesOf = (
     .map((e) => `${e.role}/${e.dispatchRole ?? "-"}/${e.stage}`)
     .toSorted();
 
-test("verifier-lead rows fold into verification in rows and responses, and nothing else changes stage", () => {
+test("the stage of a launch holds for all its rows and responses, and the others follow the clock", () => {
   const result = readHostUsage(
     "claude",
     {
@@ -896,7 +896,11 @@ test("verifier-lead rows fold into verification in rows and responses, and nothi
       launches: {
         sessionName: "design",
         launches: [
-          { role: "verifier-lead", file: launchDigest("verifier.md") },
+          {
+            role: "verifier-lead",
+            file: launchDigest("verifier.md"),
+            stage: "verification",
+          },
           { role: "writer", file: launchDigest("writer.md") },
         ],
       },
@@ -1601,16 +1605,14 @@ const markedStages = (
         sessionName: "design",
         launches: [
           { role: "child-orchestrator", file: launchDigest("child.md") },
-          { role: "utility", file: launchDigest("cold.md") },
+          {
+            role: "utility",
+            file: launchDigest("cold.md"),
+            stage: "walkthrough",
+          },
         ],
       },
-      renders: {
-        marks,
-        launches: {
-          sessionName: "design",
-          launches: [{ role: "utility", file: launchDigest("cold.md") }],
-        },
-      },
+      renderMarks: marks,
     },
     usageFs({}),
     { claude: { read: () => ({ calls, agents: [...agents] }) } }
@@ -1629,10 +1631,7 @@ const stageOf = (calls: ModelCall[], atMs: number) => {
       endMs: 20_000,
       env: () => "host",
       stages: [{ stage: "code review", atMs: 0 }],
-      renders: {
-        marks: [{ atMs }],
-        launches: { sessionName: "design", launches: [] },
-      },
+      renderMarks: [{ atMs }],
     },
     usageFs({}),
     { claude: { read: () => ({ calls: input }) } }
@@ -1669,7 +1668,7 @@ test("a mark takes the latest turn that had started, for later records and whole
   assert.deepEqual(stageOf([turn(1000)], 20_001), []);
 });
 
-test("a mark stays with the agent that ran the render, and the cold-read agent is walkthrough", () => {
+test("a mark stays with the agent that ran the render, and an agent whose launch names a stage counts to it", () => {
   const calls = [
     turn(1000),
     turn(2000, {

@@ -207,7 +207,6 @@ const { spawn } = require('node:child_process');
 const args = process.argv.slice(2);
 fs.writeFileSync(${JSON.stringify(argsPath)}, JSON.stringify(args));
 const reply = (text) => {
-  if (!args.includes('--format')) return text;
   const event = (type, part) => JSON.stringify({ type, timestamp: 0, sessionID: 'lifecycle', part });
   return [
     event('text', { id: 'text-0', sessionID: 'lifecycle', messageID: 'msg', type: 'text', text }),

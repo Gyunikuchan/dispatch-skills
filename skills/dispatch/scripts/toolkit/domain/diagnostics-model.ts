@@ -3,11 +3,14 @@ import type { Cost } from "../../lib/cost.ts";
 import { hasText } from "../../lib/json.ts";
 import type { Pricer } from "../../lib/pricing.ts";
 import { MAX_RESPONSE_AGENTS } from "../../lib/usage/folds.ts";
+import { agentKeyOf, agentNameText, agentNamesOf } from "./agent-names.ts";
+import { agentSpendsOf } from "./agent-spends.ts";
 import {
   costCoverage,
   isLowerBound,
   coverageCountsOf,
   gapRolesOf,
+  hasPartialCaptures,
   hostRecordsOf,
   hostCoverageOf,
 } from "./cost-coverage.ts";
@@ -48,6 +51,7 @@ import type {
 import { DASH, num } from "./format.ts";
 import type { ContextRow } from "./host-context.ts";
 import { invocationRowsOf } from "./invocation-rows.ts";
+import { measured } from "./launch-facts.ts";
 import { recoveryOf } from "./recovery.ts";
 import {
   findingValuesOf,
@@ -84,17 +88,15 @@ import {
   TIERS,
   TIER_GAP_ROLES,
   TIER_LABELS,
-  agentNamesOf,
   tierOf,
 } from "./report-vocabulary.ts";
-import { warningLines } from "./report-warnings.ts";
+import { warningsOf } from "./report-warnings.ts";
 import {
   agentRowsOf,
   agentValuesOf,
   responseEvidence,
   responseTableRows,
 } from "./response-rows.ts";
-import type { ResponseEvidence } from "./response-rows.ts";
 import {
   RETRO_REJECTIONS,
   groundingPhaseOf,
@@ -108,7 +110,7 @@ import {
   namedStage,
 } from "./stages.ts";
 import type { HostStage } from "./stages.ts";
-import { measured, sum } from "./usage-math.ts";
+import { sum } from "./usage-math.ts";
 import {
   cacheHitOf,
   computeShares,
@@ -116,7 +118,6 @@ import {
   costsOf,
   groupDispatchRole,
   roleLabelOf,
-  runPrefixOf,
   turnRowsOf,
   unitGroupsOf,
   usageCountsOf,
@@ -424,6 +425,24 @@ export const reconcileChecks = (input: ReconcileInput): ReconcileValues[] => [
 const centsOf = (costs: readonly (Cost | CostValue)[]) =>
   Math.round(100 * costs.reduce((n, c) => n + (midOrNone(c) ?? 0), 0));
 
+const roleLowerBoundsOf = (
+  units: readonly Unit[],
+  runs: readonly RunFacts[]
+) => {
+  const boundOf = (role: keyof typeof ROLE_LABELS) =>
+    isLowerBound(
+      role,
+      units.filter((u) => u.role === role),
+      runs
+    );
+
+  return {
+    host: boundOf("host"),
+    subagent: boundOf("subagent"),
+    delegate: boundOf("delegate"),
+  };
+};
+
 /** A row's cost and tokens come from the same usage units as its stages, so they are their sums. */
 const followUpRowsOf = (
   { run, units }: PricedRun,
@@ -454,12 +473,8 @@ const followUpRowsOf = (
       .map(([stage, rows]) => ({ stage, ...costBasisOf(rows) }))
       .toSorted(byCost);
 
-    const lowerBound = ROLE_KEYS.some((role) =>
-      isLowerBound(
-        role,
-        ownUnits.filter((u) => u.role === role),
-        [run]
-      )
+    const lowerBound = Object.values(roleLowerBoundsOf(ownUnits, [run])).some(
+      Boolean
     );
 
     const row: FollowUpRowValues = {
@@ -538,15 +553,23 @@ export const reportData = (
   const agentRows = agentRowsOf(responses, pricer);
   const recovery = recoveryOf(priced, pricer, cover);
 
-  const agentNames = agentNamesOf([
-    ...[...Map.groupBy(allUnits, (u) => u.agent)].flatMap(([label, own]) =>
-      label === undefined ? [] : [{ label, role: groupDispatchRole(own) }]
-    ),
-    ...agentRows.map(({ run, id, dispatchRole }) => ({
-      label: `${runPrefixOf(run - 1, runs.length)}${id}`,
-      role: dispatchRole,
-    })),
-  ]);
+  const agentNames = agentNamesOf(
+    [
+      ...priced.flatMap(({ units }, index) =>
+        [...Map.groupBy(units, (u) => u.agent)].flatMap(([id, own]) =>
+          id === undefined
+            ? []
+            : [{ run: index + 1, id, role: groupDispatchRole(own) }]
+        )
+      ),
+      ...agentRows.map(({ run, id, dispatchRole }) => ({
+        run,
+        id,
+        role: dispatchRole,
+      })),
+    ],
+    runs.length
+  );
 
   const costContextOf = (
     { units, total }: PricedRun,
@@ -557,13 +580,12 @@ export const reportData = (
     );
 
     const agents = agentRows.filter((a) => a.run === idx + 1);
-    const prefix = runPrefixOf(idx, runs.length);
 
     const agentOf = (own: readonly Unit[]) => {
       const labels = new Set(own.map((u) => u.agent));
 
       return labels.size === 1
-        ? agents.find((a) => labels.has(`${prefix}${a.id}`))?.id
+        ? agents.find((a) => labels.has(a.id))?.id
         : undefined;
     };
 
@@ -582,9 +604,12 @@ export const reportData = (
           cost: sumCost(costsOf(g.units)),
         })),
       agents,
-      // A rebuild label has the run prefix already; an agent row label does not.
-      nameOf: (label) =>
-        agentNames.get(label.startsWith(prefix) ? label : `${prefix}${label}`),
+      nameOf: (id) => {
+        const name =
+          id === undefined ? undefined : agentNames({ run: idx + 1, id });
+
+        return name && agentNameText(name);
+      },
       ...rebuildContextOf(units),
       ...(pastCap && {
         pastCap: {
@@ -690,7 +715,7 @@ export const reportData = (
           role === "delegate"
             ? { reasons: cover.delegateReasons }
             : {
-                gaps: meta.gaps,
+                gaps: meta.gaps.map(({ reason }) => reason),
                 ...(role === "host" && { unavailable: hostUnavailable }),
               }
         ),
@@ -721,7 +746,7 @@ export const reportData = (
         ].toSorted(),
         gaps: new Set(
           cover.roles.flatMap((r) =>
-            gapRoles.includes(r.role) ? [...r.gaps] : []
+            gapRoles.includes(r.role) ? r.gaps.map(({ reason }) => reason) : []
           )
         ),
         unavailable,
@@ -784,14 +809,7 @@ export const reportData = (
 
     return {
       ...costBasisOf(sUnits),
-      // One flag for each part, in the order of `ROLE_KEYS`.
-      lowerBound: ROLE_KEYS.map((role) =>
-        isLowerBound(
-          role,
-          sUnits.filter((u) => u.role === role),
-          runs
-        )
-      ),
+      lowerBound: roleLowerBoundsOf(sUnits, runs),
       counts: {
         cacheHit: cacheHitOf(sUnits, stPartial),
         userTurns,
@@ -854,17 +872,12 @@ export const reportData = (
     ];
   });
 
-  const followUpRows = capList(
+  const followUpCut = capList(
     priced.flatMap((run, index) =>
       followUpRowsOf(run, defined(turnRowsByRun[index]), index + 1)
     ),
     LIST_CAPS.followUpRows
   );
-
-  const followUpCut = {
-    ...followUpRows,
-    kept: followUpRows.kept.map((row) => row.value),
-  };
 
   const tiersShown = allTurnRows.some((r) => r.role !== "host")
     ? tierGroups
@@ -882,7 +895,7 @@ export const reportData = (
         (u) => (u.rebuilds?.count ?? 0) > 0 && u.rebuildCost?.priced !== true
       ));
 
-  const drivers = costDriversOf(allUnits, runs);
+  const drivers = costDriversOf(allUnits, runs, agentNames);
   const [topDriver] = drivers?.rows ?? [];
   const contextValues = contextSourcesOf(hostRecords);
 
@@ -980,7 +993,7 @@ export const reportData = (
 
   let collectionState: CollectionHealthValues["state"] = "unknown";
 
-  if (runs.some((r) => r.collection.partial > 0)) {
+  if (hasPartialCaptures(runs)) {
     collectionState = "partial";
   } else if (runs.some((r) => r.collection.completed > 0)) {
     collectionState = "complete for observed captures";
@@ -1069,21 +1082,20 @@ export const reportData = (
     provenance,
     responses,
     agentRows,
-    agentNames,
     noLabel,
     recovery,
     hostTurnsComplete,
     roleRows: spendRowsOf(roleGroups),
     stageRows: spendRowsOf(stageGroups, ({ stage }) => isUnattributed(stage)),
     followUpCut,
-    followUpLowerBounds: followUpRows.kept.map((row) => row.lowerBound),
     summaryValues,
     drivers,
+    agentSpends: agentSpendsOf(drivers?.rows ?? []),
     sections,
     accountingRows,
     verification: verificationValuesOf(runs),
     contextSources: contextValues,
-    contextEfficiency: responseTableRows(responses, false),
+    contextEfficiency: responseTableRows(responses),
     reviewRecovery: reviewRecoveryOf(runs),
     pricer,
     tables: {
@@ -1094,8 +1106,7 @@ export const reportData = (
   };
 };
 
-const agentKeyOf = ({ run, id }: Pick<ResponseEvidence, "run" | "id">) =>
-  `${run}\0${id}`;
+export type ReportData = ReturnType<typeof reportData>;
 
 export interface Shown {
   appendixPrinted: boolean;
@@ -1104,7 +1115,7 @@ export interface Shown {
 }
 
 export const compactedView = (
-  data: ReturnType<typeof reportData>,
+  data: ReportData,
   { appendixPrinted, keep, fold }: Shown
 ) => {
   const { tables, findings } = data;
@@ -1131,7 +1142,9 @@ export const compactedView = (
   } satisfies Record<FoldTable, readonly object[]>;
 
   const printedAgents = new Set(
-    rows.responses.flatMap(({ entries }) => entries.map(agentKeyOf))
+    rows.responses.flatMap(({ entries }) =>
+      entries.flatMap(({ ref }) => (ref ? [agentKeyOf(ref)] : []))
+    )
   );
 
   const printedCause = (cause: Finding): Finding => ({
@@ -1174,7 +1187,7 @@ export const reportModel = ({
   return {
     truncated: false,
     provenance: data.provenance,
-    warnings: warningLines(data),
+    warnings: warningsOf(data).map(({ line }) => line),
     reconcile: data.reconcile,
     summary: data.summaryValues,
     reviewHealth: {
@@ -1188,7 +1201,7 @@ export const reportModel = ({
     roles: data.roleRows.map((r) => r.value),
     tiers: rows.tiers.map((r) => r.value),
     stages: data.stageRows.map((r) => r.value),
-    followUps: data.followUpCut.kept,
+    followUps: data.followUpCut.kept.map((r) => r.value),
     costDrivers: drivers?.rows.map((r) => r.value) ?? [],
     grounding: sections.groundingValues,
     verification: data.verification,

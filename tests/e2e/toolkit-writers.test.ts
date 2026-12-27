@@ -12,22 +12,19 @@ import { defined, narrow, text, withFields } from "../helpers/guards.ts";
 import { crashAt } from "../helpers/session-call.ts";
 import { taskStep } from "../helpers/task-step.ts";
 import { toolkitRepo } from "./helpers/toolkit-repo.ts";
+import type { ToolkitRepo } from "./helpers/toolkit-repo.ts";
 
 const isMessage = withFields({ message: text });
 
 // Runs only the submit step of `worktree land`, so each case observes the submit outcome alone.
-const submitStep = async (
-  r: Awaited<ReturnType<typeof toolkitRepo>>,
-  hook?: CliDeps["hook"]
-) =>
+const submitStep = async (r: ToolkitRepo, hook?: CliDeps["hook"]) =>
   await r.run(["worktree", "land", "T1"], hook, {
     handler: taskStep(submit),
   });
 
-const records = (r: Awaited<ReturnType<typeof toolkitRepo>>) =>
-  rowsOf(foldLedger(r.session), "writer");
+const records = (r: ToolkitRepo) => rowsOf(foldLedger(r.session), "writer");
 
-const launchPath = (r: Awaited<ReturnType<typeof toolkitRepo>>) =>
+const launchPath = (r: ToolkitRepo) =>
   path.resolve(
     r.session,
     defined(

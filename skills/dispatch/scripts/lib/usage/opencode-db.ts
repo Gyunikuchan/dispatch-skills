@@ -3,36 +3,10 @@ import type { DatabaseSync, SQLOutputValue } from "node:sqlite";
 
 import { isCount } from "../json.ts";
 import { xdgDir } from "../platform.ts";
-import { mapCounters, MAX_DESCENDANTS } from "./read.ts";
+import { turnWith } from "./counters.ts";
+import { mapNullableCounters, MAX_DESCENDANTS, note } from "./read.ts";
 import type { FieldMap } from "./read.ts";
-
-export interface OpencodeMessage {
-  depth: number;
-  sessionId: string;
-  createdMs: number;
-  model: string | null;
-  effort: string | null;
-  input: number;
-  output: number;
-  reasoning?: number;
-  cacheRead?: number;
-  cacheWrite?: number;
-  toolCalls?: number;
-  // A compaction call: spend of the session, no turn of its agent.
-  compaction?: true;
-}
-
-export interface OpencodeRead {
-  messages: OpencodeMessage[];
-  skipped: number;
-  // Assistant messages with no token record, apart from `skipped`; absent when none.
-  unrecorded?: number;
-  truncated: "sessions" | "rows" | null;
-  /** Absent when the root session holds more user messages than the read limit. */
-  userMessageTimes?: number[];
-  /** The first user message text of each descendant session that has one, by session id. */
-  userTexts: Map<string, string>;
-}
+import type { HostNote, HostNotes, ModelCall, StoreRead } from "./store.ts";
 
 interface OpencodeReadOptions {
   fromMs: number;
@@ -58,15 +32,6 @@ const TOKEN_COLUMNS: FieldMap = {
   reasoning: "reasoning",
 };
 
-/** SQL gives null for a counter that the message leaves out. */
-const countersOf = (cells: OpencodeRow) =>
-  mapCounters(
-    Object.fromEntries(
-      Object.entries(cells).filter(([, value]) => value !== null)
-    ),
-    TOKEN_COLUMNS
-  );
-
 const opencodeDataDir = (
   home: string,
   env: (name: string) => string | undefined
@@ -80,7 +45,7 @@ export const opencodeDbPath = (
 interface DepthWalk {
   ids: string[];
   depths: Map<string, number>;
-  truncated: "sessions" | null;
+  truncated: boolean;
 }
 
 const walkDepths = (
@@ -89,7 +54,7 @@ const walkDepths = (
   maxSessions: number
 ): DepthWalk => {
   const depths = new Map<string, number>([[rootSessionId, 0]]);
-  let truncated: "sessions" | null = null;
+  let truncated = false;
   let frontier = [rootSessionId];
   let depth = 0;
   let remaining = maxSessions;
@@ -118,7 +83,7 @@ const walkDepths = (
       }
 
       if (next.length >= remaining) {
-        truncated = "sessions";
+        truncated = true;
         break;
       }
 
@@ -126,7 +91,7 @@ const walkDepths = (
       next.push(id);
     }
 
-    if (truncated !== null) {
+    if (truncated) {
       break;
     }
 
@@ -242,20 +207,20 @@ const readUserTexts = (
 };
 
 // Tool counts belong to assistant messages; the part tables hold none for a compaction call.
-const toolCallsOf = (msgId: SqlCell, toolCounts: Map<string, number> | null) =>
+const turnOf = (msgId: SqlCell, toolCounts: Map<string, number> | null) =>
   toolCounts !== null && typeof msgId === "string"
-    ? { toolCalls: toolCounts.get(msgId) ?? 0 }
-    : {};
+    ? turnWith(toolCounts.get(msgId) ?? 0)
+    : { turns: 1 };
 
-const buildMessage = (
+const buildCall = (
   row: OpencodeRow,
   depths: Map<string, number>,
   toolCounts: Map<string, number> | null
-): OpencodeMessage | "unrecorded" | null => {
+): ModelCall | HostNote => {
   const sessionId = row["session_id"];
 
   if (typeof sessionId !== "string") {
-    return null;
+    return "unparsed lines";
   }
 
   const createdMs = row["time_created"];
@@ -263,18 +228,18 @@ const buildMessage = (
   const messageDepth = depths.get(sessionId);
 
   if (messageDepth === undefined || !isCount(createdMs)) {
-    return null;
+    return "unparsed lines";
   }
 
   // NOTE: only the absent key counts, because error and finish fields are written after the launch ends.
   if (row["no_tokens"] === 1) {
-    return "unrecorded";
+    return "unrecorded steps";
   }
 
-  const counters = countersOf(row);
+  const counters = mapNullableCounters(row, TOKEN_COLUMNS);
 
   if (!counters) {
-    return null;
+    return "unparsed lines";
   }
 
   const providerId = row["provider_id"];
@@ -283,18 +248,21 @@ const buildMessage = (
   const compaction = row["type"] === "compaction";
 
   return {
+    ...counters,
+    role: messageDepth === 0 ? "host" : "subagent",
     depth: messageDepth,
-    sessionId,
-    createdMs,
+    responseActor: sessionId,
+    atMs: createdMs,
+    // An empty model fails the report gates and renders as `—`.
     model:
       typeof providerId === "string" && typeof modelId === "string"
         ? `${providerId}/${modelId}`
-        : null,
+        : "",
     effort: typeof variant === "string" ? variant : null,
-    ...counters,
+    // A compaction call is spend of the session, no turn of its agent.
     ...(compaction
-      ? { compaction: true as const }
-      : toolCallsOf(msgId, toolCounts)),
+      ? { skip: "other-context" as const }
+      : turnOf(msgId, toolCounts)),
   };
 };
 
@@ -302,11 +270,11 @@ export const readOpencodeMessages = (
   db: DatabaseSync,
   rootSessionId: string,
   options: OpencodeReadOptions
-): OpencodeRead => {
+): StoreRead => {
   const { maxSessions = MAX_DESCENDANTS, maxRows = 100_000 } = options;
-  const walk = walkDepths(db, rootSessionId, maxSessions);
-  let truncated: OpencodeRead["truncated"] = walk.truncated;
-  const { ids, depths } = walk;
+
+  const { ids, depths, truncated } = walkDepths(db, rootSessionId, maxSessions);
+
   const placeholders = ids.map(() => "?").join(",");
 
   const rows = db
@@ -333,29 +301,31 @@ export const readOpencodeMessages = (
 
   const toolCounts = readToolCounts(db, placeholders, ids, options);
 
-  const messages: OpencodeMessage[] = [];
-  let skipped = 0;
-  let unrecorded = 0;
+  const calls: ModelCall[] = [];
+  const faults: HostNote[] = [];
+  const notes: HostNotes = {};
 
+  // The query spans the root and its descendants, so a fault of any session is noted at the host.
   for (const row of rows.slice(0, maxRows)) {
-    const message = buildMessage(row, depths, toolCounts);
+    const call = buildCall(row, depths, toolCounts);
 
-    if (message === null) {
-      skipped += 1;
-      continue;
+    if (typeof call === "string") {
+      faults.push(call);
+    } else {
+      calls.push(call);
     }
+  }
 
-    if (message === "unrecorded") {
-      unrecorded += 1;
-      continue;
-    }
-
-    messages.push(message);
+  // Sorted, because a report lists the notes in the order that they were first made.
+  for (const fault of faults.toSorted()) {
+    note(notes, "host", fault);
   }
 
   // Session truncation wins: it limits which sessions the row cap is applied to.
-  if (rows.length > maxRows && truncated === null) {
-    truncated = "rows";
+  if (truncated) {
+    note(notes, "subagent", "too many candidates");
+  } else if (rows.length > maxRows) {
+    note(notes, "host", "read budget reached");
   }
 
   const userRows = db
@@ -369,14 +339,24 @@ export const readOpencodeMessages = (
     `)
     .all(rootSessionId, options.fromMs, options.toMs, maxRows + 1);
 
+  const launchPrompts = readUserTexts(db, ids.slice(1));
+
+  const descendants = new Set(
+    calls.flatMap(({ role, responseActor }) =>
+      role === "subagent" && responseActor !== undefined ? [responseActor] : []
+    )
+  );
+
   return {
-    messages,
-    skipped,
-    ...(unrecorded > 0 && { unrecorded }),
-    truncated,
+    calls,
+    ...(notes.host && { limited: true }),
     ...(userRows.length <= maxRows && {
-      userMessageTimes: userRows.map((r) => r["time_created"]).filter(isCount),
+      userMessages: userRows.map((r) => r["time_created"]).filter(isCount),
     }),
-    userTexts: readUserTexts(db, ids.slice(1)),
+    agents: [...descendants].map((id) => ({
+      id,
+      launchPrompt: launchPrompts.get(id),
+    })),
+    notes,
   };
 };

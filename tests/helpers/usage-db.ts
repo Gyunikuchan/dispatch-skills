@@ -1,7 +1,7 @@
 import type { DatabaseSync } from "node:sqlite";
 
 import { getSqlite } from "../../skills/dispatch/scripts/lib/sqlite.ts";
-import type { OpencodeMessage } from "../../skills/dispatch/scripts/lib/usage/opencode-db.ts";
+import type { Counters } from "../../skills/dispatch/scripts/lib/usage/counters.ts";
 import type { HostUsageFs } from "../../skills/dispatch/scripts/lib/usage/store.ts";
 
 /** A `readDb` port over an in-memory database that `seed` fills on each open. */
@@ -82,11 +82,19 @@ const FILLERS = {
     "INSERT INTO session_message SELECT 'x' || i, $root, 'user', $at, '{}' FROM n",
 };
 
+export interface OpencodeMessage extends Counters {
+  depth: number;
+  sessionId?: string;
+  createdMs: number;
+  model: string | null;
+  effort: string | null;
+  toolCalls?: number;
+  compaction?: true;
+}
+
 /** What an OpenCode session tree holds; a message without a session id belongs to one made session of its depth. */
 export interface OpencodeStore {
-  messages?: readonly (Omit<OpencodeMessage, "sessionId"> & {
-    sessionId?: string;
-  })[];
+  messages?: readonly OpencodeMessage[];
   /** The time of the rows without one of their own; else that of the first message. */
   atMs?: number;
   /** Assistant messages of the root with counters that are not valid. */

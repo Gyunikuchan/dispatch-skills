@@ -10,6 +10,7 @@ import type { DeliveredFile } from "../../../skills/dispatch/scripts/toolkit/dom
 import type { Story } from "../../../skills/dispatch/scripts/toolkit/domain/story.ts";
 import type { ClaimRow } from "../../../skills/dispatch/scripts/toolkit/domain/types.ts";
 import type { ProofView } from "../../../skills/dispatch/scripts/toolkit/proof-view.ts";
+import { measuredSections } from "../../../skills/dispatch/scripts/toolkit/walkthrough-measured.ts";
 import {
   FILE_DIFF_BYTES,
   IMAGE_BYTES,
@@ -18,7 +19,6 @@ import {
   walkthroughPage,
 } from "../../../skills/dispatch/scripts/toolkit/walkthrough-page.ts";
 import type { WalkthroughView } from "../../../skills/dispatch/scripts/toolkit/walkthrough-page.ts";
-import { walkthroughSpend } from "../../../skills/dispatch/scripts/toolkit/walkthrough-spend.ts";
 import { EMPTY_RUN } from "../../helpers/run-facts.ts";
 
 const textFile = (path: string, body = "@@ -1 +1 @@\n-old\n+new") => ({
@@ -179,27 +179,30 @@ const spendPage = (model: string) =>
   renderHtml(
     walkthroughPage(
       view(),
-      walkthroughSpend([
-        {
-          ...EMPTY_RUN,
-          collection: { ...EMPTY_RUN.collection, completed: 1 },
-          hostUsages: [
-            {
-              platform: "claude",
-              rows: [
-                {
-                  stage: "plan",
-                  role: "host",
-                  model,
-                  effort: null,
-                  input: 1,
-                  output: 1,
-                },
-              ],
-            },
-          ],
-        },
-      ])
+      measuredSections({
+        pricer: undefined,
+        runs: [
+          {
+            ...EMPTY_RUN,
+            collection: { ...EMPTY_RUN.collection, completed: 1 },
+            hostUsages: [
+              {
+                platform: "claude",
+                rows: [
+                  {
+                    stage: "plan",
+                    role: "host",
+                    model,
+                    effort: null,
+                    input: 1,
+                    output: 1,
+                  },
+                ],
+              },
+            ],
+          },
+        ],
+      })
     )
   );
 

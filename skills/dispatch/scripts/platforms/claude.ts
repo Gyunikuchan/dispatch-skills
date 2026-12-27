@@ -353,7 +353,7 @@ export const claude: SpecOf<"claude"> = {
       // An unsafe id is no id here, so a stopped launch still falls back to its preset.
       session: (ids) =>
         validSessionId(envelope?.sessionId) ??
-        (ids.wrapUpStop ? (ids.sessionPreset ?? null) : null),
+        (ids.stoppedEarly === true ? (ids.sessionPreset ?? null) : null),
       outcome: (out) => claudeOutcome(out, envelope),
     };
   },

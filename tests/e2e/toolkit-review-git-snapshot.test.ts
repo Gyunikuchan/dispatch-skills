@@ -11,9 +11,9 @@ import {
   text,
   withFields,
 } from "../helpers/guards.ts";
+import { CLEAN } from "../helpers/review-fixture.ts";
 import { pendingRun, reviewResult } from "../helpers/session-results.ts";
 import { copySkill } from "../helpers/skill-copy.ts";
-import { CLEAN } from "./helpers/e2e.ts";
 import { reviewRepo, readRoundFile } from "./helpers/review-run.ts";
 import type { ReviewRepo } from "./helpers/review-run.ts";
 
@@ -155,7 +155,7 @@ test("a worktree review excludes session state from the diff and keeps committed
 
       await Promise.all(
         pendingRun(pending).pending.map(async (slot) => {
-          await fs.promises.writeFile(slot.replyPath, JSON.stringify(CLEAN));
+          await fs.promises.writeFile(slot.replyPath, CLEAN);
         })
       );
 
@@ -282,7 +282,7 @@ test("review prompts carry no sensitive content from real Git, a renamed sensiti
     return {
       outcome: {
         status: "ok",
-        text: JSON.stringify(CLEAN),
+        text: CLEAN,
         sessionId: null,
       },
       invocations: [],

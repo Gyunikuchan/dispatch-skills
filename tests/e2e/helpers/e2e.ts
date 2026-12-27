@@ -8,13 +8,7 @@ import { runsOnHost } from "../../../skills/dispatch/scripts/toolkit/contracts.t
 import { onRelease } from "../../helpers/release.ts";
 import { skillCopyEnv } from "./repo-cli.ts";
 import { SPEC_SOURCE } from "./spec-fixture.ts";
-import { completedLaunch, recordedLaunches } from "./stub-provider.ts";
-import type { Scenario } from "./stub-provider.ts";
 import { initRepo, templateDir } from "./toolkit-repo.ts";
-
-export const CLEAN = { status: "CLEAN", findings: [] };
-
-const EMPTY_SCENARIO: Scenario = { responses: [CLEAN] };
 
 // NOTE: a CLI call runs dozens of child processes in turn, so its total time scales with machine load; only a silent gap shows that it stopped.
 const STALL_MS = 25_000;
@@ -99,7 +93,8 @@ const withHost = (args: readonly string[]) =>
 const shellQuote = (value: string) =>
   `'${value.replaceAll("'", String.raw`'\''`)}'`;
 
-export const fixture = (scenario: Scenario = EMPTY_SCENARIO) => {
+/** A repository and a skill copy whose OpenCode is a stub that answers every launch with `reply`. */
+export const fixture = (reply: string) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "dispatch-e2e-"));
   const repo = path.join(dir, "repo");
   const overlay = path.join(dir, "overlay");
@@ -109,15 +104,19 @@ export const fixture = (scenario: Scenario = EMPTY_SCENARIO) => {
 
   const skill = path.join(overlay, "skills/dispatch");
   const bin = path.join(dir, "bin");
-  const scenarioPath = path.join(dir, "scenario.json");
+  const replyFile = path.join(dir, "reply.txt");
+  const launchLog = path.join(dir, "launches.log");
 
   fs.mkdirSync(bin);
-  fs.writeFileSync(scenarioPath, JSON.stringify(scenario));
+  fs.writeFileSync(replyFile, reply);
+  fs.writeFileSync(launchLog, "");
+
+  const stub = [process.execPath, STUB, replyFile, launchLog];
 
   const shim =
     process.platform === "win32"
-      ? `@echo off\r\n"${process.execPath}" "${STUB}" "${scenarioPath}" %*\r\n`
-      : `#!/bin/sh\nexec ${shellQuote(process.execPath)} ${shellQuote(STUB)} ${shellQuote(scenarioPath)} "$@"\n`;
+      ? `@echo off\r\n${stub.map((part) => `"${part}"`).join(" ")} %*\r\n`
+      : `#!/bin/sh\nexec ${stub.map(shellQuote).join(" ")} "$@"\n`;
 
   fs.writeFileSync(
     path.join(bin, process.platform === "win32" ? "opencode.cmd" : "opencode"),
@@ -141,7 +140,7 @@ export const fixture = (scenario: Scenario = EMPTY_SCENARIO) => {
   const entry = path.join(skill, "scripts/dispatch.ts");
   const running = new Set<ReturnType<typeof spawn>>();
 
-  const launch = (args: readonly string[]) => {
+  const launch = async (args: readonly string[]) => {
     const child = spawn(
       process.execPath,
       [`--import=${PROGRESS_PRELOAD}`, entry, ...withHost(args)],
@@ -168,7 +167,7 @@ export const fixture = (scenario: Scenario = EMPTY_SCENARIO) => {
     });
 
     // eslint-disable-next-line typescript/avoid-new -- intentional test pattern.
-    const done = new Promise<{ exit: number; stdout: string; stderr: string }>(
+    return await new Promise<{ exit: number; stdout: string; stderr: string }>(
       (resolve, reject) => {
         const started = Date.now();
         let progress = "";
@@ -207,25 +206,14 @@ export const fixture = (scenario: Scenario = EMPTY_SCENARIO) => {
         });
       }
     );
-
-    return { child, done };
   };
 
-  const launches = () => recordedLaunches(scenarioPath);
+  const launches = () =>
+    fs.readFileSync(launchLog, "utf-8").split("\n").length - 1;
 
   onRelease(() => {
     for (const child of running) {
       child.kill("SIGKILL");
-    }
-
-    for (const row of launches()) {
-      if (!completedLaunch(scenarioPath, row)) {
-        try {
-          process.kill(row.pid, "SIGKILL");
-        } catch {
-          /* completed */
-        }
-      }
     }
 
     fs.rmSync(dir, {
@@ -236,5 +224,5 @@ export const fixture = (scenario: Scenario = EMPTY_SCENARIO) => {
     });
   });
 
-  return { dir, repo, skill, entry, git, launch, launches };
+  return { dir, repo, git, launch, launches };
 };

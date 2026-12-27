@@ -12,7 +12,6 @@ import {
 } from "./cost-coverage.ts";
 import { byCost } from "./cost-drivers.ts";
 import { defined, opt } from "./defined.ts";
-import { yieldRowKey, yieldRowOf } from "./diagnostics-facts.ts";
 import type {
   InvocationFacts,
   PhaseFacts,
@@ -37,6 +36,13 @@ import type {
 } from "./diagnostics-types.ts";
 import { DASH } from "./format.ts";
 import { isArtifactReviewKind } from "./ids.ts";
+import {
+  couldSpend,
+  isQuotaRefusal,
+  measured,
+  yieldRowKey,
+  yieldRowOf,
+} from "./launch-facts.ts";
 import { phaseName, reviewSubjectKey } from "./phase-names.ts";
 import { reviewRoundsOf } from "./recovery.ts";
 import {
@@ -49,7 +55,7 @@ import {
   countOf,
   reviewerCountOf,
 } from "./report-values.ts";
-import { ROLE_NAMES } from "./report-vocabulary.ts";
+import { ROLE_NAMES, configuredModelOf } from "./report-vocabulary.ts";
 import type { ResponseEvidence } from "./response-rows.ts";
 import { responseTableRows } from "./response-rows.ts";
 import { roundSpanOf, timingSlotsOf } from "./round-timing.ts";
@@ -57,20 +63,11 @@ import type { RoundTiming } from "./round-timing.ts";
 import { byRulingState, noSeverities } from "./severity.ts";
 import type { DecisiveRuling, SeverityCounts } from "./severity.ts";
 import { isUnattributed, stageRank } from "./stages.ts";
-import {
-  billedTokens,
-  measured,
-  sum,
-  totals,
-  isLaunchedCli,
-  isQuotaRefusal,
-} from "./usage-math.ts";
+import { billedTokens, sum, totals } from "./usage-math.ts";
 import type { UsageSample } from "./usage-math.ts";
 import {
   costsOf,
   hasPartialCost,
-  invocationUnits,
-  runPrefixOf,
   unitGroupsOf,
   unrecordedOf,
   unitSamples,
@@ -214,7 +211,6 @@ const wallMsOf = ({ startMs, endMs }: InvocationFacts) =>
 
 /** What one run knows about the subagents of its native slot runs. */
 interface RunSubagents {
-  prefix: string;
   unitsByAgent: ReadonlyMap<string | undefined, readonly Unit[]>;
   /** The rows that name each subagent label. */
   claims: ReadonlyMap<string, ReadonlySet<string>>;
@@ -226,15 +222,14 @@ interface RunSubagents {
 const addNativeRun = (
   bucket: YieldBucket,
   attempt: InvocationFacts,
-  { prefix, unitsByAgent, claims, counted }: RunSubagents
+  { unitsByAgent, claims, counted }: RunSubagents
 ) => {
   const { hostAgent } = attempt;
 
   const shared =
     hostAgent !== undefined && (claims.get(hostAgent)?.size ?? 0) > 1;
 
-  const agent =
-    hostAgent === undefined || shared ? undefined : `${prefix}${hostAgent}`;
+  const agent = shared ? undefined : hostAgent;
 
   // Two slot runs that name one subagent count it once.
   if (agent !== undefined && counted.has(agent)) {
@@ -294,20 +289,6 @@ type PlatformRow = Foldable & {
   samples: UsageSample[];
   segments: string[];
   costNotes: string[];
-};
-
-export const configuredModelOf = (
-  model: string,
-  configured: boolean | undefined,
-  advisor?: boolean
-) => {
-  if (model === DASH) {
-    return DASH;
-  }
-
-  const label = configured === true ? `${model} (configured)` : model;
-
-  return advisor === true ? `${label} (advisor)` : label;
 };
 
 const coverageRow = (r: TokenRow) =>
@@ -548,9 +529,7 @@ export const sectionsOf = (
 
     const delegates = runs
       .flatMap((r) => r.invocations)
-      .filter(
-        (i) => i.platform === platform && isLaunchedCli(i) && !isQuotaRefusal(i)
-      );
+      .filter((i) => i.platform === platform && couldSpend(i));
 
     if (delegates.length) {
       segments.push(`delegates ${delegateCoverageOf(delegates)}`);
@@ -632,11 +611,11 @@ export const sectionsOf = (
       return row && yieldRowKey(row);
     });
 
-    const prefix = runPrefixOf(runIndex, runs.length);
+    const ownUnits = defined(runUnits[runIndex]);
 
     // These units are read here and counted in the run total once, as subagent units.
     const unitsByAgent = Map.groupBy(
-      defined(runUnits[runIndex]).filter((u) => u.role === "subagent"),
+      ownUnits.filter((u) => u.role === "subagent"),
       (u) => u.agent
     );
 
@@ -673,16 +652,13 @@ export const sectionsOf = (
       for (const attempt of attemptsByRow.get(key) ?? []) {
         if (attempt.surface === "native") {
           addNativeRun(bucket, attempt, {
-            prefix,
             unitsByAgent,
             claims,
             counted,
           });
         } else {
           bucket.lacksUsage ||= attempt.usage === undefined;
-          bucket.units.push(
-            ...invocationUnits(attempt, "code review", pricer, run.startedAt)
-          );
+          bucket.units.push(...ownUnits.filter((u) => u.launch === attempt));
           bucket.spans.push(wallMsOf(attempt));
         }
       }
@@ -935,12 +911,11 @@ export const sectionsOf = (
 
   const groundingCut = capList(grounding, LIST_CAPS.groundingRows);
 
-  const responseAgentRows = responseTableRows(
-    responses,
-    true,
+  const responseAgentRows = responseTableRows(responses, {
     pricer,
-    allUnits
-  );
+    units: allUnits,
+    runCount: runs.length,
+  });
 
   return {
     yieldEntries,

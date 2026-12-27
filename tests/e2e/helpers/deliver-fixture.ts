@@ -4,13 +4,10 @@ import fs from "node:fs";
 import path from "node:path";
 
 import { FILE_PLAN } from "../../helpers/artifacts.ts";
-import { landTask } from "./delivery-run.ts";
+import { head, integrationHead, landTask } from "./delivery-run.ts";
 import { snapshot } from "./repo-snapshot.ts";
 import { toolkitRepo } from "./toolkit-repo.ts";
-
-export type Repo = Awaited<ReturnType<typeof toolkitRepo>>;
-
-type Session = Pick<Repo, "session" | "run" | "approveLow" | "seedDeliverable">;
+import type { ToolkitRepo } from "./toolkit-repo.ts";
 
 export const ref = "refs/dispatch/test/delivered-source";
 
@@ -33,7 +30,7 @@ export const prepared = snapshot("deliver-prepared", async () => {
   return { r, writer };
 });
 
-export const change = async (r: Repo) => {
+export const change = async (r: ToolkitRepo) => {
   const w = r.integration;
 
   fs.writeFileSync(path.join(w, "src/file.ts"), "final\n");
@@ -56,22 +53,22 @@ export const change = async (r: Repo) => {
 
   assert.equal(committed.exit, 0);
 
-  return r.git(["rev-parse", "HEAD"], w);
+  return integrationHead(r);
 };
 
 // A verified integration fix that is ready to deliver; each call gets its own copy of one build.
 export const ready = snapshot("deliver-ready", async () => {
   const { r, writer } = await prepared();
 
-  const from = r.git(["rev-parse", "HEAD"]);
+  const from = head(r);
 
   const source = await change(r);
 
   return { r, from, source, writer };
 });
 
-export const caller = (r: Repo) => ({
-  head: r.git(["rev-parse", "HEAD"]),
+export const caller = (r: ToolkitRepo) => ({
+  head: head(r),
   branch: r.git(["symbolic-ref", "--short", "HEAD"]),
   index: r.git(["ls-files", "--stage", "-z"]),
   keep: fs.existsSync(path.join(r.root, "keep.txt"))
@@ -79,7 +76,7 @@ export const caller = (r: Repo) => ({
     : null,
 });
 
-const cat = (r: Repo, spec: string) => {
+const cat = (r: ToolkitRepo, spec: string) => {
   const t = spawnSync("git", ["cat-file", "-t", spec], {
     cwd: r.root,
     encoding: "utf-8",
@@ -102,14 +99,18 @@ const pathKey = (value: string) => {
   return process.platform === "win32" ? resolved.toLowerCase() : resolved;
 };
 
-export const registered = (r: Repo, cwd: string) =>
+export const registered = (r: ToolkitRepo, cwd: string) =>
   r
     .git(["worktree", "list", "--porcelain"])
     .split(/\r?\n/u)
     .filter((line) => line.startsWith("worktree "))
     .some((line) => pathKey(line.slice(9)) === pathKey(cwd));
 
-export const assertMatchesSource = (r: Repo, from: string, source: string) => {
+export const assertMatchesSource = (
+  r: ToolkitRepo,
+  from: string,
+  source: string
+) => {
   const names = r
     .git(["diff", "--name-only", "--no-renames", "-z", from, source])
     .split("\0")
@@ -135,7 +136,7 @@ export const assertMatchesSource = (r: Repo, from: string, source: string) => {
 
 export const subject = "deliver increment";
 
-const message = (r: Pick<Repo, "session">) => {
+const message = (r: Pick<ToolkitRepo, "session">) => {
   const file = path.join(r.session, "message.txt");
 
   fs.writeFileSync(file, `${subject}\n`);
@@ -144,8 +145,8 @@ const message = (r: Pick<Repo, "session">) => {
 };
 
 export const deliverCommit = async (
-  r: Pick<Session, "session" | "run" | "seedDeliverable">,
-  hook?: Parameters<Repo["run"]>[1]
+  r: Pick<ToolkitRepo, "session" | "run" | "seedDeliverable">,
+  hook?: Parameters<ToolkitRepo["run"]>[1]
 ) => {
   await r.seedDeliverable();
 
@@ -153,7 +154,7 @@ export const deliverCommit = async (
 };
 
 export const deliveredPaths = (
-  r: Pick<Repo, "git">,
+  r: Pick<ToolkitRepo, "git">,
   from: string,
   source: string
 ) =>
@@ -162,7 +163,7 @@ export const deliveredPaths = (
     .split("\n")
     .filter(Boolean);
 
-export const noCommit = (r: Pick<Repo, "git">) => {
+export const noCommit = (r: Pick<ToolkitRepo, "git">) => {
   assert.ok(
     !r.git(["log", "--all", "--format=%s"]).includes(subject),
     "no commit was made"

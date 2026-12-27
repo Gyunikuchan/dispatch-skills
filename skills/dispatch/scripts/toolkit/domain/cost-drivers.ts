@@ -1,5 +1,8 @@
 import { sumCost } from "../../lib/cost.ts";
 import type { Cost } from "../../lib/cost.ts";
+import { agentKeyOf, agentLabelOf, runPrefixOf } from "./agent-names.ts";
+import type { AgentNames, AgentRef } from "./agent-names.ts";
+import type { Spender } from "./agent-spends.ts";
 import { isLowerBound, knownSourceNotes, rateNotes } from "./cost-coverage.ts";
 import { defined } from "./defined.ts";
 import type { RunFacts } from "./diagnostics-facts.ts";
@@ -21,7 +24,7 @@ import {
   midOrNone,
   midOf,
 } from "./report-values.ts";
-import { TIERS, tierOf } from "./report-vocabulary.ts";
+import { TIERS, WORK_NAMES, modelNameOf, tierOf } from "./report-vocabulary.ts";
 import {
   cacheHitOf,
   computeShares,
@@ -57,15 +60,20 @@ const breakdownOf = (units: readonly Unit[], keyOf: (u: Unit) => string) => {
     .toSorted((a, b) => shareRank(b.share) - shareRank(a.share));
 };
 
+const refOf = ({ run, agent }: Unit): AgentRef | undefined =>
+  agent === undefined ? undefined : { run, id: agent };
+
 const driverKeyOf = (u: Unit) => {
   if (u.launch !== undefined) {
     return ["delegate", u.platform, u.model, u.effort].join("\0");
   }
 
+  const ref = refOf(u);
+
   return (
-    u.agent === undefined
-      ? ["unlabelled", u.runPrefix, u.platform, u.role, u.dispatchRole]
-      : ["agent", u.agent, u.platform, u.role]
+    ref === undefined
+      ? ["unlabelled", u.run, u.platform, u.role, u.dispatchRole]
+      : ["agent", agentKeyOf(ref), u.platform, u.role]
   ).join("\0");
 };
 
@@ -100,33 +108,73 @@ export const rebuildValuesOf = (
     total?.count === 0 ? NOT_APPLICABLE_COUNT : countOf([total?.longestWaitMs]),
 });
 
-const agentNameOf = (u: Unit) =>
-  u.agent ?? `${u.runPrefix ?? ""}${u.role} (no label)`;
+const agentSpenderOf = (
+  u: Unit,
+  names: AgentNames,
+  runCount: number
+): Spender => {
+  const ref = refOf(u);
 
-const driverOf = (key: string, units: Unit[]) => {
+  if (ref === undefined) {
+    return { kind: "unlabelled", prefix: runPrefixOf(u.run, runCount) };
+  }
+
+  const name = names(ref);
+
+  return name === undefined
+    ? { kind: "label", label: agentLabelOf(ref, runCount) }
+    : { kind: "agent", name };
+};
+
+const driverOf = (
+  key: string,
+  units: Unit[],
+  names: AgentNames,
+  runCount: number
+) => {
   const first = defined(units[0]);
+  const ref = refOf(first);
   const launches = new Set(units.flatMap((u) => u.launch ?? [])).size;
   const delegate = launches > 0;
+  const dispatchRoles = [...new Set(units.map(roleLabelOf))];
+
+  const models = breakdownOf(units, (u) =>
+    [u.model, u.effort, u.configured, u.advisor === true].join("\0")
+  ).map(({ first: u, share }) => ({
+    model: u.model,
+    effort: u.effort,
+    configured: u.configured,
+    advisor: u.advisor === true,
+    share: shareValueOf(share),
+  }));
+
+  const spender: Spender = delegate
+    ? {
+        kind: "delegate",
+        work: dispatchRoles.map((role) => WORK_NAMES[role]).join(" / "),
+        platform: first.platform,
+        model: modelNameOf(defined(models[0])),
+        launches,
+      }
+    : agentSpenderOf(first, names, runCount);
 
   return {
     key,
-    agent: delegate ? `delegate ×${launches}` : agentNameOf(first),
+    spender,
+    agent: delegate
+      ? `delegate ×${launches}`
+      : agentLabelOf(
+          ref ?? { run: first.run, id: `${first.role} (no label)` },
+          runCount
+        ),
     role: delegate ? "delegate" : first.role,
     platform: first.platform,
-    dispatchRoles: [...new Set(units.map(roleLabelOf))],
+    dispatchRoles,
     tiers: [...new Set(units.map(tierOf))],
     launches: delegate
       ? ({ state: "exact", value: launches } as const)
       : NOT_APPLICABLE_COUNT,
-    models: breakdownOf(units, (u) =>
-      [u.model, u.effort, u.configured, u.advisor === true].join("\0")
-    ).map(({ first: u, share }) => ({
-      model: u.model,
-      effort: u.effort,
-      configured: u.configured,
-      advisor: u.advisor === true,
-      share: shareValueOf(share),
-    })),
+    models,
     stages: breakdownOf(units, (u) => u.stage).map(({ first: u, share }) => ({
       stage: u.stage,
       share: shareValueOf(share),
@@ -136,7 +184,7 @@ const driverOf = (key: string, units: Unit[]) => {
   };
 };
 
-/** Only host units hold a tally. */
+/** The units of one run; only host units hold a tally. */
 export const rebuildContextOf = (units: readonly Unit[]) => {
   const own = units.filter((u) => u.rebuilds !== undefined);
   const total = rebuildTotalOf(own)?.cost;
@@ -158,7 +206,7 @@ export const rebuildContextOf = (units: readonly Unit[]) => {
         rebuild: {
           cost: total,
           agent: {
-            id: agentNameOf(top.first),
+            id: top.first.agent,
             dispatchRole: roleLabelOf(top.first),
             cost: top.cost,
             count: top.count,
@@ -199,10 +247,17 @@ const rankByCost = <
   });
 };
 
-const driverGroupsOf = (drivers: readonly { key: string; units: Unit[] }[]) =>
+const driverGroupsOf = (
+  drivers: readonly { key: string; units: Unit[] }[],
+  runCount: number
+) =>
   rankByCost(
     drivers.flatMap((driver) =>
-      unitGroupsOf(driver.units, true).map((g) => ({
+      unitGroupsOf(driver.units, (u) => {
+        const ref = refOf(u);
+
+        return [ref ? agentKeyOf(ref) : "", u.dispatchRole ?? ""];
+      }).map((g) => ({
         ...g,
         ...costBasisOf(g.units),
         driver: driver.key,
@@ -210,12 +265,13 @@ const driverGroupsOf = (drivers: readonly { key: string; units: Unit[] }[]) =>
     )
   ).map((g) => {
     const first = defined(g.units[0]);
+    const ref = refOf(first);
 
     const value: CostDriverGroupValues = {
       stage: g.stage,
       platform: g.platform,
       role: g.role,
-      agent: first.agent ?? DASH,
+      agent: ref ? agentLabelOf(ref, runCount) : DASH,
       dispatchRole: roleLabelOf(first),
       tier: tierOf(first),
       model: g.model,
@@ -263,6 +319,7 @@ type PrintedDriver = Pick<
 /** `notes` only feeds the printed notes cell. */
 export interface DriverRow {
   value: PrintedDriver;
+  spender: Spender;
   notes: string[];
 }
 
@@ -285,10 +342,13 @@ const notesOf = (units: readonly Unit[]) => [
 /** `null` with no priced cost or tokens. */
 export const costDriversOf = (
   units: readonly Unit[],
-  runs: readonly RunFacts[]
+  runs: readonly RunFacts[],
+  names: AgentNames
 ) => {
+  const runCount = runs.length;
+
   const all = [...Map.groupBy(units, driverKeyOf)].map(([key, own]) =>
-    driverOf(key, own)
+    driverOf(key, own, names, runCount)
   );
 
   const hasPriced = all.some((g) => g.cost.priced);
@@ -330,13 +390,16 @@ export const costDriversOf = (
       : [];
   });
 
+  const restLabel = `${rest.length} more${unpriced > 0 ? ` (${unpriced} unpriced)` : ""}`;
+
   const remainder: DriverRow[] =
     rest.length === 0
       ? []
       : [
           {
+            spender: { kind: "label", label: restLabel },
             value: {
-              agent: `${rest.length} more${unpriced > 0 ? ` (${unpriced} unpriced)` : ""}`,
+              agent: restLabel,
               platform: NA,
               dispatchRoles: [],
               tiers: [],
@@ -359,7 +422,7 @@ export const costDriversOf = (
           },
         ];
 
-  const groups = driverGroupsOf(ordered);
+  const groups = driverGroupsOf(ordered, runCount);
 
   const rows = ordered.map((g) => {
     const value: CostDriverValues = {
@@ -383,6 +446,7 @@ export const costDriversOf = (
 
     return {
       value,
+      spender: g.spender,
       notes: notesOf(g.units),
       lowerBound: isLowerBound(g.role, g.units, runs),
     };

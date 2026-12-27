@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
-import fs from "node:fs";
 import path from "node:path";
 
 import type { JsonObject } from "../../../../skills/dispatch/scripts/lib/json.ts";
+import { withTempIndex } from "../../../../skills/dispatch/scripts/toolkit/git.ts";
 import { appendRecords } from "../../../../skills/dispatch/scripts/toolkit/ledger-append.ts";
 import {
   abandonedRef,
@@ -13,6 +13,7 @@ import {
   FILE_PLAN,
   minimalSpec,
 } from "../../../helpers/artifacts.ts";
+import { writeFiles } from "../../../helpers/files.ts";
 import { parseJson } from "../../../helpers/guards.ts";
 import {
   recordOpened,
@@ -20,8 +21,6 @@ import {
   recordBound,
   recordLevel,
   recordConfirmed,
-  recordFinished,
-  recordLanded,
   recordVerified,
   launchedWriter,
   noOpVerification,
@@ -35,12 +34,12 @@ import { isCleanup } from "../../../helpers/session-results.ts";
 import { sessionFixture } from "../../../helpers/session-world.ts";
 import { writeStory } from "../../../helpers/story.ts";
 import { gitModel } from "./git-model.ts";
+import { landTask, submitWriter } from "./integration-git.ts";
 
 const slash = (file: string) => file.replaceAll("\\", "/");
 
 /**
  * A repository on the Git model with the integration worktree opened and the session ledger of a delivery in flight.
- * Worktrees are registered the way Git leaves them: model registration, `.git/worktrees/<name>` control files and the `.git` link file.
  */
 export type World = Awaited<ReturnType<typeof world>>;
 
@@ -52,16 +51,14 @@ export const world = async (options: { bound?: boolean } = {}) => {
   const { root, session } = f;
 
   f.deps.run = model.run;
-  // NOTE: the memory FS cannot rename a directory, so the Windows move probe stays out of these rows.
-  f.deps.hostOs = "linux";
-  fs.mkdirSync(path.join(root, "src"), { recursive: true });
-  fs.writeFileSync(path.join(root, "src/file.ts"), "initial\n");
-
-  if (options.bound === true) {
-    fs.writeFileSync(path.join(root, "work.plan.md"), FILE_PLAN);
-    fs.writeFileSync(path.join(root, "work.plan.context.md"), contextMap());
-    fs.writeFileSync(path.join(root, "work.spec.md"), minimalSpec());
-  }
+  writeFiles(root, {
+    "src/file.ts": "initial\n",
+    ...(options.bound === true && {
+      "work.plan.md": FILE_PLAN,
+      "work.plan.context.md": contextMap(),
+      "work.spec.md": minimalSpec(),
+    }),
+  });
 
   const base = model.commit(root, "base");
 
@@ -71,16 +68,6 @@ export const world = async (options: { bound?: boolean } = {}) => {
     assert.equal(out.exit, 0, out.stderr);
 
     return out.stdout.trim();
-  };
-
-  const control = (dir: string) => {
-    const admin = path.join(root, ".git", "worktrees", path.basename(dir));
-
-    fs.mkdirSync(admin, { recursive: true });
-    fs.writeFileSync(path.join(admin, "commondir"), "../..\n");
-    fs.writeFileSync(path.join(admin, "gitdir"), `${slash(dir)}/.git\n`);
-    fs.writeFileSync(path.join(admin, "HEAD"), "0".repeat(40));
-    fs.writeFileSync(path.join(dir, ".git"), `gitdir: ${slash(admin)}\n`);
   };
 
   const add = async (
@@ -131,7 +118,6 @@ export const world = async (options: { bound?: boolean } = {}) => {
     integration,
     base
   );
-  control(integration);
   await recordOpened(f, base);
 
   let launches = 0;
@@ -143,7 +129,6 @@ export const world = async (options: { bound?: boolean } = {}) => {
     const dir = path.join(session, relative);
 
     model.worktree(dir, base);
-    control(dir);
     await add(
       "writer",
       launchedWriter("T1", { launch: launches, commit: base, seq: 4 })
@@ -156,22 +141,23 @@ export const world = async (options: { bound?: boolean } = {}) => {
 
   /** The commit that `worktree abandon` keeps for a writer. */
   const snapshot = async (dir: string) => {
-    const env = {
-      GIT_INDEX_FILE: path.join(session, ".state/tmp", "snapshot.index"),
-    };
+    const tree = await withTempIndex(
+      path.join(session, ".state/tmp", "snapshot.index"),
+      async (env) => {
+        const step = async (...args: string[]) => {
+          const out = await model.run(["git", ...args], { cwd: dir, env });
 
-    const step = async (...args: string[]) => {
-      const out = await model.run(["git", ...args], { cwd: dir, env });
+          assert.equal(out.exit, 0, out.stderr);
 
-      assert.equal(out.exit, 0, out.stderr);
+          return out.stdout.trim();
+        };
 
-      return out.stdout.trim();
-    };
+        await step("read-tree", "HEAD");
+        await step("add", "-A");
 
-    await step("read-tree", "HEAD");
-    await step("add", "-A");
-
-    const tree = await step("write-tree");
+        return await step("write-tree");
+      }
+    );
 
     return await git(root, "commit-tree", tree, "-p", base, "-m", "snapshot");
   };
@@ -184,12 +170,11 @@ export const world = async (options: { bound?: boolean } = {}) => {
     writer: Writer,
     content = `work ${writer.number}\n`
   ) => {
-    fs.writeFileSync(path.join(writer.dir, "src/file.ts"), content);
-
-    const candidate = model.commit(writer.dir, `T1 ${writer.number}`);
+    const candidate = await submitWriter(f, model, "T1", writer.number, {
+      "src/file.ts": content,
+    });
 
     await setRef(candidateRef("test", "T1", writer.number), candidate);
-    await recordFinished(f, "T1", candidate, writer.number);
 
     return candidate;
   };
@@ -200,16 +185,10 @@ export const world = async (options: { bound?: boolean } = {}) => {
       { phase: "started", task: "T1", candidate },
       `integrate-started:T1:${writer.number}:${candidate}`
     );
-    fs.writeFileSync(
-      path.join(integration, "src/file.ts"),
-      `work ${writer.number}\n`
-    );
 
-    const commit = model.commit(integration, `integrated ${writer.number}`);
-
-    await recordLanded(f, "T1", commit);
-
-    return commit;
+    return await landTask(f, model, "T1", {
+      "src/file.ts": `work ${writer.number}\n`,
+    });
   };
 
   const deliver = async () => {

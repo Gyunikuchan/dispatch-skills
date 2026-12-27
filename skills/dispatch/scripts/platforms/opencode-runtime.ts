@@ -173,14 +173,14 @@ export const readNativeOpencodeConfig = async (
   );
 
   try {
-    const { result, teardown } = await settled;
+    const { result, stop, teardown } = await settled;
 
     if (teardown?.unconfirmed !== undefined) {
       outcome = "unconfirmed";
       throw launchError("timeout", teardown.unconfirmed);
     }
 
-    if (result.timedOut) {
+    if (stop) {
       outcome = "timeout";
       throw launchError(
         "timeout",

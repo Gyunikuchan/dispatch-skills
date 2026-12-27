@@ -21,8 +21,9 @@ import {
   withFields,
 } from "../helpers/guards.ts";
 import { integrationDir, noOpVerification } from "../helpers/ledger-setup.ts";
+import { CLEAN } from "../helpers/review-fixture.ts";
 import { writeStory } from "../helpers/story.ts";
-import { fixture, CLEAN } from "./helpers/e2e.ts";
+import { fixture } from "./helpers/e2e.ts";
 import { processReply } from "./helpers/repo-cli.ts";
 import { DELIVER } from "./helpers/toolkit-repo.ts";
 
@@ -41,7 +42,7 @@ const replyGuard = withFields({
 });
 
 test("a session goes from init to one caller commit and its report through the public entry", async () => {
-  const f = fixture({ responses: [CLEAN, CLEAN] });
+  const f = fixture(CLEAN);
 
   const plan = addCriterion(
     FILE_PLAN.replaceAll("src/file.ts", "src/a.ts")
@@ -73,8 +74,7 @@ test("a session goes from init to one caller commit and its report through the p
   f.git("commit", "-qm", "plan");
 
   const run = async (args: string[], expected = 0) => {
-    const pending = f.launch(args);
-    const result = await pending.done;
+    const result = await f.launch(args);
 
     assert.equal(result.exit, expected, result.stderr + result.stdout);
 
@@ -150,7 +150,7 @@ test("a session goes from init to one caller commit and its report through the p
 
   assert.equal(reviewed.skipped, undefined);
   assert.deepEqual(reviewed.findings, []);
-  assert.equal(f.launches().length, 1, "plan review launches the stub");
+  assert.equal(f.launches(), 1, "plan review launches the stub");
 
   // The base overlay keeps `plan-review` targets at 1 for `low`, so the plan needs its approval.
   await append("approval", {
@@ -192,11 +192,7 @@ test("a session goes from init to one caller commit and its report through the p
   const integrationReview = await review(["integration", "--kind", "code"]);
 
   assert.deepEqual(integrationReview.findings, []);
-  assert.equal(
-    f.launches().length,
-    2,
-    "the integration review launches it again"
-  );
+  assert.equal(f.launches(), 2, "the integration review launches it again");
 
   const openedRecord = defined(
     rowsOf(foldLedger(session), "integrate", "opened")[0],

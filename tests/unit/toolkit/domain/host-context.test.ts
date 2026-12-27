@@ -3,8 +3,10 @@ import { test } from "node:test";
 
 import type { JsonObject } from "../../../../skills/dispatch/scripts/lib/json.ts";
 import { readSessionTree } from "../../../../skills/dispatch/scripts/lib/usage/adapters.ts";
+import { readDelegateSession } from "../../../../skills/dispatch/scripts/lib/usage/delegate.ts";
 import { contextSources } from "../../../../skills/dispatch/scripts/toolkit/domain/host-context.ts";
 import { defined } from "../../../helpers/guards.ts";
+import { readRaw } from "../../../helpers/host-usage.ts";
 import { lines, usageFs, query } from "../../../helpers/usage-fs.ts";
 
 /** Builds a host transcript in which each message's prompt grows by 100 tokens per step. */
@@ -72,11 +74,14 @@ const transcript = () => {
     }
   };
 
+  const store = () =>
+    usageFs({ "/home/.claude/projects/p/host.jsonl": lines(...records) });
+
   const sources = () => {
     const read = readSessionTree(
       "claude",
       { ...query, endMs: 1_000_000 },
-      usageFs({ "/home/.claude/projects/p/host.jsonl": lines(...records) })
+      store()
     );
 
     return contextSources(defined(read.contextMessages), {
@@ -85,7 +90,7 @@ const transcript = () => {
     });
   };
 
-  return { reply, use, result, user, attachment, run, sources };
+  return { reply, use, result, user, attachment, run, store, sources };
 };
 
 const notification = { origin: { kind: "task-notification" } };
@@ -254,6 +259,38 @@ test("context sources: each cause of new context lands in its group", () => {
     );
     assert.doesNotMatch(JSON.stringify(rows), /ann|private|secret/u);
   }
+});
+
+test("context sources: no command, path, skill or message of a transcript leaves a host or a delegate read", () => {
+  const t = transcript();
+  t.run(
+    t.use("Bash", { command: "cat /home/ann/private-notes.md" }),
+    t.use("Bash", { command: "node dispatch.ts secret plan" }),
+    t.use("Read", {
+      file_path: "/home/ann/dispatch/references/private-notes.md",
+    }),
+    t.use("Skill", { skill: "private-skill" })
+  );
+  t.user(
+    "Base directory for this skill: /home/ann/skills/private-skill\n\nprivate text",
+    { isMeta: true }
+  );
+  t.user("private text");
+  t.reply();
+
+  const host = readRaw("claude", { ...query, sessionId: "host" }, t.store());
+
+  const delegate = readDelegateSession({
+    ...query,
+    platform: "claude",
+    resumed: false,
+    cwd: "p",
+    fs: t.store(),
+  });
+
+  assert.equal(host.contextSources?.rows.length, 3);
+  assert.equal(delegate.complete, true);
+  assert.doesNotMatch(JSON.stringify([host, delegate]), /ann|private|secret/u);
 });
 
 test("context sources: own output comes first, a rebuilt cache is rewritten and the parts sum to the cache write", () => {

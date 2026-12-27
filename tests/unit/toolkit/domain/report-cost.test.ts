@@ -1161,6 +1161,26 @@ test("Cost drivers keep same-ordinal agents of two runs in separate rows", () =>
   );
 });
 
+test("agents without a label share one spend row, whose turns are a lower bound when some turns are unmeasured", () => {
+  const { agent: _agent, ...unlabelled } = agentHost("");
+
+  const text = costRender([
+    agentRun(
+      { ...unlabelled, turns: 2 },
+      { ...unlabelled, stage: "implementation" },
+      { ...unlabelled, dispatchRole: "explorer", turns: 3 }
+    ),
+  ]);
+
+  assert.deepEqual(
+    reportTable(text, "## Most expensive agents").map((r) => [
+      r["Agent"],
+      r["Turns"],
+    ]),
+    [["Other agents", "≥5 (1 unmeasured)"]]
+  );
+});
+
 test("a host agent keeps the label of its host read in the cost and response tables", () => {
   const text = costRender([
     facts({
@@ -2151,26 +2171,27 @@ test("a launch that failed otherwise, or a refused one with a response, still ma
   }
 });
 
-test("a stage with only an unmeasured delegate launch and a synthetic zero-token subagent turn row reports unavailable tokens while keeping observed LLM turns", () => {
-  const run = facts({
-    invocations: [
-      bare({
-        platform: "codex",
-        model: "alpha",
-        effort: "high",
-        responses: [
-          {
-            stage: "code review",
-            role: "subagent",
-            agent: "delegate-child-0000000000000001",
-            basis: defined(HOST_RESPONSE_BASES[0]),
-            coverage: "complete",
-            observed: 3,
-          },
-        ],
-      }),
+/** An unmeasured launch of which only the turns of a subagent are known. */
+const turnsOnlyLaunch = (overrides: Partial<InvocationFacts> = {}) =>
+  bare({
+    platform: "codex",
+    model: "alpha",
+    effort: "high",
+    responses: [
+      {
+        stage: "code review",
+        role: "subagent",
+        agent: "delegate-child-0000000000000001",
+        basis: defined(HOST_RESPONSE_BASES[0]),
+        coverage: "complete",
+        observed: 3,
+      },
     ],
+    ...overrides,
   });
+
+test("a stage with only an unmeasured delegate launch and a synthetic zero-token subagent turn row reports unavailable tokens while keeping observed LLM turns", () => {
+  const run = facts({ invocations: [turnsOnlyLaunch()] });
 
   const rendered = renderDiagnostics([run], pricer);
   assert.equal(rendered.model.truncated, false);
@@ -2200,25 +2221,7 @@ test("a follow-up with only an unmeasured delegate launch and a synthetic zero-t
   const run = facts({
     followUps: [{ startMs: 1000, state: "open" }],
     phases: [{ key: "p1", name: "code review" }],
-    invocations: [
-      bare({
-        platform: "codex",
-        model: "alpha",
-        effort: "high",
-        phase: "p1",
-        startMs: 2000,
-        responses: [
-          {
-            stage: "code review",
-            role: "subagent",
-            agent: "delegate-child-0000000000000001",
-            basis: defined(HOST_RESPONSE_BASES[0]),
-            coverage: "complete",
-            observed: 3,
-          },
-        ],
-      }),
-    ],
+    invocations: [turnsOnlyLaunch({ phase: "p1", startMs: 2000 })],
   });
 
   const rendered = renderDiagnostics([run], pricer);

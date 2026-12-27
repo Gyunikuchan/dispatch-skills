@@ -66,6 +66,7 @@ import {
   failRename,
   listCaptures,
   clearCaptures,
+  patchManifest,
 } from "./helpers/session.ts";
 
 // Record data only: no test reads it from Git.
@@ -310,7 +311,7 @@ const walkthroughs = (f: { session: string }) =>
     "walkthrough" in body ? [body["walkthrough"]] : []
   );
 
-test("report render stores its time and the story time only with a bound plan, also with diagnostics off", async (t) => {
+test("report render stores its time and the story time only with a bound plan, also with diagnostics off", async () => {
   const render = async (f: Awaited<ReturnType<typeof fixture>>) => {
     clearCaptures(f.session);
     const { exit, output } = await invoke(f, "report", "render");
@@ -326,13 +327,7 @@ test("report render stores its time and the story time only with a bound plan, a
   enableDiagnostics(on);
   assert.deepEqual(await render(on), [{}]);
 
-  const story = await writeStory(on);
-  const { statSync } = fs;
-
-  // The in-memory session holds no file times.
-  t.mock.method(fs, "statSync", (...args: Parameters<typeof statSync>) =>
-    args[0] === story ? { mtimeMs: 5000.5 } : statSync(...args)
-  );
+  fs.utimesSync(await writeStory(on), 5, 5.0005);
   assert.deepEqual(await render(on), [{ storyAt: 5000 }]);
 
   const off = await fixture(1);
@@ -741,22 +736,22 @@ test("the cost section is the same with diagnostics on and off", async () => {
 test("a measurement that fails leaves a complete page and, with diagnostics off, no warning", async () => {
   const f = await fixture(1);
 
-  // Fails only the reads of the measurement, which is the one part of a render that reads the host.
-  f.deps.env = new Proxy(f.deps.env, {
-    get: (env, name: string) => {
-      if (new Error("probe").stack?.includes("readRun") === true) {
+  patchManifest(f.session, { createdAt: new Date(100).toISOString() });
+
+  // Only the measurement asks for the home folder, which holds the host's session store.
+  for (const name of ["HOME", "USERPROFILE"]) {
+    Object.defineProperty(f.deps.env, name, {
+      get: () => {
         throw new Error("host store");
-      }
+      },
+    });
+  }
 
-      return env[name];
-    },
-  });
-
-  const result = await invoke(f, "report", "render");
+  const result = await invoke(f, "report", "render", "--host", "claude");
 
   assert.equal(result.exit, 0, result.output.summary);
   assert.equal(warningOf(result.output), undefined);
-  assert.ok(sectionOf(f).includes("Cost and time were not measured"));
+  assert.ok(sectionOf(f).includes("the calculation failed"));
   assert.ok(pageOf(f).includes("Full detail"));
 });
 

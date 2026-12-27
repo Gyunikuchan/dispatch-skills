@@ -14,7 +14,10 @@ import {
 const makeDeps = (
   overrides: Partial<{
     fetch: typeof globalThis.fetch;
-    runYtDlp: (url: string, outDir: string) => Promise<string | null>;
+    runYtDlp: (
+      url: string,
+      outDir: string
+    ) => Promise<{ file: string; auto: boolean } | null>;
     writeTemp: (name: string, text: string) => string;
   }> = {}
 ) => {
@@ -449,21 +452,18 @@ test("failure: empty caption body with unavailable yt-dlp prints metadata and un
   assert.match(markdown, /Transcript unavailable:/iu);
 });
 
-for (const { file, heading } of [
-  { file: "jP9yjEDlc4k.en.json3", heading: "## Transcript (en)" },
-  {
-    file: "jP9yjEDlc4k.en.asr.json3",
-    heading: "## Transcript (en, auto-generated)",
-  },
+for (const { auto, heading } of [
+  { auto: false, heading: "## Transcript (en)" },
+  { auto: true, heading: "## Transcript (en, auto-generated)" },
 ]) {
-  test(`failure fallback: a ${file} from yt-dlp is rendered under its own language label`, async (t) => {
+  test(`failure fallback: ${auto ? "automatic" : "manual"} captions from yt-dlp are rendered under their own language label`, async (t) => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ytdlp-fixture-"));
 
     t.after(() => {
       fs.rmSync(dir, { recursive: true, force: true });
     });
 
-    const json3 = path.join(dir, file);
+    const json3 = path.join(dir, "jP9yjEDlc4k.en.json3");
     fs.writeFileSync(
       json3,
       JSON.stringify({
@@ -482,7 +482,7 @@ for (const { file, heading } of [
         ]),
         () => new Response("")
       ),
-      runYtDlp: async () => json3,
+      runYtDlp: async () => ({ file: json3, auto }),
     });
 
     assert.equal(await main(["https://youtu.be/jP9yjEDlc4k"], deps), 0);

@@ -13,9 +13,12 @@ import {
   renderMarkdown,
 } from "../../.agents/skills/triage-diagnostics/scripts/triage.ts";
 import type { JsonObject } from "../../skills/dispatch/scripts/lib/json.ts";
+import { resolvePricing } from "../../skills/dispatch/scripts/lib/pricing.ts";
 import { serializeDiagnostics } from "../../skills/dispatch/scripts/toolkit/domain/diagnostics-json.ts";
 import { renderDiagnostics } from "../../skills/dispatch/scripts/toolkit/domain/diagnostics-render.ts";
-import { EMPTY_RUN } from "../helpers/run-facts.ts";
+import { EMPTY_RUN, facts, invocation } from "../helpers/run-facts.ts";
+
+const { schemaVersion } = serializeDiagnostics({ truncated: true });
 
 const unchanged: ChangedSince = () => ({ state: "no" });
 
@@ -34,11 +37,13 @@ const ok = (
 
 const diagnosticsJson = (findings: ReturnType<typeof finding>[]) =>
   JSON.stringify({
-    schemaVersion: 7,
+    schemaVersion,
     truncated: false,
     summary: { captureSpanMs: { state: "exact", value: 60_000 } },
     findings,
   });
+
+const dollars = (amount: number) => ({ low: amount, high: amount });
 
 interface JsonTriage {
   groups: { code: string; changedSince: { state: string } }[];
@@ -177,7 +182,7 @@ test("triage counts a design report's copy of an increment finding once", () => 
 });
 
 test("triage reads a finding without a run number as run 1", () => {
-  const report = { schemaVersion: 7, truncated: false };
+  const report = { schemaVersion, truncated: false };
   const base = { code: "H8", component: "a.ts", evidence: "refused once" };
 
   const { ports } = fakePorts({
@@ -228,7 +233,7 @@ test("triage ranks groups by runs then findings", () => {
 test("triage reads the run start from provenance and falls back to the folder time", () => {
   const withProvenance = (startedAt: unknown) =>
     JSON.stringify({
-      schemaVersion: 7,
+      schemaVersion,
       truncated: false,
       provenance: { startedAt },
       summary: { captureSpanMs: { state: "exact", value: 60_000 } },
@@ -277,13 +282,13 @@ test("triage lists skipped sessions with reasons", () => {
         finding("H8", "scripts/toolkit/brief.ts"),
       ]),
       "root/20261201T0100Z-cut/diagnostics.json": JSON.stringify({
-        schemaVersion: 7,
+        schemaVersion,
         truncated: true,
       }),
       "root/20261201T0200Z-missing/notes.md": "no diagnostics here",
       "root/20261201T0300Z-broken/diagnostics.json": "{not json",
       "root/20261201T0400Z-shape/diagnostics.json": JSON.stringify({
-        schemaVersion: 7,
+        schemaVersion,
         truncated: false,
         findings: [{ code: "H8" }],
       }),
@@ -447,7 +452,7 @@ test("triage asks Git for the short sha of a commit after the run end", () => {
 
 const sectionReport = (reconcile: unknown[], total: number) =>
   JSON.stringify({
-    schemaVersion: 7,
+    schemaVersion,
     truncated: false,
     findings: [],
     reviewHealth: {
@@ -498,7 +503,7 @@ test("triage --section reads every session and a top-level key by name", () => {
     files: {
       "root/20261201T0000Z-a/diagnostics.json": sectionReport([], 2),
       "root/20261201T0100Z-b/diagnostics.json": JSON.stringify({
-        schemaVersion: 6,
+        schemaVersion: schemaVersion - 1,
         truncated: false,
         findings: [],
       }),
@@ -513,13 +518,44 @@ test("triage --section reads every session and a top-level key by name", () => {
     { folder: "20261201T0000Z-a", section: [{ cost: 1 }] },
     {
       folder: "20261201T0100Z-b",
-      skipped: "schema version 6, not 7; render it again to read it",
+      skipped: `schema version ${schemaVersion - 1}, not ${schemaVersion}; render it again to read it`,
     },
   ]);
 });
 
+const hostRow = (role: "host" | "subagent", input: number) => ({
+  stage: "code review" as const,
+  role,
+  model: "m",
+  effort: null,
+  input,
+  output: 0,
+});
+
 test("triage --section reads the context sources and the stage split of a rendered report", () => {
-  const { model } = renderDiagnostics([{ ...EMPTY_RUN, rejectedTools: [] }]);
+  const pricer = resolvePricing(
+    {
+      asOf: "2026-11-14",
+      source: ["https://example.test/pricing"],
+      models: { m: { rates: { input: 1, output: 1 } } },
+    },
+    undefined
+  );
+
+  const run = facts({
+    invocations: [
+      invocation({ model: "m", usage: { input: 3_000_000, output: 0 } }),
+    ],
+    hostUsages: [
+      {
+        platform: "claude",
+        rows: [hostRow("host", 1_000_000), hostRow("subagent", 2_000_000)],
+      },
+    ],
+    stageTimes: { "code review": 60_000 },
+  });
+
+  const { model } = renderDiagnostics([run], pricer);
 
   const section = (key: string) => {
     const { ports, out } = fakePorts({
@@ -537,7 +573,16 @@ test("triage --section reads the context sources and the stage split of a render
   };
 
   assert.deepEqual(section("context"), { state: "notMeasured" });
-  assert.deepEqual(section("stage-split"), []);
+  assert.deepEqual(section("stage-split"), [
+    {
+      stage: "code review",
+      cost: dollars(6),
+      hostCost: dollars(1),
+      subagentCost: dollars(2),
+      delegateCost: dollars(3),
+      timeMs: { state: "exact", value: 60_000 },
+    },
+  ]);
 });
 
 test("triage --section exits non-zero for an unknown key and lists the keys", () => {
@@ -577,7 +622,6 @@ test("triage --view reconcile lists failed checks per session", () => {
 });
 
 const value = (text: string) => ({ state: "value", value: text });
-const dollars = (amount: number) => ({ low: amount, high: amount });
 
 const runReport = (
   startedAt: string,
@@ -585,7 +629,7 @@ const runReport = (
   rest: JsonObject = {}
 ) =>
   JSON.stringify({
-    schemaVersion: 7,
+    schemaVersion,
     truncated: false,
     provenance: { startedAt: value(startedAt) },
     summary,
@@ -658,7 +702,7 @@ test("triage --view runs prints one row per session, newest first, and names ano
   assert.ok(lines.some((line) => line.includes("overlap")));
   assert.ok(
     lines.includes(
-      "- c-old-schema: schema version 4, not 7; render it again to read it"
+      `- c-old-schema: schema version 4, not ${schemaVersion}; render it again to read it`
     )
   );
 });

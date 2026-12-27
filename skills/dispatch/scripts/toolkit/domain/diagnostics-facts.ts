@@ -47,7 +47,7 @@ import {
   modelMap,
   normalizeUsage,
 } from "./diagnostics-usage.ts";
-import type { DelegateResponseFacts, Usage } from "./diagnostics-usage.ts";
+import type { Usage } from "./diagnostics-usage.ts";
 import { LAUNCH_ROLES } from "./dispatch-role.ts";
 import type { LaunchRecord } from "./dispatch-role.ts";
 import { DASH } from "./format.ts";
@@ -75,7 +75,6 @@ import type { SeverityCounts } from "./severity.ts";
 import { DROPPED_PHASE, STAGE_ORDER } from "./stages.ts";
 import { ROUND_CAUSES, STEP_BACK_OUTCOMES } from "./types.ts";
 import type { RecoverySelection } from "./types.ts";
-import { isQuotaRefusal } from "./usage-math.ts";
 
 export const COUNTER_MAX = 1_000_000;
 
@@ -312,33 +311,6 @@ const invocationFacts: Gate<CapturedInvocation & Infer<typeof placement>> = (
 
 export type InvocationFacts = Infer<typeof invocationFacts>;
 
-interface InvocationResponses {
-  usageSource?: InvocationFacts["usageSource"] | undefined;
-  coverage?: readonly CoverageReason[] | undefined;
-  responses?: readonly DelegateResponseFacts[] | undefined;
-}
-
-export const isSessionDelegate = (invocation: InvocationResponses) =>
-  invocation.usageSource !== "stdout" &&
-  invocation.coverage?.includes("transcript unavailable") !== true;
-
-const isObservedResponse = (
-  response: DelegateResponseFacts
-): response is DelegateResponseFacts & { observed: number } =>
-  response.coverage === "complete" && response.observed !== undefined;
-
-export const completeDelegateResponses = (invocation: InvocationResponses) => {
-  const delegates = isSessionDelegate(invocation)
-    ? invocation.responses?.filter((response) => response.role === "delegate")
-    : undefined;
-
-  return delegates !== undefined &&
-    delegates.length > 0 &&
-    delegates.every(isObservedResponse)
-    ? delegates
-    : undefined;
-};
-
 // SECTION: Reviews
 
 const MAX_REVIEW_ROUND_CAP = 1000;
@@ -499,26 +471,6 @@ const reviewYield: Gate<YieldFacts> = refine(
     };
   }
 );
-
-export const yieldRowKey = (
-  row: Pick<YieldRowFacts, "kind" | "platform" | "model" | "effort">
-) => [row.kind, row.platform, row.model, row.effort ?? ""].join("\0");
-
-/** `undefined` outside the review rounds and for a launch that never ran or was refused for quota. */
-export const yieldRowOf = (i: InvocationFacts) => {
-  const native = i.surface === "native";
-
-  return i.reviewRound === undefined ||
-    isQuotaRefusal(i) ||
-    !(native ? i.nativeState === "completed" : i.launched)
-    ? undefined
-    : {
-        kind: native ? ("native" as const) : ("platform" as const),
-        platform: i.platform,
-        model: i.model,
-        effort: i.effort ?? null,
-      };
-};
 
 // SECTION: Recovery
 

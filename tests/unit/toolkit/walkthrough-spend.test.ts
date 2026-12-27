@@ -8,7 +8,7 @@ import {
   renderHtml,
   visibleText,
 } from "../../../skills/dispatch/scripts/toolkit/domain/html.ts";
-import { walkthroughSpend } from "../../../skills/dispatch/scripts/toolkit/walkthrough-spend.ts";
+import { measuredSections } from "../../../skills/dispatch/scripts/toolkit/walkthrough-measured.ts";
 import { defined } from "../../helpers/guards.ts";
 import { EMPTY_RUN, invocation } from "../../helpers/run-facts.ts";
 
@@ -66,7 +66,13 @@ const measuredRun = (overrides: Partial<RunFacts> = {}): RunFacts => ({
 });
 
 const page = (runs?: RunFacts[], priced: typeof pricer | null = pricer) =>
-  el("main", {}, ...walkthroughSpend(runs, priced ?? undefined));
+  el(
+    "main",
+    {},
+    ...measuredSections(
+      runs ? { runs, pricer: priced ?? undefined } : { failure: "EACCES" }
+    )
+  );
 
 const seen = (...args: Parameters<typeof page>) => visibleText(page(...args));
 
@@ -330,6 +336,27 @@ test("a launch with two models counts as one agent started", () => {
 
   // One beside the two subagents of the host.
   assert.match(markup, /Agents started<\/dt><dd>3</u);
+});
+
+test("a delegate row names its model beside the launches only once when some launches report no model", () => {
+  const part = { input: 1_000_000, output: 0 };
+
+  const markup = html([
+    measuredRun({
+      invocations: [
+        launchOf({
+          effort: "high",
+          usage: { ...part, models: { "alpha#high": part } },
+        }),
+        launchOf({ effort: "high", usage: part }),
+      ],
+    }),
+  ]);
+
+  assertOrder(markup, [
+    "<b>Reviewer on codex, 2 delegate launches</b>",
+    "<small>alpha high +1 · ",
+  ]);
 });
 
 test("a stage with an unmeasured launch marks its filter amount, total and part", () => {

@@ -7,10 +7,7 @@ import { agy } from "../../../skills/dispatch/scripts/platforms/agy.ts";
 import { claude } from "../../../skills/dispatch/scripts/platforms/claude.ts";
 import { codex } from "../../../skills/dispatch/scripts/platforms/codex.ts";
 import { opencode } from "../../../skills/dispatch/scripts/platforms/opencode.ts";
-import {
-  IDLE_TIMEOUT_MS,
-  launchDelegate,
-} from "../../../skills/dispatch/scripts/platforms/runner.ts";
+import { launchDelegate } from "../../../skills/dispatch/scripts/platforms/runner.ts";
 import type { RunnerPorts } from "../../../skills/dispatch/scripts/platforms/runner.ts";
 import type {
   DelegateRequest,
@@ -27,6 +24,8 @@ import {
   withSettings,
   flush,
   harness,
+  idleReq,
+  idleStop,
   makeNudgeSpec,
   memUsageFs,
   nudgeOutcome,
@@ -153,7 +152,7 @@ test("runner reports each attempt and each resume as it happens", async () => {
   const run = launchDelegate(
     makeNudgeSpec("sess1"),
     {
-      ...req,
+      ...idleReq,
       // eslint-disable-next-line typescript/strict-void-return -- mock callback intentionally returns void through a wrapper.
       onInvocation: (row) => events.push(row),
       // eslint-disable-next-line typescript/strict-void-return -- mock callback intentionally returns void through a wrapper.
@@ -164,16 +163,7 @@ test("runner reports each attempt and each resume as it happens", async () => {
   );
 
   await flush();
-  h.finish(
-    ok({
-      exit: null,
-      stdout: "partial",
-      timedOut: true,
-      idleMs: IDLE_TIMEOUT_MS,
-    })
-  );
-  await flush();
-  await flush();
+  await idleStop(h);
   assert.equal(events.length, 2);
   assert.deepEqual(events[1], ["sess1", 1]);
   h.finish(ok({ stdout: "FINAL" }));
@@ -517,7 +507,7 @@ test("usage baseline: Claude three-launch chain (session, result.usage, modelUsa
 
   const pending = launchDelegate(
     claude,
-    { ...req, collectDiagnostics: true },
+    { ...req, collectDiagnostics: true, timeoutMs: 1_800_000 },
     "cli",
     h.ports
   );
@@ -538,7 +528,7 @@ test("usage baseline: Claude three-launch chain (session, result.usage, modelUsa
   );
   await flush();
   await flush();
-  h.clock.advance(10);
+  h.clock.advance(1_500_000 - h.clock.now());
   files[sessionPath] = "";
   h.finish(
     ok({
@@ -549,8 +539,6 @@ test("usage baseline: Claude three-launch chain (session, result.usage, modelUsa
         session_id: "sess-chain",
         usage: { input_tokens: 20, output_tokens: 3 },
       }),
-      timedOut: true,
-      idleMs: IDLE_TIMEOUT_MS,
     })
   );
   await flush();
@@ -584,7 +572,7 @@ test("usage baseline: an unmeasured middle launch leaves a later cumulative laun
 
   const pending = launchDelegate(
     claude,
-    { ...req, collectDiagnostics: true },
+    { ...req, collectDiagnostics: true, timeoutMs: 1_800_000 },
     "cli",
     h.ports
   );
@@ -604,7 +592,7 @@ test("usage baseline: an unmeasured middle launch leaves a later cumulative laun
   );
   await flush();
   await flush();
-  h.clock.advance(10);
+  h.clock.advance(1_500_000 - h.clock.now());
   h.finish(
     ok({
       exit: null,
@@ -613,8 +601,6 @@ test("usage baseline: an unmeasured middle launch leaves a later cumulative laun
         result: "",
         session_id: "sess-mid",
       }),
-      timedOut: true,
-      idleMs: IDLE_TIMEOUT_MS,
     })
   );
   await flush();
@@ -1228,14 +1214,12 @@ test("interrupted launch: a stalled resume reports each launch start to the laun
   h.clock.advance(10);
   h.finish(
     ok({
-      exit: null,
+      exit: 1,
       stdout: JSON.stringify({
         type: "result",
         result: "",
         session_id: "sess-stall",
       }),
-      timedOut: true,
-      idleMs: IDLE_TIMEOUT_MS,
     })
   );
   await flush();

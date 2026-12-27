@@ -5,12 +5,13 @@ import { claudeCode } from "./claude.ts";
 import { codex } from "./codex.ts";
 import { copilot } from "./copilot.ts";
 import { opencode } from "./opencode.ts";
+import { MAX_TOTAL_BYTES } from "./read.ts";
 import { readGap } from "./store.ts";
 import type {
   HostUsageAdapter,
   HostUsageFs,
+  SessionQuery,
   SessionTree,
-  StoreQuery,
 } from "./store.ts";
 
 export const USAGE_ADAPTERS: Readonly<Record<PlatformId, HostUsageAdapter>> = {
@@ -24,7 +25,7 @@ export const USAGE_ADAPTERS: Readonly<Record<PlatformId, HostUsageAdapter>> = {
 /** With `floorStart`, a record without a fraction of a second may carry the second that the window starts in. */
 export const readSessionTree = (
   platform: PlatformId,
-  query: StoreQuery,
+  query: SessionQuery,
   fs: HostUsageFs,
   floorStart = false
 ): SessionTree => {
@@ -34,7 +35,10 @@ export const readSessionTree = (
     ? Math.floor(query.startMs / 1000) * 1000
     : query.startMs;
 
-  const { limited, ...all } = read({ ...query, startMs: floored }, fs);
+  const { limited, ...all } = read(
+    { budget: { remaining: MAX_TOTAL_BYTES }, ...query, startMs: floored },
+    fs
+  );
 
   const calls = all.calls.filter(
     ({ atMs, wholeSecond }) =>

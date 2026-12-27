@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import path from "node:path";
 import { test } from "node:test";
 import { zstdCompressSync } from "node:zlib";
 
@@ -1041,6 +1042,88 @@ test("codex nested subagents count depth-3 and out-of-order headers without noti
       ["subagent", 3],
     ]
   );
+  assert.equal(result.notes?.subagent, undefined);
+});
+
+test("codex counts every file of a thread that waits for its parent, up to the one that it cannot read", () => {
+  const files = {
+    [rollout("00-00", "host")]: lines(meta("", ""), context, event(1)),
+    [rollout("00-01", "nested")]: lines(meta("parent"), context, event(7)),
+    [rollout("00-02", "nested")]: lines(
+      meta("parent"),
+      context,
+      event(7),
+      event(8, 4000)
+    ),
+    [rollout("00-03", "nested")]: lines(
+      meta("parent"),
+      context,
+      event(9, 5000)
+    ),
+    [rollout("00-04", "parent")]: lines(meta("host"), context, event(2)),
+  };
+
+  const cases = [
+    { unreadable: undefined, nested: [3000, 4000, 5000], notes: undefined },
+    {
+      unreadable: "00-00-02-nested.jsonl",
+      nested: [3000],
+      notes: { "unreadable files": 1 },
+    },
+  ];
+
+  for (const { unreadable, nested, notes } of cases) {
+    const fs = usageFs(files);
+
+    const result = readStore(
+      "codex",
+      { ...query, budget: { remaining: 100_000 } },
+      {
+        ...fs,
+        read: (file, max) => {
+          if (unreadable !== undefined && file.includes(unreadable)) {
+            throw new Error("private");
+          }
+
+          return fs.read(file, max);
+        },
+      }
+    );
+
+    assert.deepEqual(
+      result.rows.map((r) => [r.responseActor, r.depth, r.atMs]),
+      [
+        ["host", 0, 3000],
+        ["parent", 1, 3000],
+        ...nested.map((atMs) => ["nested", 2, atMs]),
+      ]
+    );
+    assert.deepEqual(result.notes?.subagent, notes);
+    assert.deepEqual(result.childSessionIds, ["parent", "nested"]);
+  }
+});
+
+test("codex reads only the first file of a thread whose parent never appears", () => {
+  const unrelated = rollout("00-01", "unrelated");
+
+  const fs = usageFs({
+    [rollout("00-00", "host")]: lines(meta("", ""), context, event(1)),
+    [unrelated]: lines(meta("unknown-parent"), context, event(5)),
+    [rollout("00-02", "unrelated")]: "{bad",
+    [rollout("00-03", "child")]: lines(meta("host"), context, event(2)),
+  });
+
+  const result = readStore(
+    "codex",
+    { ...query, budget: { remaining: 100_000 } },
+    fs
+  );
+
+  assert.deepEqual(
+    fs.reads.filter((file) => file.includes("unrelated")),
+    [path.normalize(unrelated)]
+  );
+  assert.equal(result.rows.length, 2);
   assert.equal(result.notes?.subagent, undefined);
 });
 

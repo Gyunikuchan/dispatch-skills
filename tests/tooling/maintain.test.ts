@@ -32,9 +32,6 @@ test("maintain detects contract block drift without writing", () => {
       "<!-- GENERATED: action:delegate-run -->`stale run"
     );
 
-    const skillFile = path.join(dir, "SKILL.md");
-    const skill = fs.readFileSync(skillFile, "utf-8");
-
     fs.writeFileSync(toolkitFile, current);
     fs.utimesSync(toolkitFile, new Date(0), new Date(0));
     const driftedMtime = fs.statSync(toolkitFile).mtimeMs;
@@ -44,20 +41,6 @@ test("maintain detects contract block drift without writing", () => {
     assert.equal(fs.statSync(toolkitFile).mtimeMs, driftedMtime);
     assert.equal(fs.readFileSync(toolkitFile, "utf-8"), current);
 
-    const brokenSkill = `${skill}\n[Missing](references/absent.md)\n`;
-    fs.writeFileSync(skillFile, brokenSkill);
-
-    for (const check of [true, false]) {
-      const errors = maintain(dir, check);
-      assert.ok(
-        errors.includes("SKILL.md: broken link references/absent.md"),
-        errors.join("\n")
-      );
-      assert.equal(fs.readFileSync(skillFile, "utf-8"), brokenSkill);
-      assert.equal(fs.readFileSync(toolkitFile, "utf-8"), current);
-    }
-
-    fs.writeFileSync(skillFile, skill);
     assert.deepEqual(maintain(dir, false), []);
     assert.equal(fs.readFileSync(toolkitFile, "utf-8"), original);
     const past = new Date(0);

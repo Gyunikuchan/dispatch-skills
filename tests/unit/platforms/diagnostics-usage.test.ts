@@ -5,7 +5,6 @@ import { test } from "node:test";
 
 import { readDelegateSession } from "../../../skills/dispatch/scripts/lib/usage/delegate.ts";
 import { MAX_ACTUAL_MODELS } from "../../../skills/dispatch/scripts/lib/usage/launch-usage.ts";
-import { MAX_TOTAL_BYTES } from "../../../skills/dispatch/scripts/lib/usage/read.ts";
 import { agy } from "../../../skills/dispatch/scripts/platforms/agy.ts";
 import { claude } from "../../../skills/dispatch/scripts/platforms/claude.ts";
 import { codex } from "../../../skills/dispatch/scripts/platforms/codex.ts";
@@ -382,7 +381,6 @@ const agyAttributed = (
       }),
       readDb: agyDb(() => blobs),
     },
-    budget: { remaining: MAX_TOTAL_BYTES },
   });
 
   return measureLaunch({
@@ -570,7 +568,7 @@ test("agy stdout envelope caps actualModels at MAX_ACTUAL_MODELS without false a
   assert.equal(facts.invocations[0]?.reportedModelAmbiguous, undefined);
 });
 
-test("wrapUp and delegate turns/toolCalls/toolTurns survive runner -> observeCall -> sanitizeFacts without leaking session data", async () => {
+test("wrapUp and delegate turns/toolCalls/toolTurns survive session read -> observeCall -> sanitizeFacts without leaking session data", async () => {
   const claudeFile = "/home/.claude/projects/-repo/c-wrapup-1.jsonl";
 
   const startMs = Date.parse("2026-11-14T08:00:10.500Z");

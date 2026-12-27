@@ -404,18 +404,14 @@ type HostSessionRead = HostUsageFacts & {
 };
 
 const labelledSpans = (
-  { subagentSpans = [], subagentActors = [], rows }: HostUsageResult,
+  { subagentSpans = [], rows }: HostUsageResult,
   aliases: ReadonlyMap<string, string>
 ): SubagentSpan[] =>
-  subagentSpans.map((span, index) => {
-    const actor = subagentActors[index] ?? "";
-
-    return {
-      ...span,
-      ...opt("agent", aliases.get(actor)),
-      ...opt("atMs", rows.find((row) => row.responseActor === actor)?.atMs),
-    };
-  });
+  subagentSpans.map(({ actor, ...span }) => ({
+    ...span,
+    ...opt("agent", aliases.get(actor)),
+    ...opt("atMs", rows.find((row) => row.responseActor === actor)?.atMs),
+  }));
 
 /* oxlint-disable eslint/complexity -- host usage completeness folds every adapter note and response signal; refactor deferred. */
 export const foldHostUsage = (

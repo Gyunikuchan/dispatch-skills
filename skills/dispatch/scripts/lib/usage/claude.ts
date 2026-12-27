@@ -16,7 +16,6 @@ import {
   mapCounters,
   note,
   readErrorReason,
-  readFailed,
   readRoleTranscript,
   recordTime,
   transcriptRows,
@@ -105,16 +104,7 @@ const answersOne = (entry: JsonObject, questions: ReadonlySet<unknown>) => {
   );
 };
 
-const DISPATCH_SKILL = /(?:^|:)dispatch(?:-[a-z]+)*$/u;
-
 const LOADED_SKILL = /^Base directory for this skill: (?<folder>[^\r\n]+)/u;
-
-const TOOLKIT_CALL =
-  /dispatch\.ts["']?\s+(?<tool>[a-z][a-z-]*)\s+(?<action>[a-z][a-z-]*)/u;
-
-// A shipped rule file below a skill folder of Dispatch or a captured controller folder, with `/` separators.
-const RULE_FILE =
-  /(?:^|[\s"'=/])(?:dispatch(?:-[a-z]+)*|controller\/[0-9a-f]{40,64})\/(?<file>references\/[\w./-]+?\.md|SKILL\.md)(?![\w-])/u;
 
 // Attachment records that inspected transcripts keep about the session and do not send to the model.
 const UNSENT_ATTACHMENTS: ReadonlySet<unknown> = new Set([
@@ -128,11 +118,8 @@ const UNSENT_ATTACHMENTS: ReadonlySet<unknown> = new Set([
 // An image is about 1,600 tokens; a block without text counts as one, never as the length of its data.
 const UNTEXTED_BLOCK_LENGTH = 6000;
 
-type CauseLabel = Omit<ContextCause, "textLength">;
+type CauseFacts = Omit<ContextCause, "textLength">;
 
-const SKILL_RULES: CauseLabel = { group: "dispatch-rules", name: "SKILL.md" };
-
-/** The length of a string or of a list of content blocks. */
 const textLength = (content: unknown): number => {
   if (typeof content === "string") {
     return content.length;
@@ -183,22 +170,17 @@ const attachmentLength = (attachment: ReturnType<typeof row>) => {
   return json.length + images * UNTEXTED_BLOCK_LENGTH;
 };
 
-const toolCause = (use: JsonObject | undefined): CauseLabel => {
+const toolCause = (use: JsonObject | undefined): CauseFacts => {
   const tool = use?.["name"];
-  const input = row(use?.["input"]);
 
   if (tool === "Agent" || tool === "Task") {
-    return { group: "agent-replies" };
+    return { kind: "agent-reply" };
   }
 
-  const skill = input?.["skill"];
+  const input = row(use?.["input"]);
 
-  if (
-    tool === "Skill" &&
-    typeof skill === "string" &&
-    DISPATCH_SKILL.test(skill)
-  ) {
-    return SKILL_RULES;
+  if (tool === "Skill" && typeof input?.["skill"] === "string") {
+    return { kind: "tool-result", skill: input["skill"] };
   }
 
   const target =
@@ -206,55 +188,37 @@ const toolCause = (use: JsonObject | undefined): CauseLabel => {
       ? input?.["command"]
       : tool === "Read" && input?.["file_path"];
 
-  if (typeof target === "string") {
-    const call = TOOLKIT_CALL.exec(target)?.groups;
-
-    if (call) {
-      return {
-        group: "toolkit-results",
-        name: `${call["tool"]} ${call["action"]}`,
-      };
-    }
-
-    const file = RULE_FILE.exec(target.replaceAll("\\", "/"))?.groups?.["file"];
-
-    if (file !== undefined) {
-      return { group: "dispatch-rules", name: file };
-    }
-  }
-
-  return { group: "other-tool-results" };
+  return {
+    kind: "tool-result",
+    ...(typeof target === "string" && { target }),
+  };
 };
 
-const originCause = (origin: unknown): CauseLabel | undefined => {
+const originCause = (origin: unknown): CauseFacts | undefined => {
   const kind = row(origin)?.["kind"];
 
   return kind === "task-notification" || kind === "peer"
-    ? { group: "agent-replies" }
+    ? { kind: "agent-reply" }
     : undefined;
 };
 
-/** The cause of a user record's content that is no tool result. */
 const recordCause = (
   entry: JsonObject,
   blocks: readonly unknown[]
-): CauseLabel => {
+): CauseFacts => {
   const content = row(entry["message"])?.["content"];
 
   const text = typeof content === "string" ? content : row(blocks[0])?.["text"];
 
-  const folder =
+  const skill =
     entry["isMeta"] === true && typeof text === "string"
-      ? LOADED_SKILL.exec(text)?.groups?.["folder"]
+      ? LOADED_SKILL.exec(text)?.groups?.["folder"]?.split(/[\\/]/u).at(-1)
       : undefined;
-
-  if (DISPATCH_SKILL.test(folder?.split(/[\\/]/u).at(-1) ?? "")) {
-    return SKILL_RULES;
-  }
 
   return (
     originCause(entry["origin"]) ?? {
-      group: isPrompt(entry) ? "user-messages" : "mixed-or-unknown",
+      kind: isPrompt(entry) ? "user-message" : "other",
+      ...(skill !== undefined && { skill }),
     }
   );
 };
@@ -270,19 +234,19 @@ const attachmentCauses = (entry: JsonObject): ContextCause[] => {
   }
 
   if (type !== "queued_command") {
-    return [{ group: "mixed-or-unknown", textLength: length }];
+    return [{ kind: "other", textLength: length }];
   }
 
   const human = row(attachment?.["origin"])?.["kind"] === "human";
 
-  const cause: CauseLabel = originCause(attachment?.["origin"]) ?? {
-    group: human ? "user-messages" : "mixed-or-unknown",
+  const cause: CauseFacts = originCause(attachment?.["origin"]) ?? {
+    kind: human ? "user-message" : "other",
   };
 
   return [{ ...cause, textLength: length }];
 };
 
-/** Collects what enters the session between its messages, and keeps no text of it. */
+/** Collects what enters the session between its messages. */
 const causeCollector = () => {
   const uses = new Map<unknown, JsonObject>();
   let pending: ContextCause[] = [];
@@ -671,33 +635,27 @@ const readClaudeStore = (query: StoreQuery, fs: HostUsageFs): StoreRead => {
     depth: number,
     actor: string
   ): string | undefined => {
-    try {
-      const text = readRoleTranscript(fs, file, query.budget, result, role);
+    const text = readRoleTranscript(fs, file, query.budget, result, role);
 
-      if (text === undefined) {
-        return undefined;
-      }
-
-      const parsed = parseTranscript(text, (lines) => {
-        note(notes, role, "unparsed lines", lines);
-      });
-
-      for (const call of parsed.calls) {
-        calls.push({ ...call, role, depth, responseActor: actor });
-      }
-
-      if (role === "host") {
-        result.userMessages = parsed.prompts;
-        result.questionAnswers = parsed.answers;
-        result.contextMessages = parsed.context;
-      }
-
-      return text;
-    } catch (error) {
-      readFailed(result, role, readErrorReason(error));
-
+    if (text === undefined) {
       return undefined;
     }
+
+    const parsed = parseTranscript(text, (lines) => {
+      note(notes, role, "unparsed lines", lines);
+    });
+
+    for (const call of parsed.calls) {
+      calls.push({ ...call, role, depth, responseActor: actor });
+    }
+
+    if (role === "host") {
+      result.userMessages = parsed.prompts;
+      result.questionAnswers = parsed.answers;
+      result.contextMessages = parsed.context;
+    }
+
+    return text;
   };
 
   const readSubagent = (file: string, id: string, depth: number) => {

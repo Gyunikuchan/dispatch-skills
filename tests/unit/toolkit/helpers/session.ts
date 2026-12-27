@@ -26,6 +26,7 @@ import type { CliDeps } from "../../../../skills/dispatch/scripts/toolkit/handle
 import { REPORT_REQUEST } from "../../../../skills/dispatch/scripts/toolkit/prompts.ts";
 import { observerField } from "../../../helpers/call-context.ts";
 import type { Caller } from "../../../helpers/call-context.ts";
+import { writeJson } from "../../../helpers/files.ts";
 import { copySkill, minimalConfig } from "../../../helpers/skill-copy.ts";
 
 /** The next launch of `key` is then skipped for cooldown. */
@@ -209,10 +210,10 @@ export const writePhasesConfig = (
     f.deps.skillRoot = copySkill(path.join(f.root, "skill"));
   }
 
-  fs.writeFileSync(
-    path.join(f.deps.skillRoot, "config.local.jsonc"),
-    JSON.stringify({ ...minimalConfig(), phases })
-  );
+  writeJson(path.join(f.deps.skillRoot, "config.local.jsonc"), {
+    ...minimalConfig(),
+    phases,
+  });
 };
 
 /** Zero `plan-review` targets at `low`: a `low` fixture session then needs no plan approval. */

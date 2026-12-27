@@ -1,9 +1,11 @@
+import assert from "node:assert/strict";
+
 import type { OsEnv } from "../../../../skills/dispatch/scripts/lib/platform.ts";
 import { readDelegateSession } from "../../../../skills/dispatch/scripts/lib/usage/delegate.ts";
-import { MAX_TOTAL_BYTES } from "../../../../skills/dispatch/scripts/lib/usage/read.ts";
 import type { HostUsageFs } from "../../../../skills/dispatch/scripts/lib/usage/store.ts";
 import { claude } from "../../../../skills/dispatch/scripts/platforms/claude.ts";
 import { reportedSession } from "../../../../skills/dispatch/scripts/platforms/response.ts";
+import { IDLE_TIMEOUT_MS } from "../../../../skills/dispatch/scripts/platforms/runner.ts";
 import type { RunnerPorts } from "../../../../skills/dispatch/scripts/platforms/runner.ts";
 import type {
   DelegateRequest,
@@ -44,11 +46,7 @@ export const memUsageFs = (
 export const storeOf =
   (fs: HostUsageFs): RunnerPorts["readSession"] =>
   (query) =>
-    readDelegateSession({
-      ...query,
-      fs,
-      budget: { remaining: MAX_TOTAL_BYTES },
-    });
+    readDelegateSession({ ...query, fs });
 
 const noop = () => {
   // These ports have no timer, signal or lease to act on.
@@ -56,21 +54,24 @@ const noop = () => {
 
 export const withReport = (
   spec: PlatformSpec,
-  over: Partial<Pick<StdoutReport, "session" | "outcome">> & {
+  {
+    usage,
+    session,
+    outcome,
+  }: {
     usage?: (stdout: string) => StdoutUsage | undefined;
+    session?: (stdout: string) => string | null;
+    outcome?: StdoutReport["outcome"];
   }
-): PlatformSpec => {
-  const { usage, ...rest } = over;
-
-  return {
-    ...spec,
-    report: (stdout) => ({
-      ...spec.report(stdout),
-      ...rest,
-      ...(usage && { usage: usage(stdout) }),
-    }),
-  };
-};
+): PlatformSpec => ({
+  ...spec,
+  report: (stdout) => ({
+    ...spec.report(stdout),
+    ...(outcome && { outcome }),
+    ...(session && { session: () => session(stdout) }),
+    ...(usage && { usage: usage(stdout) }),
+  }),
+});
 
 const nothingToPrepare: Prepare = async () =>
   await Promise.resolve({ kind: "launch", env: {}, release: noop });
@@ -151,7 +152,6 @@ export const ok = (over: Partial<ProcessResult> = {}) => ({
   stdout: '{"result":"R"}',
   stderrTail: "",
   durationMs: 1,
-  timedOut: false,
   truncated: false,
   ...over,
 });
@@ -174,7 +174,7 @@ export const memFs = (
 };
 
 /** Each read is one millisecond later, so a bounded wait ends without real time. */
-export const tickingElapsed = () => {
+const tickingElapsed = () => {
   let ticks = 0;
 
   return () => {
@@ -348,6 +348,23 @@ export const flush = async () => {
   await new Promise<void>((resolve) => {
     setImmediate(resolve);
   });
+};
+
+/** A run with time for four idle stops, too short for a wrap-up stop. */
+export const idleReq: DelegateRequest = { ...req, timeoutMs: 9 * 60_000 };
+
+/** Leaves the running launch silent until the runner stops it, and lets the run go on. */
+export const idleStop = async (
+  h: ReturnType<typeof harness>,
+  stdout = "partial"
+) => {
+  const signals = h.signals.length;
+
+  h.clock.advance(IDLE_TIMEOUT_MS);
+  assert.equal(h.signals.length, signals + 1);
+  h.finish(ok({ exit: null, stdout }));
+  await flush();
+  await flush();
 };
 
 const { silentUntilExit: _silent, ...nudgeBase } = claude;

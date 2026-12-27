@@ -1,0 +1,63 @@
+// The parts that every measured section of the walkthrough page shares.
+import type { CostValue, CountValue } from "./domain/diagnostics-types.ts";
+import { el } from "./domain/html.ts";
+import type { HtmlNode } from "./domain/html.ts";
+import { costValueText } from "./domain/report-values.ts";
+
+export const UNMEASURED = "not measured";
+
+export const countText = (
+  count: CountValue,
+  format: (value: number) => string = String
+) => {
+  if (!("value" in count)) {
+    return UNMEASURED;
+  }
+
+  const text = format(count.value);
+
+  return count.state === "lowerBound" ? `at least ${text}` : text;
+};
+
+export const costText = (cost: CostValue) =>
+  "low" in cost ? costValueText(cost) : UNMEASURED;
+
+export const gapMark = (incomplete: boolean) =>
+  incomplete ? [el("small", {}, " incomplete")] : [];
+
+/** Only a measured cost can be incomplete. */
+export const markedCost = (cost: CostValue, lowerBound: boolean) => [
+  costText(cost),
+  ...gapMark("low" in cost && lowerBound),
+];
+
+const widthOf = (value: number, max: number) =>
+  `width:${Math.min(100, (100 * value) / max).toFixed(2)}%`;
+
+export const segment = (css: string, value: number, max: number) =>
+  value > 0 && max > 0
+    ? [el("i", { class: css, style: widthOf(value, max) })]
+    : [];
+
+export const bar = (css: string, segments: readonly HtmlNode[]) =>
+  el("span", { class: css, "aria-hidden": "true" }, ...segments);
+
+export const legendKey = (css: string, label: string) =>
+  el("span", {}, el("i", { class: css }), label);
+
+export const figure = (label: string, value: string, incomplete = false) =>
+  el(
+    "div",
+    {},
+    el("dt", {}, label),
+    el(
+      "dd",
+      value === UNMEASURED ? { class: "gap" } : {},
+      value,
+      ...gapMark(incomplete)
+    )
+  );
+
+/** The style of the parts hangs on this class. */
+export const measuredSection = (title: string, ...children: HtmlNode[]) =>
+  el("section", { class: "spend" }, el("h2", {}, title), ...children);

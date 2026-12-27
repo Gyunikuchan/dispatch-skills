@@ -121,7 +121,6 @@ export const isTestSource = (file: string) =>
 export interface Token {
   kind: SyntaxKind;
   text: string;
-  start: number;
 }
 
 // Tokens after which `/` opens a regex; after any other token it divides.
@@ -170,11 +169,7 @@ export const tokensOf = (source: string) => {
       }
     }
 
-    tokens.push({
-      kind,
-      text: scanner.getTokenText(),
-      start: scanner.getTokenStart(),
-    });
+    tokens.push({ kind, text: scanner.getTokenText() });
   }
 
   return tokens;

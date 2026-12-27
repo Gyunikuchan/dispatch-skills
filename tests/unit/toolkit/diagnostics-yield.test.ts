@@ -6,16 +6,16 @@ import test from "node:test";
 import { resolvePricing } from "../../../skills/dispatch/scripts/lib/pricing.ts";
 import { claude } from "../../../skills/dispatch/scripts/platforms/claude.ts";
 import { writeDiagnosticsPair } from "../../../skills/dispatch/scripts/toolkit/diagnostics.ts";
-import {
-  yieldRowKey,
-  yieldRowOf,
-} from "../../../skills/dispatch/scripts/toolkit/domain/diagnostics-facts.ts";
 import type {
   InvocationFacts,
   RunFacts,
   YieldRowFacts,
 } from "../../../skills/dispatch/scripts/toolkit/domain/diagnostics-facts.ts";
 import { renderDiagnostics } from "../../../skills/dispatch/scripts/toolkit/domain/diagnostics-render.ts";
+import {
+  yieldRowKey,
+  yieldRowOf,
+} from "../../../skills/dispatch/scripts/toolkit/domain/launch-facts.ts";
 import type { Fold } from "../../../skills/dispatch/scripts/toolkit/records.ts";
 import { observe } from "../../helpers/call-context.ts";
 import { writeJson } from "../../helpers/files.ts";

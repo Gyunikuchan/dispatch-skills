@@ -21,17 +21,12 @@ import type {
 import { DASH, formatDuration, pct, num } from "./format.ts";
 import type { HostUsageFacts } from "./host-usage.ts";
 import { attemptIdOf } from "./invocation-rows.ts";
+import { isLaunchedCli, measured } from "./launch-facts.ts";
 import { phaseName, reviewSubjectKey } from "./phase-names.ts";
 import { reviewCapOf } from "./recovery.ts";
 import { costValueOf, countCell, midOf } from "./report-values.ts";
 import { plural } from "./sanitize.ts";
-import {
-  cacheReadsOf,
-  measured,
-  uncached,
-  sum,
-  isLaunchedCli,
-} from "./usage-math.ts";
+import { cacheReadsOf, uncached, sum } from "./usage-math.ts";
 
 const DIAGNOSTIC_THRESHOLDS = {
   minSamples: 3,
@@ -668,12 +663,12 @@ export interface CostContext {
   total: Cost;
   groups: readonly CostGroup[];
   agents: readonly AgentRow[];
-  /** The work name of an agent row of this run; no name for an agent without a label. */
-  nameOf?: (label: string) => string | undefined;
+  /** The work name of an agent of this run; no name for one without a label. */
+  nameOf?: (id: string | undefined) => string | undefined;
   rebuild?: {
     cost: PricedCost;
     agent: {
-      id: string;
+      id: string | undefined;
       dispatchRole: RoleLabel;
       cost: PricedCost;
       count: number;

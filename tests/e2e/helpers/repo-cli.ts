@@ -3,6 +3,14 @@ import { spawnSync } from "node:child_process";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 
+import {
+  configEnv,
+  hostSandbox,
+  modelEnv,
+  PLATFORMS,
+  sessionEnv,
+  storeEnv,
+} from "../../../skills/dispatch/scripts/lib/platform-registry.ts";
 import { boundedReply } from "../../helpers/session-call.ts";
 
 export const REPO_CLI = path.resolve("skills/dispatch/scripts/dispatch.ts");
@@ -11,13 +19,26 @@ const HIDDEN_CONFIG = pathToFileURL(
   path.resolve("tests/helpers/hidden-config.ts")
 ).href;
 
-const HOST_KEY =
-  /^(?:NODE_OPTIONS|NODE_TEST_CONTEXT)$|^DISPATCH_|^CLAUDE|^CODEX_THREAD|^ANTIGRAVITY|^COPILOT|^OPENCODE/u;
+// `OPENCODE_CONFIG_CONTENT` is no platform fact of the registry, but the OpenCode preflight refuses to run with it.
+const RUN_KEY =
+  /^(?:NODE_OPTIONS|NODE_TEST_CONTEXT|OPENCODE_CONFIG_CONTENT)$|^DISPATCH_|^CLAUDE/u;
+
+const HOST_KEYS: ReadonlySet<string | null> = new Set(
+  PLATFORMS.flatMap((id) => [
+    ...sessionEnv(id),
+    ...modelEnv(id),
+    ...(hostSandbox(id)?.env ?? []).map(([key]) => key),
+    ...configEnv(id),
+    storeEnv(id),
+  ])
+);
 
 /** The environment of a skill-copy process: without this test run's Node options and without the marks of the host that runs it. */
 export const skillCopyEnv = (): NodeJS.ProcessEnv =>
   Object.fromEntries(
-    Object.entries(process.env).filter(([key]) => !HOST_KEY.test(key))
+    Object.entries(process.env).filter(
+      ([key]) => !RUN_KEY.test(key) && !HOST_KEYS.has(key)
+    )
   );
 
 /** The environment of a `REPO_CLI` process: it reads the skill as a fresh clone does, like the test worker that starts it. */

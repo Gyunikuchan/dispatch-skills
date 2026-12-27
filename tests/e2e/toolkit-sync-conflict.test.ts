@@ -11,6 +11,7 @@ import { taskStep } from "../helpers/task-step.ts";
 import {
   rows,
   head,
+  integrationHead,
   refused,
   gitHook,
   callerCommit,
@@ -18,7 +19,6 @@ import {
 } from "./helpers/delivery-run.ts";
 import {
   prepared,
-  integrationHead,
   callerState,
   resolveInIntegration,
   unmerged,

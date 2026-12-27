@@ -52,6 +52,9 @@ export const each = async (
 export const head = (r: Pick<ToolkitRepo, "git">) =>
   r.git(["rev-parse", "HEAD"]);
 
+export const integrationHead = (r: Pick<ToolkitRepo, "git" | "integration">) =>
+  r.git(["rev-parse", "HEAD"], r.integration);
+
 export const tree = (r: Pick<ToolkitRepo, "git">, rev: string, cwd?: string) =>
   r.git(["rev-parse", `${rev}^{tree}`], cwd);
 

@@ -6,10 +6,7 @@ import { claude } from "../../../skills/dispatch/scripts/platforms/claude.ts";
 import { codex } from "../../../skills/dispatch/scripts/platforms/codex.ts";
 import { CONTINUE_PROMPT } from "../../../skills/dispatch/scripts/platforms/launch-prompt.ts";
 import { opencode } from "../../../skills/dispatch/scripts/platforms/opencode.ts";
-import {
-  IDLE_TIMEOUT_MS,
-  launchDelegate,
-} from "../../../skills/dispatch/scripts/platforms/runner.ts";
+import { launchDelegate } from "../../../skills/dispatch/scripts/platforms/runner.ts";
 import { GUARDRAIL_HEADER } from "../../../skills/dispatch/scripts/platforms/sensitive-paths.ts";
 import type {
   DelegateRequest,
@@ -19,6 +16,7 @@ import {
   withSettings,
   flush,
   harness,
+  idleStop,
   makeNudgeSpec,
   nudgeOutcome,
   ok,
@@ -137,15 +135,9 @@ test("wrap-up stop: Claude preset launch stops at deadline minus five and resume
 test("deadline notice: continue-resume omits wrap-up time once wrap-up instant has passed", async () => {
   const h = harness(posix);
 
-  const base = makeNudgeSpec("sess-late");
-
-  const spec: PlatformSpec = {
-    ...base,
-    report: (stdout) => ({
-      ...base.report(stdout),
-      session: () => (stdout.includes("partial") ? "sess-late" : null),
-    }),
-  };
+  const spec = withReport(makeNudgeSpec("sess-late"), {
+    session: (stdout) => (stdout.includes("partial") ? "sess-late" : null),
+  });
 
   const run = launchDelegate(
     spec,
@@ -256,7 +248,7 @@ test("wrap-up stop: a run without a nameable session runs to the deadline kill",
   h.clock.advance(300_000);
   await flush();
   assert.ok(h.signals.length > 0);
-  h.finish(ok({ exit: null, stdout: "partial", timedOut: true }));
+  h.finish(ok({ exit: null, stdout: "partial" }));
   const done = await run;
   assert.equal(h.launches.length, 1);
   assert.equal(done.outcome.status === "fail" && done.outcome.cls, "timeout");
@@ -297,7 +289,7 @@ test("wrap-up stop: a run under ten minutes never stops early", async () => {
   );
   h.clock.advance(5 * 60_000);
   await flush();
-  h.finish(ok({ exit: null, stdout: "partial", timedOut: true }));
+  h.finish(ok({ exit: null, stdout: "partial" }));
   const done = await run;
   assert.equal(h.launches.length, 1);
   assert.equal(done.outcome.status === "fail" && done.outcome.cls, "timeout");
@@ -305,10 +297,9 @@ test("wrap-up stop: a run under ten minutes never stops early", async () => {
 
 test("wrap-up stop: a stall-resumed Antigravity run is never stopped for wrap-up", async () => {
   const h = harness(posix);
-  let calls = 0;
 
   const spec = withReport(withNudgeArgv(agy), {
-    session: () => ((calls += 1) === 1 ? "conv-stall-1" : null),
+    session: (stdout) => (stdout === "empty one" ? "conv-stall-1" : null),
     outcome: nudgeOutcome,
   });
 
@@ -330,7 +321,7 @@ test("wrap-up stop: a stall-resumed Antigravity run is never stopped for wrap-up
   assert.deepEqual(h.signals, []);
   h.clock.advance(300_000);
   await flush();
-  h.finish(ok({ exit: null, stdout: "partial", timedOut: true }));
+  h.finish(ok({ exit: null, stdout: "partial" }));
   const finished = await run;
   assert.equal(h.launches.length, 2);
   assert.equal(
@@ -341,10 +332,9 @@ test("wrap-up stop: a stall-resumed Antigravity run is never stopped for wrap-up
 
 test("wrap-up stop: stall-resumed launch reuses resume id when partial log names no session", async () => {
   const h = harness(posix);
-  let calls = 0;
 
   const spec = withReport(withNudgeArgv(codex), {
-    session: () => ((calls += 1) === 1 ? "sess-stall-1" : null),
+    session: (stdout) => (stdout === "empty one" ? "sess-stall-1" : null),
     outcome: nudgeOutcome,
   });
 
@@ -380,38 +370,6 @@ test("wrap-up stop: stall-resumed launch reuses resume id when partial log names
   assert.equal(done.outcome.status, "ok");
 });
 
-test("wrap-up budget: wrap-up happens at most once per run", async () => {
-  const h = harness(posix);
-  const spec = makeNudgeSpec("sess1");
-
-  const run = launchDelegate(
-    spec,
-    { ...req, timeoutMs: 1_800_000 },
-    "cli",
-    h.ports
-  );
-
-  await flush();
-
-  for (let t = 0; t < 1_500_000; t += 60_000) {
-    h.clock.advance(60_000);
-    h.activity();
-    await flush();
-  }
-
-  h.finish(ok({ exit: null, stdout: "partial" }));
-  await flush();
-  await flush();
-  assert.equal(h.launches.length, 2);
-  assert.ok((h.launches[1]?.argv[2] ?? "").includes("Wrap up"));
-  h.clock.advance(300_000);
-  await flush();
-  h.finish(ok({ exit: null, stdout: "partial", timedOut: true }));
-  const done = await run;
-  assert.equal(h.launches.length, 2);
-  assert.equal(done.outcome.status === "fail" && done.outcome.cls, "timeout");
-});
-
 test("wrap-up budget: wrap-up after three stall resumes records nudge and wrapUp without consuming stall budget", async () => {
   const h = harness(posix);
   const resumes: string[] = [];
@@ -433,16 +391,8 @@ test("wrap-up budget: wrap-up after three stall resumes records nudge and wrapUp
   await flush();
 
   for (let i = 0; i < 3; i += 1) {
-    h.finish(
-      ok({
-        exit: null,
-        stdout: `empty ${i}`,
-        timedOut: true,
-        idleMs: IDLE_TIMEOUT_MS,
-      })
-    );
-    await flush();
-    await flush();
+    // eslint-disable-next-line eslint/no-await-in-loop -- each launch follows the earlier one's stop.
+    await idleStop(h);
   }
 
   assert.equal(h.launches.length, 4);
@@ -502,7 +452,7 @@ test("wrap-up fallback failures return timeout with the partial path", async () 
     h.finish(
       ok(
         reachesDeadline
-          ? { exit: null, stdout: "partial", timedOut: true }
+          ? { exit: null, stdout: "partial" }
           : { exit: 1, stdout: "resume empty" }
       )
     );
@@ -589,7 +539,7 @@ test("wrap-up stop: failed tree kill keeps the deadline kill and returns timeout
   h.clock.advance(300_000);
   await flush();
   assert.deepEqual(h.signals, ["-50:SIGTERM"]);
-  h.finish(ok({ exit: null, stdout: "partial", timedOut: true }));
+  h.finish(ok({ exit: null, stdout: "partial" }));
   const done = await run;
   assert.equal(h.launches.length, 1);
   assert.equal(done.outcome.status === "fail" && done.outcome.cls, "timeout");

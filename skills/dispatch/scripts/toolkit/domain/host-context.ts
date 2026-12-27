@@ -1,12 +1,15 @@
-import type {
-  CauseGroup,
-  ContextCause,
-  ContextMessage,
-} from "../../lib/usage/store.ts";
+import type { ContextCause, ContextMessage } from "../../lib/usage/store.ts";
 import { COMPONENTS } from "./components.ts";
 import { isToolAction } from "./tool-actions.ts";
 
-export type ContextGroup = CauseGroup | "own-output";
+type ContextGroup =
+  | "dispatch-rules"
+  | "toolkit-results"
+  | "other-tool-results"
+  | "agent-replies"
+  | "user-messages"
+  | "mixed-or-unknown"
+  | "own-output";
 
 export interface ContextRow {
   group: ContextGroup;
@@ -22,36 +25,54 @@ export interface ContextSources {
   rewritten: number;
 }
 
-const ALLOWED_NAMES: Partial<Record<CauseGroup, (name: string) => boolean>> = {
-  "toolkit-results": isToolAction,
-  "dispatch-rules": (name) => COMPONENTS.has(name),
+type Label = Pick<ContextRow, "group" | "name">;
+
+const DISPATCH_SKILL = /(?:^|:)dispatch(?:-[a-z]+)*$/u;
+
+const TOOLKIT_CALL =
+  /dispatch\.ts["']?\s+(?<tool>[a-z][a-z-]*)\s+(?<action>[a-z][a-z-]*)/u;
+
+// A shipped rule file below a skill folder of Dispatch or a captured controller folder, with `/` separators.
+const RULE_FILE =
+  /(?:^|[\s"'=/])(?:dispatch(?:-[a-z]+)*|controller\/[0-9a-f]{40,64})\/(?<file>references\/[\w./-]+?\.md|SKILL\.md)(?![\w-])/u;
+
+const KIND_GROUPS: Readonly<Record<ContextCause["kind"], ContextGroup>> = {
+  "tool-result": "other-tool-results",
+  "agent-reply": "agent-replies",
+  "user-message": "user-messages",
+  other: "mixed-or-unknown",
 };
 
-interface Share {
-  group: CauseGroup;
-  name?: string | undefined;
-  textLength: number;
-}
-
-/** A name outside its allow-list can be user text, so its cause counts as another tool's result. */
-const labelOf = ({ group, name }: ContextCause) => {
-  const allowed = ALLOWED_NAMES[group];
-
-  if (!allowed) {
-    return { group, name: undefined };
+/** What a cause brought in from Dispatch. Its texts can hold user text, so a name is only one that Dispatch ships. */
+const dispatchLabel = ({
+  skill = "",
+  target = "",
+}: ContextCause): Label | undefined => {
+  if (DISPATCH_SKILL.test(skill)) {
+    return { group: "dispatch-rules", name: "SKILL.md" };
   }
 
-  return name !== undefined && allowed(name)
-    ? { group, name }
-    : { group: "other-tool-results" as const, name: undefined };
+  const call = TOOLKIT_CALL.exec(target)?.groups;
+
+  if (call) {
+    const name = `${call["tool"]} ${call["action"]}`;
+
+    return isToolAction(name) ? { group: "toolkit-results", name } : undefined;
+  }
+
+  const file = RULE_FILE.exec(target.replaceAll("\\", "/"))?.groups?.["file"];
+
+  return file !== undefined && COMPONENTS.has(file)
+    ? { group: "dispatch-rules", name: file }
+    : undefined;
 };
 
 /** One share per row that the causes of a message name. */
-const sharesOf = (causes: readonly ContextCause[]): Share[] => {
-  const shares = new Map<string, Share>();
+const sharesOf = (causes: readonly ContextCause[]) => {
+  const shares = new Map<string, Label & { textLength: number }>();
 
   for (const cause of causes) {
-    const label = labelOf(cause);
+    const label = dispatchLabel(cause) ?? { group: KIND_GROUPS[cause.kind] };
     const key = JSON.stringify([label.group, label.name]);
     const share = shares.get(key) ?? { ...label, textLength: 0 };
     share.textLength += cause.textLength;

@@ -1,8 +1,7 @@
 // Reads the story file of a session and judges it against the delivered diff and the records.
-import fs from "node:fs";
 import path from "node:path";
 
-import { nodeErrorCode } from "../lib/fs-ext.ts";
+import { readTextIfPresent } from "../lib/node-fs-ext.ts";
 import { planStem, storyName } from "../lib/session-paths.ts";
 import { ToolError } from "../lib/tool-error.ts";
 import { deliveredDiff } from "./delivered-diff.ts";
@@ -259,18 +258,6 @@ const workDiff = async (
 
 // SECTION: story
 
-const readSource = (file: string) => {
-  try {
-    return fs.readFileSync(file, "utf-8");
-  } catch (error) {
-    if (nodeErrorCode(error) !== "ENOENT") {
-      throw error;
-    }
-
-    return null;
-  }
-};
-
 /** Without content there is no diff and no tree, so a story counts by its form. */
 export const storyState = async (
   ctx: Context,
@@ -299,7 +286,7 @@ export const storyState = async (
       ? await workDiff(ctx, state, content, history)
       : { files: [], shared: [], commits: history?.commits ?? [] };
 
-  const source = readSource(file);
+  const source = readTextIfPresent(file);
 
   const common = { path: file, ids, proofs, ...work };
 

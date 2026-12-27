@@ -975,7 +975,12 @@ test("subagent spans: a subagent that names a launched file reports its first an
     ).subagentSpans;
 
   assert.deepEqual(read([{ role: "reviewer", file: briefDigest(file) }]), [
-    { files: [briefDigest(file)], startMs: 2000, endMs: 2600 },
+    {
+      actor: "1",
+      files: [briefDigest(file)],
+      startMs: 2000,
+      endMs: 2600,
+    },
   ]);
   assert.equal(read([]), undefined);
 });

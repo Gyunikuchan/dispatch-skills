@@ -15,21 +15,6 @@ import {
 } from "../../helpers/ledger-setup.ts";
 import { landed, row, same, world } from "./helpers/delivery-world.ts";
 
-const copy = (from: string, to: string) => {
-  fs.mkdirSync(to, { recursive: true });
-
-  for (const entry of fs.readdirSync(from, { withFileTypes: true })) {
-    const source = path.join(from, entry.name);
-    const target = path.join(to, entry.name);
-
-    if (entry.isDirectory()) {
-      copy(source, target);
-    } else {
-      fs.writeFileSync(target, fs.readFileSync(source));
-    }
-  }
-};
-
 describe("worktree cleanup on the Git model", () => {
   it("removes a landed writer, releases its candidate ref and keeps the open integration", async () => {
     const { w, writer } = await landed();
@@ -658,7 +643,7 @@ describe("worktree cleanup on the Git model", () => {
     assert.ok(!(await w.isRegistered(w.integration)));
   });
 
-  it("keeps a worktree whose recovery sibling holds the caller working directory", async (t) => {
+  it("keeps a worktree whose recovery sibling holds the caller working directory", async () => {
     const { w } = await landed();
 
     await w.deliver();
@@ -668,8 +653,7 @@ describe("worktree cleanup on the Git model", () => {
       `.${path.basename(w.integration)}.cleanup-recovery`
     );
 
-    copy(w.integration, recovery);
-    fs.rmSync(w.integration, { recursive: true, force: true });
+    fs.renameSync(w.integration, recovery);
     w.f.deps.cwd = () => path.join(recovery, "src");
 
     const partial = await w.cleanup();
@@ -694,35 +678,13 @@ describe("worktree cleanup on the Git model", () => {
           : options
       );
 
-    // The memory FS cannot rename a directory, so the mock moves it entry by entry.
-    const original = fs.renameSync;
+    w.f.deps.cwd = () => w.root;
 
-    const rename = t.mock.method(
-      fs,
-      "renameSync",
-      (from: fs.PathLike, to: fs.PathLike) => {
-        if (!fs.statSync(from).isDirectory()) {
-          original(from, to);
+    const retry = await w.cleanup();
 
-          return;
-        }
-
-        copy(from.toString(), path.resolve(to.toString()));
-        fs.rmSync(from.toString(), { recursive: true, force: true });
-      }
-    );
-
-    try {
-      w.f.deps.cwd = () => w.root;
-
-      const retry = await w.cleanup();
-
-      assert.equal(retry.exit, 0, JSON.stringify(retry));
-      assert.ok(!fs.existsSync(w.integration));
-      assert.ok(!fs.existsSync(recovery));
-    } finally {
-      rename.mock.restore();
-    }
+    assert.equal(retry.exit, 0, JSON.stringify(retry));
+    assert.ok(!fs.existsSync(w.integration));
+    assert.ok(!fs.existsSync(recovery));
   });
 
   it("removes the other worktrees while a remnant is locked, and the remnant and its refs after the release", async (t) => {
@@ -868,17 +830,10 @@ describe("worktree cleanup on the Git model", () => {
     let refused = false;
     const original = fs.renameSync;
 
-    // The memory FS cannot rename a directory, so the mock moves it entry by entry.
     const rename = t.mock.method(
       fs,
       "renameSync",
       (from: fs.PathLike, to: fs.PathLike) => {
-        if (!fs.statSync(from).isDirectory()) {
-          original(from, to);
-
-          return;
-        }
-
         const target = path.resolve(to.toString());
         const source = path.basename(from.toString());
 
@@ -896,8 +851,7 @@ describe("worktree cleanup on the Git model", () => {
           }
         }
 
-        copy(from.toString(), target);
-        fs.rmSync(from.toString(), { recursive: true, force: true });
+        original(from, to);
       }
     );
 

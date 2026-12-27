@@ -248,7 +248,6 @@ const okResult: ProcessResult = {
   stdout: '{"result":"ok","session_id":"s1"}',
   stderrTail: "",
   durationMs: 1,
-  timedOut: false,
   truncated: false,
 };
 

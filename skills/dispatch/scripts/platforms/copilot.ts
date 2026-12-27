@@ -83,7 +83,7 @@ const copilotSession = (stdout: string, ids: AttemptIds) => {
   }
 
   if (
-    (ids.idleMs !== undefined || ids.wrapUpStop === true) &&
+    ids.stoppedEarly === true &&
     stdout.trim() !== "" &&
     hasText(ids.sessionPreset)
   ) {
@@ -167,7 +167,7 @@ export const copilot: SpecOf<"copilot"> = {
   },
   modeCascadeOn: ["quota"],
 
-  // NOTE: a preset id alone proves nothing; only an idle kill after streamed output reports it.
+  // NOTE: a preset id alone proves nothing; only an early stop after streamed output reports it.
   presetsSession: true,
   argv: (req) => [
     req.binary,

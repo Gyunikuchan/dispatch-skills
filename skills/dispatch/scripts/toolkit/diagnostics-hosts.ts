@@ -306,10 +306,7 @@ interface HostRun {
   launches: LaunchScope;
   parentLaunches: LaunchScope | undefined;
   /** `host` is the platform that ran the render, when it was detected. */
-  renders: {
-    marks: readonly (RenderMark & { host?: string | undefined })[];
-    launches: LaunchScope;
-  };
+  renderMarks: readonly (RenderMark & { host?: string | undefined })[];
   excludeWindows: readonly HostWindow[] | undefined;
   roundPhases: readonly PhaseMilestone[];
 }
@@ -335,15 +332,12 @@ const readHostSessions = (
       })),
       launches: run.launches,
       parentLaunches: run.parentLaunches,
-      renders: {
-        launches: run.renders.launches,
-        // A mark without a host id belongs to the rendering host's session.
-        marks: run.renders.marks.filter(
-          ({ host, hostId }) =>
-            (host === undefined || host === session.platform) &&
-            (hostId !== undefined || session.kind === "env")
-        ),
-      },
+      // A mark without a host id belongs to the rendering host's session.
+      renderMarks: run.renderMarks.filter(
+        ({ host, hostId }) =>
+          (host === undefined || host === session.platform) &&
+          (hostId !== undefined || session.kind === "env")
+      ),
       excludeWindows: run.excludeWindows,
       // NOTE: the rendering host's model variables name no model of another host session.
       ...(session.kind === "known" && session.id !== undefined

@@ -451,9 +451,15 @@ export const ceilingOptions = (review: string) =>
     decision === "grant" || isArtifactReview(review) ? [option] : []
   );
 
-const ORCHESTRATOR_RULINGS = [
-  { subject: DEVIATION_SUBJECT, outcome: "accepted" },
-  { subject: INSPECTION_SUBJECT, outcome: "met" },
+/** The subject families whose outcomes are closed. A `late-fix:` ruling stores any outcome; its reader warns. */
+const RULING_FAMILIES = [
+  { subject: VERIFICATION_SUBJECT, outcomes: RULINGS },
+  { subject: REVIEW_SUBJECT, outcomes: RULINGS },
+  // The append warns about a malformed concern subject instead of refusing it.
+  { subject: CONCERN_SUBJECT, outcomes: RULINGS, storesMalformed: true },
+  { subject: STEP_BACK_SUBJECT, outcomes: STEP_BACK_OUTCOMES },
+  { subject: DEVIATION_SUBJECT, outcomes: ["accepted"] },
+  { subject: INSPECTION_SUBJECT, outcomes: ["met"] },
 ] as const;
 
 // SECTION: Cross-field rules
@@ -550,36 +556,18 @@ const checkRuling = (data: JsonObject) => {
   const subject: unknown = data["subject"];
   const review = REVIEW_SUBJECT.has(subject);
   const acceptedReview = review && data["ruling"] === "accepted";
-  const verification = VERIFICATION_SUBJECT.has(subject);
 
-  if (verification && VERIFICATION_SUBJECT.parse(subject) === null) {
-    invalid("data.subject", VERIFICATION_SUBJECT.grammar);
-  }
+  const family = RULING_FAMILIES.find((row) => row.subject.has(subject));
 
-  if (review && REVIEW_SUBJECT.parse(subject) === null) {
-    invalid("data.subject", REVIEW_SUBJECT.grammar);
-  }
-
-  if (review || verification || CONCERN_SUBJECT.has(subject)) {
-    choice(...RULINGS).parse(data["ruling"], "data.ruling");
-  }
-
-  if (STEP_BACK_SUBJECT.has(subject)) {
-    if (STEP_BACK_SUBJECT.parse(subject) === null) {
-      invalid("data.subject", STEP_BACK_SUBJECT.grammar);
+  if (family) {
+    if (
+      !("storesMalformed" in family) &&
+      family.subject.parse(subject) === null
+    ) {
+      invalid("data.subject", family.subject.grammar);
     }
 
-    choice(...STEP_BACK_OUTCOMES).parse(data["ruling"], "data.ruling");
-  }
-
-  for (const { subject: form, outcome } of ORCHESTRATOR_RULINGS) {
-    if (form.has(subject)) {
-      if (form.parse(subject) === null) {
-        invalid("data.subject", form.grammar);
-      }
-
-      choice(outcome).parse(data["ruling"], "data.ruling");
-    }
+    choice(...family.outcomes).parse(data["ruling"], "data.ruling");
   }
 
   if ("tree" in data && !INSPECTION_SUBJECT.has(subject)) {

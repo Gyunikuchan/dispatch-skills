@@ -13,6 +13,7 @@ import {
 import { appendOne } from "../helpers/append-one.ts";
 import { runRepoCli } from "./helpers/repo-cli.ts";
 import { toolkitRepo } from "./helpers/toolkit-repo.ts";
+import type { ToolkitRepo } from "./helpers/toolkit-repo.ts";
 
 // Every payload flag reads stdin through input.ts (unit cases in input.test.ts); one real pipe proves the process stdin bytes.
 test("a payload of - reads the bytes of a real pipe, without its BOM", async () => {
@@ -42,10 +43,7 @@ test("a payload of - reads the bytes of a real pipe, without its BOM", async () 
 });
 
 // The recorded plan paths stay relative, so each case varies only the spec path.
-const bindSpec = async (
-  r: Awaited<ReturnType<typeof toolkitRepo>>,
-  spec: string
-) =>
+const bindSpec = async (r: ToolkitRepo, spec: string) =>
   await appendOne(
     r.session,
     {
@@ -57,8 +55,7 @@ const bindSpec = async (
     nodeDeps()
   );
 
-const storedSpec = (r: Awaited<ReturnType<typeof toolkitRepo>>) =>
-  binding(foldLedger(r.session))?.spec;
+const storedSpec = (r: ToolkitRepo) => binding(foldLedger(r.session))?.spec;
 
 const swapDriveCase = (file: string) =>
   (/^[A-Z]/u.test(file)

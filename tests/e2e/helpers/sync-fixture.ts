@@ -7,11 +7,10 @@ import { appendRecords } from "../../../skills/dispatch/scripts/toolkit/ledger-a
 import { FILE_PLAN } from "../../helpers/artifacts.ts";
 import { writeFile } from "../../helpers/files.ts";
 import { narrow, text, withFields } from "../../helpers/guards.ts";
-import { head, landTask } from "./delivery-run.ts";
+import { head, integrationHead, landTask } from "./delivery-run.ts";
 import { snapshot } from "./repo-snapshot.ts";
 import { toolkitRepo } from "./toolkit-repo.ts";
-
-export type Repo = Awaited<ReturnType<typeof toolkitRepo>>;
+import type { ToolkitRepo } from "./toolkit-repo.ts";
 
 export const base = {
   "keep.txt": "keep\n",
@@ -40,10 +39,7 @@ export const prepared = async (
   return r;
 };
 
-export const integrationHead = (r: Repo) =>
-  r.git(["rev-parse", "HEAD"], r.integration);
-
-export const callerState = (r: Pick<Repo, "git">) => ({
+export const callerState = (r: Pick<ToolkitRepo, "git">) => ({
   head: head(r),
   ref: r.git(["rev-parse", "--abbrev-ref", "HEAD"]),
   index: r.git(["ls-files", "--stage"]),
@@ -52,7 +48,7 @@ export const callerState = (r: Pick<Repo, "git">) => ({
 });
 
 export const resolveInIntegration = (
-  r: Repo,
+  r: ToolkitRepo,
   files: Record<string, string>
 ) => {
   for (const [name, content] of Object.entries(files)) {
@@ -61,23 +57,23 @@ export const resolveInIntegration = (
   }
 };
 
-export const unmerged = (r: Repo) =>
+export const unmerged = (r: ToolkitRepo) =>
   r
     .git(["diff", "--name-only", "--diff-filter=U"], r.integration)
     .split("\n")
     .filter(Boolean);
 
-export const parentsOf = (r: Repo, commit: string) =>
+export const parentsOf = (r: ToolkitRepo, commit: string) =>
   r.git(["rev-list", "--parents", "-n", "1", commit], r.integration).split(" ");
 
-export const checked = async (r: Pick<Repo, "run">) => {
+export const checked = async (r: Pick<ToolkitRepo, "run">) => {
   const run = await r.run(["check", "run"]);
 
   assert.equal(run.exit, 0, JSON.stringify(run));
 };
 
 export const noteSyncReview = async (
-  r: Pick<Repo, "deps">,
+  r: Pick<ToolkitRepo, "deps">,
   session: string,
   merge: string
 ) => {
@@ -95,7 +91,10 @@ export const noteSyncReview = async (
   );
 };
 
-export const repair = async (r: Repo, files: Record<string, string | null>) => {
+export const repair = async (
+  r: ToolkitRepo,
+  files: Record<string, string | null>
+) => {
   for (const [name, content] of Object.entries(files)) {
     const file = path.join(r.integration, name);
 
@@ -113,7 +112,7 @@ export const repair = async (r: Repo, files: Record<string, string | null>) => {
   return integrationHead(r);
 };
 
-export const syncBrief = async (r: Repo) => {
+export const syncBrief = async (r: ToolkitRepo) => {
   const result = await r.run(["brief", "fix-review-lite"]);
 
   assert.equal(result.exit, 0, JSON.stringify(result));

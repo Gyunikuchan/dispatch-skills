@@ -22,6 +22,7 @@ import type {
   ReviewChoiceFacts,
   RunFacts,
 } from "../../../skills/dispatch/scripts/toolkit/domain/diagnostics-facts.ts";
+import { serializeDiagnostics } from "../../../skills/dispatch/scripts/toolkit/domain/diagnostics-json.ts";
 import { renderDiagnostics } from "../../../skills/dispatch/scripts/toolkit/domain/diagnostics-render.ts";
 import { normalizeUsage } from "../../../skills/dispatch/scripts/toolkit/domain/diagnostics-usage.ts";
 import { formatDuration } from "../../../skills/dispatch/scripts/toolkit/domain/format.ts";
@@ -180,7 +181,7 @@ test("Copilot qualified models survive public collection gates rendering and exa
 
   assert.ok(pricer);
   assert.ok(
-    unitsOf(facts, pricer).every(
+    unitsOf(facts, pricer, 1).every(
       (u) =>
         pricedOf(u.cost)?.high === 140 &&
         pricedOf(u.cost).rateBasis?.match === "qualified"
@@ -2156,7 +2157,7 @@ test("the pair writer compares with earlier reports, and one that it cannot read
 
     fs.mkdirSync(folder, { recursive: true });
     writeJson(path.join(folder, "diagnostics.json"), {
-      schemaVersion: 7,
+      schemaVersion: serializeDiagnostics({ truncated: true }).schemaVersion,
       truncated: false,
       provenance: {
         startedAt: { state: "value", value: "2026-12-01T00:00:00.000Z" },

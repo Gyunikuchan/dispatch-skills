@@ -4,7 +4,7 @@ import { isFailureClass } from "../../lib/failure-class.ts";
 import { hasText } from "../../lib/json.ts";
 import type { Pricer } from "../../lib/pricing.ts";
 import type { CostCoverage } from "./cost-coverage.ts";
-import { costCoverage } from "./cost-coverage.ts";
+import { costCoverage, hasPartialCaptures } from "./cost-coverage.ts";
 import type { InvocationFacts, RunFacts } from "./diagnostics-facts.ts";
 import type {
   CostValue,
@@ -13,6 +13,7 @@ import type {
   CountValue,
   RecoveryValues,
 } from "./diagnostics-types.ts";
+import { isLaunchedCli, isQuotaRefusal } from "./launch-facts.ts";
 import { phaseName, reviewSubjectKey } from "./phase-names.ts";
 import {
   UNAVAILABLE_COUNT,
@@ -24,7 +25,7 @@ import {
   countCell,
   midOf,
 } from "./report-values.ts";
-import { sum, isLaunchedCli, isQuotaRefusal } from "./usage-math.ts";
+import { sum } from "./usage-math.ts";
 import { costsOf, hasPartialCost, priceUnit } from "./usage-units.ts";
 import type { Unit, PricedRun } from "./usage-units.ts";
 
@@ -248,7 +249,7 @@ const reviewChurnOf = (
 const recoveryCoverageOf = (
   runs: readonly RunFacts[]
 ): RecoveryValues["coverage"] => {
-  if (runs.some((run) => run.collection.partial > 0)) {
+  if (hasPartialCaptures(runs)) {
     return "partial";
   }
 

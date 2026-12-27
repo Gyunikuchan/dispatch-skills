@@ -26,6 +26,7 @@ import {
 } from "../helpers/guards.ts";
 import { skillCopyEnv } from "./helpers/repo-cli.ts";
 import { toolkitRepo } from "./helpers/toolkit-repo.ts";
+import type { ToolkitRepo } from "./helpers/toolkit-repo.ts";
 
 const isRow = withFields({ seq: numeric, key: text });
 
@@ -66,15 +67,13 @@ const sequenceRows = (session: string, view: string, prefix: string) =>
     }))
     .toSorted((a, b) => a.seq - b.seq);
 
-type Repo = Awaited<ReturnType<typeof toolkitRepo>>;
-
 const writeJson = (file: string, value: unknown) => {
   fs.writeFileSync(file, JSON.stringify(value));
 
   return file;
 };
 
-const appendFile = (f: Repo, name: string, value: unknown) =>
+const appendFile = (f: ToolkitRepo, name: string, value: unknown) =>
   writeJson(path.join(f.session, `${name}.json`), value);
 
 // SQLite names these side files; a closed connection leaves none beside the database.

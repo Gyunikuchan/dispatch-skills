@@ -2,9 +2,9 @@ import { hasText } from "../../lib/json.ts";
 import type { InvocationFacts, RunFacts } from "./diagnostics-facts.ts";
 import type { InvocationRowValues } from "./diagnostics-types.ts";
 import { DASH } from "./format.ts";
+import { launchTotalsOf } from "./launch-facts.ts";
 import { phaseName, reviewSubjectKey } from "./phase-names.ts";
 import { countCell, textOf } from "./report-values.ts";
-import { launchTotalsOf } from "./usage-math.ts";
 
 const platformOf = (i: InvocationFacts) => {
   if (i.surface === "native") {

@@ -1,7 +1,7 @@
 import type { CliDeps } from "../../../skills/dispatch/scripts/toolkit/handler.ts";
 import { readJson } from "../../helpers/guards.ts";
+import { CLEAN } from "../../helpers/review-fixture.ts";
 import { isRoundFile } from "../../helpers/session-results.ts";
-import { CLEAN } from "./e2e.ts";
 import { toolkitRepo } from "./toolkit-repo.ts";
 
 /** A toolkit repository whose review platforms are off until the test marks them live; a live one has the CLI mode. */
@@ -21,7 +21,7 @@ export const cleanReviewer: CliDeps["delegate"] = async () => {
   await Promise.resolve();
 
   return {
-    outcome: { status: "ok", text: JSON.stringify(CLEAN), sessionId: null },
+    outcome: { status: "ok", text: CLEAN, sessionId: null },
     invocations: [],
   };
 };

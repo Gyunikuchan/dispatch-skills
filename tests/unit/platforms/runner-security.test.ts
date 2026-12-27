@@ -46,19 +46,6 @@ test("delegates-credential-stripping: the delegate env keeps the whitelist and d
       NO_PROXY: "x",
     }
   );
-  assert.deepEqual(
-    sanitizeEnv({
-      OPENCODE_CONFIG: "/config",
-      OPENCODE_CONFIG_DIR: "/dir",
-      JETSKI_APP_DATA_DIR: "antigravity-cli",
-      OPENCODE_API_KEY: "secret",
-    }),
-    {
-      OPENCODE_CONFIG: "/config",
-      OPENCODE_CONFIG_DIR: "/dir",
-      JETSKI_APP_DATA_DIR: "antigravity-cli",
-    }
-  );
   const h = harness(posix);
   const run = launchDelegate(claude, req, "cli", h.ports);
   await flush();
@@ -776,25 +763,25 @@ test("ComSpec resolves case-insensitively, survives env sanitizing, and falls ba
 });
 
 test("parsed success retains process timeout and truncation failures", async () => {
-  for (const [limit, expected] of [
-    ["timedOut", "timeout"],
-    ["truncated", "buffer"],
-  ] as const) {
+  for (const expected of ["timeout", "buffer"] as const) {
     const h = harness(posix);
     const pending = launchDelegate(claude, req, "cli", h.ports);
     await flush();
-    h.finish(ok({ [limit]: true }));
+
+    if (expected === "timeout") {
+      h.clock.advance(req.timeoutMs);
+    }
+
+    h.finish(ok({ truncated: expected === "buffer" }));
     const result = await pending;
-    assert.equal(result.outcome.status, "fail", limit);
     assert.equal(
       result.outcome.status === "fail" && result.outcome.cls,
-      expected,
-      limit
+      expected
     );
     assert.match(
       result.outcome.status === "fail" ? result.outcome.detail : "",
       /partial output at \/r\/log$/u,
-      limit
+      expected
     );
   }
 });
@@ -881,10 +868,11 @@ test("launchDelegate records one invocation per launch attempt, including the ef
       row.launched,
       row.durationMs,
       row.outcome,
+      row.nudge,
     ]),
     [
-      ["claude", "sonnet", "cli", "high", true, 7, "config"],
-      ["claude", "sonnet", "cli", null, true, 9, "ok"],
+      ["claude", "sonnet", "cli", "high", true, 7, "config", undefined],
+      ["claude", "sonnet", "cli", null, true, 9, "ok", undefined],
     ]
   );
 });

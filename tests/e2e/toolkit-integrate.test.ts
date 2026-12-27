@@ -5,25 +5,19 @@ import { describe, it } from "node:test";
 
 import type { CliDeps } from "../../skills/dispatch/scripts/toolkit/handler.ts";
 import { integrate } from "../../skills/dispatch/scripts/toolkit/integrate.ts";
-import { foldLedger } from "../../skills/dispatch/scripts/toolkit/ledger.ts";
 import { submit } from "../../skills/dispatch/scripts/toolkit/writers.ts";
 import { FILE_PLAN } from "../helpers/artifacts.ts";
 import { listOf, narrow, text, withFields } from "../helpers/guards.ts";
 import { crashAt } from "../helpers/session-call.ts";
 import { taskStep } from "../helpers/task-step.ts";
+import { integrationHead, rows } from "./helpers/delivery-run.ts";
 import { toolkitRepo } from "./helpers/toolkit-repo.ts";
+import type { ToolkitRepo } from "./helpers/toolkit-repo.ts";
 
 const SPECIAL = "src/fïle.ts";
 
-type Repo = Awaited<ReturnType<typeof toolkitRepo>>;
-
-const rows = (r: Repo, phase: string) =>
-  foldLedger(r.session).records.filter(
-    (record) => record.kind === "integrate" && record.data.phase === phase
-  );
-
 const candidate = async (
-  r: Repo,
+  r: ToolkitRepo,
   task = "T1",
   content = "writer\n",
   written?: Record<string, string>
@@ -52,7 +46,7 @@ const candidate = async (
 
 // Runs only the integrate step of `worktree land` so a conflict it leaves is the state an older version left for continue and abort.
 const integrateStep = async (
-  r: Repo,
+  r: ToolkitRepo,
   task: string,
   { hook, ackStale }: { hook?: CliDeps["hook"]; ackStale?: string } = {}
 ) =>
@@ -86,7 +80,7 @@ describe("toolkit integrate step", () => {
 
     assert.equal(unpicked.exit, 2);
 
-    const start = r.git(["rev-parse", "HEAD"], r.integration);
+    const start = integrationHead(r);
 
     broken = "";
 
@@ -113,14 +107,14 @@ describe("toolkit integrate step", () => {
     );
     assert.equal(rows(r, "done").length, 0);
 
-    const head = r.git(["rev-parse", "HEAD"], r.integration);
+    const head = integrationHead(r);
 
     broken = "";
 
     const recovered = await integrateStep(r, "T1");
 
     assert.equal(recovered.exit, 0, JSON.stringify(recovered.output));
-    assert.equal(r.git(["rev-parse", "HEAD"], r.integration), head);
+    assert.equal(integrationHead(r), head);
     assert.equal(rows(r, "done").length, 1);
   });
 

@@ -11,7 +11,7 @@ import {
   ready,
   ref,
 } from "./helpers/deliver-fixture.ts";
-import { rows, deliveredGuard, each } from "./helpers/delivery-run.ts";
+import { rows, deliveredGuard, each, head } from "./helpers/delivery-run.ts";
 import { deliver } from "./helpers/toolkit-repo.ts";
 
 describe("toolkit delivery recovery", () => {
@@ -50,7 +50,7 @@ describe("toolkit delivery recovery", () => {
 
         assert.equal(fired, 1, JSON.stringify(crash));
         assert.equal(crash.exit, 2);
-        assert.equal(r.git(["rev-parse", "HEAD"]), from);
+        assert.equal(head(r), from);
         assert.equal(rows(r, "committed").length, 0);
 
         if (boundary === "before-apply") {

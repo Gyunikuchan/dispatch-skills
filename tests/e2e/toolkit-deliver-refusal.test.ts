@@ -5,11 +5,15 @@ import { describe, it } from "node:test";
 
 import type { CliDeps } from "../../skills/dispatch/scripts/toolkit/handler.ts";
 import { caller, prepared, ready } from "./helpers/deliver-fixture.ts";
-import type { Repo } from "./helpers/deliver-fixture.ts";
 import { head, refused, rows } from "./helpers/delivery-run.ts";
 import { deliver } from "./helpers/toolkit-repo.ts";
+import type { ToolkitRepo } from "./helpers/toolkit-repo.ts";
 
-const refuses = async (r: Repo, reason: string, hook?: CliDeps["hook"]) => {
+const refuses = async (
+  r: ToolkitRepo,
+  reason: string,
+  hook?: CliDeps["hook"]
+) => {
   const file = path.join(r.root, "src/file.ts");
   const content = fs.readFileSync(file, "utf-8");
   const before = caller(r);
@@ -28,7 +32,7 @@ const refuses = async (r: Repo, reason: string, hook?: CliDeps["hook"]) => {
   }
 };
 
-const stage = (r: Repo) => {
+const stage = (r: ToolkitRepo) => {
   fs.writeFileSync(path.join(r.root, "keep.txt"), "staged");
   r.git(["add", "keep.txt"]);
 };

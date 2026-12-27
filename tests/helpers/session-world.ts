@@ -11,6 +11,7 @@ import { canonicalRepositoryRoot } from "../../skills/dispatch/scripts/lib/sessi
 import type { RunOutcome } from "../../skills/dispatch/scripts/platforms/types.ts";
 import type { Caller } from "./call-context.ts";
 import { stubDeps } from "./cli-deps.ts";
+import { writeFile } from "./files.ts";
 import { memoryFs } from "./memory-fs.ts";
 import { onRelease } from "./release.ts";
 import { okReply, scriptDelegate } from "./reporting-delegate.ts";
@@ -100,7 +101,7 @@ export const sessionFixture = ({
 
   const artifact = (name: string, source: string) => {
     const file = path.join(root, name);
-    fs.writeFileSync(file, source);
+    writeFile(file, source);
 
     return file;
   };

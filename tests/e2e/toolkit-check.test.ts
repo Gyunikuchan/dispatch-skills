@@ -5,6 +5,7 @@ import { test } from "node:test";
 
 import { foldLedger } from "../../skills/dispatch/scripts/toolkit/ledger.ts";
 import { crashAt } from "../helpers/session-call.ts";
+import { head, integrationHead } from "./helpers/delivery-run.ts";
 import { toolkitRepo } from "./helpers/toolkit-repo.ts";
 
 test("moves an unused checkout to a moved caller once, also after a stop between the branch move and its record", async () => {
@@ -15,7 +16,7 @@ test("moves an unused checkout to a moved caller once, also after a stop between
     f.git(["add", name]);
     f.git(["commit", "-m", name]);
 
-    return f.git(["rev-parse", "HEAD"]);
+    return head(f);
   };
 
   const openings = () =>
@@ -32,7 +33,7 @@ test("moves an unused checkout to a moved caller once, also after a stop between
   const stopped = await f.run(["check", "run"], crashAt("refresh:after-move"));
 
   assert.equal(stopped.exit, 2);
-  assert.equal(f.git(["rev-parse", "HEAD"], f.integration), moved);
+  assert.equal(integrationHead(f), moved);
   assert.equal(openings().length, 1);
 
   const rerun = await f.run(["check", "run"]);

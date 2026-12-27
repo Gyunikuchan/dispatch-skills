@@ -5,7 +5,13 @@ import { describe, it } from "node:test";
 
 import { crashAt } from "../helpers/session-call.ts";
 import { deliverCommit, noCommit, ready } from "./helpers/deliver-fixture.ts";
-import { rows, tree, refused, gitHook } from "./helpers/delivery-run.ts";
+import {
+  rows,
+  integrationHead,
+  tree,
+  refused,
+  gitHook,
+} from "./helpers/delivery-run.ts";
 import { ruleFixesUnaffected } from "./helpers/toolkit-repo.ts";
 
 describe("worktree deliver caller index", { concurrency: true }, () => {
@@ -63,7 +69,7 @@ describe("worktree deliver caller index", { concurrency: true }, () => {
     assert.equal(repaired.exit, 0, JSON.stringify(repaired));
     await ruleFixesUnaffected(r);
 
-    const next = r.git(["rev-parse", "HEAD"], w);
+    const next = integrationHead(r);
 
     assert.notEqual(next, source);
 

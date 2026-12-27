@@ -223,7 +223,6 @@ export const nodeProcess: ProcessPort = {
           stdout: Buffer.concat(chunks).toString("utf-8"),
           stderrTail: (stderr + extra).slice(-STDERR_TAIL),
           durationMs: Number((process.hrtime.bigint() - started) / 1_000_000n),
-          timedOut: false,
           truncated,
         });
       };

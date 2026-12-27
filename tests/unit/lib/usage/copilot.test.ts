@@ -269,6 +269,7 @@ test("Copilot live copies and root spawning tasks preserve mixed configuration",
           {
             model: "other/model",
             reasoningEffort: "max",
+            cacheWriteTokens: null,
             copilotUsage: { totalNanoAiu: -1 },
             cost: 2,
             aiCreditsStatus: "complete",
