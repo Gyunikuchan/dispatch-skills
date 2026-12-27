@@ -20,7 +20,7 @@ import type {
 import { DASH, formatDuration, pct, num } from "./format.ts";
 import type { HostUsageFacts } from "./host-usage.ts";
 import { attemptIdOf } from "./invocation-rows.ts";
-import { isLaunchedCli, measured } from "./launch-facts.ts";
+import { isLaunchedCli, isQuotaRefusal, measured } from "./launch-facts.ts";
 import { phaseName, reviewSubjectKey } from "./phase-names.ts";
 import { reviewCapOf } from "./recovery.ts";
 import { costValueOf, countCell, midOf } from "./report-values.ts";
@@ -223,39 +223,21 @@ const recoveredByResume = (
   return false;
 };
 
-const quotaRecoveries = (
-  items: readonly InvocationFacts[],
-  cli: readonly InvocationFacts[]
+// A later answer for the same subject, from the slot or its reserve, proves the recovery.
+const recoveredByFallback = (
+  failed: InvocationFacts,
+  rows: readonly InvocationFacts[]
 ) =>
-  items.filter((failedItem) => {
-    if (
-      !hasText(failedItem.subject) ||
-      !hasText(failedItem.slot) ||
-      failedItem.routingOutcome === undefined ||
-      failedItem.routingOutcome === "stop"
-    ) {
-      return false;
-    }
-
-    return cli.slice(cli.indexOf(failedItem) + 1).some((later) => {
-      if (later.subject !== failedItem.subject || !isOk(later)) {
-        return false;
-      }
-
-      const retried =
-        later.slot === failedItem.slot &&
-        failedItem.attempt !== undefined &&
-        later.attempt !== undefined &&
-        later.attempt > failedItem.attempt;
-
-      const reserved =
-        later.slot !== undefined &&
-        later.slot !== failedItem.slot &&
-        later.targetSlot === failedItem.slot;
-
-      return retried || reserved;
-    });
-  }).length;
+  hasText(failed.subject) &&
+  hasText(failed.slot) &&
+  rows
+    .slice(rows.indexOf(failed) + 1)
+    .some(
+      (later) =>
+        later.subject === failed.subject &&
+        isOk(later) &&
+        (later.slot === failed.slot || later.targetSlot === failed.slot)
+    );
 
 const h1Failures = (
   run: RunFacts,
@@ -283,9 +265,10 @@ const h1Failures = (
   // A single failure that a retry or reserve absorbs is designed behavior; only repeated failures waste work.
   const wasted = failed.filter(
     (i) =>
-      (i.slot !== undefined &&
+      !(isQuotaRefusal(i) && recoveredByFallback(i, run.invocations)) &&
+      ((i.slot !== undefined &&
         (bySlot.get(`${i.subject ?? i.phase}|${i.slot}`) ?? 0) >= 2) ||
-      (byPlatform.get(i.platform) ?? 0) >= 2
+        (byPlatform.get(i.platform) ?? 0) >= 2)
   );
 
   for (const [cls, items] of Map.groupBy(wasted, failureClass)) {
@@ -294,22 +277,17 @@ const h1Failures = (
       : DEFAULT_FIX;
 
     const spent = sum(items.map((i) => i.durationMs));
-    const quota = cls === "quota";
     const cost = citedCostOf(items, costOf);
     const time = spent === undefined ? NO_STAKE : { ms: spent };
 
     const attempts = tally(items.map((i) => `${i.platform}/${i.model}`));
-
-    const recovery = quota
-      ? `, ${quotaRecoveries(items, cli)} recovered by fallback`
-      : "";
 
     add({
       source: "H1",
       category: "correctness",
       component,
       stake: cost !== undefined && midOf(cost) > 0 ? costValueOf(cost) : time,
-      evidence: `\`${cls}\`: ${items.length} of ${plural(cli.length, "CLI attempt")} failed (${attempts})${recovery}${spent === undefined ? "" : `, ${formatDuration(spent)} of driver time`}.`,
+      evidence: `\`${cls}\`: ${items.length} of ${plural(cli.length, "CLI attempt")} failed (${attempts})${spent === undefined ? "" : `, ${formatDuration(spent)} of driver time`}.`,
       impact:
         "Failed attempts delay the wave and trigger retries or cascade launches.",
       proposedFix: fix,

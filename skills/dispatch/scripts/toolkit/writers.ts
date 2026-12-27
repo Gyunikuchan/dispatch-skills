@@ -308,6 +308,13 @@ export const create = async (
   return { ...result(value), postFold };
 };
 
+// The array stops the diagnostics word filter, so no file name enters a report.
+const refuseOutOfScope = (paths: readonly string[]) =>
+  refuse(
+    "out-of-scope",
+    `Paths not owned by the task: ${JSON.stringify(paths)}. Add each to the task's Changes with lint run --edit and rerun with --ack-stale <rationale>, or revert it and rerun`
+  );
+
 /** A rerun records a commit made before its record. */
 export const submit = async (ctx: HandlerContext, id: string) => {
   const { paths } = plannedTask(ctx, id);
@@ -325,7 +332,7 @@ export const submit = async (ctx: HandlerContext, id: string) => {
       const outside = changed.filter((p) => !paths.includes(p));
 
       if (outside.length) {
-        refuse("out-of-scope", JSON.stringify({ paths: outside }));
+        refuseOutOfScope(outside);
       }
 
       if (!changed.length) {
@@ -360,7 +367,7 @@ export const submit = async (ctx: HandlerContext, id: string) => {
 
       if (outside.length) {
         await gitOk(ctx.deps, cwd, ["reset", "--soft", base]);
-        refuse("out-of-scope", JSON.stringify({ paths: outside }));
+        refuseOutOfScope(outside);
       }
     }
 

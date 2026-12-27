@@ -6,6 +6,7 @@ import { describe, it } from "node:test";
 
 import type { JsonObject } from "../../../skills/dispatch/scripts/lib/json.ts";
 import { artifactHash } from "../../../skills/dispatch/scripts/toolkit/artifacts.ts";
+import { refusalMessage } from "../../../skills/dispatch/scripts/toolkit/domain/diagnostics-gates.ts";
 import type { CliDeps } from "../../../skills/dispatch/scripts/toolkit/handler.ts";
 import { appendRecords } from "../../../skills/dispatch/scripts/toolkit/ledger-append.ts";
 import { foldLedger } from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
@@ -46,6 +47,14 @@ const blobId = (content: string) =>
     .digest("hex");
 
 const isMessage = withFields({ message: text });
+
+const assertOutOfScope = (value: unknown) => {
+  const { message } = narrow(value, isMessage);
+
+  assert.ok(message.includes('["outside"]'), message);
+  assert.match(message, /lint run --edit.*--ack-stale.*revert/u);
+  assert.doesNotMatch(refusalMessage(message) ?? "", /outside/u);
+};
 
 const submitStep = async (r: CheckRepo, hook?: CliDeps["hook"]) =>
   await r.run(["worktree", "land", "T1"], hook, { handler: taskStep(submit) });
@@ -500,10 +509,7 @@ describe("toolkit writer worktrees with a brief", () => {
       "out-of-scope",
       JSON.stringify(refused)
     );
-    assert.ok(
-      JSON.stringify(refused.value).includes("outside"),
-      JSON.stringify(refused)
-    );
+    assertOutOfScope(refused.value);
     assert.equal(await r.gitOut(["rev-parse", "HEAD"], cwd), base);
 
     fs.unlinkSync(path.join(cwd, "outside"));
@@ -576,6 +582,7 @@ describe("toolkit writer worktrees with a brief", () => {
     const refused = await submitStep(r);
 
     assert.equal(refused.output.reason, "out-of-scope");
+    assertOutOfScope(refused.value);
     assert.equal(await r.gitOut(["rev-parse", "HEAD"], cwd), base);
     assert.equal(
       fs.readFileSync(path.join(cwd, "outside"), "utf-8"),

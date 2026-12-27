@@ -302,6 +302,41 @@ describe("writer brief", () => {
     assert.equal(callResult2.exit, 0);
   });
 
+  test("each task and each launch gets its own scratch folder", async () => {
+    const f = await fixture();
+
+    await f.approve();
+    await recordLevel(f, "medium");
+
+    const scratchOf = async (task: string, launch: number) => {
+      await f.add("writer", launchedWriter(task, { launch }));
+
+      const reply = await f.call(task);
+
+      assert.equal(reply.exit, 0, JSON.stringify(reply));
+
+      const folder = path.join(
+        f.session,
+        ".state",
+        "scratch",
+        `${task}-${launch}`
+      );
+
+      assert.ok(slash(briefOf(reply.value)).includes(slash(folder)));
+      assert.ok(fs.statSync(folder).isDirectory());
+
+      return folder;
+    };
+
+    const folders = [
+      await scratchOf("T1", 1),
+      await scratchOf("T2", 1),
+      await scratchOf("T1", 2),
+    ];
+
+    assert.equal(new Set(folders).size, 3);
+  });
+
   test("zero plan-review targets at low need no approval and design is included only when bound", async () => {
     for (const design of [false, true]) {
       const f = await fixture(design);

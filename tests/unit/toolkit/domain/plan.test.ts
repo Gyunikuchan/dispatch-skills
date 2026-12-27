@@ -1219,6 +1219,40 @@ test("grouped delete headings share one comma and note grammar", () => {
   );
 });
 
+test("a file heading with text after its last path is refused", () => {
+  for (const [heading, unread] of [
+    ["src/a.ts and src/b.ts", "and src/b.ts"],
+    ["src/a.ts (retry shim)", "(retry shim)"],
+    ["`src/a.ts` - retry shim", "- retry shim"],
+    ["src/a.ts, src/b.ts and src/c.ts", "and src/c.ts"],
+  ] as const) {
+    const [defect] = defectsOf(withDelete(heading), "change-heading");
+    const message = defect?.message ?? "";
+
+    assert.ok(message.includes(`"${unread}"`), heading);
+    assert.match(message, /commas.*backtick.*fields/u);
+  }
+
+  const added = PLAN.replace(
+    "#### [NEW] tests/fetch.test.ts",
+    "#### [NEW] tests/fetch.test.ts and more"
+  );
+
+  assert.equal(defectsOf(added, "change-heading").length, 1);
+
+  for (const heading of [
+    "src/a.ts, src/b.ts",
+    "`src/a b.ts`, `src/c.ts`",
+    "src/a.ts, `src/b c.ts`",
+  ]) {
+    assert.deepEqual(
+      defectsOf(withDelete(heading), "change-heading"),
+      [],
+      heading
+    );
+  }
+});
+
 test("grouped modify headings own each path exactly like single-path headings", () => {
   const grouped = PLAN.replace(
     "#### [MODIFY] src/fetch.ts\n- Changes: add a retry counter to fetchWithRetry.",

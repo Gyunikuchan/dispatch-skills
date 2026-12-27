@@ -278,6 +278,15 @@ const renderWriterBrief = async (ctx: HandlerContext, reserve: number) => {
       ? citedSpecIds(section, criteria)
       : [];
 
+  // One folder per launch, made here so that a shell redirect into it works.
+  const scratchDir = statePath(
+    ctx.session,
+    "scratch",
+    `${task}-${launch.launch}`
+  );
+
+  fs.mkdirSync(scratchDir, { recursive: true });
+
   const slots = {
     task,
     worktree,
@@ -308,7 +317,7 @@ const renderWriterBrief = async (ctx: HandlerContext, reserve: number) => {
     quality: briefQuality(ctx.deps.skillRoot, "writer"),
     reportPath,
     friction: frictionRequest(ctx, "; and "),
-    scratchDir: statePath(ctx.session, "scratch"),
+    scratchDir,
     contracts: writerChecks(plan),
   };
 

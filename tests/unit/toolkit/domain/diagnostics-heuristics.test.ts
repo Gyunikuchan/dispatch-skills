@@ -10,6 +10,7 @@ import type {
 import { defined } from "../../../helpers/guards.ts";
 import {
   assertStructure,
+  bare,
   capTiming,
   facts,
   invocation,
@@ -29,7 +30,7 @@ const quotaFailure = (
   slot: string,
   overrides: Partial<InvocationFacts> = {}
 ) =>
-  invocation({
+  bare({
     platform: "agy",
     model: "gemini-4-argon",
     outcome: "quota",
@@ -58,126 +59,100 @@ const repeated = (row: Partial<InvocationFacts>) => [
   invocation({ ...row, slot: "codex[0]" }),
 ];
 
-test("H1 names the model of a quota failure and counts the recoveries by fallback", () => {
-  const repeatedAttempts = quotaFinding([
-    quotaFailure("aaaaaaaaaaaaaaaa", "agy[0]", {
-      routingOutcome: "next-model",
-    }),
-    invocation({
-      platform: "agy",
-      model: "gemini-3.8-flash",
-      subject: "aaaaaaaaaaaaaaaa",
-      slot: "agy[0]",
-      attempt: 2,
-    }),
-    quotaFailure("bbbbbbbbbbbbbbbb", "agy[1]", {
-      routingOutcome: "next-model",
-    }),
-    invocation({
-      platform: "agy",
-      model: "gemini-3.8-flash",
-      subject: "bbbbbbbbbbbbbbbb",
-      slot: "agy[1]",
-      attempt: 2,
-    }),
-  ]);
+const answer = (
+  subject: string,
+  slot: string,
+  overrides: Partial<InvocationFacts> = {}
+) =>
+  invocation({
+    platform: "claude",
+    model: "sonnet",
+    subject,
+    slot,
+    attempt: 2,
+    ...overrides,
+  });
 
-  assert.match(repeatedAttempts.evidence, /agy\/gemini-4-argon ×2/u);
-  assert.match(repeatedAttempts.evidence, /2 recovered by fallback/u);
+const nativeAnswer = (
+  subject: string,
+  slot: string,
+  overrides: Partial<InvocationFacts>
+) =>
+  answer(subject, slot, {
+    surface: "native",
+    mode: "native",
+    launched: false,
+    ...overrides,
+  });
 
-  const reserveFallback = quotaFinding([
-    quotaFailure("cccccccccccccccc", "agy[2]", {
-      routingOutcome: "next-model",
-    }),
-    quotaFailure("cccccccccccccccc", "agy[2]", {
-      attempt: 2,
-      routingOutcome: "reserve",
-    }),
-    invocation({
-      platform: "claude",
-      model: "sonnet",
-      subject: "cccccccccccccccc",
-      slot: "claude[0]",
-      targetSlot: "agy[2]",
-    }),
-  ]);
+const h1Of = (invocations: InvocationFacts[]) =>
+  only(unpricedFindings(facts({ invocations })), "H1");
 
-  assert.match(reserveFallback.evidence, /agy\/gemini-4-argon ×2/u);
-  assert.match(reserveFallback.evidence, /2 recovered by fallback/u);
+test("H1 leaves out a free quota refusal that a later valid answer recovered", () => {
+  assert.deepEqual(
+    h1Of([
+      // A later attempt of the slot.
+      quotaFailure("aaaaaaaaaaaaaaaa", "agy[0]"),
+      answer("aaaaaaaaaaaaaaaa", "agy[0]"),
+      // A CLI reserve.
+      quotaFailure("bbbbbbbbbbbbbbbb", "agy[1]"),
+      answer("bbbbbbbbbbbbbbbb", "claude[0]", { targetSlot: "agy[1]" }),
+      // A completed native reserve.
+      quotaFailure("cccccccccccccccc", "agy[2]"),
+      nativeAnswer("cccccccccccccccc", "claude[1]", {
+        nativeState: "completed",
+        targetSlot: "agy[2]",
+      }),
+    ]),
+    []
+  );
+});
 
-  const unrecovered = quotaFinding([
+test("H1 keeps a quota refusal that no later valid answer recovered", () => {
+  const finding = quotaFinding([
     quotaFailure("dddddddddddddddd", "agy[3]"),
-    invocation({
-      platform: "agy",
-      model: "gemini-3.8-flash",
-      subject: "dddddddddddddddd",
-      slot: "agy[3]",
-      attempt: 2,
-    }),
-    quotaFailure("eeeeeeeeeeeeeeee", "agy[4]", { routingOutcome: "stop" }),
-    invocation({
-      platform: "agy",
-      model: "gemini-3.8-flash",
-      subject: "eeeeeeeeeeeeeeee",
-      slot: "agy[4]",
-      attempt: 2,
-    }),
-    quotaFailure("ffffffffffffffff", "agy[5]", { routingOutcome: "stop" }),
-    quotaFailure("gggggggggggggggg", "agy[6]", {
-      routingOutcome: "next-model",
-    }),
-    invocation({
-      platform: "claude",
-      model: "sonnet",
-      outcome: "timeout",
-      subject: "gggggggggggggggg",
-      slot: "agy[6]",
-      attempt: 2,
-    }),
-    quotaFailure("hhhhhhhhhhhhhhhh", "agy[7]", {
-      routingOutcome: "next-model",
-    }),
-    invocation({
-      platform: "claude",
-      model: "sonnet",
-      surface: "native",
-      mode: "native",
+    quotaFailure("gggggggggggggggg", "agy[6]"),
+    answer("gggggggggggggggg", "agy[6]", { outcome: "timeout" }),
+    quotaFailure("hhhhhhhhhhhhhhhh", "agy[7]"),
+    nativeAnswer("hhhhhhhhhhhhhhhh", "claude[1]", {
       outcome: "native-pending",
       nativeState: "pending",
-      subject: "hhhhhhhhhhhhhhhh",
-      slot: "claude[1]",
       targetSlot: "agy[7]",
     }),
-    quotaFailure("iiiiiiiiiiiiiiii", "agy[8]", {
-      routingOutcome: "next-mode",
-    }),
-    invocation({
-      platform: "claude",
-      model: "sonnet",
-      outcome: "ok",
-      validationOutcome: "invalid",
-      subject: "iiiiiiiiiiiiiiii",
-      slot: "agy[8]",
-      attempt: 2,
-    }),
-    quotaFailure("jjjjjjjjjjjjjjjj", "agy[9]", {
-      routingOutcome: "next-model",
-    }),
-    invocation({
-      platform: "claude",
-      model: "sonnet",
-      surface: "native",
-      launched: false,
-      outcome: "ok",
-      nativeState: "completed",
-      subject: "jjjjjjjjjjjjjjjj",
-      slot: "claude[2]",
-      targetSlot: "agy[9]",
-    }),
+    quotaFailure("iiiiiiiiiiiiiiii", "agy[8]"),
+    answer("iiiiiiiiiiiiiiii", "agy[8]", { validationOutcome: "invalid" }),
+    // Another subject's answer proves nothing.
+    quotaFailure("jjjjjjjjjjjjjjjj", "agy[9]"),
+    answer("kkkkkkkkkkkkkkkk", "agy[9]"),
   ]);
 
-  assert.match(unrecovered.evidence, /agy\/gemini-4-argon ×7/u);
-  assert.match(unrecovered.evidence, /0 recovered by fallback/u);
+  assert.match(finding.evidence, /agy\/gemini-4-argon ×5/u);
+  assert.doesNotMatch(finding.evidence, /recovered/u);
+});
+
+test("H1 reports only the quota failures that spent or were not recovered", () => {
+  const recovered = [
+    quotaFailure("aaaaaaaaaaaaaaaa", "agy[0]"),
+    answer("aaaaaaaaaaaaaaaa", "agy[0]"),
+  ];
+
+  const unrecovered = quotaFinding([
+    ...recovered,
+    quotaFailure("bbbbbbbbbbbbbbbb", "agy[1]"),
+  ]);
+
+  assert.match(unrecovered.evidence, /1 of 3 CLI attempts failed/u);
+
+  const paid = quotaFinding([
+    ...recovered,
+    {
+      ...quotaFailure("bbbbbbbbbbbbbbbb", "agy[1]"),
+      usage: { input: 10, output: 1 },
+    },
+    answer("bbbbbbbbbbbbbbbb", "agy[1]"),
+  ]);
+
+  assert.match(paid.evidence, /1 of 4 CLI attempts failed/u);
 });
 
 test("H1 fires on repeated failures of one slot and suppresses isolated ones", () => {
@@ -563,7 +538,7 @@ test("heuristic precision: sample thresholds for H1, H3, H5 and H9", () => {
 
   assert.match(
     defined(h1Finding).evidence,
-    /`quota`: 2 of 2 CLI attempts failed \(codex\/gpt-6-sol ×2\), 0 recovered by fallback, 2m 0s of driver time\./u
+    /`quota`: 2 of 2 CLI attempts failed \(codex\/gpt-6-sol ×2\), 2m 0s of driver time\./u
   );
 
   // H9 needs two relaunches

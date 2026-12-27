@@ -41,7 +41,6 @@ const headingPaths = (action: ChangeAction, text: string) => {
   const parts: string[] = [];
   let rest = text.trim();
 
-  // A comma ends a path only directly after it, so a trailing note after the last path may hold commas.
   for (
     let match = LISTED_PATH.exec(rest);
     match;
@@ -56,6 +55,15 @@ const headingPaths = (action: ChangeAction, text: string) => {
   if (parts.length > 1 && action !== "DELETE" && action !== "MODIFY") {
     return {
       error: `List one path per [${action}] heading; only [DELETE] and [MODIFY] may group comma-separated paths. Split "${text.trim()}".`,
+    };
+  }
+
+  // Only the path is read, so a second path in the text after it would be lost.
+  const unread = rest.replace(/^(?:`[^`]+`|[^\s`,]*)/u, "").trim();
+
+  if (unread !== "") {
+    return {
+      error: `Text after the last path is not read: "${unread}". Separate paths with commas, backtick a path that holds a space, and put a note in the entry's fields.`,
     };
   }
 

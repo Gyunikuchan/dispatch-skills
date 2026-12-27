@@ -8,6 +8,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 Finish any open session on the version that started it.
 
+- Each writer launch has its own scratch folder, so parallel writers and relaunches no longer overwrite each other's temporary files.
+- **Breaking:** A plan file heading with text after its last path, such as `[MODIFY] a.ts and b.ts`, now fails lint instead of silently dropping the rest. Separate paths with commas and put notes in the entry's fields.
+- A landing refused as `out-of-scope` now names every refused path and says how to continue.
+- Your agent looks for new commits on your branch before the full check, so a late sync no longer repeats it.
+- The help for `ledger append` shows a whole record.
+- Diagnostics: a quota refusal that spent nothing and that a fallback recovered is no longer reported as a finding; the report still counts it as a failed launch.
 - Runs should need fewer turns and less waiting, though this is not yet measured: your agent and its writers make independent calls together, your agent chains the closing steps after a delivery into one, and the guides state each rule once.
 - Your agent hands a fix to a writer when it expects more than about five turns of its own on it, so long fixes no longer stay on your main model.
 - The second grounding round starts when you are asked to confirm the spec, so the explorer works while you read; the plan or design still waits for your confirmation.

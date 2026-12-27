@@ -6,6 +6,7 @@ The build part (`implement.md`) landed every task unchecked. This part proves th
 
 1. **Preflight inspect criteria**, because a miss found now saves a second full check. Read each `inspect` criterion's `Review:` artifact and repair any miss. Only for a missing or stale generated artifact, launch a utility worker with the criterion's scenario and plan-named output path.
 2. **Full check**, which proves every task together and gives both judges one checked tree.
+   - When `git log --oneline HEAD..<caller branch>` in the integration worktree lists commits, first merge them with `worktree deliver --message <any text>`, which stops at `checks-required`, so that the check and both judges cover them.
    - In a recreated or refreshed checkout, or after dependencies change, rerun the setup command before any check or test.
    - Run `check run` on the exact integrated tree, with `--no-reuse` after ignored files, services or env changed. Repair a failure under [fix routing](../review-rules.md#fix), or record the user's waiver of that command, and rerun.
    - On the checked, clean HEAD, start both in one turn: [verify](verify.md) (`brief verifier` and its lead) and code review 1 (`review run integration --kind code`).

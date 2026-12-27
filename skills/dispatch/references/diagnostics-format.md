@@ -32,7 +32,7 @@ A section without data is absent, as is a table column that is unmeasured in eve
 
 | Id | Flags |
 | --- | --- |
-| `H1` | Failed CLI attempts of one failure class |
+| `H1` | Failed CLI attempts of one failure class; a quota refusal that spent nothing and that a fallback recovered is left out |
 | `H2` | A review that re-raises a rejected finding, or answers `patch` to the three-round step-back 3 times in a row |
 | `H3` | A round that rejected more than half of 3 or more findings |
 | `H4`, `H10` | Under half of input and cache tokens read from cache: a platform delegate's platform (`H4`), or a host or subagent role with at least 100,000 such tokens (`H10`) |
