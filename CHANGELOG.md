@@ -4,56 +4,27 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [0.9.5] - 2026-12-28
 
 Finish any open session on the version that started it.
 
-- Each writer launch has its own scratch folder, so parallel writers and relaunches no longer overwrite each other's temporary files.
+- **Breaking:** The walkthrough is now one self-contained HTML page (`<plan>.walkthrough.html`) instead of Markdown. It explains the change to someone with no context: what changed and why, the evidence beside each change, how it was checked, and what could still go wrong. GitHub and Gmail show it as raw code, so a recipient downloads it and opens it in a browser ([the walkthrough page](skills/dispatch/references/readme/implement.md#the-walkthrough-page)).
+- The walkthrough page also shows the estimated cost and time of the run, how long it waited for you, and what each reviewer found, with diagnostics on or off and at no token cost. Whoever gets the page sees these figures.
+- **Breaking:** Delivery and completion need a valid explanation of the change at every risk level (`story-required`), which your agent writes and Dispatch checks. This replaces the `focus` record and `focus-required`.
+- You can ask for a change after delivery: Dispatch reopens the session, checks and reviews the change, lands a second local commit and updates the same walkthrough page. Standalone plans only ([change something after delivery](skills/dispatch/references/readme/implement.md#change-something-after-delivery)).
+- **Breaking:** To continue a session on another platform, run `session reactivate` there once. Other tool actions read the host from the session, and refuse a `--host` that names another platform.
 - **Breaking:** A plan file heading with text after its last path, such as `[MODIFY] a.ts and b.ts`, now fails lint instead of silently dropping the rest. Separate paths with commas and put notes in the entry's fields.
-- A landing refused as `out-of-scope` now names every refused path and says how to continue.
-- Your agent looks for new commits on your branch before the full check, so a late sync no longer repeats it.
-- The help for `ledger append` shows a whole record.
-- Diagnostics: a quota refusal that spent nothing and that a fallback recovered is no longer reported as a finding; the report still counts it as a failed launch.
-- Runs should need fewer turns and less waiting, though this is not yet measured: your agent and its writers make independent calls together, your agent chains the closing steps after a delivery into one, and the guides state each rule once.
-- Your agent hands a fix to a writer when it expects more than about five turns of its own on it, so long fixes no longer stay on your main model.
-- The second grounding round starts when you are asked to confirm the spec, so the explorer works while you read; the plan or design still waits for your confirmation.
-- Your agent offers two or three approaches only when more than one is real, asks its open questions in as few exchanges as it can, and asks for your `review` criteria while it prepares the walkthrough page.
-- A plan can end a check with `(integration-only)`: writers leave it out of their own checks, and the full check run still runs it.
-- The verifier is told that an `inspected` row leaves a requirement `partial`, that a changed parser, matcher or validator needs a case for each class of input, and that any general subagent can be a verifier.
-- A review of uncommitted work no longer asks for a commit before the round that checks a must-fix fix.
-- The approval prompt names reviewers that failed and the review coverage that is left.
-- Agents spend fewer turns on help and repeated calls: a reply hands your agent the next command or record, and a wrong call names everything wrong at once, with the closest name for a typo.
-- Sessions hold far fewer files and your agent spends fewer reads: a small tool result is now printed in the reply instead of saved to a file, and a check run keeps one log per command, with no JSON copy or index.
-- A session without a plan now shows whether it has a spec and whether you confirmed it, and your agent keeps the spec current with what you decide later, dropped scope included.
-- Agents lose fewer turns to refused calls: `--help` after any action and a bare `help` print help, and no tool action needs `--host`.
-- **Breaking:** A session continues on another platform after one `session reactivate` there, which is now required: a tool action refuses a `--host` that names another platform, and host-dependent actions stop when only other platforms are detected.
-- **Breaking:** The walkthrough is now one self-contained HTML file (`<plan>.walkthrough.html`) instead of Markdown. It explains the change to someone with no context: status, why, what changed with each idea's evidence beside it, how it was checked, what could still go wrong (each unsettled item once) and what to check. Code lines and diffs are folded, changed files are grouped by plan task, and screenshots sit beside the claim they show. Each verification pass states the limits that still hold, so a limit that no longer holds drops off. It leaves out chat, hashes and local paths, and holds source code. GitHub and Gmail show it as raw code, so a recipient downloads it and opens it in a browser ([the walkthrough page](skills/dispatch/references/readme/implement.md#the-walkthrough-page)).
-- **Breaking:** Delivery and completion need a valid story at every risk level (`story-required`): your agent writes a short explanation and Dispatch checks its citations and proof. This replaces the `focus` record and `focus-required`.
-- The walkthrough page has a `Cost and time` section, with diagnostics on or off and at no token cost: the estimated cost and time of the run, each stage's cost against its time, and the costliest agents with their models. Whoever gets the page sees these figures. To provide them, every session now records call times, host session ids and usage in its own folder.
-- The walkthrough page has a `Reviews` section after `Cost and time`, with diagnostics on or off and at no token cost: the issues the reviews raised by kind of problem and severity, and each reviewer's accepted issues, with those only it reported and its cost per accepted issue, plus its issues by severity and its rejected count. The findings list names each finding's reviewers ([the walkthrough page](skills/dispatch/references/readme/implement.md#the-walkthrough-page)).
-- The walkthrough page and the diagnostics report show how long the run waited for you, in total and by stage, apart from the time that it worked. A host that does not date your messages shows no waiting time.
-- On a medium- or high-risk plan, a `utility` agent with no project context reads the page once before delivery, and your agent corrects what it agrees with.
-- You can ask for a change after delivery: Dispatch reopens the session, runs the checks and a light review, lands a second local commit and rewrites the same walkthrough page, with a list of what changed since the first version. You can name commits made outside Dispatch to include, drop a change that has not landed, and have the commits of the work squashed into one. Standalone plans only ([change something after delivery](skills/dispatch/references/readme/implement.md#change-something-after-delivery)).
-- The diagnostics report shows the agents of `delegate run` as `voice`, not `reviewer`; runs captured earlier keep `reviewer`.
-- The context map check reports a missing file only for a token that claims a path: symbols, commands, bare file names, folders, `a.ts:3,7-9` and `:12-20` no longer fail it, and a citation of an uncommitted file now warns instead of failing.
-- A walkthrough text above 500 words is now reported instead of refused, so it no longer holds back delivery or completion.
-- Writers and reviewers now prefer plain code over short, dense code; your repository's own style rules still come first.
-- The sample configuration now explains each concept and shows the variations, uses current models, and sets the Claude Haiku reading limit to 150,000; an existing configuration does not change, so copy what you want from the sample.
-- With diagnostics on, the report shows what producing the walkthrough page cost as its own `walkthrough` stage; run totals do not change.
-- With diagnostics on, the report shows light reviews as their own `lite review` stage and counts follow-up work after delivery as `implementation`, not `code review`; on Claude Code, `User turns` no longer counts agent notifications and compaction summaries. A new `Follow-ups` table shows what each follow-up after delivery cost, split by stage.
-- **Breaking:** `diagnostics.md` is now a short report for agents, not for people: what the run cost, what was unusual, the findings with a proposed fix, and the settings that shaped the run, each once, with the key in `diagnostics.json` that holds every row. Agents are named by their work (`Writer 2`). `diagnostics.json` keeps every figure and gains the configuration. To report a problem with Dispatch, send both files; neither holds project content, beyond what your host agent's notes may say ([sharing a report](skills/dispatch/references/readme/troubleshooting.md#share-a-diagnostics-report)). A report that an earlier version rendered needs a new render.
-- Diagnostics: new measurements show what the main agent's context cost on a Claude Code host, by source and built-in tool, with re-reads included; how large its context was; each stage's cost against the median of earlier runs; the size of the delivery and its cost per 100 changed lines; how the working time split between subagents, toolkit calls and the main agent; and the accepted review problems by kind.
-- Diagnostics: a reviewer that ran as your host's subagent shows its cost and time, and a reviewer has one row even when the platform reports another model name. Delivery work has its own `delivery` stage, and a helper launched without a Dispatch brief shows as `ad hoc`.
-- Diagnostics: `partial` now means only that the run has a measured gap, which the summary states in words; a quota refusal without a response counts as $0 and no longer makes a total `partial`. A warning that the cost is too low means that some calls used fast mode, US-only inference or paid web search, which are priced at the standard rate.
-- Diagnostics: the report compares the run cost with the median of earlier runs of the same verb, once enough reports of the current format exist.
-- Fewer context map checks are refused: outside `Coverage` and `Precedent`, only a backticked path with a line number is checked. `lint run --edit` also works beside `--class`, `--rationale`, `--affects` and `--diff-ref`.
-- `report render` now says why a story is invalid.
-- Landing a task after a merge conflict no longer fails on a commit linter that wants a lower-case title.
-- Your agent no longer repairs a native review reply that only has text before its JSON.
-- A stopped launch ends on time, even when a leftover process still holds its output or a tree kill hangs, so a run no longer waits past its deadline for it.
-- A check command that exits while a leftover process still holds its output counts as finished soon after its exit, with its real exit code and all its output.
-- `worktree deliver` and `worktree squash` refuse a commit message with text on the line after its title, before anything is written; put a blank line between the title and the body.
-- Diagnostics: a quota refusal no longer counts as an unmeasured reviewer turn or an unknown response row, so reviewer turns stay exact.
+- **Breaking:** `diagnostics.md` is now a short report for agents: what the run cost, what was unusual, and the findings with a proposed fix. `diagnostics.json` keeps every figure. Render a report from an earlier version again to read it. To report a problem with Dispatch, send both files ([sharing a report](skills/dispatch/references/readme/troubleshooting.md#share-a-diagnostics-report)).
+- Diagnostics measures more, and more accurately: what filled the main agent's context on Claude Code, each run and stage against the median of earlier runs, the cost of each follow-up, and quota refusals, which no longer distort totals.
+- Runs should need fewer turns and less waiting, though this is not yet measured: agents make independent calls together, replies hand over the next command, a wrong call names everything wrong at once, and long fixes go to a writer instead of your main model.
+- Fewer questions for you: your agent offers several approaches only when more than one is real, and groups its open questions. The approval prompt names reviewers that failed and the review coverage that is left.
+- A session keeps its spec current with what you decide later, and shows whether you confirmed it.
+- Fewer needless stops: context map checks refuse only real path claims, a long walkthrough text warns instead of failing, and a review of uncommitted work no longer asks for a commit first.
+- Writers and reviewers prefer plain code over short, dense code; your repository's own style rules still come first.
+- A plan can end a check with `(integration-only)`, so that only the full check run runs it.
+- The sample configuration explains each setting and uses current models. Your existing configuration does not change, so copy what you want from the sample.
+- Fixes in launches and checks: a stopped launch ends on time, a leftover process no longer holds up a finished check, and parallel writers no longer overwrite each other's temporary files.
+- Fixes in delivery: a landing after a merge conflict passes commit linters that want a lower-case title, a refused landing names every path that is out of scope, and a commit message without a blank line after its title is refused before anything is written.
 
 ## [0.9.4] - 2026-12-25
 
