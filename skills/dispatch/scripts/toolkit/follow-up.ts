@@ -36,7 +36,6 @@ import {
   treeOf,
 } from "./git.ts";
 import type { CliDeps, HandlerContext } from "./handler.ts";
-import { readRequiredReason } from "./input.ts";
 import {
   currentBase,
   finishedMoves,
@@ -740,7 +739,7 @@ const startDrop = async (
 ): Promise<Dropped> => {
   const { deps, manifest } = ctx;
   const { cwd, branch, dest } = integration;
-  const reason = readRequiredReason(ctx);
+  const reason = String(ctx.values["reason"]);
 
   refuseSyncPending(tx.fold);
 

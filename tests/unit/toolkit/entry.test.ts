@@ -669,12 +669,34 @@ test("every help form prints its one section, or the call table, without writing
   assert.deepEqual(state(), before);
 });
 
-test("help refuses an unknown heading with the valid ones", async () => {
+test("help refuses an unknown heading with the names of its group, or the tools, never every heading", async () => {
   const { deps } = entryFixture();
   const refused = await expectEntry(deps, 1, ["help", "no", "such"]);
 
   assert.equal(refused.reason, "usage");
-  assert.match(refused.summary, /call table.*session quota-reprobe/u);
+  assert.match(refused.summary, /^Unknown help heading "no such"; tools: /u);
+  assert.doesNotMatch(refused.summary, /quota-reprobe/u);
+
+  const suggested = await expectEntry(deps, 1, ["help", "worktree", "lnad"]);
+
+  assert.match(suggested.summary, /did you mean worktree land\?/u);
+
+  // A heading is also compared with the record kinds.
+  const kind = await expectEntry(deps, 1, ["help", "aproval"]);
+
+  assert.match(kind.summary, /did you mean approval\?/u);
+});
+
+test("help <tool> lists only the rows of that tool", async () => {
+  const { deps } = entryFixture();
+  const worktree = await entryLine(deps, 0, ["help", "worktree"]);
+  const session = await entryLine(deps, 0, ["help", "session"]);
+
+  assert.match(worktree, /\| action \| worktree land /u);
+  assert.doesNotMatch(worktree, /\| action \| ledger /u);
+  assert.doesNotMatch(worktree, /\| record \|/u);
+  assert.match(session, /\| session \| session list /u);
+  assert.doesNotMatch(session, /\| action \|/u);
 });
 
 test("a --help after a bare -- is data, not a help request", async () => {
@@ -689,7 +711,7 @@ test("a --help after a bare -- is data, not a help request", async () => {
     "--help",
   ]);
 
-  assert.equal(out.reason, "invalid-input");
+  assert.equal(out.reason, "usage");
 });
 
 test("help refuses an unreadable toolkit contract as a fault", async () => {
@@ -720,7 +742,7 @@ test("a session refusal names its reason and the section to read, and its reply 
       "usage",
       "session quota-reprobe",
     ],
-    [["bogus"], 1, "usage", "call table"],
+    [["bogus"], 1, "usage", "session"],
   ] as const) {
     const host = args[0] === "quota-reprobe" ? [] : ["--host", "claude"];
 

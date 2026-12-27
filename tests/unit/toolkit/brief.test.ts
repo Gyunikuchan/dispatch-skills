@@ -2246,14 +2246,14 @@ test("brief orchestrator refuses an unusable request and writes no brief", async
       "a values file",
       unseeded.f,
       ["values.json", ...orchestratorFlags("I01")],
-      "invalid-input",
+      "usage",
       "",
     ],
     [
       "a missing increment flag",
       unseeded.f,
       ["--parent-model-effort", "high"],
-      "invalid-input",
+      "usage",
       "increment",
     ],
   ];
@@ -2423,12 +2423,12 @@ test("a malformed verifier value, a JSON null and a blank flag refuse before any
   assert.equal(constraints.exit, 1);
   assert.match(constraints.out.summary, /constraints is one string/u);
 
-  for (const run of [
-    await runVerifierValues(f, null),
-    await runVerifierValues(f, undefined, ["--constraints", " "]),
-  ]) {
+  for (const [reason, run] of [
+    ["invalid-input", await runVerifierValues(f, null)],
+    ["usage", await runVerifierValues(f, undefined, ["--constraints", " "])],
+  ] as const) {
     assert.equal(run.exit, 1);
-    assert.equal(run.out.reason, "invalid-input");
+    assert.equal(run.out.reason, reason);
   }
 
   assertNothingWritten(f);

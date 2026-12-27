@@ -1913,7 +1913,7 @@ test("fix-review-lite without a target refuses nothing-to-review and writes no f
   assert.deepEqual(briefFiles(f), []);
 });
 
-test("fix-review-lite refuses a second target as invalid-input", async () => {
+test("fix-review-lite refuses a second target as a usage error", async () => {
   const f = await fixture();
 
   await reviewed(f);
@@ -1922,7 +1922,7 @@ test("fix-review-lite refuses a second target as invalid-input", async () => {
   const { exit, output } = await brief(f, f.plan, f.plan);
 
   assert.equal(exit, 1);
-  assert.equal(output.reason, "invalid-input");
+  assert.equal(output.reason, "usage");
   assert.deepEqual(briefFiles(f), []);
 });
 
@@ -3588,7 +3588,10 @@ test("brief fix-review-lite --skip refuses a code review, another artifact and a
     const refused = await brief(f, target, ...more);
 
     assert.equal(refused.exit, 1, `${target} ${more.join(" ")}`);
-    assert.equal(refused.output.reason, "invalid-input");
+    assert.equal(
+      refused.output.reason,
+      more.includes("  ") ? "usage" : "invalid-input"
+    );
   }
 
   assert.deepEqual(noteRows(f), []);

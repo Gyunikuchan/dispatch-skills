@@ -33,7 +33,7 @@ import {
   parentsOf,
 } from "./git.ts";
 import type { HandlerContext, CliDeps } from "./handler.ts";
-import { readCommitMessage, readRequiredReason } from "./input.ts";
+import { readCommitMessage } from "./input.ts";
 import {
   currentBase,
   integrationRecord,
@@ -498,7 +498,7 @@ export const deliver = async (ctx: HandlerContext) => {
 };
 
 export const close = async (ctx: HandlerContext) => {
-  const why = readRequiredReason(ctx);
+  const why = String(ctx.values["reason"]);
 
   return await withPostFold(ctx.session, ctx.deps, async (tx) => {
     // A `closed` record with no opening would hide the real next step from `status show`.

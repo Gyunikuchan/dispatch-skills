@@ -939,15 +939,8 @@ const selectCodeReview = (
 const skipLiteReview = async (ctx: HandlerContext, target?: string) => {
   const { reason } = ctx.values;
 
-  if (
-    typeof reason !== "string" ||
-    reason.trim() === "" ||
-    /[\r\n\u2028\u2029]/u.test(reason)
-  ) {
-    throw new ToolError(
-      "invalid-input",
-      "--skip needs --reason with a non-blank one-line text"
-    );
+  if (typeof reason !== "string" || /[\r\n\u2028\u2029]/u.test(reason)) {
+    throw new ToolError("invalid-input", "--skip needs --reason with one line");
   }
 
   return await withLedger(ctx.session, ctx.deps, async ({ fold, append }) => {

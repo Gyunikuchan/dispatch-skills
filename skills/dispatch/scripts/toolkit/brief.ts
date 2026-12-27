@@ -42,7 +42,7 @@ import { plannedBrief, requirePlan } from "./plan-view.ts";
 import { binding, rowsOf } from "./records.ts";
 import type { Fold } from "./records.ts";
 import { sensitiveScan } from "./review-lookups.ts";
-import { openPlanReview } from "./review-resume.ts";
+import { openArtifactReview } from "./review-resume.ts";
 import { sessionScope } from "./session-scope.ts";
 import { baselineIncomplete } from "./status.ts";
 import {
@@ -349,7 +349,7 @@ export const createWorktree = async (ctx: HandlerContext) => {
     const firstLaunch = rowsOf(fold, "writer", "launched").length === 0;
 
     // Only the first launch waits, so a plan edit during implementation never traps a relaunch or a later task.
-    const review = firstLaunch ? openPlanReview(ctx, fold) : null;
+    const review = firstLaunch ? openArtifactReview(ctx, fold, "plan") : null;
 
     if (review) {
       refuse(

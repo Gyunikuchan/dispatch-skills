@@ -169,7 +169,7 @@ describe("toolkit CLI contract", () => {
       const label = argv.join(" ");
 
       assert.equal(exit, 1, label);
-      assert.equal(reason, "invalid-input", label);
+      assert.equal(reason, "usage", label);
       assert.ok(
         summary.startsWith(`${option} is only for `) && summary.includes(scope),
         `${label}: ${summary}`
@@ -283,12 +283,22 @@ describe("toolkit CLI contract", () => {
     const query = ["ledger", "query", "--session", f.session];
 
     for (const [args, action, detail] of [
-      [["unknown", "run"], undefined, "Unknown tool or action"],
-      [["worktree", "submit"], undefined, "Unknown action worktree submit"],
-      [["lint", "run"], "lint run", "Missing --session"],
+      [["unknown", "run"], undefined, "Unknown action unknown run; tools:"],
+      [
+        ["worktree", "submit"],
+        undefined,
+        "Unknown action worktree submit; worktree actions:",
+      ],
+      [
+        ["ledger", "apend", "--session", f.session],
+        undefined,
+        "did you mean ledger append?",
+      ],
+      [[], undefined, "Missing action; tools:"],
+      [["lint", "run"], "lint run", "--session is required"],
       [["lint", "run", "--session", f.root], "lint run", ""],
-      [[...query, "--bogus"], "ledger query", "Unknown option '--bogus'"],
-      [[...query, "--since"], "ledger query", "Option '--since"],
+      [[...query, "--bogus"], "ledger query", "Unknown option --bogus"],
+      [[...query, "--since"], "ledger query", "--since requires a value"],
     ] as const) {
       const { exit, output } = await callBare(f.deps, args);
       const { path: result, reason, summary } = output;
@@ -304,6 +314,50 @@ describe("toolkit CLI contract", () => {
 
         assert.ok(summary.endsWith(`\nUsage: ${synopsis}`), label);
       }
+    }
+  });
+
+  test("one refusal names every argument fault with one usage line and writes nothing", async () => {
+    const f = sessionFixture({ memory: true });
+    const before = fs.readdirSync(f.session, { recursive: true });
+
+    const { output } = await callBare(f.deps, [
+      "ledger",
+      "query",
+      "--knd",
+      "bind",
+      "--brief",
+    ]);
+
+    assert.deepEqual(
+      [output.reason, output.summary],
+      [
+        "usage",
+        `Unknown option --knd, did you mean --kind; --brief is only for worktree create and session seed-increment; --session is required\nUsage: ${defined(actionContract("ledger query")).arguments}`,
+      ]
+    );
+    assert.deepEqual(fs.readdirSync(f.session, { recursive: true }), before);
+    assert.deepEqual(foldLedger(f.session).records, []);
+  });
+
+  test("an option keeps a value that starts with one dash, the = form and its last value", async () => {
+    const f = sessionFixture({ memory: true });
+
+    const { output } = await expectCall(f, 1, [
+      "ledger",
+      "query",
+      "--since",
+      "-5",
+    ]);
+
+    // The handler, not the reader, refuses the number.
+    assert.equal(output.reason, "invalid-input");
+
+    for (const args of [
+      ["--since=0"],
+      ["--kind", "bogus", "--kind", "bind", "--host", "codex"],
+    ]) {
+      await expectCall(f, 0, ["ledger", "query", ...args]);
     }
   });
 
@@ -874,7 +928,7 @@ test("a refusal names the section to read, and an answer or a pending native run
   });
 
   const cases: [string, number, string[], CallPorts, string | undefined][] = [
-    ["unknown action", 1, ["worktree", "submit", "T1"], {}, "call table"],
+    ["unknown action", 1, ["worktree", "submit", "T1"], {}, "worktree"],
     ["no action", 1, ["--session", f.session], {}, "call table"],
     ["unknown flag", 1, [...statusShow, "--bogus"], {}, "status show"],
     ["handler fault", 2, statusShow, { handler: boom }, "status show"],

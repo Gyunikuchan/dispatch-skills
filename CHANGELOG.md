@@ -8,6 +8,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 Finish any open session on the version that started it.
 
+- Agents spend fewer turns on help and repeated calls: a reply hands your agent the next command or record, and a wrong call names everything wrong at once, with the closest name for a typo.
 - Sessions hold far fewer files and your agent spends fewer reads: a small tool result is now printed in the reply instead of saved to a file, and a check run keeps one log per command, with no JSON copy or index.
 - A session without a plan now shows whether it has a spec and whether you confirmed it, and your agent keeps the spec current with what you decide later, dropped scope included.
 - Agents lose fewer turns to refused calls: `--help` after any action and a bare `help` print help, and no tool action needs `--host`.

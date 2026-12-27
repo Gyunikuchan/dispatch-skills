@@ -8,7 +8,7 @@ import {
   isClean,
 } from "./git.ts";
 import type { HandlerContext } from "./handler.ts";
-import { readJsonPayload, readRequiredReason } from "./input.ts";
+import { readJsonPayload } from "./input.ts";
 import { ensureIntegration } from "./integration.ts";
 import { withPostFold } from "./ledger-append.ts";
 import type { LedgerTransaction } from "./ledger-append.ts";
@@ -123,5 +123,5 @@ export const commit = async (ctx: HandlerContext) => {
       ? readReviewFix(ctx)
       : undefined;
 
-  return await commitFix(ctx, readRequiredReason(ctx), reviewFix);
+  return await commitFix(ctx, String(ctx.values["reason"]), reviewFix);
 };

@@ -116,7 +116,7 @@ test("worktree commit and abort refuse a missing or blank reason before any Git 
   ]) {
     const { output } = await expectCall(f, 1, ["worktree", ...args]);
 
-    assert.equal(output.reason, "invalid-input", args.join(" "));
+    assert.equal(output.reason, "usage", args.join(" "));
   }
 
   assert.equal(records(), before);

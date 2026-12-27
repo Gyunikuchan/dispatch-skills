@@ -10,7 +10,7 @@ import {
   recordHost,
 } from "../../skills/dispatch/scripts/lib/session.ts";
 import {
-  parseHost,
+  toPlatform,
   runsOnHost,
 } from "../../skills/dispatch/scripts/toolkit/contracts.ts";
 import type { CliDeps } from "../../skills/dispatch/scripts/toolkit/handler.ts";
@@ -42,6 +42,15 @@ const envelope = withFields({
   step: optional(text),
   help: optional(text),
   hint: optional(text),
+  record: optional(
+    withFields({
+      kind: text,
+      by: text,
+      quote: optional(text),
+      key: text,
+      data: json,
+    })
+  ),
 });
 
 /** A line that carries no `summary` or `path` reads them as empty and null. */
@@ -166,8 +175,15 @@ const declareHost = (f: CallScope, args: readonly string[]) => {
     return;
   }
 
+  const host = toPlatform(raw);
+
+  // The call reports an unknown name itself.
+  if (host === undefined) {
+    return;
+  }
+
   try {
-    recordHost(f.session, parseHost(raw));
+    recordHost(f.session, host);
   } catch {
     // The call reports the fault itself.
   }

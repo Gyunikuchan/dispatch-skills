@@ -364,17 +364,11 @@ export const sectionOf = (text: string, anchor: string) => {
   return section ? sectionText(section) : null;
 };
 
-const helpSections = (text: string) =>
-  outline(structuralLines(text), [1, 2, 3]).filter(({ level }) => level > 1);
-
-export const helpHeadings = (text: string) =>
-  helpSections(text).map(({ title }) => title);
-
 export const helpSection = (text: string, heading: string) => {
   const key = heading.toLowerCase();
 
-  const section = helpSections(text).find(
-    ({ title }) => key !== "" && title.toLowerCase() === key
+  const section = outline(structuralLines(text), [1, 2, 3]).find(
+    ({ level, title }) => level > 1 && key !== "" && title.toLowerCase() === key
   );
 
   return section

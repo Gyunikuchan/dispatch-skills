@@ -379,10 +379,8 @@ test("standalone review targets accept spec overrides and stable Git snapshots",
     "codex",
   ]);
 
-  assert.equal(noTarget.reason, "invalid-input");
-  assert.match(noTarget.summary, /^One review target is required:/u);
-  assert.match(noTarget.summary, ACCEPTED);
-  assert.match(noTarget.summary, /plan and design targets are/u);
+  assert.equal(noTarget.reason, "usage");
+  assert.match(noTarget.summary, /^<target> is required\n/u);
   unrelated = true;
   const orphan = await call("code", "orphan");
   assert.equal(orphan.output.reason, "invalid-input");

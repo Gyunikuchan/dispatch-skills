@@ -708,7 +708,7 @@ test("report refuses to complete without an integration and to render with a pos
 
   const positional = await invoke(f, "report", "render", "unexpected");
   assert.equal(positional.exit, 1);
-  assert.equal(positional.output.reason, "invalid-input");
+  assert.equal(positional.output.reason, "usage");
 });
 
 const warningOf = ({ value }: { value: unknown }) =>

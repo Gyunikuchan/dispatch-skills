@@ -2,7 +2,10 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import { ToolError } from "../../../skills/dispatch/scripts/lib/tool-error.ts";
-import { parseSessionCommand } from "../../../skills/dispatch/scripts/toolkit/contracts.ts";
+import {
+  parseSessionCommand,
+  SESSION_CONTRACTS,
+} from "../../../skills/dispatch/scripts/toolkit/contracts.ts";
 import type { SessionCommand } from "../../../skills/dispatch/scripts/toolkit/session-commands.ts";
 
 const isUsage = (error: unknown) =>
@@ -131,7 +134,11 @@ test("a session flag refuses a value outside its form", () => {
   ] as const) {
     assert.throws(
       () => parseSessionCommand(["session", ...args, "--session-dir", "chat"]),
-      { exit: 1, reason: "usage", message }
+      {
+        exit: 1,
+        reason: "usage",
+        message: `${message}\nUsage: ${SESSION_CONTRACTS["quota-reprobe"].arguments}`,
+      }
     );
   }
 
@@ -188,4 +195,48 @@ test("--session names the session folder for each action that takes --session-di
   }
 
   assert.throws(() => parse("list", "--session", "chat"), isUsage);
+});
+
+test("one refusal names every fault of a session command in their order, with one usage line", () => {
+  assert.throws(
+    () =>
+      parseSessionCommand([
+        "session",
+        "seed-increment",
+        "--incremnt",
+        "I01",
+        "--mode=cli",
+        "--design-session",
+        "chat",
+        "--increment",
+        "i1",
+      ]),
+    {
+      reason: "usage",
+      message: `Unknown option --incremnt, did you mean --increment; --mode is only for session quota-reprobe; --increment must be an increment ID such as I01; --host is required\nUsage: ${SESSION_CONTRACTS["seed-increment"].arguments}`,
+    }
+  );
+});
+
+test("a session flag reads the --name=value form, and a bare -- drops the rest of init and reactivate", () => {
+  assert.equal(parse("list", "--limit=5").limit, 5);
+  assert.throws(
+    () =>
+      parseSessionCommand([
+        "session",
+        "quota-reprobe",
+        "--session-dir=chat",
+        "--mode=bogus",
+        "--platform=codex",
+      ]),
+    /Unknown --mode for platform/u
+  );
+
+  for (const action of ["init", "reactivate"] as const) {
+    assert.deepEqual(
+      parse(action, "--", "--bogus", "text").flags,
+      parse(action).flags,
+      action
+    );
+  }
 });

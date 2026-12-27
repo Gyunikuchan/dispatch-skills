@@ -11,11 +11,10 @@ import {
   renderCallTable,
   SESSION_CONTRACTS,
   stripGeneratedMarkers,
+  TOOL_NAMES,
+  unknownName,
 } from "./toolkit/contracts.ts";
-import {
-  helpHeadings,
-  helpSection,
-} from "./toolkit/domain/markdown-structure.ts";
+import { helpSection } from "./toolkit/domain/markdown-structure.ts";
 import { isToolAction } from "./toolkit/domain/tool-actions.ts";
 import type { ActionRef, CliDeps } from "./toolkit/handler.ts";
 import { nodeDeps } from "./toolkit/node-deps.ts";
@@ -52,17 +51,16 @@ const printHelp = (heading: string, deps: CliDeps) => {
 
   const section = helpSection(text, key);
 
-  if (section === null) {
-    return fail(
-      new ToolError(
-        "usage",
-        `Unknown heading; valid headings: ${helpHeadings(text).join(", ")}`
-      )
-    );
+  if (section === null && !TOOL_NAMES.includes(key)) {
+    return fail(new ToolError("usage", unknownName("help heading", heading)));
   }
 
-  deps.stdout(`${section.text}
-`);
+  deps.stdout(
+    section === null
+      ? renderCallTable(key)
+      : `${section.text}
+`
+  );
 
   return 0;
 };
@@ -134,9 +132,7 @@ const sessionFailure = (error: unknown, argv: readonly string[]) => {
   return {
     reply: {
       ...refusal,
-      help: isSessionAction(argv[1] ?? "")
-        ? `session ${argv[1]}`
-        : "call table",
+      help: isSessionAction(argv[1] ?? "") ? `session ${argv[1]}` : "session",
     },
     exit,
   };

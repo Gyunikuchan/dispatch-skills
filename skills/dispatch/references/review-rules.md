@@ -11,7 +11,7 @@ Read `findings.md` and rule the whole round before the first edit so shared root
 - **Verify at source:** Check each claim and its reachability against current code and governing outcomes. Rule on the defect rather than the reviewer's diagnosis: reviewers lack full session context and often propose local patches, so a real defect still stands when its cause, locus, category, origin, rating, or suggested fix is wrong—correct those details in `rationale` with source evidence.
 - **Calibrate severity:** Reviewers rarely invent defects but often overrate them. Test each rating against the [rubric](templates/review-severity.md#rubric) and adjust `impact`, `trigger`, or both up or down (`critical` included). Lowering severity sets priority only: gates read the higher of original and corrected severity, so lowering never skips a round.
 - **Weigh harm against cost:** State the real harm (what fails, for whom, how often) in `rationale` and accept a finding when that harm exceeds what the fix adds in code, reading, AX, and DX under [Proportionality](quality-bar.md#shared) and the [grounding rules](templates/review-severity.md#grounding). Why: every fix creates new surface for the next round to probe, so patching an improbable case grows risk.
-- **Record rulings:** Fill `rulings.json` and append it in one `ledger append` (`help ruling`):
+- **Record rulings:** Fill `rulings.json` and append it in one `ledger append` (`help ruling` for a changed rating or a revised ruling):
   - `accepted`: fix in this round's batch (`CONSIDER` included). When only part of a finding holds or earns its fix, accept the valid part and state in `fix` what is omitted and why alongside what you fix.
   - `rejected`: the defect is not real, or its harm does not exceed fix cost. A rejected `MUST` requires [confirmation](#rejections-and-confirmation).
   - `duplicate`: put the original finding ID first in `rationale` (parsed by the toolkit).
@@ -54,10 +54,10 @@ Work outside approved scope needs user opt-in (in-scope acceptance authorizes on
 
 Every fix that no later full round reads gets one lite review and a recorded verification before delivery or the report. A plan or design batch that the next round re-reviews needs none.
 
-- **Launch:** For a plan or design, `lint run --edit --fix-review-lite` records the edit and renders the brief; for code or a sync, use `brief fix-review-lite`. Launch it on its `launchAs`. A plan or design edit inside the skip allowlist (`help brief fix-review-lite`) records a skip instead.
+- **Launch:** For a plan or design, `lint run --edit --fix-review-lite` records the edit and renders the brief; for code or a sync, use `brief fix-review-lite`. Launch it on its `launchAs`. A plan or design edit inside the skip allowlist records a skip instead: `help brief fix-review-lite` gives that allowlist, and covers a refused note.
 - **Claims:** Rule each claim as a finding ([Adjudicate](#adjudicate)), rate each confirmed one, and name the requirement or contract that a refusal protects.
 - **Repeat:** At most once per batch, only after an accepted `MUST` fix or a contract fix (a claim fix that changes a REQ, interface, ownership, or task boundary).
-- **Note:** Once claims settle, append the returned skeleton, or send it with the next `review run --note`; after `; `, add each rejected claim with its source evidence. After a claim fix that needs no repeat, set `hash` to the fixed artifact's `lint run` hash, or add to `commits=` only the commits that fix this pass's claims, because the note clears only what it names.
+- **Note:** Once claims settle, append the returned skeleton as `data.text` of a `note` under its `noteKey`, or send it with the next `review run --note`; after `; `, add each rejected claim with its source evidence. After a claim fix that needs no repeat, set `hash` to the fixed artifact's `lint run` hash, or add to `commits=` only the commits that fix this pass's claims, because the note clears only what it names.
 
 ## Rounds and convergence
 

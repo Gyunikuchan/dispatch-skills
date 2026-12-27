@@ -110,16 +110,16 @@ test("ledger append refuses a missing, extra, unreadable or malformed record fil
   const f = sessionFixture({ memory: true });
   const input = f.artifact("record.json", "bad");
 
-  for (const [files, summary] of [
+  for (const [files, summary, reason = "invalid-input"] of [
     [["missing"], "Cannot read ledger append record file missing"],
     [[f.root], `Cannot read ledger append record file ${f.root}`],
     [[], "ledger append record requires input"],
-    [[input, input], "ledger append record accepts at most one"],
+    [[input, input], "Unexpected argument ", "usage"],
     [[input], `ledger append record from ${input} is not valid JSON: `],
   ] as const) {
     const { output } = await expectCall(f, 1, ["ledger", "append", ...files]);
 
-    assert.equal(output.reason, "invalid-input");
+    assert.equal(output.reason, reason);
     assert.ok(output.summary.startsWith(summary), output.summary);
   }
 });

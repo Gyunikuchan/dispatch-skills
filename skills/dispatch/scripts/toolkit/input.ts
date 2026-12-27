@@ -18,16 +18,6 @@ interface PayloadInput {
   readonly deps: Pick<CliDeps, "readStdin">;
 }
 
-export const readRequiredReason = (ctx: Pick<PayloadInput, "values">) => {
-  const value = ctx.values["reason"];
-
-  if (typeof value !== "string" || !value.trim()) {
-    throw new ToolError("invalid-input", "A non-blank --reason is required");
-  }
-
-  return value;
-};
-
 export const readNativeFailures = (
   ctx: Pick<PayloadInput, "values">
 ): NativeFailure[] =>
@@ -105,17 +95,10 @@ type RawSource =
 
 const readFileOrStdin = (
   ctx: PayloadInput,
-  source: unknown,
+  source: string,
   label: string,
   unreadableHint?: string
 ) => {
-  if (typeof source !== "string" || !source.trim()) {
-    throw new ToolError(
-      "invalid-input",
-      `${label} requires a readable file path or -`
-    );
-  }
-
   if (source === "-") {
     if (!ctx.deps.readStdin) {
       throw new ToolError("invalid-input", `Cannot read ${label} from stdin`);
@@ -143,13 +126,6 @@ const readFileOrStdin = (
 
 // oxlint-disable-next-line eslint/complexity -- source resolution branches per positional/flag mode count and entry shape.
 const resolveSource = (ctx: PayloadInput, spec: JsonPayloadSpec): RawSource => {
-  if (spec.positional !== undefined && ctx.args.length > 1) {
-    throw new ToolError(
-      "invalid-input",
-      `${spec.label} accepts at most one ${spec.positional} input`
-    );
-  }
-
   const posArg = spec.positional === undefined ? undefined : ctx.args[0];
 
   const fileVal =
@@ -215,29 +191,21 @@ const resolveSource = (ctx: PayloadInput, spec: JsonPayloadSpec): RawSource => {
   if (hasDirect) {
     const required = directEntries.filter((entry) => entry.optional !== true);
 
-    if (required.some((entry) => ctx.values[entry.flag] === undefined)) {
-      const missing = required
-        .filter((entry) => ctx.values[entry.flag] === undefined)
-        .map((entry) => `--${entry.flag}`)
-        .join(", ");
+    const missing = required.flatMap((entry) =>
+      ctx.values[entry.flag] === undefined ? [`--${entry.flag}`] : []
+    );
 
+    if (missing.length > 0) {
       throw new ToolError(
         "invalid-input",
-        `${spec.label} requires all direct flags together; missing ${missing}`
+        `${spec.label} requires all direct flags together; missing ${missing.join(", ")}`
       );
     }
 
     const out: DirectValues = {};
 
     for (const entry of presentDirect) {
-      const value = ctx.values[entry.flag];
-
-      if (typeof value !== "string" || !value.trim()) {
-        throw new ToolError(
-          "invalid-input",
-          `--${entry.flag} requires a non-blank string`
-        );
-      }
+      const value = String(ctx.values[entry.flag]);
 
       out[entry.key] =
         entry.list === true
@@ -249,23 +217,16 @@ const resolveSource = (ctx: PayloadInput, spec: JsonPayloadSpec): RawSource => {
   }
 
   if (inlineVal !== undefined) {
-    if (typeof inlineVal !== "string") {
-      throw new ToolError(
-        "invalid-input",
-        `--${spec.inlineFlag} requires a string value`
-      );
-    }
-
     return {
       kind: "inline",
-      text: stripBom(inlineVal),
+      text: stripBom(String(inlineVal)),
       origin: `--${spec.inlineFlag}`,
     };
   }
 
   const loaded = readFileOrStdin(
     ctx,
-    posArg ?? fileVal,
+    String(posArg ?? fileVal),
     spec.label,
     spec.unreadableHint
   );

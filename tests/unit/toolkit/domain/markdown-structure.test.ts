@@ -3,7 +3,6 @@ import { test } from "node:test";
 
 import {
   headingSlug,
-  helpHeadings,
   helpSection,
   isDetailOpen,
   isDetailWrapper,
@@ -71,13 +70,6 @@ test("helpSection matches a ## or ### heading case-insensitively and keeps neste
   });
   assert.equal(helpSection(text, "top"), null);
   assert.equal(helpSection(text, ""), null);
-});
-
-test("helpHeadings lists only headings that helpSection finds, so a fenced one is absent", () => {
-  assert.deepEqual(
-    helpHeadings("# Top\n## Group\n```md\n## Fake\n```\n### Item\n"),
-    ["Group", "Item"]
-  );
 });
 
 test("isDetailWrapper accepts only whole-line detail tags and isDetailOpen only openers", () => {

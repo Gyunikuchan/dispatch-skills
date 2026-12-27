@@ -84,7 +84,7 @@ import {
   artifactReviewStep,
   EVIDENCE_MAX_CHARS,
   integrationReviewStep,
-  openPlanReview,
+  openArtifactReview,
   unreadableStep,
 } from "./review-resume.ts";
 import type { ReviewStep } from "./review-resume.ts";
@@ -1047,12 +1047,12 @@ export const resumeStatus = async (ctx: SessionScope) => {
     {
       reason,
       ...rest
-    }: ReviewStep | NonNullable<ReturnType<typeof openPlanReview>>,
+    }: ReviewStep | NonNullable<ReturnType<typeof openArtifactReview>>,
     planReview = false
   ) => result(reason, { ...rest, planReview });
 
   const planPhase = async (fold: Fold, cwd: string | null) => {
-    const review = openPlanReview(ctx, fold);
+    const review = openArtifactReview(ctx, fold, "plan");
 
     if (review) {
       return reviewResult(review, true);

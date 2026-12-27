@@ -1,6 +1,6 @@
 # Worktree cleanup
 
-After a successful `report complete`, run `worktree cleanup` and read its result (`help worktree cleanup`), also at exit 2. A failed cleanup does not undo completed work.
+After a successful `report complete`, run `worktree cleanup` and read its result, also at exit 2 (`help worktree cleanup` for a kept path or that exit). A failed cleanup does not undo completed work.
 
 Deleted work cannot be recovered, so cleanup keeps whatever it cannot show is merged or preserved. Merged worktrees go with any uncommitted edits and ignored files in them, so first copy out what you still need. Cleanup releases a candidate ref or the integration branch only once no retained path needs it. It always keeps the refs `refs/dispatch/<id>/dropped/<n>` (a dropped follow-up) and `squashed/<n>` (the commits that a squash replaced).
 

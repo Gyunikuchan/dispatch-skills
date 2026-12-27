@@ -124,7 +124,7 @@ test("drop refuses without a follow-up or a reason, and over uncommitted work", 
   const folder = path.join(open.f.session, ".state/follow-ups/1");
   writeJson(path.join(folder, "saved.json"), { files: [], proof: [] });
 
-  await open.refuses(["worktree", "drop", "--reason", " "], "invalid-input");
+  await open.refuses(["worktree", "drop", "--reason", " "], "usage");
   open.repo.write({ "src/task-1.ts": "uncommitted\n" });
   await open.refuses(DROP, "integration-dirty");
 });

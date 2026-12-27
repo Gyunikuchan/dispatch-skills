@@ -204,13 +204,13 @@ test("delegate run takes the question from stdin - or inline --text and refuses 
     ["stdin", "inline"]
   );
 
-  for (const refused of [
-    [f.question, "--text", "Conflict?"],
-    ["--text", "   "],
-  ]) {
+  for (const [reason, ...refused] of [
+    ["invalid-input", f.question, "--text", "Conflict?"],
+    ["usage", "--text", "   "],
+  ] as const) {
     const { output } = await run(1, refused);
 
-    assert.equal(output.reason, "invalid-input", refused.join(" "));
+    assert.equal(output.reason, reason, refused.join(" "));
   }
 
   assert.equal(f.launches.length, 2);
@@ -870,15 +870,15 @@ test("delegate run applies --model and --effort on the folded session level", as
 test("delegate run refuses blank, trailing-colon and dash-led overrides before launch", async () => {
   const f = fixture();
 
-  for (const flags of [
-    ["--model", " "],
-    ["--model", "name:"],
-    ["--model=-x"],
-    ["--effort", " "],
-  ]) {
+  for (const [reason, ...flags] of [
+    ["usage", "--model", " "],
+    ["invalid-input", "--model", "name:"],
+    ["invalid-input", "--model=-x"],
+    ["usage", "--effort", " "],
+  ] as const) {
     const refused = await f.call(...flags);
     assert.equal(refused.exit, 1, flags.join(" "));
-    assert.equal(refused.output.reason, "invalid-input", flags.join(" "));
+    assert.equal(refused.output.reason, reason, flags.join(" "));
   }
 
   assert.equal(f.launches.length, 0);

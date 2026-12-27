@@ -19,7 +19,7 @@ Report the set level under [run level](references/spec-stage.md#run-level).
 
 Start every run with one `node <skills-dir>/dispatch/scripts/dispatch.ts session init --objective "<objective>" --host <platform>` call, or `session reactivate --session-dir <session> --host <platform>` to resume. Keep its session path, follow its `hostRules` and take `utility`, `coding` and `reasoning` from its `doctor`. On `doctor.ok: false` outside self-build or recovery, stop and report a blocker.
 
-To resume, also after compaction: if the user names several sessions, ask which; a selection wins over this conversation's path (`help session commands`). Run `status show --resume` and inspect retained worktrees. First read any `governing` spec it names, as a summary loses scope and decisions, and the plan or design as needed. An `implement` run reads the `guide` it names, other verbs their own, as the toolkit cannot see the verb. If your guide has no step for the `action`, finish its procedure and report what is owed. With no `guide`, clear the blocker in `evidence` or `action` and ask again.
+To resume, also after compaction: if the user names several sessions, ask which; a selection wins over this conversation's path; with neither, `help session commands`. Run `status show --resume` and inspect retained worktrees. First read any `governing` spec it names, as a summary loses scope and decisions, and the plan or design as needed. An `implement` run reads the `guide` it names, other verbs their own, as the toolkit cannot see the verb. If your guide has no step for the `action`, finish its procedure and report what is owed. With no `guide`, clear the blocker in `evidence` or `action` and ask again.
 
 ## Base orchestrator layer
 
@@ -31,9 +31,9 @@ Run `delegate run` only when the user asks for a platform delegate or names pins
 
 ## Tool loop
 
-Invoke tools with `node <skills-dir>/dispatch/scripts/dispatch.ts <tool> <action> ... --session <session>`. Inspect `ok` and `value`; read a large result's `path` only for what `summary` lacks. Issue independent calls in one turn, as each extra turn rereads your context. `help call table` gives exit and result semantics and record kinds.
+Invoke tools with `node <skills-dir>/dispatch/scripts/dispatch.ts <tool> <action> ... --session <session>`. Inspect `ok` and `value`; read a large result's `path` only for what `summary` lacks. Issue independent calls in one turn, as each extra turn rereads your context. For an unclear exit code or reason, `help call table`.
 
-Actions: `session init|reactivate|quota-reprobe|list|seed-increment|controller-capture`, `doctor run`, `status show`, `ledger append|query`, `lint run`, `review run`, `delegate run`, `brief render|explorer|orchestrator|verifier|fix-review-lite`, `worktree create|land|continue|commit|abort|abandon|deliver|reopen|drop|squash|close|cleanup`, `check run`, `report render|complete`, `diagnostics render`. Run `help <action|kind>` for arguments or fields when unsure, and after an `ok:false` result with a `help` field unless its section is in context. At each step read only its linked quality-bar sections and `help <heading>` pointers.
+Actions: `session init|reactivate|quota-reprobe|list|seed-increment|controller-capture`, `doctor run`, `status show`, `ledger append|query`, `lint run`, `review run`, `delegate run`, `brief render|explorer|orchestrator|verifier|fix-review-lite`, `worktree create|land|continue|commit|abort|abandon|deliver|reopen|drop|squash|close|cleanup`, `check run`, `report render|complete`, `diagnostics render`. Use a reply's `hint` and `record` as they stand, filling empty strings; for unclear arguments run `help <tool>`, for a field or refusal `help <action|kind>`. At each step read only its linked quality-bar sections and `help <heading>` pointers.
 
 On `native-pending`, follow [native slots](references/platforms.md#native-slots).
 

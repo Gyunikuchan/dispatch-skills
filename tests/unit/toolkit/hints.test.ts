@@ -8,10 +8,8 @@ import type { JsonObject } from "../../../skills/dispatch/scripts/lib/json.ts";
 import { writeDb } from "../../../skills/dispatch/scripts/lib/session-db.ts";
 import { readManifest } from "../../../skills/dispatch/scripts/lib/session.ts";
 import type { Manifest } from "../../../skills/dispatch/scripts/lib/session.ts";
-import {
-  actionContract,
-  FLAG_GRAMMAR,
-} from "../../../skills/dispatch/scripts/toolkit/contracts.ts";
+import { artifactHash } from "../../../skills/dispatch/scripts/toolkit/artifacts.ts";
+import { actionContract } from "../../../skills/dispatch/scripts/toolkit/contracts.ts";
 import {
   HINT_MAX_BYTES,
   sessionInitHint,
@@ -29,11 +27,18 @@ import {
   taskSection,
   loadPlan,
 } from "../../../skills/dispatch/scripts/toolkit/plan-view.ts";
+import { binding } from "../../../skills/dispatch/scripts/toolkit/records.ts";
 import type {
   Hashes,
   LedgerRecord,
 } from "../../../skills/dispatch/scripts/toolkit/records.ts";
-import { minimalSpec, planOf } from "../../helpers/artifacts.ts";
+import {
+  cleanPlan,
+  cleanSpec,
+  minimalSpec,
+  planOf,
+  traceability,
+} from "../../helpers/artifacts.ts";
 import { defined } from "../../helpers/guards.ts";
 import {
   openedIntegration,
@@ -41,9 +46,12 @@ import {
   launchedWriter,
   finishedWriter,
 } from "../../helpers/ledger-setup.ts";
+import { designSource } from "../../helpers/review-fixture.ts";
+import { saveRound } from "../../helpers/review-round.ts";
 import { expectCall } from "../../helpers/session-call.ts";
 import { sessionFixture } from "../../helpers/session-world.ts";
 import { ledgerRow } from "./helpers/ledger-row.ts";
+import { seededFinding } from "./helpers/review-seeds.ts";
 import { patchManifest } from "./helpers/session.ts";
 
 const SPEC_SOURCE = minimalSpec();
@@ -116,12 +124,13 @@ const NO_MANIFEST: Manifest = {
 };
 
 /** A case with no candidate reads no manifest. */
-const hintOf = ({
+const replyOf = ({
   action,
   result: { value, ...result },
   session = "S",
   manifest = NO_MANIFEST,
   codingLaunch = () => {},
+  args = [],
   ...view
 }: Pick<HintView, "fold" | "current" | "phases"> &
   Partial<HintView> & {
@@ -131,29 +140,41 @@ const hintOf = ({
   stepHint(defined(actionContract(action)).hint, result.ok, () => ({
     ...view,
     value,
+    args,
     session,
     manifest,
     codingLaunch,
   }));
 
+/** The hint text of a reply that may also carry a record. */
+const textOf = (next: ReturnType<typeof replyOf>) =>
+  typeof next === "object" ? next.hint : next;
+
+const hintOf = (input: Parameters<typeof replyOf>[0]) => textOf(replyOf(input));
+
 const isBounded = (hint: string) =>
   Buffer.byteLength(hint, "utf-8") <= HINT_MAX_BYTES;
 
 const reviewOf = (target: string) =>
-  `Run review — help review run — review run ${target} --session <session> [--pins <pins>]`;
+  `Run review — review run ${target} --session <session> [--pins <pins>]`;
 
 const bindHint = (
   records: LedgerRecord[],
   current: Hashes = designHashes,
   deduped = false
-) =>
-  hintOf({
+) => {
+  const { session } = sessionFixture({ memory: true });
+
+  return replyOf({
+    session,
+    manifest: readManifest(session),
     phases: {},
     fold: makeFold(...records),
     current,
     action: "ledger append",
     result: okResult({ seq: records.at(-1)?.seq, deduped }),
   });
+};
 
 const openedIntegrate = (seq: number) =>
   rec(seq, "integrate", openedIntegration("/repo", COMMIT_A), "tool");
@@ -169,7 +190,7 @@ test("every hint command names flags its action's grammar accepts", () => {
 
   const commands = [
     ...source.matchAll(
-      /— help [^—`'"]+ — (?<command>[a-z]+ [a-z]+ [^`'"\n]*)/gu
+      /(?:— (?:help [^—`'"]+ — )?|then |: )(?<command>[a-z]+ [a-z][a-z-]* [^`'"\n;]*)/gu
     ),
   ].flatMap((match) => {
     const command = String(match.groups?.["command"]);
@@ -185,7 +206,9 @@ test("every hint command names flags its action's grammar accepts", () => {
       const flag = String(match.groups?.["flag"]);
 
       assert.ok(
-        FLAG_GRAMMAR.get(flag)?.actions.includes(action) === true,
+        new RegExp(`--${flag}(?![a-z-])`, "u").test(
+          defined(actionContract(action)).arguments
+        ),
         `${action} does not accept --${flag}: ${command}`
       );
     }
@@ -251,10 +274,10 @@ describe("stepHint review run rows", () => {
     );
   });
 
-  test("a clean round points a plan bind to status and a design-only bind to user approval", () => {
+  test("a clean round points a plan bind to status, and a design-only bind has no command", () => {
     assert.equal(
       reviewHint(planBind, {}),
-      "Review clean — help status show — status show --resume --session <session>"
+      "Review clean — status show --resume --session <session>"
     );
 
     // Before integration, with the plan's automated checks and a done task present, the review row still wins over the generic task rows.
@@ -275,13 +298,10 @@ describe("stepHint review run rows", () => {
 
     assert.equal(
       reviewHint(planBind, {}, baseHashes, approved, openedIntegrate(4), done),
-      "Review clean — help status show — status show --resume --session <session>"
+      "Review clean — status show --resume --session <session>"
     );
 
-    assert.equal(
-      reviewHint(designBind, {}, designHashes),
-      "Review clean — help approval — present the design for user approval"
-    );
+    assert.equal(reviewHint(designBind, {}, designHashes), undefined);
   });
 
   const OWED_NOTE = "; owed fix-review-lite note: ";
@@ -419,7 +439,7 @@ describe("stepHint review run rows", () => {
 });
 
 const LAND = (task: string) =>
-  `Land ${task} — help worktree land — worktree land ${task} --session <session>`;
+  `Land ${task} — worktree land ${task} --session <session>`;
 
 type Row = readonly [kind: string, data: JsonObject, by?: string];
 
@@ -618,8 +638,7 @@ describe("stepHint state machine and router hint envelope", () => {
         result: okResult(),
       });
 
-    const cleanup =
-      "Clean up worktrees — help worktree cleanup — worktree cleanup --session <session>";
+    const cleanup = "Clean up worktrees — worktree cleanup --session <session>";
 
     for (const [name, change] of Object.entries({
       "a no-op delivery": {},
@@ -687,16 +706,17 @@ describe("stepHint state machine and router hint envelope", () => {
     );
 
     assert.equal(
-      bindHint([level, confirm, designBind, approval, planBind], {
-        ...designHashes,
-        plan: PLAN_HASH,
-      }),
-      reviewOf("p.plan.md")
+      textOf(
+        bindHint([level, confirm, designBind, approval, planBind], {
+          ...designHashes,
+          plan: PLAN_HASH,
+        })
+      ),
+      `${reviewOf("p.plan.md")}; ${CONDITION}`
     );
   });
 
   for (const [name, hint] of [
-    ["no level is selected", () => bindHint([confirm, designBind])],
     ["the spec is unconfirmed", () => bindHint([level, designBind])],
     [
       "the spec changed after its confirmation",
@@ -737,6 +757,14 @@ describe("stepHint state machine and router hint envelope", () => {
     });
   }
 
+  test("a bind with no level asks for one", () => {
+    const next = bindHint([confirm, designBind]);
+
+    assert.deepEqual(typeof next === "object" && next.record.data, {
+      level: "",
+    });
+  });
+
   test("a bound path that a shell could read as code or an option, or that overflows the hint, becomes a placeholder", () => {
     for (const plan of [
       "-draft.plan.md",
@@ -746,11 +774,13 @@ describe("stepHint state machine and router hint envelope", () => {
       `plans/${"x".repeat(240)}.plan.md`,
     ]) {
       assert.equal(
-        bindHint(
-          [level, confirm, rec(3, "bind", { spec: "s.spec.md", plan })],
-          baseHashes
+        textOf(
+          bindHint(
+            [level, confirm, rec(3, "bind", { spec: "s.spec.md", plan })],
+            baseHashes
+          )
         ),
-        reviewOf("<artifact>"),
+        `${reviewOf("<artifact>")}; ${CONDITION}`,
         plan
       );
     }
@@ -779,7 +809,7 @@ describe("stepHint state machine and router hint envelope", () => {
 
     assert.equal(
       deliveredHint("low", lowZero),
-      "Complete report — help report complete — report complete --session <session>"
+      "Complete report — report complete --session <session>"
     );
     assert.equal(deliveredHint("medium", lowZero), undefined);
     assert.equal(deliveredHint("low", {}), undefined);
@@ -991,7 +1021,7 @@ describe("stepHint state machine and router hint envelope", () => {
       bindFile,
     ]);
 
-    assert.equal(bound.hint, reviewOf("p.plan.md"));
+    assert.equal(bound.hint, `${reviewOf("p.plan.md")}; ${CONDITION}`);
 
     const review = async () => {
       const { output } = await expectCall(
@@ -1135,14 +1165,14 @@ describe("stepHint intake, approval, worktree and delivery rows", () => {
   test("an approval of a bound plan points to the writer worktree with a brief", () => {
     assert.equal(
       append(makeFold(confirm, planBind, planApproval)),
-      "Start writer — help worktree create — worktree create <task> --brief --session <session>"
+      "Start writer — worktree create <task> --brief --session <session>"
     );
   });
 
   test("an approval of a design with no plan points to the resume status", () => {
     assert.equal(
       append(makeFold(confirm, designBind, designApproval), designHashes),
-      "Seed increments — help increment — status show --resume --session <session>"
+      "Seed increments — status show --resume --session <session>"
     );
   });
 
@@ -1183,28 +1213,28 @@ describe("stepHint intake, approval, worktree and delivery rows", () => {
   test("a worktree without a brief points to brief render for its task", () => {
     assert.equal(
       createHint({ task: "T1", launch: 1, path: ".state/worktrees/T1-1" }),
-      "Render brief — help brief render — brief render T1 --session <session>"
+      "Render brief — brief render T1 --session <session>"
     );
   });
 
   test("a worktree with a brief points to the session-relative brief path", () => {
     assert.equal(
       createHint({ task: "T1", briefPath: briefFile }, sessionPath),
-      "Launch writer — help worktree create — launch the writer on .state/briefs/writer-T1.md under <session>"
+      "Launch writer — launch the writer on .state/briefs/writer-T1.md under <session>"
     );
   });
 
   test("a task that is unsafe or a brief path outside the session renders its placeholder", () => {
     assert.equal(
       createHint({ task: "T 1; rm" }),
-      "Render brief — help brief render — brief render <task> --session <session>"
+      "Render brief — brief render <task> --session <session>"
     );
     assert.equal(
       createHint(
         { task: "T1", briefPath: path.resolve("elsewhere", "writer.md") },
         sessionPath
       ),
-      "Launch writer — help worktree create — launch the writer on <briefPath> under <session>"
+      "Launch writer — launch the writer on <briefPath> under <session>"
     );
   });
 
@@ -1218,8 +1248,7 @@ describe("stepHint intake, approval, worktree and delivery rows", () => {
     });
 
   test("a committed or no-op delivery points to report complete", () => {
-    const expected =
-      "Complete report — help report complete — report complete --session <session>";
+    const expected = "Complete report — report complete --session <session>";
 
     assert.equal(deliverHint({ committed: true }), expected);
     assert.equal(deliverHint({ committed: false, noop: true }), expected);
@@ -1234,7 +1263,7 @@ describe("stepHint intake, approval, worktree and delivery rows", () => {
         action: "worktree reopen",
         result: okResult({ path: ".state/worktrees/integration" }),
       }),
-      'Change .state/worktrees/integration under <session> — help worktree commit — worktree commit --reason "<reason>" --session <session>'
+      'Change .state/worktrees/integration under <session> — worktree commit --reason "<reason>" --session <session>'
     );
 
     const delivered = [
@@ -1259,10 +1288,10 @@ describe("stepHint intake, approval, worktree and delivery rows", () => {
         result: okResult({ dropped: 1 }),
       });
 
-    assert.match(drop() ?? "", /help report complete/u);
+    assert.match(drop() ?? "", /report complete/u);
     assert.match(
       drop({ ...rec(3, "note", data), key }) ?? "",
-      /help worktree cleanup/u
+      /worktree cleanup/u
     );
   });
 
@@ -1293,13 +1322,13 @@ describe("stepHint intake, approval, worktree and delivery rows", () => {
     const plain = hint("report complete", {}) ?? "";
     const offer = hint("report complete", { squash: { commits: 12 } }) ?? "";
 
-    assert.match(plain, /help worktree cleanup/u);
+    assert.match(plain, /worktree cleanup/u);
     assert.doesNotMatch(plain, /squash/u);
     assert.ok(offer.startsWith(plain));
     assert.match(offer, /12 commits \(help worktree squash\)$/u);
     assert.match(
       hint("worktree squash", { commit: COMMIT_B }) ?? "",
-      /help report complete/u
+      /report complete/u
     );
   });
 
@@ -1317,8 +1346,337 @@ describe("sessionInitHint", () => {
     );
     assert.equal(
       sessionInitHint(true),
-      "Resume session — help status show — status show --resume --session <session>"
+      "Resume session — status show --resume --session <session>"
     );
+  });
+});
+
+const CONDITION =
+  "append record only after the user approves this version, with the user's own words in quote";
+
+/** A session with a confirmed spec, and a plan and a design that pin it. */
+const planRoute = async () => {
+  const f = sessionFixture({ memory: true });
+  f.artifact("work.spec.md", cleanSpec());
+  const spec = defined(currentHashes(f.root, { spec: "work.spec.md" }).spec);
+
+  const pinned = (source: string) =>
+    source.replace(
+      /^> \*\*Parent:\*\*.*$/mu,
+      () => `> **Parent:** \`work.spec.md\` · ${spec}`
+    );
+
+  const plan = f.artifact("work.plan.md", pinned(cleanPlan()));
+  const design = f.artifact("work.design.md", pinned(designSource()));
+
+  const append = async (kind: string, data: JsonObject, by = "orchestrator") =>
+    await appendRecords(
+      f.session,
+      {
+        kind,
+        by,
+        key: `${kind}-${foldLedger(f.session).lastSeq + 1}`,
+        ...(by === "user" && { quote: "Yes" }),
+        data,
+      },
+      f.deps
+    );
+
+  const bound = () => binding(foldLedger(f.session));
+  const hashes = () => currentHashes(f.root, bound());
+
+  return {
+    ...f,
+    plan,
+    design,
+    spec,
+    append,
+    hashes,
+    confirm: async () => await append("confirm", { spec }, "user"),
+    /** The record that a clean lint of `file` shows. */
+    lint: async (file: string) => {
+      const { output } = await expectCall(f, 0, ["lint", "run", file]);
+
+      return output.record;
+    },
+    send: async (record: unknown, exit = 0) => {
+      const { output } = await expectCall(f, exit, [
+        "ledger",
+        "append",
+        "--json",
+        JSON.stringify(record),
+      ]);
+
+      return output;
+    },
+    /** The hint of `action` over the session as it stands. */
+    offered: (
+      action = "ledger append",
+      value: unknown = {},
+      phases: Parameters<typeof hintOf>[0]["phases"] = {}
+    ) => {
+      const hint = replyOf({
+        phases,
+        fold: foldLedger(f.session),
+        current: hashes(),
+        action,
+        result: okResult(value),
+        session: f.session,
+        manifest: readManifest(f.session),
+      });
+
+      return typeof hint === "object" ? hint : undefined;
+    },
+    /** A finished round of the plan or design review, with one SHOULD finding per id. */
+    round: (
+      kind: "plan" | "design",
+      number: number,
+      ids: readonly string[] = [],
+      { cap = 2 } = {}
+    ) => {
+      const file = kind === "plan" ? plan : design;
+
+      saveRound(f.session, `${kind}-work.${kind}`, number, {
+        metadata: {
+          cap,
+          level: "medium",
+          spec: { path: path.join(f.root, "work.spec.md"), hash: spec },
+          target: artifactHash(kind, fs.readFileSync(file, "utf-8")),
+          artifactPath: file,
+        },
+        findings: ids.map((id) => seededFinding(id, "SHOULD")),
+      });
+    },
+    rule: async (
+      id: string,
+      ruling: "accepted" | "rejected",
+      kind: "plan" | "design" = "plan"
+    ) =>
+      await append("ruling", {
+        subject: `review:${kind}-work.${kind}:${id}`,
+        ruling,
+        rationale: "Checked",
+        ...(ruling === "accepted" && { fix: "proposed" }),
+      }),
+  };
+};
+
+type Route = Awaited<ReturnType<typeof planRoute>>;
+
+const clean = { findingsCount: 0, stepBackDue: false };
+
+const kindOf = (route: Route, action?: string, value?: unknown) =>
+  route.offered(action, value)?.record.kind;
+
+/** A route with the spec confirmed, `kind` bound and the level recorded. */
+const reviewed = async (kind: "plan" | "design" = "plan") => {
+  const route = await planRoute();
+  await route.confirm();
+  await route.append("bind", {
+    spec: "work.spec.md",
+    [kind]: `work.${kind}.md`,
+  });
+  await route.append("level", { level: "medium" });
+
+  return route;
+};
+
+describe("records on the plan route", () => {
+  test("each shown record is accepted once its empty places are filled, and the approval only with the user's quote", async () => {
+    const route = await planRoute();
+    await route.confirm();
+
+    const bind = defined(await route.lint(route.plan));
+    assert.deepEqual(bind, {
+      kind: "bind",
+      by: "orchestrator",
+      key: "bind:2",
+      data: { spec: "work.spec.md", plan: "work.plan.md" },
+    });
+
+    const appended = await route.send(bind);
+    const level = defined(appended.record);
+    assert.deepEqual(level.data, { level: "" });
+
+    const asked = await route.send({ ...level, data: { level: "medium" } });
+    const approval = defined(asked.record);
+    assert.deepEqual(approval, {
+      kind: "approval",
+      by: "user",
+      quote: "",
+      key: "approval:4",
+      data: route.hashes(),
+    });
+    assert.ok(defined(asked.hint).endsWith(CONDITION), asked.hint);
+    assert.ok(isBounded(defined(asked.hint)), asked.hint);
+    await route.send(approval, 1);
+
+    // A recorded non-intent edit leaves the shown record valid.
+    fs.appendFileSync(route.plan, "\nClarified.\n");
+    await expectCall(route, 0, [
+      "lint",
+      "run",
+      route.plan,
+      "--class",
+      "non-intent",
+      "--rationale",
+      "Clarify",
+      "--affects",
+      "T1",
+      "--diff-ref",
+      "d",
+    ]);
+    await route.send({ ...approval, quote: "Approved" });
+  });
+
+  test("a design gets a bind record; an unconfirmed spec and a bound plan get none", async () => {
+    const route = await planRoute();
+    assert.equal(await route.lint(route.plan), undefined);
+
+    await route.confirm();
+    const bind = defined(await route.lint(route.design));
+    assert.deepEqual(bind.data, {
+      spec: "work.spec.md",
+      design: "work.design.md",
+    });
+    await route.send(bind);
+
+    // A plan under a bound design traces one of its increments.
+    fs.writeFileSync(
+      route.plan,
+      cleanPlan(
+        traceability(
+          "I01",
+          fs.readFileSync(route.design, "utf-8"),
+          "src/i01.ts"
+        ).join("\n")
+      )
+        .replace(
+          /^> \*\*Parent:\*\*.*$/mu,
+          "> **Parent:** `work.design.md` · I01"
+        )
+        .replace("[NEW] src/work.ts", "[NEW] src/i01.ts")
+    );
+    const planned = defined(await route.lint(route.plan));
+    assert.deepEqual(planned.data, {
+      spec: "work.spec.md",
+      design: "work.design.md",
+      plan: "work.plan.md",
+    });
+    await route.send(planned);
+    assert.equal(await route.lint(route.plan), undefined);
+  });
+
+  test("a design linted under a bound plan gets no record, which would unbind the plan", async () => {
+    const route = await planRoute();
+    await route.confirm();
+    await route.send(defined(await route.lint(route.plan)));
+    assert.equal(await route.lint(route.design), undefined);
+  });
+
+  test("a level above high is accepted with the user as author and a quote", async () => {
+    const route = await planRoute();
+    await route.confirm();
+    const bind = defined(await route.lint(route.plan));
+    const appended = await route.send(bind);
+    const level = defined(appended.record);
+
+    await route.send({
+      ...level,
+      by: "user",
+      quote: "Use xhigh",
+      data: { level: "xhigh" },
+    });
+  });
+
+  test("a clean round of a plan or design review shows the approval record", async () => {
+    for (const kind of ["plan", "design"] as const) {
+      const route = await reviewed(kind);
+      route.round(kind, 1);
+
+      assert.deepEqual(
+        route.offered("review run", clean)?.record.data,
+        route.hashes(),
+        kind
+      );
+    }
+  });
+
+  test("a partial ruling and an accepted finding on an unchanged artifact hold the approval record back", async () => {
+    const partial = await reviewed();
+    partial.round("plan", 1, ["R1-F001", "R1-F002"]);
+    await partial.rule("R1-F001", "rejected");
+    assert.equal(kindOf(partial), undefined);
+
+    const unfixed = await reviewed();
+    unfixed.round("plan", 1, ["R1-F001"]);
+    await unfixed.rule("R1-F001", "accepted");
+    assert.equal(kindOf(unfixed), undefined);
+  });
+
+  test("an owed light review and an admitted follow-up round hold the approval record back", async () => {
+    for (const kind of ["plan", "design"] as const) {
+      for (const cap of [1, 2]) {
+        const route = await reviewed(kind);
+        route.round(kind, 1, ["R1-F001"], { cap });
+        await route.rule("R1-F001", "accepted", kind);
+
+        const before = defined(route.hashes()[kind]);
+        fs.appendFileSync(route[kind], "\nFixed.\n");
+        await route.append("edit", {
+          artifact: kind,
+          before,
+          after: defined(route.hashes()[kind]),
+          class: "non-intent",
+          affects: [],
+          rationale: "Fix",
+          diffRef: "d",
+        });
+
+        assert.equal(kindOf(route), undefined, `${kind} cap ${cap}`);
+      }
+    }
+  });
+
+  test("the last ruling of a round with only rejected findings shows the approval record", async () => {
+    const route = await reviewed();
+    route.round("plan", 1, ["R1-F001"]);
+    assert.equal(kindOf(route), undefined);
+
+    await route.rule("R1-F001", "rejected");
+    assert.equal(kindOf(route), "approval");
+  });
+
+  test("a design waits for its review round before the approval record", async () => {
+    const route = await reviewed("design");
+    await route.append("note", { text: "Started" });
+
+    assert.equal(kindOf(route), undefined);
+  });
+
+  test("a plan whose review has open findings gets no approval record with its first level", async () => {
+    const route = await planRoute();
+    await route.confirm();
+    await route.append("bind", { spec: "work.spec.md", plan: "work.plan.md" });
+    route.round("plan", 1, ["R1-F001"]);
+    await route.append("level", { level: "medium" });
+
+    assert.equal(kindOf(route), undefined);
+  });
+
+  test("an open gate, a level that needs no approval and an increment session get no approval record", async () => {
+    const route = await reviewed();
+    route.round("plan", 1);
+    const phases = { "plan-review": { targets: { medium: 0 } } };
+
+    assert.equal(route.offered("review run", clean, phases), undefined);
+    patchManifest(route.session, { increment: "I01" });
+    assert.equal(kindOf(route, "review run", clean), undefined);
+    patchManifest(route.session, { increment: undefined });
+    assert.equal(kindOf(route, "review run", clean), "approval");
+
+    await route.append("approval", { ...route.hashes() }, "user");
+    assert.equal(kindOf(route, "review run", clean), undefined);
   });
 });
 

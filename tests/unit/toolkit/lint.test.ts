@@ -73,7 +73,7 @@ const lint = async (name: string, source: string) => {
 test("lint run arity refusal names usage", async () => {
   const { output } = await expectCall(scoped, 1, ["lint", "run"]);
 
-  assert.equal(output.reason, "invalid-input");
+  assert.equal(output.reason, "usage");
   assert.match(output.summary, /lint run <artifact> --session <session>/u);
 });
 

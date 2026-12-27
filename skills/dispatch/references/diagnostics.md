@@ -1,6 +1,6 @@
 # Diagnostics
 
-Note Dispatch defects in the JSON array `<session>/.state/retro.json` (max 20 items, unique ids). Add a note in the turn the friction happens, beside other calls, because compaction loses it. At each verb's final handoff complete the notes, write `[]` when no file exists, then run `diagnostics render` (`help diagnostics render`).
+Note Dispatch defects in the JSON array `<session>/.state/retro.json` (max 20 items, unique ids). Add a note in the turn the friction happens, beside other calls, because compaction loses it. At each verb's final handoff complete the notes, write `[]` when no file exists, then run `diagnostics render`.
 
 Item: `{id,component,rule,category,evidence,impact,proposedFix}`; each text one line, at most 512 bytes.
 

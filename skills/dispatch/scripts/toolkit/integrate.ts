@@ -12,7 +12,6 @@ import {
   unmergedPaths,
 } from "./git.ts";
 import type { HandlerContext } from "./handler.ts";
-import { readRequiredReason } from "./input.ts";
 import { conflictKey, pendingIntegration } from "./integration-state.ts";
 import { ensureIntegration } from "./integration.ts";
 import { withPostFold } from "./ledger-append.ts";
@@ -175,7 +174,7 @@ export const integrate = async (ctx: HandlerContext, id: string) =>
     ) {
       const ack = ctx.values["ack-stale"];
 
-      if (typeof ack !== "string" || !ack.trim()) {
+      if (typeof ack !== "string") {
         refuse("stale-candidate");
       }
 
@@ -268,7 +267,7 @@ export const continueIntegration = async (ctx: HandlerContext) => {
 
 export const abort = async (ctx: HandlerContext) => {
   const id = plannedTask(ctx);
-  const why = readRequiredReason(ctx);
+  const why = String(ctx.values["reason"]);
 
   return await withPostFold(ctx.session, ctx.deps, async (tx) => {
     const owned = pendingIntegration(tx.fold)?.data.task === id;

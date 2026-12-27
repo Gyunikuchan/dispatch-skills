@@ -214,7 +214,7 @@ test("lint run --confirm refuses with no record and no write", async () => {
     assert.equal(fs.readFileSync(target, "utf-8"), before);
   };
 
-  await refuse(["--confirm", "   "], file, /nonblank line/u);
+  await refuse(["--confirm", "   "], file, /nonempty value/u, "usage");
   await refuse(["--confirm", "one\ntwo"], file, /nonblank line/u);
   await refuse(["--confirm", "one\rtwo"], file, /nonblank line/u);
   await refuse(

@@ -5,8 +5,9 @@ import { describe, test } from "node:test";
 import {
   actionContract,
   CALL_TABLE_MAX_BYTES,
-  checkPositionals,
+  OPTIONS,
   renderCallTable,
+  readArguments,
   SESSION_ACTIONS,
   TOOL_ACTIONS,
 } from "../../../skills/dispatch/scripts/toolkit/contracts.ts";
@@ -68,20 +69,40 @@ describe("contracts and help call table", () => {
   });
 });
 
-const checkOnePositional = (action: string) => {
-  checkPositionals(defined(actionContract(action)), ["T1"]);
-};
+const positionalFaults = (action: string) =>
+  readArguments(defined(actionContract(action)), ["T1", "--session", "s"])
+    .faults;
 
 test("an action whose grammar names no positional refuses one, and another takes its own", () => {
-  assert.throws(
-    () => {
-      checkOnePositional("worktree deliver");
-    },
-    { reason: "invalid-input" }
+  assert.deepEqual(positionalFaults("worktree deliver"), [
+    "Unexpected argument T1",
+  ]);
+  assert.deepEqual(positionalFaults("worktree abort"), [
+    "--reason is required",
+  ]);
+});
+
+const continueFaults = (...args: string[]) =>
+  readArguments(defined(actionContract("worktree continue")), [
+    ...args,
+    "--session",
+    "s",
+  ]).faults;
+
+test("a required positional is named from the usage line, and each one above the first is unexpected", () => {
+  assert.deepEqual(continueFaults(), ["<task> is required"]);
+  assert.deepEqual(continueFaults("T1", "T2", "T3"), [
+    "Unexpected argument T2",
+    "Unexpected argument T3",
+  ]);
+});
+
+test("an option has one grammar in all usage lines", () => {
+  const grammars = new Set(
+    OPTIONS.map(({ flag, type, multiple }) => `${flag} ${type} ${multiple}`)
   );
-  assert.doesNotThrow(() => {
-    checkOnePositional("worktree abort");
-  });
+
+  assert.equal(grammars.size, new Set(OPTIONS.map(({ flag }) => flag)).size);
 });
 
 test("each --native-failed of one call is read, so a malformed one before a valid one refuses", async () => {

@@ -338,10 +338,11 @@ export const artifactReviewStep = (
   }
 };
 
-/** Holds the baseline and the first writer even after approval; null once settled. */
-export const openPlanReview = (
+/** A plan's review holds the baseline and the first writer even after approval; null once settled. */
+export const openArtifactReview = (
   ctx: Pick<SessionScope, "session" | "manifest">,
-  fold: Fold
+  fold: Fold,
+  kind: ArtifactReviewKind
 ) => {
   const { owed, followup } = owedLiteRound(ctx.session, fold);
 
@@ -353,9 +354,9 @@ export const openPlanReview = (
     return { reason: "review-required" as const };
   }
 
-  const { plan } = currentHashes(ctx.manifest.repositoryRoot, binding(fold));
+  const current = currentHashes(ctx.manifest.repositoryRoot, binding(fold));
 
-  return artifactReviewStep(ctx, fold, "plan", plan);
+  return artifactReviewStep(ctx, fold, kind, current[kind]);
 };
 
 // SECTION: Integration review

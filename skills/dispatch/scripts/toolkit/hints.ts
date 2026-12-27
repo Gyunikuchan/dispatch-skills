@@ -1,3 +1,4 @@
+import fs from "node:fs";
 import path from "node:path";
 
 import type { Phases } from "../lib/config-types.ts";
@@ -6,7 +7,10 @@ import type { Level } from "../lib/level.ts";
 import type { Manifest } from "../lib/session.ts";
 import type { createWorktree } from "./brief.ts";
 import type { checkAction } from "./check.ts";
+import { canonical } from "./contained-path.ts";
 import type { deliver } from "./deliver.ts";
+import { parentPin, parseHeader } from "./domain/document-lint.ts";
+import { structuralLines } from "./domain/markdown-structure.ts";
 import { commandStates } from "./evidence.ts";
 import type { drop, reopen } from "./follow-up.ts";
 import { confirmGate, gate, levelGate } from "./gates.ts";
@@ -21,6 +25,7 @@ import {
 } from "./integration-state.ts";
 import type { land } from "./land.ts";
 import type { ledgerAppend } from "./ledger-command.ts";
+import { currentHashes } from "./ledger.ts";
 import type { lintRun } from "./lint-command.ts";
 import type { OwedRound } from "./lite-debt.ts";
 import { present } from "./narrow.ts";
@@ -35,6 +40,9 @@ import {
 } from "./records.ts";
 import type { BoundPaths, Fold, Hashes } from "./records.ts";
 import type { reportComplete } from "./report.ts";
+import { boundReviews } from "./review-binding.ts";
+import { openArtifactReview } from "./review-resume.ts";
+import { reviewDirectory, savedRounds } from "./review-state.ts";
 import type { reviewRun } from "./review.ts";
 import type { squash } from "./squash.ts";
 import { candidate, isStale } from "./writer-state.ts";
@@ -51,6 +59,7 @@ export interface HintView<Value = unknown> {
   readonly fold: Fold;
   readonly current: Hashes;
   readonly value: Value;
+  readonly args: readonly string[];
   readonly session: string;
   readonly manifest: Manifest;
   readonly phases: Phases;
@@ -58,16 +67,19 @@ export interface HintView<Value = unknown> {
   readonly codingLaunch: (level: Level) => string | undefined;
 }
 
+/** A reply's hint, alone or with a ledger record to send, whose empty strings the agent must fill in. */
+export type Hint = string | ReturnType<typeof offer>;
+
 export type HintRule<H extends Handler = Handler> = {
   // oxlint-disable-next-line typescript/method-signature-style -- a method compares its parameter loosely, so one contract table can hold the rules of different handlers.
-  rule(view: HintView<ReplyValue<H>>): string | undefined;
+  rule(view: HintView<ReplyValue<H>>): Hint | undefined;
 }["rule"];
 
 const formatHint = (text: string) =>
   clipBytes(text.replaceAll(/[\r\n]+/gu, " "), HINT_MAX_BYTES);
 
 const renderReview = (targetArg: string) =>
-  `Run review — help review run — review run ${targetArg} --session <session> [--pins <pins>]`;
+  `Run review — review run ${targetArg} --session <session> [--pins <pins>]`;
 
 const boundedHint = (
   render: (target: string) => string,
@@ -92,9 +104,7 @@ const SCOPE_ROUND = `Scope Round — ${EXPLORER_CALL}`;
 const GROUND = `Ground — ${EXPLORER_CALL}`;
 
 export const sessionInitHint = (reused: boolean) =>
-  reused
-    ? "Resume session — help status show — status show --resume --session <session>"
-    : GROUND;
+  reused ? "Resume session — status show --resume --session <session>" : GROUND;
 
 const briefInSession = (session: string, briefPath: string) =>
   strictlyWithin(session, briefPath)
@@ -166,13 +176,9 @@ const completedReviewHint = (
     );
   }
 
-  if (bound.plan !== undefined) {
-    return "Review clean — help status show — status show --resume --session <session>";
-  }
-
-  return bound.design === undefined
+  return bound.plan === undefined
     ? undefined
-    : "Review clean — help approval — present the design for user approval";
+    : "Review clean — status show --resume --session <session>";
 };
 
 // SECTION: Gates that a hint waits for
@@ -201,6 +207,98 @@ const runningIntegration = (view: HintView) => {
     pendingSync(fold)
     ? undefined
     : integrationRecord(fold);
+};
+
+// SECTION: Records that a hint hands over
+
+/** The next ledger position keys the record, so no earlier one holds its key. */
+const offer = (
+  { lastSeq }: Fold,
+  hint: string,
+  record: { kind: string; by: string; quote?: ""; data: object }
+) => ({
+  hint,
+  record: { ...record, key: `${record.kind}:${lastSeq + 1}` },
+});
+
+const bindOffer = ({
+  fold,
+  manifest,
+  args: [target = ""],
+  value: { kind, errors, warnings },
+}: HintView<ReplyValue<typeof lintRun>>): Hint | undefined => {
+  const bound = binding(fold);
+
+  if (
+    (kind !== "plan" && kind !== "design") ||
+    errors.length + warnings.length > 0 ||
+    (bound?.plan ?? bound?.[kind]) !== undefined
+  ) {
+    // oxlint-disable-next-line unicorn/no-useless-undefined -- explicit undefined keeps consistent-return satisfied.
+    return undefined;
+  }
+
+  const root = canonical(manifest.repositoryRoot);
+  const file = canonical(target);
+
+  const pin = parentPin(
+    parseHeader(structuralLines(fs.readFileSync(file, "utf-8")))
+  );
+
+  const spec = bound?.spec ?? (pin?.kind === "spec" ? pin.path : undefined);
+
+  return spec !== undefined &&
+    strictlyWithin(root, file) &&
+    confirmGate(fold, currentHashes(root, { spec }).spec).allowed
+    ? offer(
+        fold,
+        "Bind — save record to a file, then ledger append <file> --session <session>",
+        {
+          kind: "bind",
+          by: "orchestrator",
+          data: {
+            spec,
+            ...(bound?.design !== undefined && { design: bound.design }),
+            [kind]: toPosixPath(path.relative(root, file)),
+          },
+        }
+      )
+    : undefined;
+};
+
+const APPROVAL_CLAUSE =
+  "; append record only after the user approves this version, with the user's own words in quote";
+
+const APPROVAL_ROOM = HINT_MAX_BYTES - Buffer.byteLength(APPROVAL_CLAUSE);
+
+/** Adds the approval record to `hint` while approval is the next step. */
+const withApproval = (
+  view: HintView,
+  hint: Hint | undefined
+): Hint | undefined => {
+  const { fold, current, manifest, phases, session } = view;
+  const bound = confirmedBinding(view);
+  const document = bound && boundReviews(bound, manifest.repositoryRoot).at(0);
+
+  // A plan's approval is asked as its review starts; a design's review ends first. An increment's parent owns its approval.
+  if (
+    typeof hint === "object" ||
+    !document ||
+    !latest(fold, "level") ||
+    manifest.increment !== undefined ||
+    gate(fold, current, phases["plan-review"]).allowed ||
+    (document.kind === "design" &&
+      savedRounds(reviewDirectory(session, document.review)).length === 0) ||
+    openArtifactReview(view, fold, document.kind) !== null
+  ) {
+    return hint;
+  }
+
+  return offer(
+    fold,
+    `${clipBytes(hint ?? "Approval — save record to a file, ledger append <file> --session <session>", APPROVAL_ROOM)}${APPROVAL_CLAUSE}`,
+    { kind: "approval", by: "user", quote: "", data: current }
+  );
 };
 
 // SECTION: Hint rules
@@ -275,7 +373,7 @@ const landHint = (view: HintView) => {
   return (
     next &&
     formatHint(
-      `Land ${next.task} — help worktree land — worktree land ${next.task} --session <session>`
+      `Land ${next.task} — worktree land ${next.task} --session <session>`
     )
   );
 };
@@ -287,8 +385,9 @@ export const landRunHint: HintRule<typeof land> = (view) => landHint(view);
 
 export const reviewRunHint: HintRule<typeof reviewRun> = (view) => {
   const bound = confirmedBinding(view);
+  const hint = bound && completedReviewHint(view.value, bound);
 
-  return bound && completedReviewHint(view.value, bound);
+  return "findingsCount" in view.value ? withApproval(view, hint) : hint;
 };
 
 /** A confirmed spec has no bind yet, so this reads no artifact hash. */
@@ -303,20 +402,26 @@ export const lintRunHint: HintRule<typeof lintRun> = (view) => {
 
   return step?.deduped === false && startsScopeRound(view.fold)
     ? SCOPE_ROUND
-    : landHint(view);
+    : (bindOffer(view) ?? landHint(view));
 };
 
-const freshRecordHint = (view: HintView) => {
+const freshRecordHint = (view: HintView): Hint | undefined => {
   const { fold, codingLaunch } = view;
   const last = fold.records.at(-1);
+
+  if (last?.kind === "bind" && !latest(fold, "level")) {
+    return offer(
+      fold,
+      'Set level — fill data.level in record (xhigh and max also need by "user" and the user\'s quote), save it to a file, then ledger append <file> --session <session>',
+      { kind: "level", by: "orchestrator", data: { level: "" } }
+    );
+  }
 
   // A level change names the coding tier at the new level, since `session init` prints no per-level table.
   if (last?.kind === "level") {
     const { level } = last.data;
 
-    const previous = rowsOf(fold, "level").findLast(
-      ({ seq }) => seq < last.seq
-    );
+    const previous = rowsOf(fold, "level").at(-2);
 
     const launch =
       previous?.data.level === level ? undefined : codingLaunch(level);
@@ -327,12 +432,12 @@ const freshRecordHint = (view: HintView) => {
   }
 
   const target =
-    last?.kind === "bind" && latest(fold, "level") && confirmedBinding(view)
+    last?.kind === "bind" && confirmedBinding(view)
       ? (last.data.plan ?? last.data.design)
       : undefined;
 
   if (target !== undefined) {
-    return boundedHint(renderReview, target, "<artifact>");
+    return boundedHint(renderReview, target, "<artifact>", APPROVAL_ROOM);
   }
 
   return startsScopeRound(fold) ? SCOPE_ROUND : undefined;
@@ -345,18 +450,22 @@ const approvalHint = (view: HintView) => {
       : undefined;
 
   if (bound?.plan !== undefined) {
-    return "Start writer — help worktree create — worktree create <task> --brief --session <session>";
+    return "Start writer — worktree create <task> --brief --session <session>";
   }
 
   return bound?.design === undefined
     ? undefined
-    : "Seed increments — help increment — status show --resume --session <session>";
+    : "Seed increments — status show --resume --session <session>";
 };
 
-export const ledgerAppendHint: HintRule<typeof ledgerAppend> = (view) =>
-  (view.value.deduped ? undefined : freshRecordHint(view)) ??
-  approvalHint(view) ??
-  landHint(view);
+export const ledgerAppendHint: HintRule<typeof ledgerAppend> = (view) => {
+  const hint =
+    (view.value.deduped ? undefined : freshRecordHint(view)) ??
+    approvalHint(view) ??
+    landHint(view);
+
+  return view.value.deduped ? hint : withApproval(view, hint);
+};
 
 export const worktreeCreateHint: HintRule<typeof createWorktree> = (view) => {
   const { value, session } = view;
@@ -368,23 +477,20 @@ export const worktreeCreateHint: HintRule<typeof createWorktree> = (view) => {
   return "briefPath" in value
     ? boundedHint(
         (file) =>
-          `Launch writer — help worktree create — launch the writer on ${file} under <session>`,
+          `Launch writer — launch the writer on ${file} under <session>`,
         briefInSession(session, value.briefPath),
         "<briefPath>"
       )
     : boundedHint(
-        (name) =>
-          `Render brief — help brief render — brief render ${name} --session <session>`,
+        (name) => `Render brief — brief render ${name} --session <session>`,
         value.task,
         "<task>"
       );
 };
 
-const COMPLETE_REPORT =
-  "Complete report — help report complete — report complete --session <session>";
+const COMPLETE_REPORT = "Complete report — report complete --session <session>";
 
-const CLEAN_UP =
-  "Clean up worktrees — help worktree cleanup — worktree cleanup --session <session>";
+const CLEAN_UP = "Clean up worktrees — worktree cleanup --session <session>";
 
 export const worktreeDeliverHint: HintRule<typeof deliver> = (view) => {
   const { value } = view;
@@ -397,7 +503,7 @@ export const worktreeDeliverHint: HintRule<typeof deliver> = (view) => {
 
 export const worktreeReopenHint: HintRule<typeof reopen> = ({ value }) =>
   formatHint(
-    `Change ${value.path} under <session> — help worktree commit — worktree commit --reason "<reason>" --session <session>`
+    `Change ${value.path} under <session> — worktree commit --reason "<reason>" --session <session>`
   );
 
 /** A drop returns the session to its delivered state, completed or not. */
@@ -427,7 +533,7 @@ export const stepHint = (
   ok: boolean,
   read: () => HintView
 ) => {
-  let hint: string | undefined;
+  let hint: Hint | undefined;
 
   if (rule !== false && ok) {
     try {

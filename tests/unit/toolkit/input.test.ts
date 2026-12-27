@@ -271,7 +271,7 @@ describe("unified payload input reader and handlers", () => {
     );
   });
 
-  test("readJsonPayload refuses mixed forms, an incomplete or blank direct flag and malformed JSON", () => {
+  test("readJsonPayload refuses mixed forms, an incomplete direct flag and malformed JSON", () => {
     const f = sessionFixture({ memory: true });
 
     const file = f.artifact("values.json", "{}");
@@ -282,8 +282,6 @@ describe("unified payload input reader and handlers", () => {
       [[], { ...BOTH, json: "{}" }],
       [[], { objective: "Map" }],
       [[], { "output-path": "map.md" }],
-      [[], { ...BOTH, objective: "  " }],
-      [[], { ...BOTH, "output-path": " " }],
       [[], { json: "{broken" }],
     ];
 
@@ -361,30 +359,6 @@ describe("unified payload input reader and handlers", () => {
         error.exit === 1 &&
         error.reason === "invalid-record"
     );
-  });
-
-  test("worktree commit refuses a commit without a non-blank reason", async () => {
-    const f = sessionFixture({ memory: true });
-
-    await openCommitSession(f);
-
-    const reviewFix = JSON.stringify({
-      review: "code-integration",
-      round: 1,
-      generation: 1,
-      findings: ["R1-F001"],
-      from: "a".repeat(40),
-    });
-
-    for (const values of [
-      {},
-      { reason: " " },
-      { "review-fix-json": reviewFix },
-    ]) {
-      await assertInvalidInputAsync(
-        async () => await commit(makeContext(f, [], values))
-      );
-    }
   });
 
   test("a mixed-form refusal names the forms given and the forms accepted", () => {

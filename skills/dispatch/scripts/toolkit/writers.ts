@@ -13,7 +13,6 @@ import {
   parentsOf,
 } from "./git.ts";
 import type { HandlerContext } from "./handler.ts";
-import { readRequiredReason } from "./input.ts";
 import { integratedTasks } from "./integration-state.ts";
 import { refreshIntegration } from "./integration.ts";
 import { withPostFold } from "./ledger-append.ts";
@@ -389,7 +388,7 @@ export const submit = async (ctx: HandlerContext, id: string) => {
 export const abandon = async (ctx: HandlerContext) => {
   const id = present(ctx.args[0], "the task ID argument");
   plannedTask(ctx, id);
-  const reason = readRequiredReason(ctx);
+  const reason = String(ctx.values["reason"]);
 
   return await withPostFold(ctx.session, ctx.deps, async (tx) => {
     const launch = openLaunch(tx.fold, id);
