@@ -78,7 +78,9 @@ const chart = (
     label: HtmlNode[];
     parts: readonly Part[];
     cells: HtmlNode[];
-  }[]
+    counts?: HtmlElement;
+  }[],
+  list: Readonly<Record<string, string>> = {}
 ) => {
   const max = Math.max(
     0,
@@ -96,8 +98,8 @@ const chart = (
     el("h3", {}, title),
     el(
       "ul",
-      {},
-      ...rows.map(({ label, parts, cells }) => {
+      list,
+      ...rows.map(({ label, parts, cells, counts }) => {
         const words = parts.flatMap(({ label: word, count }) =>
           count > 0 ? [`${count} ${word.toLowerCase()}`] : []
         );
@@ -111,7 +113,8 @@ const chart = (
             parts.flatMap(({ css, count }) => segment(css, count, max))
           ),
           hidden(words.join(", ")),
-          ...cells
+          ...cells,
+          ...(counts ? [counts] : [])
         );
       })
     ),
@@ -288,7 +291,36 @@ const costCell = ({ value }: Entry) => {
     : [UNMEASURED];
 };
 
-const reviewerSection = (reviewers: readonly Reviewer[]) => {
+/** The issues of one reviewer by severity, then how many of them were rejected. */
+const countsLine = (issues: readonly Issue[], rejected: number) =>
+  el(
+    "span",
+    { class: "sv" },
+    ...severityParts(issues).flatMap(({ css, label, count }) =>
+      count > 0
+        ? [
+            el(
+              "span",
+              {},
+              el("i", { class: css }),
+              el("b", {}, String(count)),
+              ` ${label.toLowerCase()}`
+            ),
+          ]
+        : []
+    ),
+    el(
+      "span",
+      { class: rejected > 0 ? "rej" : "rej none" },
+      el("b", {}, String(rejected)),
+      " rejected"
+    )
+  );
+
+const reviewerSection = (
+  reviewers: readonly Reviewer[],
+  issues: readonly Issue[]
+) => {
   const alone = reviewers.length === 1;
   const differ = new Set(reviewers.map(roundsOf)).size > 1;
 
@@ -296,7 +328,9 @@ const reviewerSection = (reviewers: readonly Reviewer[]) => {
     "Who found it",
     reviewers.map((reviewer) => {
       const { name, only, value } = reviewer;
-      const { accepted, unique } = value;
+      const { accepted, rejected, unique } = value;
+      const key = yieldRowKey(reviewer.row);
+      const own = issues.filter((issue) => issue.reviewers.includes(key));
 
       return {
         label: [
@@ -322,8 +356,10 @@ const reviewerSection = (reviewers: readonly Reviewer[]) => {
           el("em", {}, String(unique), hidden(" found")),
           el("em", {}, ...costCell(reviewer)),
         ],
+        ...(own.length > 0 && { counts: countsLine(own, rejected) }),
       };
-    })
+    }),
+    { class: "who" }
   );
 };
 
@@ -459,7 +495,7 @@ export const reviewsSection = ({ sections, runs }: ReportData) => {
             ...kindSection(distinctIssues),
           ]
         : [el("p", { class: "say" }, "The reviewers raised no issue.")]),
-      ...reviewerSection(reviewers),
+      ...reviewerSection(reviewers, distinctIssues),
       ...noReply,
       el(
         "p",

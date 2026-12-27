@@ -140,17 +140,32 @@ const paragraphs = (facts: RunFacts) => htmlOf(facts).match(/<p/gu)?.length;
 
 const ok = { ruling: "accepted" } as const;
 
-/** The plain text of the parts of each reviewer row, in page order. */
-const reviewerRows = (facts: RunFacts) =>
+const reviewerItems = (facts: RunFacts) =>
   htmlOf(facts)
     .split("Who found it</h3>")[1]
-    ?.match(/<li class="br">.*?<\/li>/gu)
-    ?.map((li) =>
+    ?.match(/<li class="br">.*?<\/li>/gu) ?? [];
+
+/** The plain text of the parts of each reviewer row above its counts line, in page order. */
+const reviewerRows = (facts: RunFacts) =>
+  reviewerItems(facts).map((li) =>
+    li
+      .replace(/<span class="sv">.*(?=<\/li>)/u, "")
+      .replaceAll(/<[^>]+>/gu, "|")
+      .split("|")
+      .filter(Boolean)
+  );
+
+/** The visible words of the counts line of each reviewer row, by reviewer name. */
+const countsOfRows = (facts: RunFacts) =>
+  Object.fromEntries(
+    reviewerItems(facts).map((li) => [
+      String(/<b>(?<name>[^<]+)/u.exec(li)?.groups?.["name"]),
       li
-        .replaceAll(/<[^>]+>/gu, "|")
-        .split("|")
-        .filter(Boolean)
-    ) ?? [];
+        .split('<span class="sv">')[1]
+        ?.replaceAll(/<\/span><span[^>]*>/gu, ", ")
+        .replaceAll(/<[^>]+>/gu, ""),
+    ])
+  );
 
 const namesOfRows = (facts: RunFacts) => reviewerRows(facts).map(([n]) => n);
 
@@ -197,6 +212,24 @@ test("the figures and costs are those of the report model, each issue counted on
     assert.ok("low" in costPerAccepted);
     assert.equal(card.at(-1), `${costValueText(costPerAccepted)} each`);
   }
+});
+
+test("each reviewer row counts its distinct issues by severity, and apart the rejected ones", () => {
+  // Alpha and gamma hold an open or replaced issue at most, and beta one rejected.
+  assert.deepEqual(countsOfRows(mixed()), {
+    alpha: "1 serious, 1 moderate, 0 rejected",
+    beta: "1 serious, 2 moderate, 1 rejected",
+    gamma: "2 moderate, 1 minor, 0 rejected",
+  });
+});
+
+test("a reviewer without issues has no counts line", () => {
+  const facts = run([row("beta"), row("gamma")], [{ rows: [0], ...ok }]);
+
+  assert.deepEqual(countsOfRows(facts), {
+    beta: "1 moderate, 0 rejected",
+    gamma: undefined,
+  });
 });
 
 test("bars count each issue once by kind and severity, and the kinds beyond five are summed", () => {
@@ -408,13 +441,13 @@ test("replaced and unruled issues are not called rejected or open", () => {
   const page = textOf(run([row("beta")], [{ rows: [0], replaced: true }]));
 
   assert.match(page, /1 replaced by a new review/u);
-  assert.ok(!page.includes("rejected"));
+  assert.doesNotMatch(page, /[1-9] rejected/u);
   assert.ok(!page.includes("open or deferred"));
 
   const open = textOf(run([row("beta")], [{ rows: [0] }]));
 
   assert.match(open, /1 open or deferred/u);
-  assert.ok(!open.includes("rejected"));
+  assert.doesNotMatch(open, /[1-9] rejected/u);
 });
 
 test("without a review, with unreadable records and after a failure the section is one line", () => {
