@@ -10,13 +10,14 @@ Each phase uses one map explorer. Its linted map survives compaction, shows stal
 | --- | --- | --- | --- |
 | Request | Every run, unless replaced | The request | `<slug>.spec.context.md` |
 | Scope round | After `confirm`, before any plan or design except an increment plan | The confirmed spec's REQs and DECs, then planning needs | `<slug>.plan.context.md` or `<slug>.design.context.md` |
-| Increment | Before each increment plan, because earlier increments change repository facts | The increment's objective, local seams, consumers, invariants and `Grounding leads:` to verify | `<increment-slug>.plan.context.md` |
+| Increment | Before each increment plan, because earlier increments change repo facts | Objective, local seams, consumers, invariants, and `Grounding leads:`; for `I01`, pass the fresh design map so the explorer drills into task seams instead of repeating broad discovery | `<increment-slug>.plan.context.md` |
 
 ## Launch
 
-Render the [explorer brief](templates/explorer-brief.md) with `brief explorer` at its [phase](#phases) map path and launch it on the session doctor's `utility` entry. Rerun `doctor run` only after a config change: the level never changes that entry. The explorer decides in reconnaissance whether to nest, so a map brief omits `--solo` unless named files within `readingBudget` already bound its topic. A good question names the decision that its answer changes, so the explorer knows when it is answered. Name in the objective the spec and any earlier map with its fresh `lint run` findings, and tell a narrowed request phase to keep map entries that still hold. Launch a fresh explorer for a later phase, because the earlier map carries the findings; continue the retained one only for same-phase follow-ups, while its launch notice shows at most `context-limit` tokens.
-
-Relaunch a failed, timed-out or lint-failing explorer once with its error and lint result. With no map after the retry, write it yourself to the same brief and path.
+- **Brief and tier:** Render the [explorer brief](templates/explorer-brief.md) with `brief explorer` at the [phase](#phases) map path and launch it on `doctor run`'s `utility` entry (rerun `doctor run` only after a config change, because level never changes `utility`).
+- **Scope and questions:** Omit `--solo` so the explorer decides whether to nest, unless named files within `readingBudget` already bound the topic. Frame each question around the decision it changes so the explorer knows when to stop.
+- **Carry context forward:** Name the spec and any prior map (with fresh `lint run` findings) in the objective, and tell a narrowed request phase to keep valid entries. Start each later phase fresh because the prior map already carries its findings; continue a retained explorer only for same-phase follow-ups within `context-limit` tokens.
+- **Retry:** Relaunch a failed, timed-out, or lint-failing explorer once with its error and lint output; if no map lands after the retry, write it yourself to the same brief and path.
 
 ## Check and recover
 

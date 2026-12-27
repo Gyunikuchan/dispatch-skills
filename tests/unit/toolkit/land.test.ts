@@ -75,6 +75,10 @@ const submitted = async (r: CheckRepo, files: Files) => {
   skipLowApproval(r);
   await r.level();
 
+  const baseline = await r.run(["check", "run"]);
+
+  assert.equal(baseline.exit, 0, JSON.stringify(baseline));
+
   for (const [task, file, body] of files) {
     const made = await r.run(["worktree", "create", task]);
 
@@ -129,6 +133,7 @@ describe("worktree land on the Git model", () => {
     const r = await checkRepo();
 
     await integrated(r, ONE);
+    const before = ledgerEvidence(r).length;
 
     const unchecked = await r.run(["worktree", "land", "T1", "--no-check"]);
 
@@ -136,7 +141,7 @@ describe("worktree land on the Git model", () => {
     assert.equal(narrow(defined(unchecked.value), landValue).check, null);
     assert.equal(summaryOf(unchecked.output).check, "skipped");
     assert.deepEqual(summaryOf(unchecked.output).only.steps, STEPS);
-    assert.equal(ledgerEvidence(r).length, 0);
+    assert.equal(ledgerEvidence(r).length, before);
 
     const pending = await gate(r);
 
@@ -154,6 +159,7 @@ describe("worktree land on the Git model", () => {
     const r = await checkRepo();
 
     await integrated(r, ONE);
+    const before = ledgerEvidence(r).length;
 
     const checked = await r.run(["worktree", "land", "T1"]);
 
@@ -161,7 +167,9 @@ describe("worktree land on the Git model", () => {
     assert.deepEqual(summaryOf(checked.output).only.steps, STEPS);
     assert.equal(summaryOf(checked.output).check, "2 passed");
     assert.deepEqual(
-      ledgerEvidence(r).map((row) => row.data.command),
+      ledgerEvidence(r)
+        .slice(before)
+        .map((row) => row.data.command),
       PLAN_COMMANDS
     );
 
@@ -199,8 +207,12 @@ describe("worktree land on the Git model", () => {
 
   test("a failed check reports its evidence path and a rerun repeats only the check", async () => {
     const r = await checkRepo(failingPlan);
+    let fail = false;
 
+    r.script(FAIL, () => ({ exit: fail ? 1 : 0 }));
     await integrated(r, ONE);
+    fail = true;
+    const before = ledgerEvidence(r).length;
 
     const failed = await r.run(["worktree", "land", "T1"]);
 
@@ -218,13 +230,13 @@ describe("worktree land on the Git model", () => {
         .failed,
       [FAIL]
     );
-    assert.equal(ledgerEvidence(r).length, 2);
+    assert.equal(ledgerEvidence(r).length - before, 2);
 
     const rerun = await r.run(["worktree", "land", "T1"]);
 
     assert.equal(rerun.output.reason, "checks-failed");
     assert.equal(rerun.output.step, "check");
-    assert.equal(ledgerEvidence(r).length, 4);
+    assert.equal(ledgerEvidence(r).length - before, 4);
     assert.equal(rowsOf(foldLedger(r.session), "writer", "finished").length, 1);
     assert.equal(doneRows(r).length, 1);
   });
@@ -233,6 +245,7 @@ describe("worktree land on the Git model", () => {
     const r = await checkRepo();
 
     await integrated(r, ONE);
+    const before = ledgerEvidence(r).length;
 
     const crashed = await r.run(
       ["worktree", "land", "T1"],
@@ -242,7 +255,7 @@ describe("worktree land on the Git model", () => {
     assert.equal(crashed.exit, 2);
     assert.equal(crashed.output.step, "check");
     assert.equal(crashed.output.help, "check run");
-    assert.equal(ledgerEvidence(r).length, 1);
+    assert.equal(ledgerEvidence(r).length - before, 1);
 
     const rerun = await r.run(["worktree", "land", "T1"]);
 
@@ -255,7 +268,7 @@ describe("worktree land on the Git model", () => {
         .map((record) => record.data.command),
       PLAN_COMMANDS
     );
-    assert.equal(ledgerEvidence(r).length, 3);
+    assert.equal(ledgerEvidence(r).length - before, 3);
   });
 
   test("a launch that was abandoned stops the landing and writes no record", async () => {

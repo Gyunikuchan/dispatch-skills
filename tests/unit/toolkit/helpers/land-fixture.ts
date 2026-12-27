@@ -71,6 +71,17 @@ export const write = async (
   task = "T1",
   content = "writer\n"
 ) => {
+  const fold = foldLedger(r.session);
+
+  if (
+    rowsOf(fold, "writer", "launched").length === 0 &&
+    rowsOf(fold, "evidence").length === 0
+  ) {
+    const baseline = await r.run(["check", "run"]);
+
+    assert.equal(baseline.exit, 0, JSON.stringify(baseline));
+  }
+
   const made = await r.run(["worktree", "create", task]);
 
   assert.equal(made.exit, 0, JSON.stringify(made));

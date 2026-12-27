@@ -230,7 +230,7 @@ const launchFresh = async (
 /** `preflight` runs before any worktree or record, so a refused gate leaves nothing behind. */
 export const create = async (
   ctx: HandlerContext,
-  preflight?: (fold: Fold, task: string) => void
+  preflight?: (fold: Fold, task: string) => void | Promise<void>
 ) => {
   const id = present(ctx.args[0], "the task ID argument");
   const { section, prerequisites, tier: planTier } = plannedTask(ctx, id);
@@ -245,7 +245,7 @@ export const create = async (
     ctx.session,
     ctx.deps,
     async (tx) => {
-      preflight?.(tx.fold, id);
+      await preflight?.(tx.fold, id);
 
       const rows = launches(tx.fold, id);
       const previous = rows.at(-1);

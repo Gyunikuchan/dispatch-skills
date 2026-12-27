@@ -55,7 +55,7 @@ const allFailedRound = async (t: Task) => {
   const waved = await t.wave();
 
   t.edit("change before all-failed\n");
-  answer(waved, "INVALID REPORT");
+  answer(waved, "BLOCKED: voice failed");
 
   return waved;
 };
@@ -811,7 +811,7 @@ test("an all-failed round keeps an ignored failure report visible", async () => 
 
   const waved = await t.wave();
 
-  answer(waved, "INVALID REPORT");
+  answer(waved, "BLOCKED: voice failed");
 
   // A report that matches no saved attempt is ignored, but the all-failed result still names it.
   const { output } = await callTool(t.f, [

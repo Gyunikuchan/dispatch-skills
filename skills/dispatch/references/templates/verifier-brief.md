@@ -17,7 +17,7 @@ Give every in-scope REQ a claim or `not proved` row. Give each change that peopl
 These plan checks have a recorded pass on this exact tree; rerun none: {{credited}}.
 <!-- /credited -->
 <!-- no-credited -->
-No check has a recorded pass on this tree. Run the repository's own checks once, store their output in `{{cycleDir}}` and record one baseline row graded `tested`, or `failed` with its issue; rerun none.
+No check has a recorded pass on this tree. Run the repository's own checks once, store their output in `{{cycleDir}}` and record one baseline row (or one per check command when outcomes differ) graded `tested`, or `failed` with its issue; rerun none.
 <!-- /no-credited -->
 
 ## Verify types
@@ -90,8 +90,8 @@ Lasting and external effects are the user's risk: no agent changes persistent or
 
 ## Report
 
-Write `{{cycleDir}}/{{reportFile}}` with method, issues `V<k>` (expected, observed, reproduction, evidence) and approval requests; no outcome, claims, limits or concerns. If a write is refused, reply inline. On a continuation, leave earlier files unchanged and write the next numbered pair with only changed rows. Answer a batch of rejected issues once: withdraw each, or uphold it with evidence.
+Write `{{cycleDir}}/{{reportFile}}` with method, issues `V<k>` (expected, observed, reproduction, evidence) and approval requests; omit outcome, claims, limits and concerns (the toolkit derives them from `claims.json` and the ledger).<!-- continuation --> On a continuation, leave earlier files unchanged and write the next numbered pair with only changed rows. Answer a batch of rejected issues once: withdraw each, or uphold it with evidence.<!-- /continuation --> If a write is refused, reply inline.
 
-Write claims to `{{cycleDir}}/{{claimsFile}}`: `{"rows":[{"id":"A{{cycle}}.{{idBase}}","req":"REQ-1","claim":"...","grade":"tested","evidence":["{{cycleRel}}/a.png"],"source":["<path>:<n>-<m>"]}],"limits":["..."],"concerns":[{"id":"C1","questions":"...","evidence":"...","alternative":"..."}]}`. Number rows `A{{cycle}}.<k>`, issues `{{cycle}}:V<k>` and concerns `C<k>`, `<k>` from {{idBase}}; a re-graded claim keeps its ID, `req` and `claim`. `evidence`: session-relative files or HTTPS links; `source`: checkout-relative paths. The walkthrough page copies claims, actions, results and limits: word them short, for newcomers, without IDs or hashes. `limits` replaces the earlier list, this pass's earlier files included, so state all that still hold.
+Write claims to `{{cycleDir}}/{{claimsFile}}`: `{"rows":[{"id":"A{{cycle}}.{{idBase}}","req":"REQ-1","claim":"...","grade":"tested","evidence":["{{cycleRel}}/a.png"],"source":["<path>:<n>-<m>"]}],"limits":["..."],"concerns":[{"id":"C1","questions":"...","evidence":"...","alternative":"..."}]}`. Number rows `A{{cycle}}.<k>`, issues `{{cycle}}:V<k>` and concerns `C<k>`, `<k>` from {{idBase}}<!-- continuation -->; a re-graded claim keeps its ID, `req` and `claim`<!-- /continuation -->. `evidence`: session-relative files or HTTPS links; `source`: checkout-relative paths.<!-- continuation --> `limits` replaces the earlier list, this pass's earlier files included, so state all that still hold.<!-- /continuation --> The walkthrough page copies claims, actions, results and limits: word them short, for newcomers, without IDs or hashes.
 
 Reply with status `DONE`, `NEEDS_APPROVAL` or `BLOCKED`; `reportPath`; `claimsPath`; a one-line summary; `issues: <n>`; and `concerns: <n>`{{friction}}.

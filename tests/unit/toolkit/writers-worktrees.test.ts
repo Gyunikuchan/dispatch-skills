@@ -83,9 +83,34 @@ const twoTaskPlan = (prerequisite: string) =>
     }
   );
 
+const readyRepo = async (
+  source = FILE_PLAN,
+  files: Record<string, string> = {}
+) => {
+  const r = await checkRepo(source, files);
+
+  r.script("node check", () => ({ exit: 0 }));
+
+  const baseline = await r.run(["check", "run"]);
+
+  assert.equal(baseline.exit, 0, JSON.stringify(baseline.output));
+
+  return r;
+};
+
+const noCheckPlan = FILE_PLAN.replace(
+  "(REQ-1 · check)",
+  "(REQ-1 · review)\n  - Review: artifact: src/file.ts; scenario: read the change; pass: it behaves as described"
+).replace(
+  '- `node -e "process.exit(0)"`\n- `node -e "process.stdout.write(\'contract\')"`',
+  "- None: no checks needed for gate fixture."
+);
+
+assert.notEqual(noCheckPlan, FILE_PLAN, "the checks block is in FILE_PLAN");
+
 describe("writer worktrees on the Git model", () => {
   it("creates records, refuses duplicate work, restores missing paths and uses fresh abandoned paths", async () => {
-    const r = await checkRepo();
+    const r = await readyRepo();
     const created = await r.run(["worktree", "create", "T1"]);
 
     assert.equal(created.exit, 0);
@@ -158,7 +183,7 @@ describe("writer worktrees on the Git model", () => {
   });
 
   it("adopts only the predicted crash worktree despite other ledger records and launches", async () => {
-    const r = await checkRepo(twoTaskPlan("none"));
+    const r = await readyRepo(twoTaskPlan("none"));
     const first = await r.run(["worktree", "create", "T1"]);
 
     assert.equal(first.exit, 0);
@@ -245,7 +270,7 @@ describe("toolkit writer worktrees with a brief", () => {
   });
 
   it("creates the worktree, renders its brief and returns briefPath in one call", async () => {
-    const r = await checkRepo();
+    const r = await readyRepo();
     skipLowApproval(r);
     await r.level();
 
@@ -268,7 +293,7 @@ describe("toolkit writer worktrees with a brief", () => {
   });
 
   it("renders on rerun after a render failure without a second worktree or launch, and relaunches a launch that has its brief file", async () => {
-    const r = await checkRepo();
+    const r = await readyRepo();
     skipLowApproval(r);
     await r.level();
 
@@ -295,7 +320,7 @@ describe("toolkit writer worktrees with a brief", () => {
   });
 
   it("refuses a rerun whose directory moved on or went missing", async () => {
-    const r = await checkRepo();
+    const r = await readyRepo();
     skipLowApproval(r);
     await r.level();
     await r.run(BRIEF, failAfterGate);
@@ -332,7 +357,7 @@ describe("toolkit writer worktrees with a brief", () => {
   });
 
   it("refuses until prerequisites integrate except relaunch or restore of an open launch", async () => {
-    const r = await checkRepo(twoTaskPlan("none"));
+    const r = await readyRepo(twoTaskPlan("none"));
     const created = await r.run(["worktree", "create", "T2"]);
 
     assert.equal(created.exit, 0);
@@ -406,7 +431,7 @@ describe("toolkit writer worktrees with a brief", () => {
   });
 
   it("refuses to adopt a crash worktree that predates a prerequisite and keeps it until removed", async () => {
-    const r = await checkRepo(twoTaskPlan("none"));
+    const r = await readyRepo(twoTaskPlan("none"));
 
     const crashed = await r.run(
       ["worktree", "create", "T2"],
@@ -458,7 +483,7 @@ describe("toolkit writer worktrees with a brief", () => {
   });
 
   it("refuses out of scope changes before committing and recovers committed submissions", async () => {
-    const r = await checkRepo();
+    const r = await readyRepo();
     const created = await r.run(["worktree", "create", "T1"]);
 
     assert.equal(created.exit, 0);
@@ -526,7 +551,7 @@ describe("toolkit writer worktrees with a brief", () => {
   });
 
   it("soft resets an unrecorded submit whose committed diff exceeds ownership", async () => {
-    const r = await checkRepo();
+    const r = await readyRepo();
     await r.run(["worktree", "create", "T1"]);
 
     const cwd = launchPath(r);
@@ -563,7 +588,7 @@ describe("toolkit writer worktrees with a brief", () => {
   });
 
   it("renders the brief of an open launch that has none on a briefed relaunch", async () => {
-    const r = await checkRepo();
+    const r = await readyRepo();
     skipLowApproval(r);
     await r.level();
 
@@ -611,7 +636,7 @@ const ABANDON = ["worktree", "abandon", "T1", "--reason", "stop"];
 
 /** A repository on the plan whose T1 declares `Tier: utility`, ready for a briefed launch on a host without a utility entry. */
 const utilityRepo = async () => {
-  const r = await checkRepo(utilityPlan);
+  const r = await readyRepo(utilityPlan);
 
   skipLowApproval(r);
   await r.level();
@@ -748,7 +773,7 @@ describe("worktree abandon keeps committed and uncommitted work", () => {
   for (const commits of [0, 1]) {
     for (const dirty of [false, true]) {
       it(`${commits ? "a commit" : "no commit"} beyond base, ${dirty ? "dirty" : "clean"}`, async () => {
-        const r = await checkRepo();
+        const r = await readyRepo();
         await r.run(["worktree", "create", "T1"]);
 
         const cwd = launchPath(r);
@@ -806,8 +831,11 @@ const lintWarned = withFields({
   lintWarnings: optional(listOf(text)),
 });
 
-const briefReady = async (source: string, files = {}) => {
-  const r = await checkRepo(source, files);
+const briefReady = async (source: string, files = {}, baseline = true) => {
+  const r = baseline
+    ? await readyRepo(source, files)
+    : await checkRepo(source, files);
+
   skipLowApproval(r);
   await r.level();
 
@@ -817,7 +845,9 @@ const briefReady = async (source: string, files = {}) => {
 describe("writer brief lint gate", () => {
   it("refuses a briefed create on a plan with lint errors and leaves no worktree, record or brief", async () => {
     const r = await briefReady(
-      FILE_PLAN.replace("implements behavior.", "see `src/file.ts:9`.")
+      FILE_PLAN.replace("implements behavior.", "see `src/file.ts:9`."),
+      {},
+      false
     );
 
     const refused = await r.run(briefedCreate("T1"));
@@ -882,8 +912,8 @@ describe("writer brief lint gate", () => {
   });
 });
 
-const approvedRepo = async () => {
-  const r = await checkRepo();
+const approvedRepo = async (source = noCheckPlan) => {
+  const r = await checkRepo(source);
   skipLowApproval(r);
   await r.level();
 
@@ -910,7 +940,7 @@ describe("toolkit writer creation behind a plan review", () => {
         cap: 3,
         startSeq: 0,
         rulingSnapshot: "[]",
-        target: artifactHash("plan", FILE_PLAN),
+        target: artifactHash("plan", noCheckPlan),
         roster: [],
         spec: {
           path: root("work.spec.md"),
@@ -1013,5 +1043,72 @@ describe("toolkit writer creation behind a plan review", () => {
     // The open launch refuses on its own, so the call passed the review gate.
     const again = await createT1(r);
     assert.equal(again.output.reason, "writer-open");
+  });
+});
+
+describe("worktree create baseline gate", () => {
+  for (const brief of [false, true]) {
+    it(`refuses baseline-pending on first launch ${brief ? "with" : "without"} --brief and leaves nothing behind`, async () => {
+      const r = await approvedRepo(FILE_PLAN);
+      const worktrees = await r.gitOut(["worktree", "list", "--porcelain"]);
+
+      const refused = await createT1(r, brief);
+
+      assert.equal(refused.exit, 4, JSON.stringify(refused));
+      assert.equal(refused.output.reason, "baseline-pending");
+      assert.equal(refused.output.help, "check run");
+      assert.equal(rowsOf(foldLedger(r.session), "writer").length, 0);
+      assert.equal(
+        await r.gitOut(["worktree", "list", "--porcelain"]),
+        worktrees
+      );
+      assert.equal(
+        fs.existsSync(path.join(r.session, ".state/worktrees")),
+        false
+      );
+
+      const baseline = await r.run(["check", "run"]);
+
+      assert.equal(baseline.exit, 0, JSON.stringify(baseline.output));
+
+      const launched = await createT1(r, brief);
+
+      assert.equal(launched.exit, 0, JSON.stringify(launched));
+    });
+  }
+
+  it("refuses unapproved --brief before baseline-pending", async () => {
+    const r = await checkRepo(FILE_PLAN);
+
+    const refused = await createT1(r, true);
+
+    assert.equal(refused.exit, 4, JSON.stringify(refused));
+    assert.equal(refused.output.reason, "missing-approval");
+    assert.equal(rowsOf(foldLedger(r.session), "writer").length, 0);
+  });
+
+  it("allows first launch without baseline when the plan declares no checks", async () => {
+    const r = await approvedRepo(noCheckPlan);
+
+    const launched = await createT1(r, true);
+
+    assert.equal(launched.exit, 0, JSON.stringify(launched));
+  });
+
+  it("does not block subsequent launches after the first writer launch even when HEAD moves", async () => {
+    const r = await readyRepo(twoTaskPlan("none"));
+    skipLowApproval(r);
+    await r.level();
+
+    const first = await createT1(r, true);
+
+    assert.equal(first.exit, 0, JSON.stringify(first));
+
+    // Move integration HEAD so baseline evidence is now stale.
+    r.commitInIntegration("src/file.ts", "moved\n");
+
+    const second = await r.run(briefedCreate("T2"));
+
+    assert.equal(second.exit, 0, JSON.stringify(second));
   });
 });

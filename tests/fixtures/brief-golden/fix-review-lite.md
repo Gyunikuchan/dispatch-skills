@@ -8,12 +8,12 @@ Judge each accepted fix to the artifact below against its finding's defect and g
 - Proportionality: a guard, fallback, validation branch or added state needs a reachable trigger and expected harm above its code, test and reading cost. The simplicity floor always qualifies: trust-boundary validation, security, accessibility, requested behaviour, moved code's error handling, fail-closed data-loss and destructive-operation handling. Let unreachable states (excluded by callers, types or validation) fail unhandled; never swallow a reachable failure.
 - Specify an exact algorithm only when correctness or a binding constraint needs it; routine choices stay with the writer.
 - Ground each finding in a failure and its trigger path (caller, input, fault), a host rule, a measurable cost or a known vulnerability class; one per defective predicate, listing every reachable state.
-- A coupling or simplicity finding names the concepts, files or code paths removed. Outside the simplicity floor, harm must exceed the fix's code and reading cost; host-rule and reachable intent or correctness defects do, preference never.
+- A coupling or simplicity finding names the concepts, files or code paths removed. Apply Proportionality: host-rule and reachable intent or correctness defects qualify, preference never.
 - Spec Decisions and Non-goals, approved governing decisions except the artifact's own, and earlier rulings are closed: contest one by name with unweighed evidence. Re-verify an accepted `MUST` at source: it stays open while its defect does.
 
 ## Reading bound
 
-Read only the inputs and the files they name, the listed citations and matches, and consumer search hits. Run the search from the repository root, replacing `<name>` with one argument quoted for your shell: `git grep -n -I -F --untracked -e <name> -- . ":(exclude,literal).scratch/dispatch-skills"`. Add `-w` before `-e` when the name starts and ends with a word character.
+Read only the inputs and the files they name, the listed citations and matches, and consumer search hits. Find all consumers of each deleted or narrowed qualifier, branch or field from the repository root using the repository's code index or search tool, or fall back to `git grep -n -I -F --untracked -e <name> -- . ":(exclude,literal).scratch/dispatch-skills"` (replacing `<name>` with the symbol).
 
 ## Reply
 

@@ -21,7 +21,7 @@ Review the design rigorously and in proportion: verify its premise and that its 
 ## against
 
 - Governing targets: every spec REQ and DEC, the design, and its per-increment acceptance criteria.
-- Judge those targets with the quality criteria below; report unmet or contradicted intent as `intent` and a governing-spec text defect as `spec` (locus `§ Spec: <heading>`), before other tags.
+- Prioritize `intent` and `spec` (locus `§ Spec: <heading>`) over other tags.
 
 ## inspection
 

@@ -32,6 +32,12 @@ const candidate = async (
   content = "writer\n",
   files = ["src/file.ts"]
 ) => {
+  if (rowsOf(r, "writer").length === 0) {
+    const baseline = await r.run(["check", "run"]);
+
+    assert.equal(baseline.exit, 0, JSON.stringify(baseline.output));
+  }
+
   const made = await r.run(["worktree", "create", task]);
 
   assert.equal(made.exit, 0);
@@ -352,6 +358,7 @@ describe("integrate steps on the Git model", () => {
     skipLowApproval(r);
     await r.level();
     await candidate(r);
+    const beforeEvidence = rowsOf(r, "evidence").length;
 
     const file = path.join(r.integration, "src/file.ts");
     const original = fs.readFileSync(file);
@@ -369,7 +376,7 @@ describe("integrate steps on the Git model", () => {
     const checked = await r.run(["check", "run"]);
 
     assert.equal(checked.output.reason, "integration-dirty");
-    assert.equal(rowsOf(r, "evidence").length, 0);
+    assert.equal(rowsOf(r, "evidence").length, beforeEvidence);
 
     const committed = await r.run(["worktree", "commit", "--reason", "fix"]);
 
@@ -378,7 +385,15 @@ describe("integrate steps on the Git model", () => {
   });
 
   it("opens the integration on the branch that a failed worktree add left", async () => {
-    const r = await checkRepo();
+    const noChecks = FILE_PLAN.replace(
+      "(REQ-1 · check)",
+      "(REQ-1 · review)\n  - Review: artifact: src/file.ts; scenario: read the change; pass: it behaves as described"
+    ).replace(
+      '- `node -e "process.exit(0)"`\n- `node -e "process.stdout.write(\'contract\')"`',
+      "- None: review-only fixture."
+    );
+
+    const r = await checkRepo(noChecks);
 
     const branch = "dispatch/test/integration";
     const base = await r.gitOut(["rev-parse", "HEAD"]);
@@ -411,7 +426,9 @@ describe("integrate steps on the Git model", () => {
 
   it("recovers fix records only from matching fix trailers", async () => {
     const r = await checkRepo();
+    const baseline = await r.run(["check", "run"]);
 
+    assert.equal(baseline.exit, 0);
     await r.run(["worktree", "create", "T1"]);
 
     const empty = await r.run(["worktree", "commit", "--reason", "fix"]);

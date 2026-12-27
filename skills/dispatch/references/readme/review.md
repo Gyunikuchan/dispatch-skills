@@ -35,7 +35,7 @@ From round 2, Dispatch marks a round when a unit has been flagged hot in two rou
 - `re-author`: re-author the plan or design.
 - `user`: bring a requirement or verb change to you.
 
-Your host decides `patch`, `rewrite` and `re-author` of a plan or design without asking you. A step-back outcome moves neither the round cap nor the review ceiling; the ceiling stays the last resort. See [step-back procedure](../review-rules.md#step-back-procedure).
+Your host decides `patch`, `rewrite` and `re-author` of a plan or design without asking you. A step-back outcome moves neither the round cap nor the review ceiling; the ceiling stays the last resort. See [step-back procedure](../review-fixes.md#step-back-procedure).
 
 ### Flow at a glance
 

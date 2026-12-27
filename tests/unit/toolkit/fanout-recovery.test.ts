@@ -19,7 +19,7 @@ import type { FixtureFanOut } from "./helpers/session.ts";
 type Mode = "native-first" | "native-only" | "cli";
 
 const HOST = "claude";
-const REFUSED = "no verdict";
+const REFUSED = "BLOCKED: no verdict";
 const MAX_CALLS = 12;
 
 const slot = (

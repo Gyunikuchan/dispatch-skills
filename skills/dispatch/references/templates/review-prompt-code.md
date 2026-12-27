@@ -22,7 +22,6 @@ Review the implementation rigorously and in proportion. First verify that it del
 ## against
 
 - The governing spec's REQs and DECs and, when supplied, the plan's `## Success Criteria`: assess each applicable criterion from the selected diff and tests. A goal missed or met only on paper (a test passing without exercising it) is `intent`.
-- Behaviour the diff adds that no REQ asks for at a consumer boundary (public API or CLI surface, outputs, persisted data, side effects, dependencies) is an `intent` finding; internal helpers and refactors are not.
 - Code review does not prove that checks ran or final gates passed; separate workflow gates do.
 - With a plan, its `## Key Decisions & Assumptions` are settled like the spec's DECs: propose no alternative as a fix; report a contradiction only as `intent`, citing the decision in `defect`.
 

@@ -31,7 +31,7 @@ Launch each research explorer read-only: a write-capable one can edit unreviewed
 <!-- /role: host, child-orchestrator, explorer -->
 
 <!-- role: host, child-orchestrator -->
-If the host cannot apply the launch or configured models run out, launch no substitute, because the user chose the models and their cost. Do an explorer's or utility worker's work yourself and tell the user what failed; for any other role, report a blocker with retained evidence.
+When a subagent tool exists and a launch fails or configured models run out, launch no substitute (the user chose the models and cost). Do an explorer or utility worker's work yourself and report the failure; for other roles, report a blocker with retained evidence.
 <!-- /role: host, child-orchestrator -->
 
 ## Await and continue
@@ -40,9 +40,13 @@ If the host cannot apply the launch or configured models run out, launch no subs
 Await completion notices: polling, rereading or sleep loops only cost.
 <!-- /role: host, child-orchestrator, explorer, verifier-lead -->
 
-<!-- role: host, child-orchestrator, verifier-lead -->
+<!-- role: host, child-orchestrator -->
 Continue a retained agent only for an immediate same-stage follow-up, or a verifier lead or child orchestrator across stages, since their IDs and records carry over; it keeps its model, write boundary and reply rules.
-<!-- /role: host, child-orchestrator, verifier-lead -->
+<!-- /role: host, child-orchestrator -->
+
+<!-- role: verifier-lead -->
+Continue a retained verifier only for an immediate follow-up; it keeps its model, write boundary and reply rules.
+<!-- /role: verifier-lead -->
 
 <!-- role: host, child-orchestrator -->
 Retain handles to run end or host drop. Follow-ups reply inline, writing only newly assigned paths (child increment, map or evidence); never overwrite `replyPath`, `reportPath` or map.
@@ -51,16 +55,16 @@ Launch fresh on a compact brief for anything else (later stage, late fix, new to
 
 ## Replies and fallback
 
-<!-- role: host, child-orchestrator, explorer, verifier-lead -->
+<!-- role: host, child-orchestrator, explorer -->
 Treat replies as claims; verify load-bearing ones at source.
-<!-- /role: host, child-orchestrator, explorer, verifier-lead -->
+<!-- /role: host, child-orchestrator, explorer -->
 
 <!-- role: host, explorer, verifier-lead -->
-If you cannot launch subagents at all (no such tool), do the work yourself, one part at a time, and say so, since no other agent checks it.
+Only when no subagent tool exists at all, do the work yourself, one part at a time, and say so, since no other agent checks it.
 <!-- /role: host, explorer, verifier-lead -->
 
 <!-- role: child-orchestrator -->
-Return `blocked` when you cannot launch native subagents at all in your own context; the parent then runs this increment itself.
+Return `blocked` when you cannot launch native subagents at all (no subagent tool in your context); the parent then runs this increment itself.
 <!-- /role: child-orchestrator -->
 
 ## Explorer leads
@@ -78,7 +82,7 @@ Two task writers never share a worktree: each lands as one change.
 ## Write boundaries
 
 <!-- role: host, child-orchestrator -->
-Keep your temporary files (scripts, data, backups) in `<session>/.state/scratch/`, and assign that folder to utility workers you brief, so they stay with the run.
+Keep temporary files (scripts, data, backups) in `<session>/.state/scratch/`, and assign that folder to utility workers you brief.
 
 Each role writes only inside its boundary; no role you launch runs Git write commands ([Git boundary](../quality-bar.md#shared)). You launch:
 

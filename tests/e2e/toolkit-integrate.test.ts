@@ -22,6 +22,10 @@ const candidate = async (
   content = "writer\n",
   written?: Record<string, string>
 ) => {
+  const baseline = await r.run(["check", "run"]);
+
+  assert.equal(baseline.exit, 0, JSON.stringify(baseline.output));
+
   const made = await r.run(["worktree", "create", task]);
 
   assert.equal(made.exit, 0);

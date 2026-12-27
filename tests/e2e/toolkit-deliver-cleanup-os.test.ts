@@ -104,6 +104,10 @@ describe("toolkit delivery cleanup against OS semantics", () => {
       try {
         await r.approveLow();
 
+        const baseline = await r.run(["check", "run"]);
+
+        assert.equal(baseline.exit, 0, JSON.stringify(baseline.output));
+
         const made = await r.run(["worktree", "create", "T1"]);
         const relative = createdPath(made);
         const writer = path.join(r.session, relative);

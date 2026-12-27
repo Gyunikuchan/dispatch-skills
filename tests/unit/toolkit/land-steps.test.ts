@@ -35,6 +35,8 @@ const LANDED_ONCE = [
   "confirm:",
   "level:",
   "integrate:opened",
+  "evidence:",
+  "evidence:",
   "writer:launched",
   "writer:finished",
   "integrate:started",
@@ -49,6 +51,8 @@ const CONFLICTED = [
   "confirm:",
   "level:",
   "integrate:opened",
+  "evidence:",
+  "evidence:",
   "writer:launched",
   "integrate:fix",
   "writer:finished",
@@ -101,7 +105,7 @@ describe("worktree land", () => {
     );
     assert.deepEqual(
       ledgerEvidence(landed).map((row) => row.data.command),
-      PLAN_COMMANDS
+      [...PLAN_COMMANDS, ...PLAN_COMMANDS]
     );
 
     assert.deepEqual(shape(landed), LANDED_ONCE);
@@ -152,7 +156,7 @@ describe("worktree land", () => {
       ),
       { task: "T1", paths: ["src/file.ts"], reason: "conflict" }
     );
-    assert.equal(ledgerEvidence(landed).length, 0);
+    assert.equal(ledgerEvidence(landed).length, 2);
 
     const rerun = await landed.run(["worktree", "land", "T1"]);
 
@@ -222,6 +226,6 @@ describe("worktree land", () => {
       integrate: "skipped",
     });
     assert.equal(doneRows(landed).length, 1);
-    assert.equal(ledgerEvidence(landed).length, 4);
+    assert.equal(ledgerEvidence(landed).length, 6);
   });
 });

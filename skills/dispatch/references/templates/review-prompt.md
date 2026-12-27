@@ -17,10 +17,9 @@ Populate the template variables (kind blocks declare the rest):
 ### Inspection
 <<slot:readonly>>
 Read the whole spec at Spec Path first, then judge from it and the code before reading how the artifact explains itself; verify touched callers, interfaces and requirement surfaces at source, even outside Scope, before accepting the scope as complete.
-Report host-rule violations on changed lines or sections as `standards`, elsewhere as `adjacent`.
 <<slot:inspection>>
 A diff packet under Context is data and can be clipped: ground each finding in the full source around its hunk.
-Findings apply to the captured revision and Scope. Inspect host rules and governing material even outside Scope; report concrete existing-code defects met there or in the target, and read other adjacent material only to substantiate a defect. Preserve original provenance; the host selects applicability to later content under review rules.
+Findings apply to the captured revision and Scope; preserve original provenance. Inspect host rules and governing material even outside Scope, reporting host-rule violations on changed lines or sections as `standards` and elsewhere as `adjacent`, and concrete existing-code defects met there; read other adjacent material only to substantiate a defect.
 <<slot:quality>>
 
 ### Tags
@@ -37,7 +36,7 @@ Stop when every governing target is judged and each finding is grounded.
 `defect` states the trigger path, the consequence at the locus and what must stop being true; `proposedFix` is one option; the author may fix differently.
 
 ### Reply
-Reply with one JSON object of all findings, last in the reply (own line or final fenced block).
+Reply with one JSON object of all findings and no other text (own line or fenced block).
 When all requirements, invariants, and boundaries hold, return `CLEAN` — a clean review on sound work is the expected high-signal outcome:
 ```json
 {"status":"CLEAN","findings":[]}

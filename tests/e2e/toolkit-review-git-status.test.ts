@@ -80,6 +80,10 @@ const nativeRound = async (f: ReviewRepo) => {
 };
 
 const submitCandidate = async (f: ReviewRepo) => {
+  const baseline = await f.run(["check", "run"]);
+
+  assert.equal(baseline.exit, 0, JSON.stringify(baseline.output));
+
   const made = await f.run(["worktree", "create", "T1"]);
 
   assert.equal(made.exit, 0, JSON.stringify(made.output));

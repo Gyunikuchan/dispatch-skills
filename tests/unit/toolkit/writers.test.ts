@@ -453,7 +453,13 @@ describe("writer commands without an open launch", () => {
     const f = sessionFixture({ memory: true });
 
     f.artifact("work.spec.md", minimalSpec());
-    f.artifact("work.plan.md", PLAN);
+    f.artifact(
+      "work.plan.md",
+      PLAN.replace(
+        "(REQ-1 · check)",
+        "(REQ-1 · review)\n  - Review: artifact: src/file.ts; scenario: read the change; pass: it behaves as described"
+      ).replace('- `node -e "process.exit(0)"`', "- None: review-only fixture.")
+    );
     await recordBound(f, { spec: "work.spec.md", plan: "work.plan.md" });
 
     const before = foldLedger(f.session).records.length;

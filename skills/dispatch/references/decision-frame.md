@@ -93,9 +93,9 @@ Consequences: <trade-offs, how to reverse>
 
 Present the recurring findings, each prior accepted fix and why it failed (verified at source), inspected feasibility and uncertainty. Recommend keeping, relaxing or splitting the requirement with alternatives.
 
-For a step-back outcome `user`, present the [step-back](review-rules.md#step-back-procedure) shared cause, why `patch`, `rewrite` and `re-author` leave it in place, and one recommended option.
+For a step-back outcome `user`, present the [step-back](review-fixes.md#step-back-procedure) shared cause, why `patch`, `rewrite` and `re-author` leave it in place, and one recommended option.
 
-For a `rejection:<review>:<finding>` escalation ([confirmation](review-rules.md#rejections-and-confirmation)), recommend one: accept the repair, keep the rejection with its evidence, or narrow the finding to the part that holds.
+For a `rejection:<review>:<finding>` escalation ([confirmation](review-rules.md#rejections-and-confirmation)), recommend one: accept the repair, keep the rejection with its evidence, or accept the valid part and state what is omitted.
 
 For a `review-ceiling` refusal ([continuation rule](review-rules.md#rounds-and-convergence)), recommend exactly one option from the evidence. The first four each grant 2 more rounds; `close:` and `defer:` grant none and apply to plan and design reviews only:
 

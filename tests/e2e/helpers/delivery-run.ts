@@ -126,6 +126,10 @@ export const landTask = async (
 ) => {
   await r.approveLow();
 
+  const baseline = await r.run(["check", "run"]);
+
+  assert.equal(baseline.exit, 0, JSON.stringify(baseline.output));
+
   const made = await r.run(["worktree", "create", "T1"]);
 
   const writer = path.join(r.session, createdPath(made));

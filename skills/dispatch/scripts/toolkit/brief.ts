@@ -28,6 +28,7 @@ import type { PlanTask } from "./domain/types.ts";
 import { gate, recordedLevel, requireGate } from "./gates.ts";
 import type { HandlerContext } from "./handler.ts";
 import { phasesOf } from "./host-config.ts";
+import { integrationCheckout } from "./integration-state.ts";
 import { withLedger } from "./ledger-append.ts";
 import { currentSnapshot } from "./ledger.ts";
 import { lintClean, lintSource } from "./lint.ts";
@@ -39,6 +40,7 @@ import type { Fold } from "./records.ts";
 import { sensitiveScan } from "./review-lookups.ts";
 import { openPlanReview } from "./review-resume.ts";
 import { sessionScope } from "./session-scope.ts";
+import { baselineIncomplete } from "./status.ts";
 import {
   effectiveTier,
   openLaunch,
@@ -324,12 +326,11 @@ export const renderBrief = async (ctx: HandlerContext) =>
   await renderWriterBrief(ctx, 0);
 
 export const createWorktree = async (ctx: HandlerContext) => {
-  const created = await create(ctx, (fold, task) => {
+  const created = await create(ctx, async (fold, task) => {
+    const firstLaunch = rowsOf(fold, "writer", "launched").length === 0;
+
     // Only the first launch waits, so a plan edit during implementation never traps a relaunch or a later task.
-    const review =
-      rowsOf(fold, "writer", "launched").length === 0
-        ? openPlanReview(ctx, fold)
-        : null;
+    const review = firstLaunch ? openPlanReview(ctx, fold) : null;
 
     if (review) {
       refuse(
@@ -338,18 +339,32 @@ export const createWorktree = async (ctx: HandlerContext) => {
       );
     }
 
-    if (ctx.values["brief"] !== true) {
-      return;
+    const brief =
+      ctx.values["brief"] === true ? writerBriefGates(fold, ctx, task) : null;
+
+    if (firstLaunch) {
+      const opened = integrationCheckout(ctx.session, fold);
+      const cwd = opened !== null && fs.existsSync(opened) ? opened : null;
+
+      if (await baselineIncomplete(ctx, fold, cwd)) {
+        refuse(
+          "baseline-pending",
+          `Baseline check is pending or stale; run check run, then rerun worktree create ${task}.`
+        );
+      }
     }
 
-    const { selected } = writerBriefGates(fold, ctx, task);
+    if (!brief) {
+      return;
+    }
 
     // An invalid host config or a missing utility entry refuses here, before the worktree or launch record exists.
     resolveWriterHost(
       ctx,
       task,
       textValue(
-        ctx.values["tier"] ?? effectiveTier(fold, task, selected.task.tier)
+        ctx.values["tier"] ??
+          effectiveTier(fold, task, brief.selected.task.tier)
       )
     );
   });

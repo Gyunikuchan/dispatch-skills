@@ -1,6 +1,6 @@
 # Explorer brief
 
-You are the explorer lead for the whole topic.
+You are the explorer lead, unless an explorer lead launched you.
 
 ## Objective
 
@@ -19,7 +19,7 @@ Answer the questions in the map, not a general survey.
 
 Reading budget for this host: 150 KB of file and command output.
 
-Work solo by default. Add up the file and command output you expect to read, and look for a split only above the budget. The budget only decides whether to split; it never ends coverage early.
+Work solo by default. Add up the file and command output you expect to read; look for a split only above the budget. It only decides whether to split and never ends coverage early.
 
 After recon, hand off only an independent sub-topic (no other shard reads its files) that saves more reading than an explorer's startup cost (brief, rules, recon). Use the fewest explorers that bring the remaining reading within the budget, at most four, as each adds claims to verify.
 
@@ -43,7 +43,7 @@ Await completion notices: polling, rereading or sleep loops only cost.
 
 Treat replies as claims; verify load-bearing ones at source.
 
-If you cannot launch subagents at all (no such tool), do the work yourself, one part at a time, and say so, since no other agent checks it.
+Only when no subagent tool exists at all, do the work yourself, one part at a time, and say so, since no other agent checks it.
 
 ## Explorer leads
 

@@ -2,7 +2,7 @@
 
 - **Status**: Accepted
 - **Date**: 2026-09-29
-- **Updated**: 2026-12-25
+- **Updated**: 2026-12-26
 - **Audience**: Maintainers
 
 ## Context
@@ -82,7 +82,7 @@ The [review rules](../../skills/dispatch/references/review-rules.md) own the pro
   - **Fix-induced share:** At least two findings of the round, and more than half of them, are fix-induced. The marker holds `[count, total]`.
 - **Why the `count >= 2` floor:** A round with one fix-induced finding must not fire the share condition.
 - **Why MUST recurrence:** It fires in round 2, one round before `hotStreak` can, because a second MUST shows that the fix missed the cause. A first MUST after a SHOULD does not fire it, so polish rounds do not step back too early.
-- **Outcome is a ruling:** It is an ordinary `ruling` with subject `step-back:<review>:<round>`, not a new ledger kind, so it changes no findings count, confirmation or admission. `ledger append` refuses an accepted ruling of a marked round without it. An absent or unreadable `findings.json` imposes nothing, so a damaged file never stops rulings. The [step-back procedure](../../skills/dispatch/references/review-rules.md#step-back-procedure) holds the outcomes.
+- **Outcome is a ruling:** It is an ordinary `ruling` with subject `step-back:<review>:<round>`, not a new ledger kind, so it changes no findings count, confirmation or admission. `ledger append` refuses an accepted ruling of a marked round without it. An absent or unreadable `findings.json` imposes nothing, so a damaged file never stops rulings. The [step-back procedure](../../skills/dispatch/references/review-fixes.md#step-back-procedure) holds the outcomes.
 - **Orchestrator authority:** From round 2 the orchestrator chooses `patch`, `rewrite` or `re-author` without the user. Discarding integrated code stays a user gate. The ceiling stays the last resort. Why: the prose rewrite rules were not followed (1 of 73 accepted plan rulings cited a shared root cause).
 - **Rejected: re-authoring offered only at the ceiling,** which leaves a churning review to spend all its rounds first.
 - **Evidence:** Two plan reviews with the churn controls still had 13 of 19 and 17 of 27 findings after round 1 tagged fix-induced.

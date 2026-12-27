@@ -232,7 +232,7 @@ describe("check run on the Git model", () => {
       return { exit };
     });
 
-    const checked = await r.run(["check", "run"]);
+    const checked = await r.run(["check", "run", "--no-reuse"]);
 
     assert.equal(checked.output.ok, true, JSON.stringify(checked.output));
     assert.deepEqual(shape(r).slice(-3), [

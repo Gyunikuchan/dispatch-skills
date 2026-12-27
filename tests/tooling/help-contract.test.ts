@@ -396,13 +396,9 @@ test("the design route table states each route as the toolkit returns it, and ea
   assert.equal(new Set(rows.map(([reason]) => reason)).size, rows.length);
 
   // A single-word action names no tool call, so the reply alone cannot route it.
-  const recoveries = ["implement", "implement-finish"].map((guide) =>
-    bodyOf(`verbs/${guide}.md`, "Interruption recovery")
-  );
+  const recovery = readReference("implement-recovery.md");
 
-  const explained = new Set(
-    spans([status, increment, ...recoveries].join("\n"))
-  );
+  const explained = new Set(spans([status, increment, recovery].join("\n")));
 
   assert.deepEqual(
     [...routes].flatMap(([reason, route]) =>

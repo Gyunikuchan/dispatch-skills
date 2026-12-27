@@ -10,7 +10,7 @@ Kind block for `review-prompt.md`.
 
 ## opener
 
-Review this unimplemented plan rigorously and in proportion: verify its premise and that it delivers the user's intent and requested features or design increment through concrete files and symbols, step order, error behavior, prerequisite evidence, exact checks and bounded blast radius. Over-specification and speculative guards are defects.
+Review this unimplemented plan rigorously and in proportion: verify its premise and that it delivers the user's intent or design increment through concrete files and symbols, error behavior, prerequisite evidence and exact checks. Over-specification and speculative guards are defects.
 
 ## context
 
@@ -20,9 +20,8 @@ Review this unimplemented plan rigorously and in proportion: verify its premise 
 
 ## against
 
-- Governing targets: every spec REQ and DEC for a standalone plan; inherited acceptance criteria and applicable REQs for an increment plan, using the approved design's increment mapping to check remaining coverage.
-- Judge those targets with the quality criteria below; a user quote that states intent outranks the spec's paraphrase. Report unmet or contradicted intent as `intent` and a governing-spec text defect as `spec` (locus `§ Spec: <heading>`), before other tags.
-- The plan summary, success criteria and task graph.
+- Governing targets: every spec REQ and DEC for a standalone plan, or inherited acceptance criteria and applicable REQs for an increment plan (using the approved design's increment mapping for remaining coverage), plus the plan summary, success criteria and task graph.
+- A user quote stating intent outranks the spec's paraphrase; prioritize `intent` and `spec` (locus `§ Spec: <heading>`) over other tags.
 
 ## inspection
 
