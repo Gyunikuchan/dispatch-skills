@@ -59,13 +59,11 @@ const invalidateReply = (replyPath: string) => {
     return;
   }
 
-  let suffix = 1;
+  let target = `${replyPath}.invalid-1`;
 
-  while (fs.existsSync(`${replyPath}.invalid-${suffix}`)) {
-    suffix += 1;
+  for (let suffix = 2; fs.existsSync(target); suffix += 1) {
+    target = `${replyPath}.invalid-${suffix}`;
   }
-
-  const target = `${replyPath}.invalid-${suffix}`;
 
   try {
     fs.renameSync(replyPath, target);
@@ -75,9 +73,10 @@ const invalidateReply = (replyPath: string) => {
 
     try {
       fs.rmSync(replyPath);
-    } catch {
+    } catch (removeError) {
       throw new Error(
-        `Cannot quarantine rejected reply ${replyPath}: ${errorMessage(error)}`
+        `Cannot quarantine rejected reply ${replyPath}: ${errorMessage(error)}`,
+        { cause: removeError }
       );
     }
   }

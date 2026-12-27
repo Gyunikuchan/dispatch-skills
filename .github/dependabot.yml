@@ -1,6 +1,7 @@
 version: 2
 updates:
   # Grouped weekly PRs keep review to one pass per ecosystem; vendored skills update via `npx skills update -p`.
+  # Dependabot can bump vite-plus without its paired `vite` override; then run `npx vp migrate --no-interactive` on the PR branch.
   - package-ecosystem: npm
     directory: /
     schedule:

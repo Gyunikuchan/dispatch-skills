@@ -71,7 +71,7 @@ export default defineConfig({
         { checkTypeImports: true, ignorePackages: true },
       ],
       // tests/ tiers per AGENTS.md test layers, not tests beside sources.
-      "landmines/colocated-tests": "off",
+      "landmines/test-dir-only-cross-functional": "off",
       // Traces each test's import graph, which nearly doubles `vp check` time; node:test sets no default timeout for a cold import to exceed.
       "landmines/no-cold-import-in-test": "off",
       // The e2e tier starts processes by design; tests/helpers/block-spawn.ts rejects spawns in the other tiers.
@@ -87,11 +87,7 @@ export default defineConfig({
         "error",
         { decoration: ["*"], terms: ["xxx", "@todo"] },
       ],
-      // Spread-first pressure conflicts with typescript/no-misused-spread on string iteration; the safety rule wins.
-      "prefer-spread": "off",
-      // Contradicts unicorn/new-for-builtins on Array(n); explicit new wins.
-      "unicorn/no-new-array": "off",
-      // Same pair conflict as prefer-spread (suggests [...str], which typescript/no-misused-spread flags); the safety rule wins.
+      // Suggests [...str], which typescript/no-misused-spread flags; the safety rule wins.
       "unicorn/prefer-spread": "off",
     },
   },
