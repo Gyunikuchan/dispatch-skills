@@ -174,7 +174,7 @@ Arguments: <!-- GENERATED: action:worktree-abort -->`worktree abort <task> --ses
 
 ### worktree deliver
 
-Arguments: <!-- GENERATED: action:worktree-deliver -->`worktree deliver --session <session> (--commit <message-file|-> | --message <text>)`<!-- END GENERATED: action:worktree-deliver -->. Pass exactly one message option; a missing or blank one is `invalid-input`. It never pushes, skips hooks, rewrites the caller branch or resets caller work. The caller sync needs Git 2.38 or later (else `recovery-blocked`).
+Arguments: <!-- GENERATED: action:worktree-deliver -->`worktree deliver --session <session> (--commit <message-file|-> | --message <text>)`<!-- END GENERATED: action:worktree-deliver -->. Pass exactly one message option; a missing or blank one is `invalid-input`. The message needs a blank line after its title, else `invalid-input`. It never pushes, skips hooks, rewrites the caller branch or resets caller work. The caller sync needs Git 2.38 or later (else `recovery-blocked`).
 
 One call advances one recorded state and stops at the first state that needs you; rerun it until it returns `ok`. The base is the `to` of the latest `synced` or `reopened` record, else the `opened` base.
 
@@ -232,7 +232,7 @@ Refusals: `invalid-input` (no open follow-up, a closed session or a blank reason
 
 ### worktree squash
 
-Arguments: <!-- GENERATED: action:worktree-squash -->`worktree squash --session <session> (--commit <message-file|-> | --message <text>)`<!-- END GENERATED: action:worktree-squash -->. Replaces the commits of this work, named ones included, by one commit with the same content and your message. It rewrites the user's branch, so run it only when the user asks for it. It leaves the caller's files and index alone and pushes nothing. Commit hooks do not run, because the content passed them already; the commit is signed when `commit.gpgsign` is true.
+Arguments: <!-- GENERATED: action:worktree-squash -->`worktree squash --session <session> (--commit <message-file|-> | --message <text>)`<!-- END GENERATED: action:worktree-squash -->. Replaces the commits of this work, named ones included, by one commit with the same content and your message. The message needs a blank line after its title, else `invalid-input`. It rewrites the user's branch, so run it only when the user asks for it. It leaves the caller's files and index alone and pushes nothing. Commit hooks do not run, because the content passed them already; the commit is signed when `commit.gpgsign` is true.
 
 Result: `{commit, replaced, ref}`. `replaced` lists the old commits, oldest first, and `ref` keeps them. Then run `report complete` again, because the page names the old commits until it does. To undo a squash that is still the newest commit, the user runs `git reset --soft <ref>`; the session cannot reopen while its branch lacks the squashed commit.
 

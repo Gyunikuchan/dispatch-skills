@@ -147,6 +147,9 @@ export const mustSpill = (
 /** The bound on each tree-kill step: SIGTERM to SIGKILL, and taskkill or group settlement after a kill. */
 export const KILL_ESCALATION_MS = 1000;
 
+/** How long a tree kill may hold the calling process; Windows ends a child that is not detached together with its Node parent, so an early release would cut a tree kill that is only slow. */
+export const TREE_KILL_HOLD_MS = 10_000;
+
 /** POSIX signals the negative pid (process group) instead. */
 export const killArgv = (pid: number) => [
   "taskkill",

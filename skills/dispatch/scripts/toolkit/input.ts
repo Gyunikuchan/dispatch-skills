@@ -287,12 +287,27 @@ export const readTextPayload = (ctx: PayloadInput, spec: TextPayloadSpec) => {
   return resolved.text;
 };
 
-export const readCommitMessage = (ctx: PayloadInput) =>
-  readTextPayload(ctx, {
+export const readCommitMessage = (ctx: PayloadInput) => {
+  const message = readTextPayload(ctx, {
     fileFlag: "commit",
     inlineFlag: "message",
     label: "commit message",
   });
+
+  // NOTE: Git reads every line up to a blank line as the title, so text on the line after the title would join it.
+  const lines = message.split(/\r?\n/u);
+  const titleAt = lines.findIndex((line) => line.trim() !== "");
+  const afterTitle = lines[titleAt + 1];
+
+  if (afterTitle !== undefined && afterTitle.trim() !== "") {
+    throw new ToolError(
+      "invalid-input",
+      "The commit message has text on the line after its title, which Git would read as part of the title; put a blank line between the title and the body"
+    );
+  }
+
+  return message;
+};
 
 export const readJsonPayload = (ctx: PayloadInput, spec: JsonPayloadSpec) => {
   const sourced = resolveSource(ctx, spec);

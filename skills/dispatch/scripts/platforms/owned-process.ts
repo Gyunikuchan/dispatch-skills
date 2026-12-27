@@ -1,21 +1,30 @@
 // One launched process tree that Dispatch owns from start to exit: deadline, tree kill, escalation and exit evidence.
 // The probe stays outside (`probe.ts` `nodeProbeSpawn`): it answers at its deadline and never waits for a teardown.
-import { KILL_ESCALATION_MS, killArgv } from "./process-policy.ts";
+import {
+  KILL_ESCALATION_MS,
+  TREE_KILL_HOLD_MS,
+  killArgv,
+} from "./process-policy.ts";
 import type { Clock, Launch, ProcessPort, ProcessResult } from "./types.ts";
 
 /** A taskkill launch that cannot start throws. */
 const startTreeKill = (
-  port: Pick<ProcessPort, "start" | "signal">,
+  { process: port, clock }: { process: ProcessPort; clock: Clock },
   os: string,
   pid: number,
   launch: Pick<Launch, "env" | "cwd">,
   posixSignal: "SIGTERM" | "SIGKILL"
 ): Promise<ProcessResult> | null => {
   if (os === "win32") {
-    return port.start(
+    const { done, release } = port.start(
       { argv: killArgv(pid), env: launch.env, cwd: launch.cwd },
       { capBytes: 4096 }
-    ).done;
+    );
+
+    // NOTE: the hold belongs to the tree kill, so it outlasts a launch that settles first.
+    const cancelHold = clock.after(TREE_KILL_HOLD_MS, release);
+
+    return done.finally(cancelHold);
   }
 
   port.signal(-pid, posixSignal);
@@ -101,7 +110,7 @@ export const startOwned = (
     // NOTE: the kill runs before the deadline timer cancels so a failed stop keeps the deadline kill.
     try {
       killer = startTreeKill(
-        process,
+        ports,
         os,
         pid,
         launch,

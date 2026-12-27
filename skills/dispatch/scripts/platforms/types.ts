@@ -336,7 +336,7 @@ export interface ProcessPort {
   ) => {
     pid: number;
     done: Promise<ProcessResult>;
-    /** Closes this side of the output pipes and stops the child from keeping this process alive, so `done` no longer waits for a descendant that holds them. Only for use after a stop; safe to call twice and after `done`. */
+    /** Closes this side of the output pipes and stops the child from keeping this process alive, so `done` no longer waits for a descendant that holds them. Only for use after a stop, or on a tree kill that Dispatch no longer waits for; safe to call twice and after `done`. */
     release: () => void;
   };
   signal: (pid: number, signal: "SIGTERM" | "SIGKILL") => void;

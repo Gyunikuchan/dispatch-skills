@@ -882,6 +882,49 @@ test("worktree deliver refuses a missing, blank or unreadable commit message bef
   }
 
   assert.equal(foldLedger(f.session).records.length, records);
+
+  let file = 0;
+
+  for (const command of [
+    ["worktree", "deliver"],
+    ["worktree", "squash"],
+  ]) {
+    for (const lineEnd of ["\n", "\r\n"]) {
+      const message = `Title${lineEnd}Body`;
+
+      for (const source of [
+        ["--message", message],
+        ["--commit", f.artifact(`message-${(file += 1)}.txt`, message)],
+      ]) {
+        const { output } = await expectCall(f, 1, [...command, ...source]);
+
+        assert.equal(output.reason, "invalid-input", JSON.stringify(source));
+        assert.match(
+          output.summary,
+          /blank line between the title and the body/u
+        );
+      }
+    }
+  }
+
+  assert.equal(foldLedger(f.session).records.length, records);
+
+  for (const message of [
+    "Title",
+    "Title\n\nBody",
+    "Title\r\n\r\nBody",
+    "\n\nTitle\n\nBody",
+    "Title\n   \nBody",
+  ]) {
+    const { output } = await callTool(f, [
+      "worktree",
+      "squash",
+      "--message",
+      message,
+    ]);
+
+    assert.notEqual(output.reason, "invalid-input", JSON.stringify(message));
+  }
 });
 
 const boundSession = async () => {

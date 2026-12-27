@@ -22,6 +22,9 @@ import { launchDelegate, sandboxBlocked } from "../platforms/runner.ts";
 import type { CliDeps } from "./handler.ts";
 import { present } from "./narrow.ts";
 
+/** How long the output of an exited command must be silent before `run` stops waiting for the processes that still hold it. */
+const QUIET_AFTER_EXIT_MS = 1000;
+
 export const nodeDeps = (): CliDeps => {
   const osEnv = currentOs();
   const lockPorts = nodeLockPorts();
@@ -80,16 +83,53 @@ export const nodeDeps = (): CliDeps => {
 
         let stdout = "";
         let stderr = "";
+        let exited = false;
+        let quiet: NodeJS.Timeout | undefined;
+        let drain: NodeJS.Immediate | undefined;
+
+        const stopQuietWait = () => {
+          clearTimeout(quiet);
+          clearImmediate(drain);
+        };
+
+        const awaitQuiet = () => {
+          stopQuietWait();
+          quiet = setTimeout(() => {
+            // NOTE: a timer that a blocked event loop delayed runs before the waiting output is read; `setImmediate` runs after that read, and a chunk cancels it.
+            drain = setImmediate(() => {
+              child.stdout.destroy();
+              child.stderr.destroy();
+            });
+          }, QUIET_AFTER_EXIT_MS);
+        };
+
+        const received = () => {
+          if (exited) {
+            awaitQuiet();
+          }
+        };
+
         child.stdout.setEncoding("utf-8");
         child.stderr.setEncoding("utf-8");
         child.stdout.on("data", (chunk) => {
           stdout += chunk;
+          received();
         });
         child.stderr.on("data", (chunk) => {
           stderr += chunk;
+          received();
         });
-        child.on("error", reject);
+        child.on("error", (error) => {
+          stopQuietWait();
+          reject(error);
+        });
+        // NOTE: a leftover process that holds the pipes keeps `close` waiting after the command has exited.
+        child.on("exit", () => {
+          exited = true;
+          awaitQuiet();
+        });
         child.on("close", (exit, signal) => {
+          stopQuietWait();
           resolve({
             exit: exit ?? 1,
             stdout,

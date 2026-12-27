@@ -6,6 +6,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { nodeErrorCode } from "../lib/fs-ext.ts";
 import {
   KILL_ESCALATION_MS,
+  TREE_KILL_HOLD_MS,
   killChildTree,
   signalGroup,
   spawnTree,
@@ -138,6 +139,8 @@ export const nodeProcess: ProcessPort = {
     let truncated = false;
     let stderr = "";
     let capTimer: ReturnType<typeof setTimeout> | undefined;
+    let gaveUp = false;
+    let settled = false;
 
     const closePipes = () => {
       child.stdout.destroy();
@@ -152,9 +155,30 @@ export const nodeProcess: ProcessPort = {
       const killer = killChildTree(child);
 
       const giveUp = () => {
+        if (gaveUp || settled) {
+          return;
+        }
+
+        gaveUp = true;
         closePipes();
         child.kill("SIGKILL");
       };
+
+      if (killer) {
+        // NOTE: `finish` leaves this hold in place, because the child can end by itself while the killer hangs.
+        const hold = setTimeout(() => {
+          killer.unref();
+          giveUp();
+        }, TREE_KILL_HOLD_MS);
+
+        const endHold = () => {
+          clearTimeout(hold);
+        };
+
+        killer.once("exit", endHold);
+        // A killer that failed to start emits no 'exit'.
+        killer.once("error", endHold);
+      }
 
       capTimer = setTimeout(() => {
         // taskkill cannot find the descendants of a parent that already died; a killer that failed to start has an exit code.
@@ -202,8 +226,6 @@ export const nodeProcess: ProcessPort = {
 
     // oxlint-disable-next-line promise/avoid-new -- deferred promise resolved by child process events; async/await cannot express this shape.
     const done = new Promise<ProcessResult>((resolve) => {
-      let settled = false;
-
       // 'error' and 'close' can both fire; settle once.
       const finish = (exit: number | null, extra = "") => {
         if (settled) {

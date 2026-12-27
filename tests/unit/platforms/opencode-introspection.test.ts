@@ -50,6 +50,7 @@ const world = (
   const launches: (readonly string[])[] = [];
   const kills: string[] = [];
   const logPaths: (string | undefined)[] = [];
+  const killerReleases: true[] = [];
 
   const kill = (how: string) => {
     kills.push(how);
@@ -63,6 +64,7 @@ const world = (
     launches,
     kills,
     logPaths,
+    killerReleases,
     exit: child.resolve,
     ports: {
       os,
@@ -84,7 +86,9 @@ const world = (
                 over.killerHangs === true
                   ? deferred<ProcessResult>().promise
                   : Promise.resolve(ok()),
-              release: () => {},
+              release: () => {
+                killerReleases.push(true);
+              },
             };
           }
 
@@ -258,6 +262,20 @@ for (const scenario of scenarios) {
       w.logPaths.filter((logPath) => logPath !== undefined),
       [],
       "no capture that may hold credentials reaches the disk"
+    );
+
+    // The tree kill started at the 10 s deadline and may hold the process for another 10 s.
+    const hung = scenario.name === "a taskkill that hangs" ? 1 : 0;
+    t.mock.timers.tick(7999);
+    assert.equal(w.killerReleases.length, 0);
+    t.mock.timers.tick(1);
+    assert.equal(w.killerReleases.length, hung);
+    t.mock.timers.tick(20_000);
+    assert.equal(w.killerReleases.length, hung);
+    assert.deepEqual(
+      w.kills,
+      scenario.kills,
+      "the hung killer is not signalled"
     );
   });
 }

@@ -729,6 +729,48 @@ test("OpenCode Windows timeout waits for its owned taskkill process", async () =
   );
 });
 
+for (const { name, hangs } of [
+  { name: "releases a hung taskkill once, ten seconds after it", hangs: true },
+  { name: "does not release a taskkill that ended before", hangs: false },
+]) {
+  test(`a Windows timeout that does not wait for its tree kill ${name}`, async () => {
+    const h = harness(windows);
+    const originalStart = h.ports.process.start.bind(h.ports.process);
+    let releases = 0;
+    h.ports.process.start = (launch, io) => {
+      const started = originalStart(launch, io);
+
+      if (launch.argv[0] !== "taskkill") {
+        return started;
+      }
+
+      return {
+        ...started,
+        // eslint-disable-next-line typescript/avoid-new -- intentional test pattern.
+        done: hangs ? new Promise<ProcessResult>(() => {}) : started.done,
+        release: () => {
+          releases += 1;
+        },
+      };
+    };
+
+    const run = launchDelegate(claude, req, "cli", h.ports);
+    await flush();
+    h.clock.advance(5000);
+    h.finish(ok({ exit: 1, stdout: "" }));
+    const { outcome } = await run;
+    assert.equal(outcome.status === "fail" && outcome.cls, "timeout");
+
+    h.clock.advance(9999);
+    assert.equal(releases, 0);
+    h.clock.advance(1);
+    assert.equal(releases, hangs ? 1 : 0);
+    h.clock.advance(20_000);
+    assert.equal(releases, hangs ? 1 : 0);
+    assert.deepEqual(h.signals, []);
+  });
+}
+
 test("batch launchers go through cmd.exe with escaped verbatim args, never a raw shell", () => {
   const inv = batchInvocation(
     String.raw`C:\bin\agy.cmd`,
