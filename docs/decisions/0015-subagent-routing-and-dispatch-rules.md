@@ -2,7 +2,7 @@
 
 - **Status**: Accepted
 - **Date**: 2026-11-04
-- **Updated**: 2026-12-26
+- **Updated**: 2026-12-27
 - **Audience**: Maintainers
 - **Absorbs**: ADR 0022 (single-sourced delegation brief)
 
@@ -14,6 +14,8 @@ Heavy reading, routine utility work and multi-increment designs bloat orchestrat
 
 ### Capability tiers and roles
 
+- **Cost of a turn:** Each turn of the orchestrator re-reads its whole context, so turns, more than guide bytes, drive the cost of a run. [`SKILL.md` tool loop](../../skills/dispatch/SKILL.md#tool-loop) states this once and draws the rules for independent, chained and batched calls from it.
+- **Inline or launch:** The orchestrator hands work over when it expects more than about five turns of its own, because a launch, its reply and the inspection cost it about three, so a launch pays off only with some margin above that. It is a guide, not a limit. Rejected: three turns, because a launch costs about that much itself, so the shortest handovers would save nothing. Rejected: "cheaper inline than a launch" with no measure, which did not stop long stretches of the orchestrator's own edits.
 - **Routing:** [`SKILL.md` routing](../../skills/dispatch/SKILL.md#routing) holds the one tier table and offload guard inline, so every branch has it without an extra read. The orchestrator acts as the user's deputy ([ADR 0012](0012-orchestrator-user-deputy.md)). Launch mechanics and write boundaries live in the [dispatch-rules template](../../skills/dispatch/references/templates/dispatch-rules.md#write-boundaries).
 - **Tiers:** `utility`, `coding` and `reasoning` are neutral on transport and permission. `utility` is fixed per host with a required `context-limit` and never falls back to coding models; the other two scale with the level.
 - **Workspace edits outside `implement`:** The [base layer](../../skills/dispatch/SKILL.md#base-orchestrator-layer) permits them with explicit, non-shared paths and a check of the disk and diff.

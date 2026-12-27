@@ -4,17 +4,17 @@ Authenticate outside Dispatch.
 
 ## Native slots
 
-A review or `delegate run` voice whose platform equals the session host runs as a native subagent instead of a platform delegate. The first call launches no CLI for these slots and returns one descriptor per slot with `slot` (logical target), `attempt` (`<physical slot>#<nonce>`), `cwd`, `launchAs` (which holds any configured model and effort), `promptPath` and `replyPath`.
+A review or `delegate run` voice on the session host's own platform runs as a native subagent, not a platform delegate. The call returns a descriptor per slot with `slot` (logical target), `attempt`, `cwd`, `launchAs`, `promptPath` and `replyPath`.
 
 On `native-pending`:
 
 1. **Launch:** For each configured native slot without a retained handle, launch an agent and retain its handle under [await and continue](templates/dispatch-rules.md#await-and-continue). Apply `launchAs` via host controls (never inside the prompt or reply). Pass `promptPath` by path—read it yourself only when answering a voice yourself—and instruct the agent to work in `cwd` with read-only Git commands and follow the prompt's `Native reply` section.
-2. **Overlap the CLI wave:** When `cliWave` is `"pending"`, rerunning the same call launches CLI voices in parallel and settles any native replies already on disk. If host launches return immediately, launch all native slots then rerun at once; if launches block until completion, start the rerun in the background first so CLI voices do not wait on native ones.
+2. **Overlap the CLI wave:** When `cliWave` is `"pending"`, rerun the same call to launch the CLI voices. If host launches return immediately, launch all native slots then rerun at once; if launches block until completion, start the rerun in the background first so CLI voices do not wait on native ones.
 3. **Wait and bound:** Await retained handles and stop any that exceed the 30-minute limit before reporting. Because a stopped handle may still write after checkout comparison, record any unconfirmed stop or late write in a `note`.
 4. **Capture without fabricating:** Write any complete inline reply to `replyPath`, whether expected or unasked. Never fabricate replies—reviews count only actual voice output. Report launch failures as `--native-failed '<attempt>=<reason>'` (which overrides `replyPath`); report an inline `BLOCKED: <reason>` without a written `replyPath` as `--native-failed '<attempt>=BLOCKED: <reason>'` with the prefix intact so the slot falls back to its reserve or saves `failed`.
 5. **Consume and repair syntax:** Once every retained handle has finished or been reported and every complete reply sits at `replyPath`, rerun the consume call directly without a pre-consume shell JSON check. When `review run` returns `native-pending` with a validation `error`, open the quarantined `.invalid-N` file beside `replyPath`, repair only its JSON syntax without altering findings, write the complete corrected reply back to `replyPath`, and rerun consume—or report `--native-failed` when content is missing.
 
-Native subagents may run host read tools that create or update only the tool's own cache or index, such as a code index, unless a stricter host rule forbids it; otherwise each keeps its [routing](../SKILL.md#routing) write boundary and [the Git-write boundary](quality-bar.md#shared).
+Native subagents may run host read tools that create or update only the tool's own cache or index, such as a code index, unless a stricter host rule forbids it; otherwise each keeps its [write scope](../SKILL.md#invariants-and-recovery) and [the Git-write boundary](quality-bar.md#shared).
 
 ## Shared platform controls
 

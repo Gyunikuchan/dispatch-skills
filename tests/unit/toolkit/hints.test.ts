@@ -1061,7 +1061,7 @@ describe("stepHint state machine and router hint envelope", () => {
 
 describe("stepHint intake, approval, worktree and delivery rows", () => {
   const SCOPE_ROUND =
-    'Scope Round — help brief explorer — brief explorer --objective "<objective>" --questions "<questions>" --output-path <path> --session <session>';
+    'Scope Round map — wait for it, update it if the reply changed the spec; launch only if none started — help brief explorer — brief explorer --objective "<objective>" --questions "<questions>" --output-path <path> --session <session>';
 
   const confirm = rec(
     1,

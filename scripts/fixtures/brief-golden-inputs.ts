@@ -65,7 +65,7 @@ const PLAN = [
   "- Seams: none",
   "- `node first-check`",
   "- `node second-check`",
-  "- `node contract-check`",
+  "- `node contract-check` (integration-only)",
   "",
   "</details>",
   "",

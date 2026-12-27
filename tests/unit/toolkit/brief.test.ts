@@ -428,6 +428,44 @@ describe("writer brief", () => {
     assert.equal(bytes, Buffer.byteLength(brief));
   });
 
+  test("a check marked integration-only is listed as the host's, also when the writer owns none", async () => {
+    const commands = [
+      "node first-check",
+      "node second-check",
+      "node contract-check",
+    ];
+
+    const quoted = commands.map((command) => `\`${command}\``);
+    const host = "Run by the host after integration:";
+
+    for (const [marked, expected] of [
+      [[], quoted.map((command) => `- ${command}`).join("\n")],
+      [
+        ["node second-check"],
+        `- ${quoted[0]}\n- ${quoted[2]}\n\n${host} ${quoted[1]}.`,
+      ],
+      [commands, `You own no plan check.\n\n${host} ${quoted.join(", ")}.`],
+    ] as const) {
+      let source = PLAN;
+
+      for (const command of marked) {
+        source = source.replace(
+          `- \`${command}\``,
+          `- \`${command}\` (integration-only)`
+        );
+      }
+
+      const f = await fixture(false, source);
+      await f.approve();
+      await f.launch();
+
+      const reply = await f.call();
+      const [, after = ""] = briefOf(reply.value).split("## Plan checks\n\n");
+
+      assert.equal(after.split("\n\n## ")[0], expected);
+    }
+  });
+
   test("the shared plan context holds the shared sections and the Task Map rows of the task, its prerequisites and its dependents", async () => {
     const source = PLAN.replace(
       "| T2 | Second | Second works | T1 | SC2 |",

@@ -29,7 +29,7 @@ Read the authoritative plan, its named files and the tests needed to verify a cl
 
 ## severity
 
-`blocks`: the plan as written cannot deliver its outcome or breaks a binding constraint. A gap that the plan's checks would surface deterministically in implementation (a fixture update, a test assertion) is `degrades`.
+A gap that the plan's checks would surface deterministically in implementation (a fixture update, a test assertion) is `degrades`.
 
 ## locus
 

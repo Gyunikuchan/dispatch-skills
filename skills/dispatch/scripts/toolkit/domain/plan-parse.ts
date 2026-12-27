@@ -41,10 +41,7 @@ export const parsePlan = (source: string): PlanResult => {
   const taskMap = parseTaskMap(lines, out);
   const tasks = joinTaskMap(sections, taskMap.rows, out);
 
-  const { checks, noneLine, seamsStated, testPaths } = parseVerification(
-    lines,
-    out
-  );
+  const { noneLine, seamsStated, ...verified } = parseVerification(lines, out);
 
   const criteria = parseCriteria(lines, out);
   const checked = criteria.some(({ evidence }) => evidence === "check");
@@ -115,8 +112,7 @@ export const parsePlan = (source: string): PlanResult => {
     criteria,
     tasks,
     changes,
-    checks,
-    ...(testPaths.length > 0 && { testPaths }),
+    ...verified,
     traceability: trace
       ? labelledValues(trace.body, Object.values(TRACE_FIELDS))
       : null,

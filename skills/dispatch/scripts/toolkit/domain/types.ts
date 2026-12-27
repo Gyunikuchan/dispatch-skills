@@ -182,6 +182,8 @@ export interface ParsedPlan {
   changes: readonly PlanChange[];
   /** Every command that `check run` runs, each once, as listed under `### Checks & Seams`. */
   checks: readonly string[];
+  /** The `checks` marked `(integration-only)`, which writers leave to the host; absent when none is. */
+  integrationOnly?: readonly string[];
   /** `Test paths:` entries for tests that the standard patterns miss; absent unless declared, so plans without the field keep their shape. */
   testPaths?: readonly string[];
   traceability: Readonly<Record<string, string>> | null;

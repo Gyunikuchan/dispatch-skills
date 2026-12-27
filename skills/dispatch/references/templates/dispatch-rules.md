@@ -41,7 +41,7 @@ Await completion notices: polling, rereading or sleep loops only cost.
 <!-- /role: host, child-orchestrator, explorer, verifier-lead -->
 
 <!-- role: host, child-orchestrator -->
-Continue a retained agent only for an immediate same-stage follow-up, or a verifier lead or child orchestrator across stages, since their IDs and records carry over; it keeps its model, write boundary and reply rules.
+A resumed agent repays its history, so continue one only for an immediate same-stage follow-up, or a verifier lead or child orchestrator across stages, since their IDs and records carry over. It keeps its model, write boundary and reply rules.
 <!-- /role: host, child-orchestrator -->
 
 <!-- role: verifier-lead -->
@@ -49,8 +49,8 @@ Continue a retained verifier only for an immediate follow-up; it keeps its model
 <!-- /role: verifier-lead -->
 
 <!-- role: host, child-orchestrator -->
-Retain handles to run end or host drop. Follow-ups reply inline, writing only newly assigned paths (child increment, map or evidence); never overwrite `replyPath`, `reportPath` or map.
-Launch fresh on a compact brief for anything else (later stage, late fix, new topic, review round) or if continuing fails (reconcile first): a resumed agent repays its history. Failed `utility` writers escalate to `coding`.
+Retain handles to run end or host drop. Follow-ups reply inline, writing only newly assigned paths (child increment, map or evidence) or a map they are asked to correct; never overwrite `replyPath`, `reportPath` or another map.
+Launch fresh on a compact brief for anything else (later stage, late fix, new topic, review round) or if continuing fails (reconcile first). Failed `utility` writers escalate to `coding`.
 <!-- /role: host, child-orchestrator -->
 
 ## Replies and fallback
@@ -60,7 +60,7 @@ Treat replies as claims; verify load-bearing ones at source.
 <!-- /role: host, child-orchestrator, explorer -->
 
 <!-- role: host, explorer, verifier-lead -->
-Only when no subagent tool exists at all, do the work yourself, one part at a time, and say so, since no other agent checks it.
+When no subagent tool exists at all, do the work yourself, one part at a time, and say so, since no other agent checks it.
 <!-- /role: host, explorer, verifier-lead -->
 
 <!-- role: child-orchestrator -->
@@ -89,7 +89,7 @@ Each role writes only inside its boundary; no role you launch runs Git write com
 - Utility worker (Utility): launches nothing; writes assigned paths only; runs only the toolkit commands its brief assigns (e.g., `lint run` on an assigned map), never one that appends to the live session's ledger.
 - Writer (Coding or Utility): writes assigned task paths, or the integration worktree for a review or verification fix.
 - Reviewer or voice (Reasoning): launches nothing and reads directly; writes `replyPath` only.
-- Explorer lead or explorer, map or research (Utility): an explorer lead may launch explorers under its brief rule; each writes its assigned map only, partial maps included, and replies inline (research).
+- Explorer lead or explorer, map or research (Utility): each writes its assigned map only, partial maps included, and replies inline (research).
 - Verifier lead (Utility): may launch verifiers; writes only under the session verification directory.
 <!-- /role: host, child-orchestrator -->
 <!-- role: host -->

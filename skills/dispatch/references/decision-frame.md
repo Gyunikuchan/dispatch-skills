@@ -4,15 +4,11 @@ Investigate before consulting the user: verified facts leave the user only the d
 
 ## User Gate Boundaries
 
-Where the level's `plan-review` targets are not `0`, implementation approval is one approval tuple of spec, plan and optional design, by the user with a verbatim quote or, under `allIncrements`, a `delegatedFrom` record (`help approval` for these two fields, or when no reply returns the approval `record`); waivers, manual completion and xhigh/max selection need a user quote. Ask one waiver per plan command, showing its failure and reason: it binds to no tree, so it excuses every later failure. A `manual-complete` needs criterion evidence on the current tree.
-
-Other user gates are choices only the user can make, about what they asked for, the risk they carry or the work they accepted: changed intent or settled decisions, a suspected user mistake that changes the outcome, a new external dependency or runtime prerequisite, discarded accepted work, and a verification issue that the orchestrator rejects and the verifier lead upholds, since the orchestrator cannot judge its own build alone. After approval, making a criterion `inspect` or adding an `inspect` one changes a settled decision.
-
-A REQ deviation is an orchestrator ruling, not a gate, when it keeps the REQ's stated outcome, is the smallest measured fix and is reversible: append a `ruling` with subject `deviation:REQ-<n>`; edit no spec text.
-
-- A gate that implies a spec or plan edit shows its summary and new hash, so one quote covers the decision, `confirm` and `approval`.
-- An edit that follows from stated intent, with no unweighed trade-off and no gate above applying, is a cited, reported `non-intent` edit, since their words decided it.
-- An edit that trades one user ask against another, or where intent reads more than one way, goes to the user.
+- **Implementation approval:** where the level's `plan-review` targets are not `0`, one approval tuple of spec, plan and optional design, given by the user with a verbatim quote or, under `allIncrements`, a `delegatedFrom` record (`help approval` when no reply returns the approval `record`).
+- **Quotes:** waivers, manual completion and xhigh or max selection need a user quote. Ask one waiver per plan command, showing its failure and reason, because a waiver binds to no tree and so excuses every later failure. A `manual-complete` needs criterion evidence on the current tree.
+- **Choices only the user can make:** changed intent or settled decisions, a suspected user mistake that changes the outcome, a new external dependency or runtime prerequisite, discarded accepted work, and lifting a verification issue that the verifier lead upholds against the orchestrator's rejection, since the orchestrator cannot judge its own build alone. After approval, making a criterion `inspect` or adding an `inspect` one changes a settled decision.
+- **Not a gate:** a REQ deviation that keeps the REQ's stated outcome, is the smallest measured fix and is reversible is an orchestrator ruling: append a `ruling` with subject `deviation:REQ-<n>` and edit no spec text.
+- **Edits:** a gate that implies a spec or plan edit shows its summary and new hash, so that one quote covers the decision, `confirm` and `approval`. An edit that follows from stated intent, with no unweighed trade-off and no gate above applying, is a cited, reported `non-intent` edit, since their words decided it. An edit that trades one user ask against another, or where intent reads more than one way, goes to the user.
 
 ## Templates by trigger
 
@@ -49,7 +45,7 @@ SHA-256: <spec hash>
 Approve <path> at <level>? <reason>
 Risk/options: <risk and alternatives>
 Recommend <bounded unit> (<why>)
-Review: <settled, none at this level, or still running: accepted non-intent fixes are reported, not re-approved>
+Review: <settled, none at this level, or, for a plan only, running (accepted non-intent fixes are reported, not re-approved)>; <any failed reviewer slots and the coverage left>
 Strategy: <strategy>
 Scope: <scope>
 Delivery <design or `implement` run only>: one local commit (one per increment for a design) on <branch>, never pushed

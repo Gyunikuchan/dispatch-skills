@@ -4,16 +4,18 @@ Write only in `<worktree>` under this task's paths, to `<session>/.state/briefs/
 
 ## Task instructions
 
+Goal: your Changes deliver their outcome and land without rework.
+
 Governing spec: `<repo>/fixture.spec.md` (governed hash sha256:11d43f21e5c822eb0e2a50a2d1e45e4240d8f57b7d4cf0de300434f72e28dc5b); read it whole. These hashes are canonical; raw SHA-256 values differ.
 Governing design: `<repo>/fixture.design.md` (governed hash sha256:370790fe0e3e79126dfb94b75e2007020d1d6b34b445c4289eff92d11ed3353a).
-Governing plan: `<repo>/fixture.plan.md` (governed hash sha256:29dc6d2f3ff0f918283b295e1e923acc5ae049220d6de11c29920e034b2966d2). Use the slice below; read the whole plan only when `Constraints:`, `Overlap:` or `Invariants:` references another task or shared interface outside it.
+Governing plan: `<repo>/fixture.plan.md` (governed hash sha256:e7f5d063d18c3496f1523dd1c18e8c6f595bd875ccbe55f937b81eb10f990871). Use the slice below; read the whole plan only when `Constraints:`, `Overlap:` or `Invariants:` references another task or shared interface outside it.
 
-Before writing, read the references that Shared plan context or Task scope requires (repo, worktree or plan base); reply `NEEDS_CONTEXT` if one is missing or unreadable. Start from the source ranges that the task names, group independent reads in one turn, and read further when the change needs it.
+Before writing, read the references that Shared plan context or Task scope requires (repo, worktree or plan base); reply `NEEDS_CONTEXT` if one is missing or unreadable. Each turn re-reads your whole context, so group independent reads and commands, and make foreseeable edits together. Start from the task's source ranges; read further as the change needs.
 
-1. `Constraints:`, `Overlap:`, `Invariants:` and exact algorithms bind you (binding decisions sit there); decide routine choices yourself. You own the changed outcome and its Changes; report out-of-scope paths and wrong or infeasible plan details.
-2. Apply Quality below; local coverage is optional feedback. Format only with worktree configuration (defaults reformat whole files); revert churn on untouched lines, reporting a concern.
+1. `Constraints:`, `Overlap:`, `Invariants:` and exact algorithms bind you (binding decisions sit there); decide routine choices yourself. Report out-of-scope paths and wrong or infeasible plan details.
+2. Apply Quality below; coverage is no gate. Format only with worktree configuration, as tool defaults reformat whole files; revert churn on untouched lines, reporting a concern.
 3. Iterate on fast targeted tests. When edits settle, clean your production diff once against Quality, keeping intent, correctness, the simplicity floor, trust-boundary validation, scope, external contracts and `Shortcut:` records.
-4. Then run full modified test files, impacted consumers and every plan check except those that `### Constraints` leaves to the host; a later edit repeats them. End every command or process you started (background shells, watchers, servers) before any reply, a review-fix reply included, because the reply ends your launch.
+4. Then run full modified test files, impacted consumers and each plan check listed as yours, except one that `### Constraints` reserves for integration; a later edit repeats them. End every command or process you started (background shells, watchers, servers) before any reply, a review-fix reply included, because the reply ends your launch.
 5. For the ordinary task, reply only with status `DONE`, `BLOCKED` or `NEEDS_CONTEXT`; `<session>/.state/briefs/T1-1.report.md`; a one-line summary; and `concerns: <n>`; and only when a Dispatch instruction conflicted, forced a guess or wasted work, at most two lines `Dispatch friction: <rule>; <what happened>; <cost>`, with no user source or absolute path.
 
 ## Writer report
@@ -53,7 +55,8 @@ For a review fix, leave the original `<session>/.state/briefs/T1-1.report.md` un
 
 - `node first-check`
 - `node second-check`
-- `node contract-check`
+
+Run by the host after integration: `node contract-check`.
 
 ## Quality
 

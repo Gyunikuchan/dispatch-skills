@@ -28,7 +28,7 @@ import { taskParts, writerPlanContext } from "./domain/plan-views.ts";
 import { safeRelativePath } from "./domain/relative-path.ts";
 import { safeText } from "./domain/sanitize.ts";
 import { SPEC_HEADINGS } from "./domain/spec.ts";
-import type { PlanTask } from "./domain/types.ts";
+import type { ParsedPlan, PlanTask } from "./domain/types.ts";
 import { gate, recordedLevel, requireGate } from "./gates.ts";
 import type { HandlerContext } from "./handler.ts";
 import { phasesOf } from "./host-config.ts";
@@ -61,12 +61,22 @@ const citedSpecIds = (...taskText: string[]) =>
     a.localeCompare(b, "en", { numeric: true })
   );
 
-const specScope = (specBytes: number, ...taskText: string[]) => {
-  const ids = citedSpecIds(...taskText);
-
-  return specBytes <= WHOLE_SPEC_MAX_BYTES || ids.length === 0
+const specScope = (ids: readonly string[]) =>
+  ids.length === 0
     ? "read it whole"
     : `read its \`${SPEC_HEADINGS.constraints}\`, \`${SPEC_HEADINGS.nonGoals}\` and the sections of ${ids.join(", ")}; read it whole when the change reaches behaviour another REQ or DEC governs`;
+
+const writerChecks = ({ checks, integrationOnly = [] }: ParsedPlan) => {
+  const own = checks
+    .filter((command) => !integrationOnly.includes(command))
+    .map((command) => `- \`${command}\``)
+    .join("\n");
+
+  const host = integrationOnly.map((command) => `\`${command}\``).join(", ");
+
+  return host === ""
+    ? own
+    : `${own || "You own no plan check."}\n\nRun by the host after integration: ${host}.`;
 };
 
 const specExcerpts = (spec: string, ids: readonly string[]) => {
@@ -91,11 +101,20 @@ const specExcerpts = (spec: string, ids: readonly string[]) => {
 };
 
 const scopeMapEntries = (
-  map: string,
+  planFile: string,
   task: PlanTask,
   root: string,
   session: string
 ) => {
+  const map =
+    artifactKind(planFile) === "plan"
+      ? readRepositoryFile(root, contextMapOf(planFile))
+      : null;
+
+  if (map === null) {
+    return "";
+  }
+
   const owned = [...task.paths, ...task.overlaps.map((lap) => lap.path)].map(
     (file) => planPathKey(file.replace(/\/$/u, ""))
   );
@@ -162,36 +181,6 @@ const scopeMapEntries = (
   ]);
 
   return `${["## Scope map entries", "", note, ...body].join("\n")}\n\n`;
-};
-
-const addedContext = ({
-  root,
-  session,
-  planFile,
-  spec,
-  specBytes,
-  task,
-  taskText,
-}: {
-  root: string;
-  session: string;
-  planFile: string;
-  spec: string;
-  specBytes: number;
-  task: PlanTask;
-  taskText: string[];
-}) => {
-  const map =
-    artifactKind(planFile) === "plan"
-      ? readRepositoryFile(root, contextMapOf(planFile))
-      : null;
-
-  return [
-    specBytes > WHOLE_SPEC_MAX_BYTES
-      ? specExcerpts(spec, citedSpecIds(...taskText))
-      : "",
-    map === null ? "" : scopeMapEntries(map, task, canonical(root), session),
-  ].join("");
 };
 
 /** `worktree create --brief` runs these before it creates anything. */
@@ -283,7 +272,11 @@ const renderWriterBrief = async (ctx: HandlerContext, reserve: number) => {
 
   const specPath = path.resolve(ctx.manifest.repositoryRoot, bound.spec);
 
-  const specBytes = fs.statSync(specPath).size;
+  // A smaller spec is read whole, so it gets no scoped IDs and no excerpts.
+  const specIds =
+    fs.statSync(specPath).size > WHOLE_SPEC_MAX_BYTES
+      ? citedSpecIds(section, criteria)
+      : [];
 
   const slots = {
     task,
@@ -302,21 +295,21 @@ const renderWriterBrief = async (ctx: HandlerContext, reserve: number) => {
     shared: writerPlanContext(plan, selected.task.id),
     section,
     criteria,
-    specScope: specScope(specBytes, section, criteria),
-    excerpts: addedContext({
-      root: ctx.manifest.repositoryRoot,
-      session: ctx.session,
-      planFile,
-      spec: textValue(snapshot.bytes.spec),
-      specBytes,
-      task: selected.task,
-      taskText: [section, criteria],
-    }),
+    specScope: specScope(specIds),
+    excerpts: [
+      specExcerpts(textValue(snapshot.bytes.spec), specIds),
+      scopeMapEntries(
+        planFile,
+        selected.task,
+        canonical(ctx.manifest.repositoryRoot),
+        ctx.session
+      ),
+    ].join(""),
     quality: briefQuality(ctx.deps.skillRoot, "writer"),
     reportPath,
     friction: frictionRequest(ctx, "; and "),
     scratchDir: statePath(ctx.session, "scratch"),
-    contracts: plan.checks.map((command) => `- \`${command}\``).join("\n"),
+    contracts: writerChecks(plan),
   };
 
   const text = renderBriefTemplate(ctx.deps.skillRoot, "writer", { slots });

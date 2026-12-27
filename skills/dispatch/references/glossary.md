@@ -29,6 +29,11 @@ A row says what a term is, not the rules or fields it carries: those live in the
 | result file | File of a tool result too large to print, named by the reply's `path`. |  |
 | canonical document | One of the session's four human-read documents: `spec`, `design`, `plan` and `walkthrough` (an HTML page). |  |
 | criterion | Checkable governing outcome. |  |
+| cap | Review rounds that round 1 fixes from the run level. |  |
+| ceiling | Highest round that a review may reach, above the cap, before the user decides. |  |
+| hot unit | Code area or document section that draws a finding again in the round after an accepted finding there; `findings.json` `units` marks it. |  |
+| lite review | One light check of fixes that no later full review round reads. |  |
+| `Shortcut` | A deliberate limit that a writer keeps and reports as a `Shortcut:` record, with its upgrade trigger. |  |
 | check | Plan command that `check run` executes, listed in `### Checks & Seams`. | contract command |
 | verification stage | Stage that runs checks first, then runtime verification led by a verifier lead (run by `verify` and `implement`). |  |
 | runtime verification | Proof from exercising delivered behaviour, planned and judged by the verifier lead. |  |

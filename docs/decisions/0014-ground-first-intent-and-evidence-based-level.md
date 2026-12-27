@@ -2,7 +2,7 @@
 
 - **Status**: Accepted
 - **Date**: 2026-10-29
-- **Updated**: 2026-12-26
+- **Updated**: 2026-12-27
 - **Audience**: Maintainers
 
 ## Context
@@ -26,6 +26,7 @@ A recommendation, a run level or a spec that comes before the problem is underst
 
 - **All rounds stay:** Earlier grounding that still holds can replace or narrow only the request round. The user reviewed a proposal to cut ceremony and kept the multiple rounds because they have proven very useful in use. A later cost cut starts from the rounds and trims only their mechanical overhead.
 - **Request and scope rounds stay separate, as do Spec and Plan:** Spec refinement adds requirements and decisions whose repository impact needs code-level verification before planning, so the scope round never collapses into spec authoring.
+- **Scope round starts with the confirmation request:** The explorer works while the user reads the spec, so the two waits overlap. Plan and design authoring still wait for the user's confirmation and for a checked map of the confirmed spec, and [grounding phases](../../skills/dispatch/references/grounding.md#phases) says how the map follows a reply that changes the spec. Rejected: starting it after confirmation. That map never sees a changed spec, but the user's reading time and the explorer's work add up.
 - **Scope round reuse:** It carries forward only verified, unchanged baseline entries. This keeps the map complete and frees the explorer budget for new requirements, local seams, callers and `Not covered` items.
 - **Coverage without a checklist:** Explorers cover each surface the request can reach and write no entry for an irrelevant one ([explorer brief](../../skills/dispatch/references/templates/explorer-brief.md)).
 - **Script-owned Git check:** `lint run` checks cited paths against the map's `Commit:`, so explorers run no Git or path commands, and only a map that passes on its current bytes is relied on.
@@ -56,5 +57,5 @@ A recommendation, a run level or a spec that comes before the problem is underst
 - Every standalone review and every small request pays for explorers before it starts.
 - Only the rule and the `session init` text enforce grounding, so compliance rests on the orchestrator.
 - A walkthrough is for people and settles no request ([ADR 0027](0027-portable-html-walkthrough.md)). A plan carries no commit pin, so its currency rests on the check at source, not on `lint run`.
-- A standalone plan or design needs one more explorer turn after confirmation.
+- A reply that changes a requirement, a decision or the scope makes part of the early map stale, so it costs a follow-up to the explorer or a new scope round.
 - Explorer configuration does not depend on the level, and the spec template does not vary by level.

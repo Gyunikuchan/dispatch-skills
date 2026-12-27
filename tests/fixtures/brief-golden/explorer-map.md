@@ -6,14 +6,14 @@ You are the explorer lead, unless an explorer lead launched you.
 
 Map the fixture area before planning.
 
-Map the landscape around the request (constraints, consumers, reuse candidates, conventions and precedent) so that no load-bearing detail is missed.
+Map what surrounds the request (constraints, consumers, reuse candidates, conventions and precedent) so that no load-bearing detail is missed.
 
 ## Questions
 
 Which module owns the fixture state?
 Who consumes it?
 
-Answer the questions in the map, not a general survey.
+Answer them in the map. They set the scope, and the Coverage section adds the surfaces that the request can reach.
 
 ## Limit and nesting rules
 
@@ -43,7 +43,7 @@ Await completion notices: polling, rereading or sleep loops only cost.
 
 Treat replies as claims; verify load-bearing ones at source.
 
-Only when no subagent tool exists at all, do the work yourself, one part at a time, and say so, since no other agent checks it.
+When no subagent tool exists at all, do the work yourself, one part at a time, and say so, since no other agent checks it.
 
 ## Explorer leads
 
@@ -78,10 +78,10 @@ For reuse candidates (helpers, utilities and types) and host conventions the cha
 
 ## Map and budget
 
-Use the embedded context map template below, including its source commit and tool fields. Write only your assigned map (`<repo>/fixture.context.md`), except host tool caches or indexes; edit no other file. An explorer you launch writes its assigned partial map in `<session>`.
+Use the embedded context map template below, including its source commit and tool fields. Write only your assigned map (`<repo>/fixture.context.md`), host tool caches or indexes, and tool output that you direct by absolute path to `<session>/.state/scratch/`; edit no other file. An explorer you launch writes its assigned partial map in `<session>`.
 Size this map to the request: 16,384 UTF-8 bytes is a budget, not a target (`lint run` warns above it). Compress wording, never entries or `Not covered` items.
 
-For a scope round, use the confirmed spec's REQs and DECs as the baseline, then answer any related or unrelated planning questions the caller adds. The caller provides the confirmed spec path and the spec-phase map path when it exists. Read the spec and map; if the map is absent, use the spec alone. The caller also provides the findings of a fresh `lint run` on the spec-phase map; carry forward an entry only when no finding names it and it has no `(uncommitted)` marker, otherwise re-read the file. Dedicate the search budget to thorough discovery of refined `REQ`s, `DEC`s, local seams, callers, invariants and `Not covered` items. Write the full scope map to the phase path for its phase.
+For a scope round, use the REQs and DECs of the spec sent for confirmation as the baseline, then answer any related or unrelated planning questions the caller adds. The caller provides that spec path and the spec-phase map path when it exists. Read the spec and map; if the map is absent, use the spec alone. The caller also provides the findings of a fresh `lint run` on the spec-phase map; carry forward an entry only when no finding names it and it has no `(uncommitted)` marker, otherwise re-read the file. Dedicate the search budget to thorough discovery of refined `REQ`s, `DEC`s, local seams, callers, invariants and `Not covered` items. Write the full scope map to your assigned path. When the caller later sends changed spec items, correct the map for them and lint it again.
 
 When you nest and the change touches a shared contract, schema or predicate with consumers in several areas, assign one explorer the objective and the covered paths, not the findings, to report surfaces absent from them.
 
@@ -108,7 +108,7 @@ Each explorer you launch replies with its partial-map path and the same counts, 
 >
 > **Tool:** code-index | lsp | text | `<host tool>`
 
-This is a claims artifact, not governing authority. Verify each claim you rely on at its source ref. Mark absence claims as unverified until checked.
+This is a claims artifact, not governing authority. Verify each claim you rely on at its source ref. Mark absence claims `not proved` until checked.
 
 ## Map
 
@@ -146,12 +146,9 @@ This is a claims artifact, not governing authority. Verify each claim you rely o
 
 ### Field notes
 
-- A ref is a repository-relative path (forward slashes); cite a file that matters by full path. Lines: `:line`, `:start-end` or `a.ts:3,7-9`; `:12-20` alone cites the entry's earlier path. Only Coverage and Precedent may omit them, also for a folder; Map, Flow, Invariant, Surprise and Conventions refs need one.
-- Outside `Coverage` and `Precedent`, the linter checks only refs with a line. In those two, a path with a slash must exist; symbols and commands may stay backticked.
+- A ref is a repository-relative path (forward slashes); cite a file that matters by full path. Lines: `:line`, `:start-end` or `a.ts:3,7-9`; a bare `:12-20` uses the path before it in the entry. Only Coverage and Precedent may omit them, also for a folder.
 - An entry that lists consumers cites the changed path beside them, because a writer brief quotes only entries that cite a path of its task.
-- Quote invariant source text verbatim inside double quotes. Lint compares whitespace-normalised text within the cited range.
-- Commit is required: a bare 7–64-character hexadecimal SHA of a commit in this repository; `lint run` checks each cited path against it, so do not check paths by hand.
-- Append `(uncommitted)` to each entry that `lint run` warns as `context-uncommitted` (a path not committed and clean at Commit); the mark clears that warning, not `context-ref-missing`.
+- `lint run` checks each cited path against the Commit, so do not check paths by hand.
 - Conventions is optional and does not produce plan-coverage warnings.
 - Mark consumers found only by text search with `(text-only)`.
 

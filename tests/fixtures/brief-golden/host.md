@@ -20,16 +20,16 @@ When a subagent tool exists and a launch fails or configured models run out, lau
 
 Await completion notices: polling, rereading or sleep loops only cost.
 
-Continue a retained agent only for an immediate same-stage follow-up, or a verifier lead or child orchestrator across stages, since their IDs and records carry over; it keeps its model, write boundary and reply rules.
+A resumed agent repays its history, so continue one only for an immediate same-stage follow-up, or a verifier lead or child orchestrator across stages, since their IDs and records carry over. It keeps its model, write boundary and reply rules.
 
-Retain handles to run end or host drop. Follow-ups reply inline, writing only newly assigned paths (child increment, map or evidence); never overwrite `replyPath`, `reportPath` or map.
-Launch fresh on a compact brief for anything else (later stage, late fix, new topic, review round) or if continuing fails (reconcile first): a resumed agent repays its history. Failed `utility` writers escalate to `coding`.
+Retain handles to run end or host drop. Follow-ups reply inline, writing only newly assigned paths (child increment, map or evidence) or a map they are asked to correct; never overwrite `replyPath`, `reportPath` or another map.
+Launch fresh on a compact brief for anything else (later stage, late fix, new topic, review round) or if continuing fails (reconcile first). Failed `utility` writers escalate to `coding`.
 
 ## Replies and fallback
 
 Treat replies as claims; verify load-bearing ones at source.
 
-Only when no subagent tool exists at all, do the work yourself, one part at a time, and say so, since no other agent checks it.
+When no subagent tool exists at all, do the work yourself, one part at a time, and say so, since no other agent checks it.
 
 ## Explorer leads
 
@@ -48,7 +48,7 @@ Each role writes only inside its boundary; no role you launch runs Git write com
 - Utility worker (Utility): launches nothing; writes assigned paths only; runs only the toolkit commands its brief assigns (e.g., `lint run` on an assigned map), never one that appends to the live session's ledger.
 - Writer (Coding or Utility): writes assigned task paths, or the integration worktree for a review or verification fix.
 - Reviewer or voice (Reasoning): launches nothing and reads directly; writes `replyPath` only.
-- Explorer lead or explorer, map or research (Utility): an explorer lead may launch explorers under its brief rule; each writes its assigned map only, partial maps included, and replies inline (research).
+- Explorer lead or explorer, map or research (Utility): each writes its assigned map only, partial maps included, and replies inline (research).
 - Verifier lead (Utility): may launch verifiers; writes only under the session verification directory.
 - Child orchestrator (inherited tier): may launch Utility, Coding and Reasoning roles; writes only what its brief assigns.
 
@@ -65,10 +65,11 @@ A child orchestrator inherits the parent's model and effort: omit both from the 
 ## Windows
 
 In Windows PowerShell 5.1, never inline JSON: pass a file, or set `$OutputEncoding = [Text.Encoding]::UTF8` and pipe to `-`.
+It has no `&&`: chain as `a; if ($?) { b }`.
 
 ## Diagnostics
 
-Note Dispatch defects in the JSON array `<session>/.state/retro.json` (max 20 items, unique ids). Add a note in the turn the friction happens, beside other calls, because compaction loses it. At each verb's final handoff complete the notes, write `[]` when no file exists, then run `diagnostics render`.
+Note Dispatch defects in the JSON array `<session>/.state/retro.json` (max 20 items, unique ids). Add a note in the turn the friction happens, beside other calls, because compaction loses it. At each verb's final handoff complete the notes, writing `[]` when no file exists, before `report complete`, which renders the report. Run `diagnostics render` only when the verb has no `report complete` call, you add a note after that call, or a warning asks.
 
 Item: `{id,component,rule,category,evidence,impact,proposedFix}`; each text one line, at most 512 bytes.
 
@@ -76,12 +77,12 @@ Item: `{id,component,rule,category,evidence,impact,proposedFix}`; each text one 
 - `component`: shipped skill-relative file whose change prevents the problem, even if a test or command showed it.
 - `rule`: the shipped rule that covers the case, as `<file>.md#<heading>`; `none` when a search finds no such rule or only a toolkit check covers it.
 - `category`: `correctness`, `token-economy`, `speed`, `review-convergence`, `instruction-clarity`, `information-access`.
-- `evidence`: what the rule should cause and what happened; name a covering check. For a conflict cite both rules.
+- `evidence`: what the rule should cause and what happened; name a covering check.
 - `impact`: counted cost (e.g. turns, minutes).
-- `proposedFix`: smallest edit. For an existing rule or check, say why it failed and change it, because a second one does not repair the first. A mechanical fault gets a toolkit check, not prose.
+- `proposedFix`: smallest edit. For an existing rule or check, say why it failed and change it. A mechanical fault gets a toolkit check, not prose.
 
 Note script faults; conflicting, stale, missing or guessed rules; misleading refusals; unavailable information; workarounds; user corrections of Dispatch; slow or repeated work; defects found late, also after delivery, with the review or check that missed them; rules that cost more than they save; `Dispatch friction` lines.
 
-Add one item per grounding round (request, scope, increment): id `grounding-<phase>`, component `references/grounding.md`, category `information-access`, evidence `changed <n>, missed <n>, host <model>, explorer <model>; <main fact>`. It takes no `rule`. `changed` counts facts that altered a REQ, DEC, scope or plan; `missed`, facts a later step found wrong or absent in the round's result, without the items the result listed as not covered. `impact` and `proposedFix` say what the main fact changed or suggests.
+Add one item per grounding round (request, scope, increment): id `grounding-<phase>`, component `references/grounding.md`, category `information-access`, evidence `changed <n>, missed <n>, host <model>, explorer <model>; <main fact>`. It takes no `rule`. `changed` counts facts that altered a REQ, DEC, scope or plan; `missed` counts facts that a later step found wrong or absent in the round's result, except those it listed as not covered.
 
 The maintainer may have only the report, so each note must make sense without this session's files. Report only Dispatch issues, with fixes that hold on any repository, and no user source, objective, absolute paths, URLs, emails, UUIDs or secrets. Collection failures never stop the workflow.

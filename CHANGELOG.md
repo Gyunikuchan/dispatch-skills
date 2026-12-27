@@ -8,6 +8,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 Finish any open session on the version that started it.
 
+- Runs should need fewer turns and less waiting, though this is not yet measured: your agent and its writers make independent calls together, your agent chains the closing steps after a delivery into one, and the guides state each rule once.
+- Your agent hands a fix to a writer when it expects more than about five turns of its own on it, so long fixes no longer stay on your main model.
+- The second grounding round starts when you are asked to confirm the spec, so the explorer works while you read; the plan or design still waits for your confirmation.
+- Your agent offers two or three approaches only when more than one is real, asks its open questions in as few exchanges as it can, and asks for your `review` criteria while it prepares the walkthrough page.
+- A plan can end a check with `(integration-only)`: writers leave it out of their own checks, and the full check run still runs it.
+- The verifier is told that an `inspected` row leaves a requirement `partial`, that a changed parser, matcher or validator needs a case for each class of input, and that any general subagent can be a verifier.
+- A review of uncommitted work no longer asks for a commit before the round that checks a must-fix fix.
+- The approval prompt names reviewers that failed and the review coverage that is left.
 - Agents spend fewer turns on help and repeated calls: a reply hands your agent the next command or record, and a wrong call names everything wrong at once, with the closest name for a typo.
 - Sessions hold far fewer files and your agent spends fewer reads: a small tool result is now printed in the reply instead of saved to a file, and a check run keeps one log per command, with no JSON copy or index.
 - A session without a plan now shows whether it has a spec and whether you confirmed it, and your agent keeps the spec current with what you decide later, dropped scope included.

@@ -481,6 +481,31 @@ test("fenced commands do not count", () => {
   assert.ok(findings(fenced).includes("defect checks-command"));
 });
 
+test("a check marked integration-only stays in the checks and is named apart", () => {
+  const marked = PLAN.replace(
+    "- `npm test`",
+    "- `npm test` (integration-only)"
+  );
+
+  const plan = parsed(marked);
+
+  assert.deepEqual(plan.checks, parsed(PLAN).checks);
+  assert.deepEqual(plan.integrationOnly, ["npm test"]);
+  assert.equal("integrationOnly" in parsed(PLAN), false);
+});
+
+test("only the integration-only marker may follow a check command, and a marked repeat stays a defect", () => {
+  for (const entry of [
+    "- `npm test` (host)",
+    "- `npm test` (integration-only) later",
+    "- `npm run lint` (integration-only)\n- `npm test`",
+  ]) {
+    const source = PLAN.replace("- `npm test`", entry);
+
+    assert.ok(findings(source).includes("defect checks-command"), entry);
+  }
+});
+
 const withClass = (evidence: string, extra = "") => {
   const source = PLAN.replace(
     "- [SC2] Whole suite stays green (REQ-1 · check)",

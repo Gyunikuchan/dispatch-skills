@@ -100,7 +100,7 @@ const boundedHint = (
 const EXPLORER_CALL =
   'help brief explorer — brief explorer --objective "<objective>" --questions "<questions>" --output-path <path> --session <session>';
 
-const SCOPE_ROUND = `Scope Round — ${EXPLORER_CALL}`;
+const SCOPE_ROUND = `Scope Round map — wait for it, update it if the reply changed the spec; launch only if none started — ${EXPLORER_CALL}`;
 const GROUND = `Ground — ${EXPLORER_CALL}`;
 
 export const sessionInitHint = (reused: boolean) =>

@@ -4,7 +4,7 @@
 >
 > **Tool:** code-index | lsp | text | `<host tool>`
 
-This is a claims artifact, not governing authority. Verify each claim you rely on at its source ref. Mark absence claims as unverified until checked.
+This is a claims artifact, not governing authority. Verify each claim you rely on at its source ref. Mark absence claims `not proved` until checked.
 
 ## Map
 
@@ -42,11 +42,8 @@ This is a claims artifact, not governing authority. Verify each claim you rely o
 
 ### Field notes
 
-- A ref is a repository-relative path (forward slashes); cite a file that matters by full path. Lines: `:line`, `:start-end` or `a.ts:3,7-9`; `:12-20` alone cites the entry's earlier path. Only Coverage and Precedent may omit them, also for a folder; Map, Flow, Invariant, Surprise and Conventions refs need one.
-- Outside `Coverage` and `Precedent`, the linter checks only refs with a line. In those two, a path with a slash must exist; symbols and commands may stay backticked.
+- A ref is a repository-relative path (forward slashes); cite a file that matters by full path. Lines: `:line`, `:start-end` or `a.ts:3,7-9`; a bare `:12-20` uses the path before it in the entry. Only Coverage and Precedent may omit them, also for a folder.
 - An entry that lists consumers cites the changed path beside them, because a writer brief quotes only entries that cite a path of its task.
-- Quote invariant source text verbatim inside double quotes. Lint compares whitespace-normalised text within the cited range.
-- Commit is required: a bare 7–64-character hexadecimal SHA of a commit in this repository; `lint run` checks each cited path against it, so do not check paths by hand.
-- Append `(uncommitted)` to each entry that `lint run` warns as `context-uncommitted` (a path not committed and clean at Commit); the mark clears that warning, not `context-ref-missing`.
+- `lint run` checks each cited path against the Commit, so do not check paths by hand.
 - Conventions is optional and does not produce plan-coverage warnings.
 - Mark consumers found only by text search with `(text-only)`.

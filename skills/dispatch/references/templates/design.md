@@ -92,10 +92,11 @@ _No reviews conducted yet._
 
 ## Field notes
 
-- Parent: the `sha256:` value is the `hash` that `lint run` returns for the spec. Never put live status in the summary box.
+- Parent: the `sha256:` value is the `hash` that `lint run` returns for the spec.
 - Orientation: show existing structure and proposed boundaries under the [visual-aid guide](../artifact-readability.md). Group each component under its own heading in Architecture & Boundaries (outcome, interface, ownership), state shared constraints once, and keep exceptions beside affected contracts.
 - Increment Dependency Graph: row order sets scheduling; write `Paths` as concise module or area prefixes (`src/billing/`), not file lists.
-- Increment Details: visible behaviour bullets are the single home for each increment's outcome and behaviour. Increment plan reviewers see `Affected contracts` and `Rollback boundary` verbatim, so name each contract in backticks and let the plan summarize it; `Rollback boundary` may be `none`, and an omitted relation reads as `none`. Two increments run in parallel only when each lists the other in `Parallel with` (or holds `all`) and neither lists the other in `Conflicts with`.
-- Grounding leads: phrase tentative hints as questions or leads; omit unverified `path:line` citations.
-- Final Integration: list cross-increment verification commands to run at HEAD after the last increment lands.
+- Increment Details: visible behaviour bullets are the single home for each increment's outcome and behaviour. Increment plan reviewers see `Affected contracts` and `Rollback boundary` verbatim, so name each contract in backticks and let the plan summarize it; `Rollback boundary` may be `none`.
+- Parallel relations: two increments run in parallel only when each lists the other in `Parallel with` (or holds `all`) and neither lists the other in `Conflicts with`. One side alone in either field, or `all` beside conflicts, fails lint (`parallel-contract`). Omitted reads as `none`.
+- Grounding leads: phrase hints as questions or leads; omit unverified `path:line` citations.
+- Final Integration: list the cross-increment commands to run at HEAD after the last increment lands.
 - Review Findings & Resolutions: machine-managed under [review rules](../review-rules.md#rounds-and-convergence), excluded from governed content; one summary line and fold per round, open while a finding awaits a ruling.

@@ -9,14 +9,19 @@ You are the explorer lead, unless an explorer lead launched you.
 {{objective}}
 
 <!-- kind: map -->
-Map the landscape around the request (constraints, consumers, reuse candidates, conventions and precedent) so that no load-bearing detail is missed.
+Map what surrounds the request (constraints, consumers, reuse candidates, conventions and precedent) so that no load-bearing detail is missed.
 
 <!-- /kind: map -->
 ## Questions
 
 {{questions}}
 
-Answer the questions<!-- kind: map --> in the map<!-- /kind: map -->, not a general survey.
+<!-- kind: map -->
+Answer them in the map. They set the scope, and the Coverage section adds the surfaces that the request can reach.
+<!-- /kind: map -->
+<!-- kind: research -->
+Answer the questions, not a general survey.
+<!-- /kind: research -->
 
 <!-- nesting -->
 ## Limit and nesting rules
@@ -73,12 +78,12 @@ For reuse candidates (helpers, utilities and types) and host conventions the cha
 
 ## Map and budget
 
-Use the embedded context map template below, including its source commit and tool fields. Write only your assigned map (`{{outputPath}}`), except host tool caches or indexes; edit no other file.<!-- nesting --> An explorer you launch writes its assigned partial map in `{{session}}`.<!-- /nesting -->
+Use the embedded context map template below, including its source commit and tool fields. Write only your assigned map (`{{outputPath}}`), host tool caches or indexes, and tool output that you direct by absolute path to `{{session}}/.state/scratch/`; edit no other file.<!-- nesting --> An explorer you launch writes its assigned partial map in `{{session}}`.<!-- /nesting -->
 
 Size this map to the request: {{mapBudget}} UTF-8 bytes is a budget, not a target (`lint run` warns above it). Compress wording, never entries or `Not covered` items.
 
 <!-- phase: scope -->
-For a scope round, use the confirmed spec's REQs and DECs as the baseline, then answer any related or unrelated planning questions the caller adds. The caller provides the confirmed spec path and the spec-phase map path when it exists. Read the spec and map; if the map is absent, use the spec alone. The caller also provides the findings of a fresh `lint run` on the spec-phase map; carry forward an entry only when no finding names it and it has no `(uncommitted)` marker, otherwise re-read the file. Dedicate the search budget to thorough discovery of refined `REQ`s, `DEC`s, local seams, callers, invariants and `Not covered` items. Write the full scope map to the phase path for its phase.
+For a scope round, use the REQs and DECs of the spec sent for confirmation as the baseline, then answer any related or unrelated planning questions the caller adds. The caller provides that spec path and the spec-phase map path when it exists. Read the spec and map; if the map is absent, use the spec alone. The caller also provides the findings of a fresh `lint run` on the spec-phase map; carry forward an entry only when no finding names it and it has no `(uncommitted)` marker, otherwise re-read the file. Dedicate the search budget to thorough discovery of refined `REQ`s, `DEC`s, local seams, callers, invariants and `Not covered` items. Write the full scope map to your assigned path. When the caller later sends changed spec items, correct the map for them and lint it again.
 
 <!-- /phase: scope -->
 <!-- nesting -->

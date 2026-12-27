@@ -7,13 +7,15 @@ import {
 import type { StructuralLine } from "./markdown-structure.ts";
 import { normalizePlanPath } from "./plan-paths.ts";
 import { CHECKS_HEADING, lint, PLAN_HEADINGS } from "./plan-schema.ts";
+import type { ParsedPlan } from "./types.ts";
 
 export const agentSubsections = (
   lines: readonly StructuralLine[],
   heading: string
 ) => subsectionsNamed(lines, PLAN_HEADINGS.agentDetails, heading);
 
-const CHECK_ENTRY = /^-\s+`(?<cap1>[^`]+)`\s*$/u;
+const CHECK_ENTRY =
+  /^-\s+`(?<cap1>[^`]+)`(?<cap2>\s+\(integration-only\))?\s*$/u;
 
 const BULLET = /^\s*(?:[-*+]|\d+[.)])\s/u;
 
@@ -21,13 +23,14 @@ const NONE_ENTRY = /^-\s+None:\s*\S.*$/u;
 
 const LIST_FIELD = /^[-*+]\s+(?<cap1>Seams|Test paths):\s*(?<cap2>.*?)\s*$/iu;
 
-interface Checks {
-  checks: string[];
+interface Checks extends Pick<
+  ParsedPlan,
+  "checks" | "integrationOnly" | "testPaths"
+> {
   /** The line of its `- None: <reason>` entry, which no `check` criterion may rest on. */
   noneLine: number | null;
   /** A `Seams:` bullet names an entry point or says `none`. */
   seamsStated: boolean;
-  testPaths: string[];
 }
 
 const listEntries = (value: string) =>
@@ -54,12 +57,7 @@ export const parseVerification = (
   lines: readonly StructuralLine[],
   out: LintDefect[]
 ): Checks => {
-  const empty: Checks = {
-    checks: [],
-    noneLine: null,
-    seamsStated: false,
-    testPaths: [],
-  };
+  const empty: Checks = { checks: [], noneLine: null, seamsStated: false };
 
   if (sectionsNamed(lines, PLAN_HEADINGS.verification).length > 1) {
     out.push(
@@ -147,11 +145,13 @@ const parseChecks = (
 ): Checks => {
   const checks: string[] = [];
   const testPaths: string[] = [];
+  const integrationOnly: string[] = [];
   let noneLine: number | null = null;
   let seamsStated = false;
 
   for (const { text, line } of lines) {
-    const command = CHECK_ENTRY.exec(text)?.[1]?.trim();
+    const [, span, mark] = CHECK_ENTRY.exec(text) ?? [];
+    const command = span?.trim();
     const [, field, value = ""] = LIST_FIELD.exec(text) ?? [];
 
     if (command !== undefined && checks.includes(command)) {
@@ -164,6 +164,7 @@ const parseChecks = (
       );
     } else if (command !== undefined) {
       checks.push(command);
+      integrationOnly.push(...(mark === undefined ? [] : [command]));
     } else if (NONE_ENTRY.test(text)) {
       noneLine ??= line;
     } else if (field?.toLowerCase() === "test paths") {
@@ -176,11 +177,17 @@ const parseChecks = (
         lint(
           "checks-command",
           line,
-          `Unexpected bullet in Checks & Seams: "${text.trim()}"; write each command alone in its bullet, as one code span.`
+          `Unexpected bullet in Checks & Seams: "${text.trim()}"; write each command alone in its bullet, as one code span that only \`(integration-only)\` may follow.`
         )
       );
     }
   }
 
-  return { checks, noneLine, seamsStated, testPaths };
+  return {
+    checks,
+    noneLine,
+    seamsStated,
+    ...(integrationOnly.length > 0 && { integrationOnly }),
+    ...(testPaths.length > 0 && { testPaths }),
+  };
 };

@@ -2,7 +2,7 @@
 
 ## Objective
 
-{{subject}} Check each citation against its source, and each claim that data is written or read against the code. Search consumers for each qualifier, branch or field the diff deletes or narrows. Read each claim as a finding under the grounding rules. Never rule on findings. Work read-only: output only your reply; launch no subagents.
+{{subject}} Check each citation against its source, and each claim that data is written or read against the code. Search consumers for each qualifier, branch or field the diff deletes or narrows. Read each claim as a finding under the grounding rules. Never rule: the orchestrator does. Work read-only: output only your reply; launch no subagents.
 
 {{fixBar}}
 {{proportionality}}{{altitude}}
@@ -10,7 +10,7 @@
 
 ## Reading bound
 
-Read only the inputs and the files they name, the listed citations and matches, and consumer search hits. Find all consumers of each deleted or narrowed qualifier, branch or field from the repository root using the repository's code index or search tool, or fall back to `{{consumerSearch}}` (replacing `<name>` with the symbol).
+Read only the inputs and the files they name, the listed citations and matches, and consumer search hits. Find those consumers from the repository root with the repository's code index or search tool, else `{{consumerSearch}}` (replacing `<name>` with the symbol).
 
 ## Reply
 
@@ -22,7 +22,7 @@ Reply inline within {{replyLimit}} UTF-8 bytes as `{kind, claim, citation}`, wit
 - `unmet acceptance`: a fix misses its requirement's acceptance or the fix bar.
 - `unhandled mechanism`: an added mechanism leaves a reachable state unhandled that Proportionality says to handle.
 
-List any unread remainder as open items.
+An absence claim cites the search or run that shows it. List anything unread as open items.
 
 ## Evidence
 
