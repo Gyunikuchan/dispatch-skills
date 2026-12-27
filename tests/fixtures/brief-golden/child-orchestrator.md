@@ -97,7 +97,7 @@ Item: `{id,component,rule,category,evidence,impact,proposedFix}`; each text one 
 - `impact`: counted cost (e.g. turns, minutes).
 - `proposedFix`: smallest edit. For an existing rule or check, say why it failed and change it, because a second one does not repair the first. A mechanical fault gets a toolkit check, not prose.
 
-Note script faults; conflicting, stale, missing or guessed rules; misleading refusals; unavailable information; workarounds; user corrections of Dispatch; slow or repeated work; late findings; rules that cost more than they save; `Dispatch friction` lines.
+Note script faults; conflicting, stale, missing or guessed rules; misleading refusals; unavailable information; workarounds; user corrections of Dispatch; slow or repeated work; defects found late, also after delivery, with the review or check that missed them; rules that cost more than they save; `Dispatch friction` lines.
 
 Add one item per grounding round (request, scope, increment): id `grounding-<phase>`, component `references/grounding.md`, category `information-access`, evidence `changed <n>, missed <n>, host <model>, explorer <model>; <main fact>`. It takes no `rule`. `changed` counts facts that altered a REQ, DEC, scope or plan; `missed`, facts a later step found wrong or absent in the round's result, without the items the result listed as not covered. `impact` and `proposedFix` say what the main fact changed or suggests.
 
