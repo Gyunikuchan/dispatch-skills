@@ -907,6 +907,7 @@ const LEDGER_KINDS = {
       after: git,
       exit: integer,
       path: text,
+      logSha256: optional(hash),
       artifacts: optional(artifacts),
     },
   },

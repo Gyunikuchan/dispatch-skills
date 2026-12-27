@@ -24,7 +24,6 @@ import {
   defined,
   listOf,
   numeric,
-  readJson,
   text,
   withFields,
   narrow,
@@ -119,7 +118,6 @@ test("a warning keeps lint run at exit 0, and the plan hash ignores its findings
   assert.ok(
     first.result.warnings.some((item) => item.code === "missing-satisfies")
   );
-  assert.ok(first.output.summary.includes(first.result.hash));
   assert.equal(first.result.hash, second.result.hash);
 });
 
@@ -821,13 +819,9 @@ describe("lint run claims files", () => {
 
     assert.equal(refused.exit, 0, refused.summary);
     assert.equal(refused.ok, true);
-    assert.match(
-      refused.summary,
-      /^claims: 3 rows, cycle 1, 0 errors; sha256:/u
-    );
 
-    const value = readJson(
-      defined(refused.path),
+    const value = narrow(
+      refused.value,
       withFields({ kind: text, hash: text, rows: numeric, cycle: numeric })
     );
 
@@ -856,15 +850,8 @@ describe("lint run claims files", () => {
     const second = await run(continued, "--cycle", "1");
 
     assert.equal(second.exit, 0, second.summary);
-    assert.match(
-      second.summary,
-      /^claims: 1 rows, cycle 1, 0 errors, 1 warnings; sha256:/u
-    );
 
-    const value = readJson(
-      defined(second.path),
-      withFields({ warnings: listOf(text) })
-    );
+    const value = narrow(second.value, withFields({ warnings: listOf(text) }));
 
     assert.equal(value.warnings.length, 1);
     assert.match(value.warnings[0] ?? "", /report-missing/u);
@@ -875,7 +862,11 @@ describe("lint run claims files", () => {
 
     const alone = await run(lonely);
     assert.equal(alone.exit, 0, alone.summary);
-    assert.ok(alone.summary.includes("1 warnings"), alone.summary);
+    assert.equal(
+      narrow(alone.value, withFields({ warnings: listOf(text) })).warnings
+        .length,
+      1
+    );
     assert.equal(
       fs.existsSync(path.join(f.session, "verification/2/report.txt")),
       false
@@ -1023,13 +1014,9 @@ describe("lint run corrections files", () => {
     const checked = await run(file);
 
     assert.equal(checked.exit, 0, checked.summary);
-    assert.match(
-      checked.summary,
-      /^corrections: 1 rows, cycle 1, 0 errors; sha256:/u
-    );
 
-    const value = readJson(
-      defined(checked.path),
+    const value = narrow(
+      checked.value,
       withFields({ kind: text, rows: numeric, warnings: listOf(text) })
     );
 
@@ -1088,9 +1075,14 @@ const fixFixture = async () => {
   });
 
   const run = async (...args: string[]) => {
-    const { exit, output } = await callTool(f, ["lint", "run", file, ...args]);
+    const { exit, output, value } = await callTool(f, [
+      "lint",
+      "run",
+      file,
+      ...args,
+    ]);
 
-    return { exit, ...output };
+    return { exit, ...output, value };
   };
 
   const source = () => fs.readFileSync(file, "utf-8");
@@ -1110,7 +1102,7 @@ describe("lint run --fix", () => {
 
     const before = await run();
     assert.equal(before.exit, 0, before.summary);
-    const drifted = readJson(defined(before.path), shape);
+    const drifted = narrow(before.value, shape);
     assert.deepEqual(drifted.errors, []);
 
     assert.deepEqual(
@@ -1123,8 +1115,8 @@ describe("lint run --fix", () => {
     const fix = await run("--fix");
     assert.equal(fix.exit, 0, fix.summary);
 
-    const fixed = readJson(
-      defined(fix.path),
+    const fixed = narrow(
+      fix.value,
       withFields({
         hash: text,
         errors: listOf(withFields({ code: text })),
@@ -1134,13 +1126,12 @@ describe("lint run --fix", () => {
 
     assert.equal(fixed.fixed.length, 1);
     assert.deepEqual(fixed.errors, []);
-    assert.match(fix.summary, /fixed 1/u);
 
     assert.equal(source(), PLAN);
     assert.equal(fixed.hash, artifactHash("plan", source()));
 
     const rerun = await run();
-    const cleared = readJson(defined(rerun.path), shape);
+    const cleared = narrow(rerun.value, shape);
 
     assert.ok(
       !cleared.warnings.some((entry) => entry.code === "task-map-title")

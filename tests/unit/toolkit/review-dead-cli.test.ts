@@ -63,7 +63,7 @@ const deadClaude = (
 const deadRound = async (f: ReviewFixture, pins?: string) => {
   f.launches.length = 0;
 
-  const { output } = await expectCall(f, 0, [
+  const { value } = await expectCall(f, 0, [
     "review",
     "run",
     f.plan,
@@ -78,7 +78,20 @@ const deadRound = async (f: ReviewFixture, pins?: string) => {
 
   return {
     providers: f.launches.map((launch) => launch.platform),
-    summary: output.summary,
+    printed: JSON.stringify(value),
+    fallbacks: narrow(
+      value,
+      withFields({
+        fallbacks: optional(
+          listOf(
+            withFields({
+              slot: text,
+              failed: listOf(withFields({ reason: text })),
+            })
+          )
+        ),
+      })
+    ).fallbacks,
   };
 };
 
@@ -114,16 +127,16 @@ test("dead-CLI breaker routes round 3 to the reserve", async () => {
   const reserveLaunches: number[] = [];
 
   for (step = 1; step <= 3; step += 1) {
-    const { providers, summary } = await deadRound(f);
+    const { providers, printed, fallbacks } = await deadRound(f);
     claudeLaunches.push(count(providers, "claude"));
     reserveLaunches.push(count(providers, "copilot"));
-    assert.equal(recoveries(summary), step < 3 ? 0 : 1, summary);
-    // The routed round launches no claude, so only the summary shows why the reserve answers.
-    assert.match(
-      summary,
-      step < 3
-        ? /; fallback claude\[0\]: \S+ took over from \S+ \(/u
-        : /; fallback claude\[0\]: \S+ took over from \S+ \(dead-cli-breaker\)/u
+    assert.equal(recoveries(printed), step < 3 ? 0 : 1, printed);
+    // The routed round launches no claude, so only the fallback shows why the reserve answers.
+    const fallback = defined(fallbacks?.[0]);
+    assert.equal(fallback.slot, "claude[0]");
+    assert.equal(
+      fallback.failed.some(({ reason }) => reason === "dead-cli-breaker"),
+      step === 3
     );
 
     if (step < 3) {
@@ -167,8 +180,6 @@ test("a host reserve reports the failed CLI model while it is pending and after 
     };
   };
 
-  const note = /; fallback claude\[0\]: fake took over from fake \(/u;
-
   const taken = [
     { slot: "claude[0]", by: { platform: "codex", model: "fake" } },
   ];
@@ -178,7 +189,6 @@ test("a host reserve reports the failed CLI model while it is pending and after 
 
   const launched = await call();
   assert.equal(launched.output.reason, "native-pending");
-  assert.match(launched.output.summary, note);
   assert.deepEqual(reported(launched), taken);
 
   fs.writeFileSync(
@@ -187,7 +197,6 @@ test("a host reserve reports the failed CLI model while it is pending and after 
   );
   const settled = await call();
   assert.equal(settled.exit, 0, JSON.stringify(settled.output));
-  assert.match(settled.output.summary, note);
   assert.deepEqual(reported(settled), taken);
 });
 
@@ -198,8 +207,8 @@ test("a tripped slot with no fallback names the recovery, also when every slot f
     deadClaude(f, () => step, ["claude", "agy"]);
 
     for (step = 1; step <= 2; step += 1) {
-      const { summary } = await deadRound(f);
-      assert.equal(recoveries(summary), 0);
+      const { printed } = await deadRound(f);
+      assert.equal(recoveries(printed), 0);
       await settleRound(f, step);
     }
 
@@ -207,7 +216,7 @@ test("a tripped slot with no fallback names the recovery, also when every slot f
       scriptDelegate(f, () => "");
     }
 
-    const { output } = await f.call();
+    const { output, value } = await f.call();
 
     assert.equal(output.ok, othersAnswer);
 
@@ -215,7 +224,8 @@ test("a tripped slot with no fallback names the recovery, also when every slot f
       assert.equal(output.reason, "review-failed");
     }
 
-    assert.equal(recoveries(output.summary), 1, output.summary);
+    const printed = JSON.stringify(value);
+    assert.equal(recoveries(printed), 1, printed);
   }
 });
 
@@ -240,12 +250,17 @@ test("a native-pending round names the recovery for its tripped slot", async () 
 
     const launched = await call();
     assert.equal(launched.output.reason, "native-pending");
-    assert.equal(recoveries(launched.output.summary), step < 3 ? 0 : 1);
+    assert.equal(recoveries(JSON.stringify(launched.value)), step < 3 ? 0 : 1);
 
-    const { pending } = narrow(
+    const { pending, note } = narrow(
       launched.value,
-      withFields({ pending: listOf(withFields({ replyPath: text })) })
+      withFields({
+        note: text,
+        pending: listOf(withFields({ replyPath: text })),
+      })
     );
+
+    assert.equal(recoveries(note), step < 3 ? 0 : 1);
 
     fs.writeFileSync(
       defined(pending[0]).replyPath,
@@ -430,20 +445,20 @@ test("coverage: a continuation whose only open slot is dead runs the narrowed li
   assert.match(d.round(3).scope, /^Re-review round 3 \(narrowed\)/u);
   assert.equal(d.round(3).coverage, undefined);
   assert.ok(
-    third.result.output.summary.includes(
+    JSON.stringify(third.result.value).includes(
       `${deadSlot(d)} skipped (dead-cli-breaker)`
     ),
-    third.result.output.summary
+    JSON.stringify(third.result.value)
   );
 
-  assert.equal(recoveries(third.result.output.summary), 1);
+  assert.equal(recoveries(JSON.stringify(third.result.value)), 1);
 
   // A skipped slot stays open, so the decision that delivery reads is unchanged.
   assert.ok(
-    third.result.output.summary.includes(
+    JSON.stringify(third.result.value).includes(
       `coverage majority, open: ${deadSlot(d)}`
     ),
-    third.result.output.summary
+    JSON.stringify(third.result.value)
   );
 });
 
@@ -475,10 +490,10 @@ test("coverage: a decisive finding keeps the full roster while the dead slot is 
   assert.match(d.round(3).scope, /^Re-review round 3 \(full\)/u);
   assert.equal(d.round(3).coverage, undefined);
   assert.ok(
-    third.result.output.summary.includes(
+    JSON.stringify(third.result.value).includes(
       `${deadSlot(d)} skipped (dead-cli-breaker)`
     ),
-    third.result.output.summary
+    JSON.stringify(third.result.value)
   );
 });
 

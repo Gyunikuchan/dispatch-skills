@@ -53,7 +53,7 @@ export const processReply = (
 ) => {
   assert.notEqual(stdout, "", stderr);
 
-  return boundedReply(args, stdout.split(/(?<=\n)/u));
+  return boundedReply(stdout.split(/(?<=\n)/u));
 };
 
 export const runRepoCli = (

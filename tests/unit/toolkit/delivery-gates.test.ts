@@ -2112,7 +2112,7 @@ test("a waived failing command passes the checks gate, and a second failing comm
           before: tree,
           after: tree,
           exit: failing.includes(command) ? 1 : 0,
-          path: `.state/evidence/${label}-${index}.json`,
+          path: `.state/evidence/${label}-${index}.log`,
         });
       }
     };

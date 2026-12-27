@@ -377,12 +377,12 @@ export const submit = async (ctx: HandlerContext, id: string) => {
       candidate: head,
     });
 
-    return result({
-      task: id,
-      launch: launch.launch,
-      candidate: head,
-      uncommitted: await changedPaths(ctx.deps, cwd, head),
-    });
+    const uncommitted = await changedPaths(ctx.deps, cwd, head);
+
+    return result(
+      { task: id, launch: launch.launch, candidate: head, uncommitted },
+      `task ${id}; ${uncommitted.length} uncommitted paths`
+    );
   });
 };
 

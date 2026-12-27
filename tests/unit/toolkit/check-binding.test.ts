@@ -1,12 +1,8 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
-import { describe, mock, test } from "node:test";
+import { describe, test } from "node:test";
 
-import {
-  isRecord,
-  parseJson,
-} from "../../../skills/dispatch/scripts/lib/json.ts";
 import { appendRecords } from "../../../skills/dispatch/scripts/toolkit/ledger-append.ts";
 import { submit } from "../../../skills/dispatch/scripts/toolkit/writers.ts";
 import { addCriterion, FILE_PLAN, planOf } from "../../helpers/artifacts.ts";
@@ -19,7 +15,7 @@ import {
   text,
   withFields,
 } from "../../helpers/guards.ts";
-import { callTool } from "../../helpers/session-call.ts";
+import { callTool, resultFiles } from "../../helpers/session-call.ts";
 import { taskStep } from "../../helpers/task-step.ts";
 import { checkRepo, rowsOf } from "./helpers/check-fixture.ts";
 import type { CheckRepo } from "./helpers/check-fixture.ts";
@@ -29,22 +25,11 @@ import { skipLowApproval } from "./helpers/session.ts";
 const isCheckRun = withFields({
   executed: numeric,
   reused: numeric,
-  checks: listOf(withFields({ command: text, path: text, logPath: text })),
-  failed: listOf(text),
+  checks: numeric,
+  failed: listOf(withFields({ command: text, exit: numeric, log: text })),
   mutated: listOf(text),
   dirty: listOf(text),
 });
-
-const isIndex = (
-  value: unknown
-): value is Record<string, { tree: string; path: string }> =>
-  isRecord(value) &&
-  Object.values(value).every(
-    (item) =>
-      isRecord(item) &&
-      typeof item["tree"] === "string" &&
-      typeof item["path"] === "string"
-  );
 
 const isStatuses = listOf(
   withFields({
@@ -77,49 +62,6 @@ const sharedPlan = (target: string) =>
 
 const evidenceCommands = (r: Pick<CheckRepo, "session">) =>
   rowsOf(r, "evidence").map((row) => row.data.command);
-
-const indexFile = (r: Pick<CheckRepo, "session">) =>
-  path.join(r.session, ".state/evidence/index.json");
-
-const readIndex = (r: Pick<CheckRepo, "session">) =>
-  narrow(parseJson(fs.readFileSync(indexFile(r), "utf-8")), isIndex);
-
-const evidencePath = (r: CheckRepo, command: string) =>
-  defined(
-    rowsOf(r, "evidence").findLast((row) => row.data.command === command),
-    command
-  ).data.path;
-
-const refuseIndexFile = (file: unknown) => {
-  if (path.basename(String(file)) === "index.json") {
-    throw Object.assign(new Error("EIO: disk refused the index"), {
-      code: "EIO",
-    });
-  }
-};
-
-// The memory filesystem owns `renameSync` and `rmSync`; the returned restore must run before the fixture cleanup.
-const indexFailure = (removalFails: boolean) => {
-  const realRename = fs.renameSync;
-  const realRemove = fs.rmSync;
-
-  const rename = mock.method(fs, "renameSync", (from: string, to: string) => {
-    refuseIndexFile(to);
-    realRename(from, to);
-  });
-
-  const remove = removalFails
-    ? mock.method(fs, "rmSync", (file: string, options?: fs.RmOptions) => {
-        refuseIndexFile(file);
-        realRemove(file, options);
-      })
-    : null;
-
-  return () => {
-    remove?.mock.restore();
-    rename.mock.restore();
-  };
-};
 
 const waive = async (r: CheckRepo, command: string) =>
   await appendRecords(
@@ -242,106 +184,25 @@ describe("check run on the Git model", () => {
     ]);
   });
 
-  describe("evidence index", () => {
-    test("lists the tree and path of each command's latest passing run, and refreshes it on each run", async () => {
-      const r = await checkRepo();
-
-      await r.run(["check", "run"]);
-
-      const before = readIndex(r);
-
-      assert.deepEqual(
-        Object.keys(before).toSorted(),
-        [CONTRACT, PASS].toSorted()
-      );
-      assert.equal(defined(before[PASS], "entry").path, evidencePath(r, PASS));
-      assert.equal(
-        defined(before[CONTRACT], "entry").path,
-        evidencePath(r, CONTRACT)
-      );
-
-      await r.run(["check", "run", "--no-reuse"]);
-
-      const after = readIndex(r);
-
-      assert.notEqual(
-        defined(after[PASS], "entry").path,
-        defined(before[PASS], "entry").path
-      );
-      assert.equal(defined(after[PASS], "entry").path, evidencePath(r, PASS));
-      assert.equal(
-        defined(after[PASS], "entry").tree,
-        defined(before[PASS], "entry").tree
-      );
-    });
-
-    test("keeps the check result and drops the stale file when the index write fails", async () => {
-      const r = await checkRepo();
-
-      await r.run(["check", "run"]);
-      assert.equal(fs.existsSync(indexFile(r)), true);
-
-      const restore = indexFailure(false);
-
-      try {
-        const run = await r.run(["check", "run"]);
-
-        assert.equal(run.exit, 0);
-        assert.equal(run.output.ok, true);
-        assert.equal(rowsOf(r, "evidence").length, 4);
-
-        const { warnings } = narrow(
-          defined(run.value, "value"),
-          withFields({ warnings: listOf(text) })
-        );
-
-        // One failed write per command: the index is refreshed after each record.
-        assert.ok(warnings.length >= 1);
-        assert.match(run.output.summary, /; \d+ warning/u);
-      } finally {
-        restore();
-      }
-
-      assert.equal(fs.existsSync(indexFile(r)), false);
-    });
-
-    test("warns once more when the stale index cannot be removed either", async () => {
-      const r = await checkRepo();
-
-      await r.run(["check", "run"]);
-
-      const restore = indexFailure(true);
-
-      try {
-        const run = await r.run(["check", "run"]);
-
-        assert.equal(run.output.ok, true);
-
-        const { warnings } = narrow(
-          defined(run.value, "value"),
-          withFields({ warnings: listOf(text) })
-        );
-
-        assert.ok(
-          warnings.some((warning) => warning.startsWith("stale evidence index"))
-        );
-      } finally {
-        restore();
-      }
-    });
-  });
-
   test("keeps going after a failing command and records every command with its own exit", async () => {
     const failing = 'node -e "process.exit(7)"';
 
     const r = await checkRepo(FILE_PLAN.replace(PASS, failing));
 
+    const results = resultFiles(r.session);
     const run = await r.run(["check", "run"]);
 
     assert.equal(run.exit, 0);
     assert.equal(run.output.ok, false);
     assert.equal(run.output.reason, "checks-failed");
-    assert.deepEqual(narrow(run.value, isCheckRun).failed, [failing]);
+    assert.deepEqual([run.output.path, run.output.summary], [null, ""]);
+    assert.deepEqual(resultFiles(r.session), results);
+    const [failure, ...others] = narrow(run.value, isCheckRun).failed;
+
+    assert.equal(others.length, 0);
+    assert.equal(failure?.command, failing);
+    assert.equal(failure.exit, 7);
+    assert.ok(fs.readFileSync(failure.log, "utf-8").includes(failing));
     assert.deepEqual(evidenceCommands(r), [failing, CONTRACT]);
     assert.deepEqual(
       rowsOf(r, "evidence").map((row) => row.data.exit),
@@ -366,7 +227,6 @@ describe("check run on the Git model", () => {
 
     assert.equal(data.exit, 0);
     assert.notEqual(data.before, data.after);
-    assert.equal(Object.hasOwn(readIndex(r), mutating), false);
   });
 
   test("runs a command that several criteria name once per run", async () => {
@@ -387,7 +247,7 @@ describe("check run on the Git model", () => {
     assert.equal(defined(held["SC2"], "SC2").state, "verified");
   });
 
-  test("recovers an evidence file written before a crash, then records each later check run", async () => {
+  test("recovers from a crash after a log was written, then records each later check run", async () => {
     const r = await checkRepo();
 
     const crash = await r.run(["check", "run"], (point) => {
@@ -406,7 +266,7 @@ describe("check run on the Git model", () => {
     assert.ok(
       fs
         .readdirSync(path.join(r.session, ".state/evidence"))
-        .some((entry) => entry.endsWith(".json")),
+        .some((entry) => entry.endsWith(".log")),
       JSON.stringify(crash)
     );
 
@@ -496,10 +356,10 @@ describe("check run on the Git model", () => {
 
       const second = await r.run(["check", "run", "--no-reuse"]);
 
-      assert.deepEqual(narrow(second.value, isCheckRun).failed, [
-        failing,
-        CONTRACT,
-      ]);
+      assert.deepEqual(
+        narrow(second.value, isCheckRun).failed.map(({ command }) => command),
+        [failing, CONTRACT]
+      );
 
       const blocked = await statesOf(r);
 

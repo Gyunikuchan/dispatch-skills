@@ -12,8 +12,8 @@ import {
   jsonObject,
   listOf,
   narrow,
+  parseJson,
   numeric,
-  readJson,
   text,
   withFields,
 } from "../../helpers/guards.ts";
@@ -73,26 +73,22 @@ const ceilingSkeleton = (review: string, ceiling: number, options: string) => ({
 });
 
 const assertSkeleton = (
-  { output }: ToolReply,
+  { output, value }: ToolReply,
   reason: string,
   skeleton: ReturnType<typeof ceilingSkeleton>
 ) => {
-  const saved = readJson(
-    defined(output.path),
-    withFields({ reason: text, message: text, skeleton: jsonObject })
+  // A refusal has no value: its summary ends with the skeleton record.
+  const { message, record } = defined(
+    /^(?<message>.*); skeleton (?<record>\{.*\})$/su.exec(output.summary)
+      ?.groups,
+    "skeleton tail"
   );
 
   assert.equal(output.reason, reason);
-  assert.equal(saved.reason, reason);
-  assert.deepEqual(saved.skeleton, skeleton);
-  assert.ok(
-    output.summary.endsWith(
-      `${saved.message}; skeleton ${JSON.stringify(skeleton)}`
-    ),
-    output.summary
-  );
+  assert.equal(value !== undefined, true);
+  assert.deepEqual(parseJson(defined(record), jsonObject), skeleton);
 
-  return saved.message;
+  return defined(message);
 };
 
 const assertCeilingRefusal = (
@@ -338,7 +334,7 @@ const admissionCases: {
       assert.equal(openCeilingRows(f).length, 0);
       assert.equal(optionalMarkOf(f, 5), "past-ceiling");
       assert.match(
-        result.output.summary,
+        narrow(result.value, withFields({ warning: text })).warning,
         /round 5 is past the round cap 2 and no MUST finding requires it/u
       );
     },
@@ -711,7 +707,7 @@ test("an unfinished optional round stays admitted, repeats its warning and compl
   assert.equal(resumed.exit, 0, JSON.stringify(resumed));
   assert.equal(optionalMarkOf(f, 3), "in-ceiling");
   assert.match(
-    resumed.output.summary,
+    narrow(resumed.value, withFields({ warning: text })).warning,
     /round 3 is past the round cap 2 and no MUST finding requires it/u
   );
   assert.equal(roundBudget(f, PLAN_REVIEW).state, "optional");
@@ -892,7 +888,7 @@ test("accepted MUST fixes extend the round cap until a round has none", async ()
     });
     fs.appendFileSync(f.plan, `\n## Fix ${step}\nChanged.\n`);
 
-    return callResult26.output.summary;
+    return narrow(callResult26.value, withFields({ round: numeric })).round;
   };
 
   await round("accepted");
@@ -911,6 +907,6 @@ test("accepted MUST fixes extend the round cap until a round has none", async ()
     rationale: "Fixed after all",
   });
   severity = "SHOULD";
-  assert.match(await round("accepted"), /round 3\/2/u);
+  assert.equal(await round("accepted"), 3);
   assert.equal(roundBudget(f, PLAN_REVIEW).state, "optional");
 });

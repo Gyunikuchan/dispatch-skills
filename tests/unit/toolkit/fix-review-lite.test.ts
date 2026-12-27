@@ -31,6 +31,8 @@ import {
   defined,
   jsonObject,
   listOf,
+  flag,
+  numeric,
   narrow,
   parseJson,
   readJson,
@@ -130,7 +132,7 @@ const brief = async (
     "claude",
   ]);
 
-  const value = (output.path ?? "").length > 0 ? narrow(raw, jsonObject) : null;
+  const value = raw === null ? null : narrow(raw, jsonObject);
 
   return {
     exit,
@@ -262,7 +264,7 @@ test("fix-review-lite citations: a path that the plan creates is neither listed 
     ),
   }));
 
-  const { exit, output, value, text } = await brief(f);
+  const { exit, value, text } = await brief(f);
   assert.equal(exit, 0, text);
   assert.equal(defined(value)["unresolved"], 3);
   assert.ok(!text.includes("`src/work.ts"), "the planned path is left out");
@@ -270,8 +272,6 @@ test("fix-review-lite citations: a path that the plan creates is neither listed 
   for (const missing of ["src/other.ts", "lib/work.ts", "work.ts"]) {
     assert.ok(text.includes(`\`${missing}\`: no match`), missing);
   }
-
-  assert.match(output.summary, /0 citations, 3 unresolved, 0 withheld/u);
 });
 
 test("fix-review-lite citations: a planned path that exists is kept", async () => {
@@ -407,12 +407,7 @@ test("fix-review-lite brief: a missing config renders null launch values and a w
     defined(warnings[0]),
     /^Config file not found: tried .*config\.local\.jsonc.*config\.jsonc\. Copy config\.sample\.jsonc to /u
   );
-  assert.match(output.summary, /; 1 warning/u);
   assert.ok(Buffer.byteLength(output.summary) <= SUMMARY_MAX_BYTES);
-  assert.ok(
-    output.summary.includes("; skeleton {"),
-    "the note skeleton stays whole"
-  );
 });
 
 test("fix-review-lite selection: picks the latest round of this artifact when a same-basename artifact has a later round", async () => {
@@ -1254,7 +1249,7 @@ test("fix choice: an alternative choice adds its line after the finding line, wh
   const defect = "Writes are lost. ".padEnd(800, "w");
   const choice = "alternative: atomic rename covers both writers";
   await acceptedFinding(f, defect, choice);
-  const { exit, output, text } = await brief(f);
+  const { exit, text } = await brief(f);
 
   assert.equal(exit, 0);
   const { lines, question } = questionLines(text);
@@ -1264,7 +1259,6 @@ test("fix choice: an alternative choice adds its line after the finding line, wh
   );
   assert.equal(lines[question + 1], `  - Fix choice: ${choice}`);
   assert.equal(text.split(defect).length, 2);
-  assert.match(output.summary, /1 accepted, /u);
 });
 
 test("fix choice: a proposed choice renders its line", async () => {
@@ -1391,21 +1385,25 @@ test("fix-review-lite repeat: a render after a further edit keeps the round inpu
   }
 });
 
-test("note skeleton: the summary keeps the absolute path and the filled note appends under the displayed key", async () => {
+test("note skeleton: the value keeps the absolute path and the filled note appends under the displayed key", async () => {
   const f = await fixture();
 
   await reviewed(f);
   gitStub(f, ["skills/writer.ts"]);
-  const { exit, output, value } = await brief(f);
+  const { exit, value } = await brief(f);
   assert.equal(exit, 0);
-  const [head, json] = output.summary.split("; skeleton ");
-  assert.match(
-    defined(head),
-    /1 accepted, 0 citations, 1 unresolved, 0 withheld/u
+  assert.ok(path.isAbsolute(narrow(value?.["briefPath"], textCheck)));
+
+  const skeleton = narrow(
+    value?.["noteSkeleton"],
+    withFields({
+      kind: textCheck,
+      by: textCheck,
+      key: textCheck,
+      data: withFields({ text: textCheck }),
+    })
   );
-  assert.ok(defined(head).includes(narrow(value?.["briefPath"], textCheck)));
-  assert.ok((json ?? "").length > 0, "summary must include a note skeleton");
-  const skeleton = parseJson(defined(json), jsonObject);
+
   assert.deepEqual(skeleton, {
     kind: "note",
     by: "orchestrator",
@@ -1414,7 +1412,6 @@ test("note skeleton: the summary keeps the absolute path and the filled note app
       text: `mode=reviewed; hash=${artifactHash("plan", fs.readFileSync(f.plan, "utf-8"))}; kind plan`,
     },
   });
-  assert.deepEqual(defined(value)["noteSkeleton"], skeleton);
 
   const filled = {
     ...skeleton,
@@ -2957,25 +2954,22 @@ test("lint run --fix-review-lite appends the edit and renders the brief in one c
         noteKey: textCheck,
         launchAs: textCheck,
       }),
+      edit: withFields({ seq: numeric }),
     })
   );
 
-  assert.match(
-    one.output.summary,
-    new RegExp(
-      `0 errors, \\d+ warnings; .*edit seq ${defined(edit).seq} appended`,
-      "u"
-    )
-  );
-  assert.ok(one.output.summary.includes(value.brief.launchAs));
-  assert.ok(one.output.summary.includes(`"key":"${KEY}"`));
+  assert.equal(value.edit.seq, defined(edit).seq);
   assert.equal(value.brief.noteKey, KEY);
   assert.ok(fs.existsSync(value.brief.briefPath));
 
   const retry = await call(f, f.session, combined(f, fields));
 
   assert.equal(retry.exit, 0);
-  assert.match(retry.output.summary, /edit seq \d+ deduped/u);
+  assert.equal(
+    narrow(retry.value, withFields({ edit: withFields({ deduped: flag }) }))
+      .edit.deduped,
+    true
+  );
   assert.equal(rowsOf(f.session, "edit").length, 1);
 
   const two = await separate(f, twin, fields);
@@ -3004,7 +2998,6 @@ test("lint run --fix-review-lite stops at lint errors with step edit and renders
   assert.equal(one.output.reason, "lint-errors");
   assert.equal(one.output.step, "edit");
   assert.equal(one.output.help, "lint run");
-  assert.ok(one.output.summary.startsWith("edit: lint-errors; "));
   assert.deepEqual(stored(f.session), before);
   assert.deepEqual(briefFiles(f), briefsBefore);
 

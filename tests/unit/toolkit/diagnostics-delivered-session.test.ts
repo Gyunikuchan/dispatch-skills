@@ -15,7 +15,6 @@ import {
   listOf,
   narrow,
   numeric,
-  readJson,
   text,
   withFields,
 } from "../../helpers/guards.ts";
@@ -84,8 +83,8 @@ test("report complete and diagnostics render read a delivered session", async ()
 
   const complete = await call("report", "complete");
 
-  const completeValue = readJson(
-    defined(complete.path),
+  const completeValue = narrow(
+    complete.value,
     withFields({
       statuses: listOf(withFields({ criterion: text, state: text })),
     })

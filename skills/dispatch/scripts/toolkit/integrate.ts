@@ -122,7 +122,7 @@ const conflicts = async (
   return {
     ok: false as const,
     reason: "conflict" as const,
-    summary: JSON.stringify({ task: id, paths }),
+    summary: `task ${id}; ${paths.length} paths`,
     value: { task: id, paths, reason: "conflict" },
   };
 };

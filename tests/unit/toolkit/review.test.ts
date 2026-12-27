@@ -182,10 +182,6 @@ test("blocked slots: native pending lists blocked", async () => {
       reason: "Cannot read the session artifact",
     },
   ]);
-  assert.match(
-    pending.output.summary,
-    /blocked claude\[0\]: Cannot read the session artifact/u
-  );
 
   for (const slot of pendingValue.pending) {
     fs.writeFileSync(slot.replyPath, CLEAN);
@@ -310,10 +306,6 @@ test("blocked slots: repeated becomes blocker and survives interruption", async 
       rounds: [1, 2],
     },
   ]);
-  assert.match(
-    resumed.output.summary,
-    /orchestrator blocker claude\[0\]: Artifact denied by the guard \(rounds 1-2\)/u
-  );
 });
 
 test("blocked slots: all blocked names blocker", async () => {
@@ -1051,18 +1043,6 @@ const assertReviewWarning = (
     `${name}: round persisted findings.json`
   );
   assert.equal(value.warning, warning, name);
-
-  const prefix =
-    warning === undefined ? "review " : `warning: ${warning}; review `;
-
-  assert.ok(
-    result.output.summary.startsWith(prefix),
-    `${name}: ${result.output.summary}`
-  );
-  assert.ok(
-    Buffer.byteLength(result.output.summary, "utf-8") <= SUMMARY_MAX_BYTES,
-    name
-  );
 };
 
 const worktreeWarningCases: {

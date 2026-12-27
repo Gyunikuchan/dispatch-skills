@@ -9,7 +9,11 @@ import {
 import { appendOne } from "../../helpers/append-one.ts";
 import { jsonObject, listOf, narrow } from "../../helpers/guards.ts";
 import { recordBound } from "../../helpers/ledger-setup.ts";
-import { callTool, expectCall } from "../../helpers/session-call.ts";
+import {
+  callTool,
+  expectCall,
+  resultFiles,
+} from "../../helpers/session-call.ts";
 import { sessionFixture } from "../../helpers/session-world.ts";
 
 test("an edit of an artifact that the bind does not hold is refused and names the bound kinds", async () => {
@@ -68,12 +72,17 @@ test("ledger query filters by kind, seq and key and refuses a bad filter", async
     f.deps
   );
 
-  const { value } = await expectCall(f, 0, [
+  const results = resultFiles(f.session);
+
+  const { output, value } = await expectCall(f, 0, [
     "ledger",
     "query",
     "--kind",
     "note",
   ]);
+
+  assert.deepEqual([output.path, output.summary], [null, ""]);
+  assert.deepEqual(resultFiles(f.session), results);
 
   const fold = foldLedger(f.session);
 

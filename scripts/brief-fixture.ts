@@ -396,12 +396,11 @@ const briefRunner = (
 
     const out: unknown = JSON.parse(lines.join("").trim());
 
-    if (exit !== 0 || !isRecord(out) || typeof out["path"] !== "string") {
+    if (exit !== 0 || !isRecord(out) || !isRecord(out["value"])) {
       throw new Error(`${action} refused: ${lines.join("").trim()}`);
     }
 
-    const value: unknown = JSON.parse(fs.readFileSync(out["path"], "utf-8"));
-    const file = isRecord(value) ? value["briefPath"] : undefined;
+    const file = out["value"]["briefPath"];
 
     if (typeof file !== "string") {
       throw new TypeError(`${action} returned no briefPath`);

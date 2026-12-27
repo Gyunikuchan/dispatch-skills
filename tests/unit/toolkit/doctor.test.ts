@@ -20,7 +20,6 @@ import {
   nullable,
   numeric,
   optional,
-  readJson,
   text,
   withFields,
   narrow,
@@ -110,11 +109,8 @@ const probedDoctor = async (
   return narrow(value, probedDoctorCheck);
 };
 
-const readDoctorOutput = (filePath: string | null | undefined) => {
-  assert.ok((filePath ?? "") !== "", "doctor output path");
-
-  return readJson(defined(filePath), doctorRunCheck);
-};
+const readDoctorOutput = ({ value }: { value: unknown }) =>
+  narrow(value, doctorRunCheck);
 
 interface DoctorOptions {
   host?: string;
@@ -127,7 +123,7 @@ const doctorOutput = async (
   { host = "codex", level }: DoctorOptions = {},
   deps: Parameters<typeof expectCall>[3] = {}
 ) => {
-  const { output } = await expectCall(
+  const { output, value } = await expectCall(
     f,
     0,
     [
@@ -140,12 +136,12 @@ const doctorOutput = async (
     { skillRoot, ...deps }
   );
 
-  return output;
+  return { ...output, value };
 };
 
 const runDoctor = async (...args: Parameters<typeof doctorOutput>) => {
   const output = await doctorOutput(...args);
-  const report = readDoctorOutput(output.path);
+  const report = readDoctorOutput(output);
 
   assert.equal(output.ok, report.ok);
 
@@ -614,7 +610,7 @@ test("doctor run reports a corrupt ledger as a structured finding and skips it u
   const corrupt = await doctorOutput(f, skill);
   assert.equal(corrupt.ok, false);
   assert.equal(corrupt.reason, "ledger-corrupt");
-  const report = readDoctorOutput(corrupt.path);
+  const report = readDoctorOutput(corrupt);
   assert.equal(report.reason, "ledger-corrupt");
   assert.equal(report.ledger?.status, "fault");
   assert.match(report.ledger?.error ?? "", /invalid record at seq 99/u);
@@ -625,7 +621,7 @@ test("doctor run reports a corrupt ledger as a structured finding and skips it u
 
   const skipped = await doctorOutput(f, skill, { level: "low" });
   assert.equal(skipped.ok, true);
-  assert.deepEqual(readDoctorOutput(skipped.path).ledger, {
+  assert.deepEqual(readDoctorOutput(skipped).ledger, {
     status: "skipped",
   });
 

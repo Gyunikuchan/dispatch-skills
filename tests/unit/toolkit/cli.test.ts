@@ -24,7 +24,7 @@ import {
   steppedSummary,
   SUMMARY_MAX_BYTES,
   summaryWithItems,
-  STRUCTURED_SUMMARY_MAX_BYTES,
+  VALUE_MAX_BYTES,
 } from "../../../skills/dispatch/scripts/toolkit/output.ts";
 import { rowsOf } from "../../../skills/dispatch/scripts/toolkit/records.ts";
 import { expectEntry } from "../../helpers/entry-call.ts";
@@ -49,11 +49,20 @@ import {
   planSource,
   MISSION_SPEC,
 } from "../../helpers/review-fixture.ts";
-import { callBare, callTool, expectCall } from "../../helpers/session-call.ts";
+import {
+  callBare,
+  callTool,
+  expectCall,
+  resultFiles,
+} from "../../helpers/session-call.ts";
 import type { CallPorts, CallScope } from "../../helpers/session-call.ts";
 import { sessionFixture } from "../../helpers/session-world.ts";
 import { copySkill, minimalConfig } from "../../helpers/skill-copy.ts";
 import { listCaptures, patchManifest } from "./helpers/session.ts";
+
+const valueOfBytes = (size: number) => ({
+  pad: "x".repeat(size - Buffer.byteLength(JSON.stringify({ pad: "" }))),
+});
 
 const note = (key: string) => ({
   kind: "note",
@@ -309,7 +318,7 @@ describe("toolkit CLI contract", () => {
 
     assert.equal(output.path, null);
   });
-  test("a refusal keeps its reason and an unexpected error is a fault, each with its message in the result file", async () => {
+  test("a refusal keeps its reason and an unexpected error is a fault, each with its message in the line", async () => {
     const f = sessionFixture({ memory: true });
 
     for (const [error, reason, exit] of [
@@ -322,11 +331,10 @@ describe("toolkit CLI contract", () => {
         },
       });
 
-      assert.equal(output.reason, reason);
-      assert.deepEqual(readJson(defined(output.path), jsonObject), {
-        reason,
-        message: error.message,
-      });
+      assert.deepEqual(
+        [output.reason, output.summary, output.path],
+        [reason, error.message, null]
+      );
     }
   });
   test("output write failure reports fault without a path", async () => {
@@ -336,7 +344,7 @@ describe("toolkit CLI contract", () => {
       handler: async () => ({
         ok: true,
         summary: "done",
-        value: {},
+        value: valueOfBytes(VALUE_MAX_BYTES + 1),
         exit: 0,
       }),
       writeResult: () => {
@@ -374,14 +382,15 @@ test("lint run summary lists first defects with remaining count", async () => {
 
   const file = f.artifact(
     "work.plan.md",
-    "# Work\n## Task Map\n| ID | Title | Outcome | Prerequisites | Criteria |\n| --- | --- | --- | --- | --- |\n## Success Criteria\n"
+    // Enough broken criteria to push the result past the printed limit, so the summary prints.
+    `# Work\n## Task Map\n| ID | Title | Outcome | Prerequisites | Criteria |\n| --- | --- | --- | --- | --- |\n## Success Criteria\n${"- [SC1] repeated\n".repeat(30)}`
   );
 
   const { output } = await expectCall(f, 4, ["lint", "run", file]);
   assert.equal(output.reason, "lint-errors");
   assert.match(
     output.summary,
-    /^plan: \d errors, \d warnings; sha256:[0-9a-f]{64}; first 5: L- proposed-changes: .*; L4 task-map: .*; \+1 more in result$/u
+    /^plan: \d+ errors, \d+ warnings; sha256:[0-9a-f]{64}; first 5: L- proposed-changes: .*; L4 task-map: .*; \+\d+ more in result$/u
   );
 });
 
@@ -402,12 +411,12 @@ test("lint run on a bound plan checks the governing spec's requirements", async 
 
   await recordBound(f, { spec: "mission.spec.md", plan: "work.plan.md" });
 
-  const { output } = await expectCall(f, 4, ["lint", "run", plan]);
+  const { output, value } = await expectCall(f, 4, ["lint", "run", plan]);
 
   assert.equal(output.reason, "lint-errors");
   assert.match(
-    output.summary,
-    /unsatisfied-requirement: Requirement REQ-2 is not cited by a criterion/u
+    JSON.stringify(value),
+    /"code":"unsatisfied-requirement"[^}]*Requirement REQ-2 is not cited by a criterion/u
   );
 });
 
@@ -682,8 +691,9 @@ test("cli ledger append names the derived outcome of a verification record that 
     })
   );
 
-  const { output } = await expectCall(f, 0, ["ledger", "append", file]);
-  assert.match(output.summary, /^seq 1 appended, outcome partial(?:;|$)/u);
+  const { output, value } = await expectCall(f, 0, ["ledger", "append", file]);
+  assert.equal(output.ok, true);
+  assert.equal(narrow(value, withFields({ outcome: text })).outcome, "partial");
   assert.deepEqual(
     rowsOf(foldLedger(f.session), "integrate", "verification").map(
       (row) => row.data.outcome
@@ -736,35 +746,63 @@ test("cli ledger append summarises a refusal that names every row gap", async ()
   assert.match(summary, /id C2 field reason/u);
 });
 
-test("ledger append names the last seq, the record count and what it deduplicated", async () => {
+test("ledger append gives each seq and what it deduplicated", async () => {
   const f = sessionFixture({ memory: true });
 
-  for (const [records, summary, seqs] of [
-    [[note("a"), note("b")], "2 records (last seq 2)", [1, 2]],
-    [[note("a"), note("b")], "2 records (last seq 2, all deduped)", [1, 2]],
-    [[note("a"), note("c")], "2 records (last seq 3)", [1, 3]],
-    [note("d"), "seq 4 appended", undefined],
-    [note("d"), "seq 4 deduped", undefined],
-  ] as const) {
-    const { output, value } = await expectCall(f, 0, [
+  const appended = async (records: unknown) => {
+    const { value } = await expectCall(f, 0, [
       "ledger",
       "append",
       "--json",
       JSON.stringify(records),
     ]);
 
-    assert.equal(output.summary, summary);
+    return value;
+  };
 
-    if (seqs !== undefined) {
-      assert.deepEqual(
-        narrow(
-          value,
-          withFields({ results: listOf(withFields({ seq: numeric })) })
-        ).results.map(({ seq }) => seq),
-        seqs,
-        summary
-      );
-    }
+  for (const [records, expected] of [
+    [
+      [note("a"), note("b")],
+      [
+        [1, false],
+        [2, false],
+      ],
+    ],
+    [
+      [note("a"), note("b")],
+      [
+        [1, true],
+        [2, true],
+      ],
+    ],
+    [
+      [note("a"), note("c")],
+      [
+        [1, true],
+        [3, false],
+      ],
+    ],
+  ] as const) {
+    const { results } = narrow(
+      await appended(records),
+      withFields({
+        results: listOf(withFields({ seq: numeric, deduped: flag })),
+      })
+    );
+
+    assert.deepEqual(
+      results.map(({ seq, deduped }) => [seq, deduped]),
+      expected
+    );
+  }
+
+  for (const deduped of [false, true]) {
+    const single = narrow(
+      await appended(note("d")),
+      withFields({ seq: numeric, deduped: flag })
+    );
+
+    assert.deepEqual([single.seq, single.deduped], [4, deduped]);
   }
 
   assert.deepEqual(
@@ -773,7 +811,7 @@ test("ledger append names the last seq, the record count and what it deduplicate
   );
 });
 
-test("ledger append names the warnings of a verification record in its summary and its value", async () => {
+test("ledger append gives the warnings of a verification record in its value", async () => {
   const f = sessionFixture({ memory: true });
 
   for (const [name, body] of [
@@ -787,7 +825,7 @@ test("ledger append names the warnings of a verification record in its summary a
     );
   }
 
-  const { output, value } = await expectCall(f, 0, [
+  const { value } = await expectCall(f, 0, [
     "ledger",
     "append",
     "--json",
@@ -808,10 +846,6 @@ test("ledger append names the warnings of a verification record in its summary a
     }),
   ]);
 
-  assert.equal(
-    output.summary,
-    "seq 1 appended, outcome partial; 2 warnings; first 2: retire id C9 matches no row; cycle 1 holds no claim row of its own"
-  );
   assert.deepEqual(narrow(value, jsonObject)["warnings"], [
     "retire id C9 matches no row",
     "cycle 1 holds no claim row of its own",
@@ -844,7 +878,19 @@ test("a refusal names the section to read, and an answer or a pending native run
     ["no action", 1, ["--session", f.session], {}, "call table"],
     ["unknown flag", 1, [...statusShow, "--bogus"], {}, "status show"],
     ["handler fault", 2, statusShow, { handler: boom }, "status show"],
-    ["write fault", 2, statusShow, { writeResult: boom }, "status show"],
+    [
+      "write fault",
+      2,
+      statusShow,
+      {
+        handler: answers({
+          ok: true,
+          value: valueOfBytes(VALUE_MAX_BYTES + 1),
+        }),
+        writeResult: boom,
+      },
+      "status show",
+    ],
     ["pending", 4, statusShow, { handler: pending }, undefined],
     [
       "success",
@@ -962,7 +1008,7 @@ describe("stepped outcomes", () => {
         answers({
           ok: false,
           summary: `${reason}; 2 paths`,
-          value: {},
+          value: valueOfBytes(VALUE_MAX_BYTES + 1),
           reason,
           step,
         })
@@ -1128,11 +1174,17 @@ describe("stepped outcomes", () => {
         output.summary
       );
       assert.ok(output.summary.endsWith(end), output.summary);
-      assert.deepEqual(readJson(defined(output.path), jsonObject), {
-        reason: "sync-review-required",
-        message,
-        skeleton,
-      });
+
+      // Only a clipped message needs the value, which the file then holds.
+      if (end === tail) {
+        assert.equal(output.path, null);
+      } else {
+        assert.deepEqual(readJson(defined(output.path), jsonObject), {
+          reason: "sync-review-required",
+          message,
+          skeleton,
+        });
+      }
     }
   });
 });
@@ -1220,10 +1272,6 @@ describe("bookkeeping flags", () => {
 });
 
 // A value whose compact JSON is exactly `size` bytes.
-const valueOfBytes = (size: number) => ({
-  pad: "x".repeat(size - Buffer.byteLength(JSON.stringify({ pad: "" }))),
-});
-
 const respond =
   (value: unknown): Handler =>
   async () => ({
@@ -1254,60 +1302,30 @@ const skillWithDiagnostics = (
   return skill;
 };
 
-describe("structured summary framing", () => {
+describe("reply framing", () => {
   const resume = ["status", "show", "--resume"];
-  const doctor = ["doctor", "run", "--host", "codex"];
 
-  test("a JSON summary prints whole up to the structured bound and as a pointer to the result file above it", async () => {
+  test("a result of exactly the limit is printed and one byte more is written and named with its summary", async () => {
     const f = sessionFixture({ memory: true });
-    const over = STRUCTURED_SUMMARY_MAX_BYTES + 1;
-    const skillRoot = skillWithDiagnostics(f, false);
+    const results = resultFiles(f.session);
+    const fits = valueOfBytes(VALUE_MAX_BYTES);
 
-    for (const args of [resume, doctor]) {
-      for (const [size, printed] of [
-        [STRUCTURED_SUMMARY_MAX_BYTES, undefined],
-        [over, { truncated: true, bytes: over }],
-      ] as const) {
-        const value = valueOfBytes(size);
+    const inline = await handled(f, ["status", "show"], respond(fits));
 
-        const { output } = await handled(f, args, respond(value), {
-          skillRoot,
-        });
+    assert.deepEqual(inline.value, fits);
+    assert.deepEqual([inline.output.summary, inline.output.path], ["", null]);
+    assert.deepEqual(resultFiles(f.session), results);
 
-        assert.deepEqual(
-          JSON.parse(output.summary),
-          printed ?? value,
-          args.join(" ")
-        );
-        assert.deepEqual(readJson(defined(output.path), jsonObject), value);
-      }
-    }
+    const over = valueOfBytes(VALUE_MAX_BYTES + 1);
+
+    const filed = await handled(f, ["status", "show"], respond(over));
+
+    assert.notEqual(filed.output.summary, "");
+    assert.deepEqual(readJson(defined(filed.output.path), jsonObject), over);
+    assert.equal(resultFiles(f.session).length, results.length + 1);
   });
 
-  test("a refusal and every other action keep the plain summary clip", async () => {
-    const f = sessionFixture({ memory: true });
-
-    const prose = {
-      ok: false,
-      summary: "x".repeat(SUMMARY_MAX_BYTES + 1000),
-      value: {},
-      reason: "invalid-input",
-    } as const;
-
-    for (const [args, handler] of [
-      // A prose summary fails the JSON parse, so a structured action clips it.
-      [resume, answers(prose)],
-      // A JSON summary of an action outside the structured set is clipped.
-      [["status", "show"], respond(valueOfBytes(SUMMARY_MAX_BYTES + 500))],
-    ] as const) {
-      const { output: out } = await handled(f, [...args], handler);
-
-      assert.equal(Buffer.byteLength(out.summary), SUMMARY_MAX_BYTES);
-      assert.ok(out.summary.endsWith("…"));
-    }
-  });
-
-  test("string and number key fields of the handler value print top level; other values stay in the result file", async () => {
+  test("string and number key fields print beside the path of a large result; other values stay in the file", async () => {
     const f = sessionFixture({ memory: true });
 
     const value = {
@@ -1316,7 +1334,7 @@ describe("structured summary framing", () => {
       warning: "owed lite review",
       hash: ["sha256:x"],
       rulingsFile: { path: "rulings.json" },
-      extra: "stays in the file",
+      extra: "x".repeat(VALUE_MAX_BYTES),
     };
 
     const { output: out } = await handled(
@@ -1357,43 +1375,19 @@ describe("structured summary framing", () => {
     assert.equal(captures(), 1);
   });
 
-  test("with diagnostics on, the resume reference joins the value whatever the summary size", async () => {
+  test("with diagnostics on, the resume reference joins the value whatever its size", async () => {
     const f = sessionFixture({ memory: true });
 
-    const skill = skillWithDiagnostics(f, true);
+    const skillRoot = skillWithDiagnostics(f, true);
 
-    const small = await handled(f, resume, respond(valueOfBytes(100)), {
-      skillRoot: skill,
-    });
+    for (const size of [100, VALUE_MAX_BYTES]) {
+      const { value } = await handled(f, resume, respond(valueOfBytes(size)), {
+        skillRoot,
+      });
 
-    const { resumeRef } = narrow(
-      JSON.parse(small.output.summary),
-      withFields({ resumeRef: text })
-    );
+      const { resumeRef } = narrow(value, withFields({ resumeRef: text }));
 
-    assert.deepEqual(readJson(defined(small.output.path), jsonObject), {
-      ...valueOfBytes(100),
-      resumeRef,
-    });
-
-    const large = await handled(
-      f,
-      resume,
-      respond(valueOfBytes(STRUCTURED_SUMMARY_MAX_BYTES)),
-      {
-        skillRoot: skill,
-      }
-    );
-
-    const stored = readJson(
-      defined(large.output.path),
-      withFields({ resumeRef: text })
-    );
-
-    assert.equal(
-      large.output.summary,
-      `{"truncated":true,"bytes":${Buffer.byteLength(JSON.stringify(stored))}}`
-    );
-    assert.ok(stored.resumeRef !== "");
+      assert.deepEqual(value, { ...valueOfBytes(size), resumeRef });
+    }
   });
 });

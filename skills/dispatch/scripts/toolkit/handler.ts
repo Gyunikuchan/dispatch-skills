@@ -21,14 +21,16 @@ export interface NativeFailure {
 }
 
 interface Reply {
-  summary: string;
-  value: unknown;
+  summary?: string;
+  value?: unknown;
   postFold?: Fold;
   recoverySelection?: RecoverySelection;
 }
 
 export interface RefusedReply extends Reply {
   ok: false;
+  /** The diagnostics capture reads it. */
+  summary: string;
   /** `REPLY_REASONS` gives the exit of the call. */
   reason: ReplyReason;
   /** The doctor names a fault that it found, so its call succeeded whatever the reason. */

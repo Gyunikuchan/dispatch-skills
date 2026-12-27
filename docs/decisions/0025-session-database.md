@@ -2,7 +2,7 @@
 
 - **Status**: Accepted
 - **Date**: 2026-12-12
-- **Updated**: 2026-12-23
+- **Updated**: 2026-12-27
 - **Audience**: Maintainers
 
 ## Context
@@ -21,7 +21,7 @@ Tool-internal session state needs durable, atomic and queryable writes. In separ
 - **Takeover:** A lease held by a dead process on the same host is taken over. A lease on another host never is.
 - **Locks outside the database:** `withLockFile` stays for the repository delivery lock, which spans sessions ([ADR 0013](0013-toolkit-and-ledger.md)). The `.claim-<id>` directory at the session root stays, because it serializes creators before a database exists.
 - **Loader:** `node:sqlite` loads on first use only, so actions with no session state do not load it. The loader drops only the SQLite `ExperimentalWarning`, so callers that merge stdout and stderr see clean output.
-- **Inspection:** Agents read ledger rows through `ledger query`, never the file. Humans use any SQLite client, opened read-write, because only a writable open can roll back a journal that a killed writer left.
+- **Inspection:** Agents read records only through the toolkit (`ledger query` and `status show`), never the file, because shipped workflows need few ledger reads and `status show` answers most questions. Humans use any SQLite client, opened read-write, because only a writable open can roll back a journal that a killed writer left.
 - **Test seam:** The database factory is replaceable. Unit tests use an in-memory factory; physical-file and multi-process behaviour is tested in `tests/e2e/`.
 
 ## Consequences
@@ -31,5 +31,8 @@ Tool-internal session state needs durable, atomic and queryable writes. In separ
 - **Recovery:** Dispatch never repairs a ledger record that fails validation. The user restores the whole session folder from a copy at the same path, or starts a new session.
 - **Rejected: an on-demand export to a snapshot database.** Files stay the source of truth, so the custom durability code and folder clutter stay.
 - **Rejected: handoff files in the database.** Every read becomes a tool call.
+- **Rejected: free SQL for agents.** An agent must learn the schema first, guides become tied to a private schema, and a writable handle reaches records that must stay append-only.
+- **Rejected: a mix, with a read-only SQL option in the toolkit.** It adds an interface and help text that no shipped step would use.
+- **Rejected: tool results in the database.** Each read becomes a call that prints the same bytes.
 - **Rejected: WAL mode.** Its side files after close block Windows folder deletion, and the write volume needs no concurrent readers.
 - **Rejected: a cached connection with a transaction held across `await`.** It holds the write lock for seconds, blocks every other writer and lets sibling tasks read uncommitted rows.

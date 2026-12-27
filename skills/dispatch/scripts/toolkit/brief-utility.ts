@@ -100,7 +100,10 @@ export const renderExplorerBrief = async (ctx: HandlerContext) => {
   });
 
   return publishBrief(ctx, {
-    file: nextBriefPath(ctx.session, "explorer"),
+    file: nextBriefPath(
+      ctx.session,
+      kind === "map" ? "explorer-map" : "explorer"
+    ),
     title: "explorer brief",
     role: "explorer",
     text,

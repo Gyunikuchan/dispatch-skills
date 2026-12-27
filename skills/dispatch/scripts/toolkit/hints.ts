@@ -5,7 +5,7 @@ import { strictlyWithin, toPosixPath } from "../lib/fs-ext.ts";
 import type { Level } from "../lib/level.ts";
 import type { Manifest } from "../lib/session.ts";
 import type { createWorktree } from "./brief.ts";
-import type { CheckRecord, checkAction } from "./check.ts";
+import type { checkAction } from "./check.ts";
 import type { deliver } from "./deliver.ts";
 import { commandStates } from "./evidence.ts";
 import type { drop, reopen } from "./follow-up.ts";
@@ -65,16 +65,6 @@ export type HintRule<H extends Handler = Handler> = {
 
 const formatHint = (text: string) =>
   clipBytes(text.replaceAll(/[\r\n]+/gu, " "), HINT_MAX_BYTES);
-
-const verifiedLiveTree = (checks: readonly CheckRecord[] = []) => {
-  const tree = checks[0]?.tree;
-
-  return checks.every(
-    (row) => row.clean && row.before === row.after && row.tree === tree
-  )
-    ? tree
-    : undefined;
-};
 
 const renderReview = (targetArg: string) =>
   `Run review — help review run — review run ${targetArg} --session <session> [--pins <pins>]`;
@@ -236,19 +226,9 @@ const landable = (fold: Fold, plan: ReturnType<typeof loadPlan>) => {
     .toSorted((left, right) => left.finished - right.finished);
 };
 
-const landedTreeProven = (
-  fold: Fold,
-  checks: readonly string[],
-  checked: readonly CheckRecord[] | undefined
-) => {
+const landedTreeProven = (fold: Fold, checks: readonly string[]) => {
   if (checks.length === 0 || rowsOf(fold, "integrate", "done").length === 0) {
     return true;
-  }
-
-  const tree = verifiedLiveTree(checked);
-
-  if (tree === undefined) {
-    return false;
   }
 
   const lastCommit = present(
@@ -257,6 +237,20 @@ const landedTreeProven = (
     ),
     "the record of the last integration commit"
   );
+
+  // The newest record stands for the live tree, so a run before the last commit or one that left the tree unclean proves nothing.
+  const newest = rowsOf(fold, "evidence").at(-1);
+
+  if (
+    newest === undefined ||
+    newest.seq < lastCommit.seq ||
+    !newest.data.clean ||
+    newest.data.before !== newest.data.after
+  ) {
+    return false;
+  }
+
+  const { tree } = newest.data;
 
   const { missing, passed } = commandStates(fold, checks, {
     headTree: tree,
@@ -268,13 +262,13 @@ const landedTreeProven = (
   );
 };
 
-const landHint = (view: HintView, checked?: readonly CheckRecord[]) => {
+const landHint = (view: HintView) => {
   const { fold, manifest } = view;
   const integration = runningIntegration(view);
   const plan = integration && loadPlan(fold, manifest);
 
   const next =
-    plan && landedTreeProven(fold, plan.checks, checked)
+    plan && landedTreeProven(fold, plan.checks)
       ? landable(fold, plan)[0]
       : undefined;
 
@@ -287,10 +281,9 @@ const landHint = (view: HintView, checked?: readonly CheckRecord[]) => {
 };
 
 export const checkRunHint: HintRule<typeof checkAction> = (view) =>
-  landHint(view, "checks" in view.value ? view.value.checks : undefined);
+  landHint(view);
 
-export const landRunHint: HintRule<typeof land> = (view) =>
-  landHint(view, view.value.check?.checks);
+export const landRunHint: HintRule<typeof land> = (view) => landHint(view);
 
 export const reviewRunHint: HintRule<typeof reviewRun> = (view) => {
   const bound = confirmedBinding(view);

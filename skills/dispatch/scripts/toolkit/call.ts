@@ -1,7 +1,12 @@
 import { observeCall } from "./diagnostics-capture.ts";
 import type { ToolCall } from "./diagnostics-capture.ts";
 import type { HandlerContext, HandlerResult } from "./handler.ts";
-import { skeletonSummary, toolFailure } from "./output.ts";
+import {
+  skeletonSummary,
+  stepPrefix,
+  SUMMARY_MAX_BYTES,
+  toolFailure,
+} from "./output.ts";
 
 const refusalOf = (error: unknown): HandlerResult => {
   const fault = toolFailure(error, "fault");
@@ -12,19 +17,35 @@ const refusalOf = (error: unknown): HandlerResult => {
       ? fault.message
       : `${fault.reason}: ${fault.message}`;
 
+  const { skeleton, step } = fault;
+
+  const summary =
+    skeleton === undefined ? head : skeletonSummary(head, skeleton, step);
+
+  const whole =
+    skeleton === undefined
+      ? head
+      : `${head}; skeleton ${JSON.stringify(skeleton)}`;
+
+  const clipped =
+    summary !== whole ||
+    Buffer.byteLength(
+      `${step === undefined ? "" : stepPrefix(step)}${summary}`
+    ) > SUMMARY_MAX_BYTES;
+
   return {
     ok: false,
-    summary:
-      fault.skeleton === undefined
-        ? head
-        : skeletonSummary(head, fault.skeleton, fault.step),
+    summary,
     reason: fault.reason,
-    value: {
-      reason: fault.reason,
-      message: fault.message,
-      ...(fault.skeleton !== undefined && { skeleton: fault.skeleton }),
-    },
-    ...(fault.step !== undefined && { step: fault.step }),
+    // The value repeats the summary, so only a clipped one keeps it.
+    ...(clipped && {
+      value: {
+        reason: fault.reason,
+        message: fault.message,
+        ...(skeleton !== undefined && { skeleton }),
+      },
+    }),
+    ...(step !== undefined && { step }),
   };
 };
 

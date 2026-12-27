@@ -21,7 +21,11 @@ import {
 import { scriptDelegate, failReply } from "../../helpers/reporting-delegate.ts";
 import { CLEAN } from "../../helpers/review-fixture.ts";
 import { callTool } from "../../helpers/session-call.ts";
-import { pendingRun, reviewResult } from "../../helpers/session-results.ts";
+import {
+  findingsJsonOf,
+  pendingRun,
+  reviewResult,
+} from "../../helpers/session-results.ts";
 import {
   MUST_FINDING,
   answer,
@@ -80,7 +84,7 @@ test("repository changes report an unavailable check and keep replies when the t
   assert.equal(done.result.repositoryChanges, undefined);
 
   const persisted = readJson(
-    defined(done.result.path, "path"),
+    findingsJsonOf(t.f.session, done.result),
     withFields({ repositoryCheck: withFields({ state: text }) })
   );
 
@@ -306,9 +310,6 @@ test("repository changes stay open after an interrupted failed check until a clo
   const done = await t.finish();
 
   assert.notEqual(done.result.repositoryCheck, undefined);
-  // The interruption loses the result file after the round saved its checkout report.
-  fs.rmSync(defined(done.output.path), { force: true });
-
   assert.equal(await t.hasOpenCheck(), true);
 
   await t.note(
@@ -419,8 +420,7 @@ test("repository changes refuse a rerun at the ceiling but keep the report open"
 
   const skeleton = parseJson(tail);
 
-  assert.ok(isRecord(skeleton) && isRecord(refused.value));
-  assert.deepEqual(skeleton, refused.value["skeleton"]);
+  assert.ok(isRecord(skeleton));
   assert.deepEqual(skeleton, {
     kind: "escalation",
     by: "user",

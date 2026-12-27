@@ -387,7 +387,7 @@ export const roundResult = (
   const { session, manifest } = ctx;
   const { n, dir } = view;
 
-  const counts = (severity: string) =>
+  const countOf = (severity: string) =>
     pending.findings.filter((finding) => finding.severity === severity).length;
 
   const recurrences = pending.findings.filter(
@@ -427,7 +427,7 @@ export const roundResult = (
     rejections: cache.rejections(),
   });
 
-  const severities = SEVERITIES.map((name) => `${counts(name)} ${name}`);
+  const severities = SEVERITIES.map((name) => `${countOf(name)} ${name}`);
   const omitted = countSuffix(pending.omitted?.length ?? 0, "omitted");
   const loci = countSuffix(unresolved.length, "unresolved loci");
   const induced = countSuffix(fixInduced, "fix-induced");
@@ -455,14 +455,13 @@ export const roundResult = (
 
   const suffixes = repositoryNotice(pending, ", ");
 
-  const summaryHead =
-    countsHead +
-    hotUnitsNotice(
-      pending.units,
-      Buffer.byteLength(countsHead + suffixes, "utf-8"),
-      pending.stepBack
-    ) +
-    suffixes;
+  const units = hotUnitsNotice(
+    pending.units,
+    Buffer.byteLength(countsHead + suffixes, "utf-8"),
+    pending.stepBack
+  );
+
+  const summaryHead = countsHead + units + suffixes;
 
   const summary = summaryWithItems(summaryHead, [
     ...unresolved.map(
@@ -482,10 +481,10 @@ export const roundResult = (
   return {
     ok: true as const,
     value: {
-      path: reviewFindingsFile(dir),
       review,
       round: n,
       budget,
+      counts: `${roundCounts}${breaker}${units}`,
       findingsFile,
       findingsCount: pending.findings.length,
       stepBackDue: pending.stepBack !== undefined,

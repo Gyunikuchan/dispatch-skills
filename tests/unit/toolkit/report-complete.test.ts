@@ -14,7 +14,6 @@ import {
   narrow,
   numeric,
   optional,
-  readJson,
   text,
   withFields,
 } from "../../helpers/guards.ts";
@@ -40,6 +39,16 @@ import {
 } from "./helpers/report-fixture.ts";
 import { leaseNames, skipLowApproval } from "./helpers/session.ts";
 
+const statesOf = ({ value }: { value: unknown }) =>
+  narrow(
+    value,
+    withFields({ statuses: listOf(withFields({ state: text })) })
+  ).statuses.map((row) => row.state);
+
+// A report refusal holds its message in the value.
+const messageOf = ({ value }: { value: unknown }) =>
+  narrow(value, withFields({ message: text })).message;
+
 const fixture = async (
   count = 4,
   risk?: string,
@@ -63,10 +72,7 @@ test("review tool rows do not complete a report, while manual evidence does", as
   await recordDelivered(f, repo.head);
 
   const rendered = await invoke(f, "report", "render");
-  assert.match(
-    rendered.output.summary,
-    /SC verified 1, manual 0, waived 0, missing 1/u
-  );
+  assert.deepEqual(statesOf(rendered), ["missing", "verified"]);
   const blocked = await invoke(f, "report", "complete");
   assert.equal(blocked.output.reason, "criteria-unmet");
 
@@ -136,11 +142,7 @@ test("an inspection ruling on the delivered tree completes the report while an o
   );
 
   const rendered = await invoke(f, "report", "render");
-
-  assert.match(
-    rendered.output.summary,
-    /SC verified 1, inspected 1, manual 0, waived 0, missing 0/u
-  );
+  assert.deepEqual(statesOf(rendered), ["inspected", "verified"]);
 
   const completed = await invoke(f, "report", "complete");
   assert.equal(completed.exit, 0);
@@ -215,7 +217,11 @@ test("pending MUST rejection prevents report completion until attributed agreeme
   fs.writeFileSync(path.join(dir, "round.json"), "{invalid");
   const rendered = await invoke(f, "report", "render");
   assert.equal(rendered.exit, 0, JSON.stringify(rendered));
-  assert.match(rendered.output.summary, /confirmation unavailable/u);
+  assert.notEqual(
+    narrow(rendered.value, withFields({ confirmationError: text }))
+      .confirmationError,
+    ""
+  );
   const invokeResult3 = await invoke(f, "report", "complete");
 
   assert.equal(invokeResult3.output.reason, "review-confirmation-required");
@@ -350,8 +356,8 @@ test("report complete statuses enforces user records and counts unique integrate
   let result = await invoke(f, "report", "complete");
   assert.equal(result.exit, 4);
   assert.equal(result.output.reason, "criteria-unmet");
-  assert.match(result.output.summary, /SC2/u);
-  assert.match(result.output.summary, /SC3/u);
+  assert.match(messageOf(result), /SC2/u);
+  assert.match(messageOf(result), /SC3/u);
   assert.equal(
     fs.existsSync(path.join(f.session, "report.walkthrough.html")),
     false
@@ -379,7 +385,7 @@ test("report complete statuses enforces user records and counts unique integrate
   assert.equal(result.exit, 4);
   assert.equal(result.output.reason, "criteria-unmet");
   assert.match(
-    result.output.summary,
+    messageOf(result),
     /Missing criteria: SC1, SC2, SC3, SC4, contract/u
   );
 
@@ -394,7 +400,7 @@ test("report complete statuses enforces user records and counts unique integrate
   assert.equal(result.exit, 4);
   assert.equal(result.output.reason, "criteria-unmet");
   assert.match(
-    result.output.summary,
+    messageOf(result),
     /Missing criteria: SC1, SC2, SC3, SC4, contract/u
   );
 
@@ -471,7 +477,7 @@ const resumeView = async (f: ReturnType<typeof sessionFixture>) => {
   const result = await invoke(f, "status", "show", "--resume");
   assert.equal(result.exit, 0, result.output.summary);
 
-  return readJson(defined(result.output.path), jsonObject);
+  return narrow(result.value, jsonObject);
 };
 
 const resumeReason = async (f: ReturnType<typeof sessionFixture>) => {
@@ -590,10 +596,10 @@ ${reviewLine}`
     const refused = await invoke(f, "report", "complete");
     assert.equal(refused.exit, 4);
     assert.equal(refused.output.reason, "criteria-unmet");
-    assert.ok(refused.output.summary.includes(item.names));
+    assert.ok(messageOf(refused).includes(item.names));
 
     for (const other of item.excludes) {
-      assert.ok(!refused.output.summary.includes(other), other);
+      assert.ok(!messageOf(refused).includes(other), other);
     }
   });
 }
@@ -669,7 +675,7 @@ test("report complete delivery binds evidence and delivery to the locked tree an
   result = await invoke(f, "report", "complete");
   assert.equal(result.exit, 4);
   assert.equal(result.output.reason, "criteria-unmet");
-  assert.match(result.output.summary, /SC2/u);
+  assert.match(messageOf(result), /SC2/u);
 
   // Another writer must not change the tree between the gate's read of it and the verdict.
   assert.deepEqual(new Set(treeReadLocked), new Set([true]));
@@ -749,7 +755,7 @@ test("report complete refuses story-required until the story is valid, also at l
   const refused = await invoke(f, "report", "complete");
   assert.equal(refused.exit, 4);
   assert.equal(refused.output.reason, "story-required");
-  assert.match(refused.output.summary, /the file is missing/u);
+  assert.match(messageOf(refused), /the file is missing/u);
   assert.equal(
     fs.existsSync(path.join(f.session, "report.walkthrough.html")),
     false
@@ -758,12 +764,19 @@ test("report complete refuses story-required until the story is valid, also at l
   await writeStory(f, { title: "" });
   const invalid = await invoke(f, "report", "complete");
   assert.equal(invalid.output.reason, "story-required");
-  assert.match(invalid.output.summary, /: title: /u);
+  assert.match(messageOf(invalid), /: title: /u);
 
   await writeStory(f, { outcome: "word ".repeat(600) });
   const completed = await invoke(f, "report", "complete");
   assert.equal(completed.exit, 0, completed.output.summary);
-  assert.match(completed.output.summary, /story valid; [^;]*\b500\b/u);
+
+  const { story } = narrow(
+    completed.value,
+    withFields({ story: withFields({ state: text, notice: text }) })
+  );
+
+  assert.equal(story.state, "valid");
+  assert.match(story.notice, /\b500\b/u);
 });
 
 test("a landed delivery completes by source and ignores later caller history", async () => {
@@ -905,8 +918,8 @@ test("report complete lists the integration changes against the current base aft
   const completed = await invoke(f, "report", "complete");
   assert.equal(completed.exit, 0, completed.output.summary);
 
-  const reported = readJson(
-    defined(completed.output.path),
+  const reported = narrow(
+    completed.value,
     withFields({
       changes: listOf(withFields({ action: text, path: text })),
       deviations: withFields({ unplannedPaths: listOf(text) }),

@@ -506,7 +506,7 @@ export const observeCall = (
             outcome,
             ...opt(
               "message",
-              report && REFUSED_REQUESTS.has(outcome)
+              report && !reply.ok && REFUSED_REQUESTS.has(outcome)
                 ? refusalMessage(reply.summary)
                 : undefined
             ),

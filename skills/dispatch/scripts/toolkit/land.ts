@@ -1,3 +1,6 @@
+import path from "node:path";
+
+import { toPosixPath } from "../lib/fs-ext.ts";
 import { ToolError } from "../lib/tool-error.ts";
 import { checkRun } from "./check.ts";
 import type { HandlerContext, RefusedReply } from "./handler.ts";
@@ -59,14 +62,15 @@ const landTask = async (
 
   if (launch.state === "integration-abandoned") {
     const { candidate } = launch.finished.data;
+    const message = `candidate ${candidate} was abandoned; run worktree create ${id} for a new launch`;
 
     return {
       failure: {
         ok: false,
         reason: "integration-abandoned",
         step: "integrate",
-        value: { task: id, launch: launch.launch, candidate },
-        summary: `integration-abandoned; candidate ${candidate} was abandoned; run worktree create ${id} for a new launch`,
+        value: { task: id, launch: launch.launch, candidate, message },
+        summary: `integration-abandoned; ${message}`,
       },
     };
   }
@@ -168,32 +172,37 @@ export const land = async (ctx: HandlerContext) => {
 
   if (checked && !checked.ok) {
     const { checks, failed, mutated, dirty } = checked.value;
-    const evidence = new Map(checks.map((row) => [row.command, row.path]));
+
+    const logs = new Map(
+      failed.map(({ command, log }) => [
+        command,
+        toPosixPath(path.relative(ctx.session, log)),
+      ])
+    );
 
     return landFailure(
       "check",
       checked,
-      `${checks.length} checks, ${failed.length} failed, ${mutated.length} mutated, ${dirty.length} dirty`,
-      [...new Set([...failed, ...mutated, ...dirty])].map(
-        (command) => `${command} (${evidence.get(command)})`
-      )
+      `${checks} checks, ${failed.length} failed, ${mutated.length} mutated, ${dirty.length} dirty`,
+      [...new Set([...logs.keys(), ...mutated, ...dirty])].map((command) => {
+        const log = logs.get(command);
+
+        return log === undefined ? command : `${command} (${log})`;
+      })
     );
   }
 
   let checkLabel = "skipped";
 
   if (checked) {
-    checkLabel = `${checked.value.checks.length} passed`;
+    checkLabel = `${checked.value.checks} passed`;
   } else if (!skipChecks) {
     checkLabel = "no checks";
   }
 
   return {
     ok: true as const,
-    summary: JSON.stringify({
-      tasks: landed,
-      check: checkLabel,
-    }),
+    summary: `tasks ${landed.map(({ task }) => task).join(", ")}; check ${checkLabel}`,
     value: { tasks: landed, check: checked?.value ?? null },
     ...(checked?.postFold && { postFold: checked.postFold }),
   };

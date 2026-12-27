@@ -12,36 +12,28 @@ import type {
   ReplyReason,
   StepName,
 } from "../lib/tool-error.ts";
-import type { ToolAction } from "./domain/tool-actions.ts";
 
 export const toolFailure = (error: unknown, reason: "fault" | "usage") =>
   error instanceof ToolError
     ? error
     : new ToolError(reason, errorMessage(error));
 
-/** The reply of a call that no handler answered, so it names no result file. */
+/** The reply of a call that no handler answered. */
 export const refusalReply = ({
   reason,
   message,
 }: {
   reason: ReplyReason;
   message: string;
-}) => ({ ok: false as const, summary: message, path: null, reason });
+}) => ({ ok: false as const, summary: message, reason });
 
-export const printReply = (
-  stdout: (line: string) => void,
-  reply: unknown,
-  opts?: { summaryMaxBytes?: number }
-) => {
+export const printReply = (stdout: (line: string) => void, reply: unknown) => {
   stdout(
     `${JSON.stringify(
       isRecord(reply) && typeof reply["summary"] === "string"
         ? {
             ...reply,
-            summary: clipBytes(
-              reply["summary"],
-              opts?.summaryMaxBytes ?? SUMMARY_MAX_BYTES
-            ),
+            summary: capSummary(reply["summary"]),
           }
         : reply
     )}
@@ -49,10 +41,11 @@ export const printReply = (
   );
 };
 
-export const result = <T>(value: T) => ({
+/** The summary line prints only beside a result too large to print, so a value of fixed small fields needs none. */
+export const result = <T>(value: T, summary?: string) => ({
   ok: true as const,
   value,
-  summary: JSON.stringify(value),
+  ...(summary !== undefined && { summary }),
 });
 
 export const inStep = (error: unknown, step: StepName, detail?: string) => {
@@ -109,8 +102,8 @@ export const clipBytes = (text: string, max: number) => {
 
 export const SUMMARY_MAX_BYTES = 2048;
 
-/** The summary bound of a structured JSON reply (`doctor run`, `status show --resume`): clipping would break the JSON, so a larger one prints a pointer. */
-export const STRUCTURED_SUMMARY_MAX_BYTES = 4096;
+/** A result whose compact JSON is at most this many bytes prints in the reply; a larger one goes to a file. */
+export const VALUE_MAX_BYTES = 2048;
 
 export const capSummary = (text: string) => clipBytes(text, SUMMARY_MAX_BYTES);
 
@@ -185,12 +178,6 @@ export const steppedSummary = (
   head: string,
   items: readonly string[]
 ) => summaryWithItems(head, items, prefixBytes(step));
-
-export const resultFilePattern = (name: ToolAction) =>
-  new RegExp(
-    String.raw`^${name.replace(" ", "-")}-[\da-f]{8}-[\da-f]{4}-[\da-f]{4}-[\da-f]{4}-[\da-f]{12}\.json$`,
-    "iu"
-  );
 
 export const writeResult = (
   session: string,

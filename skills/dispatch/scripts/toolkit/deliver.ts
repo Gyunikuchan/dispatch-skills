@@ -57,6 +57,16 @@ interface Delivery extends CallerBase, TreeWrite {
   cwd: string;
 }
 
+const delivered = <
+  T extends { commit: string; dest: { branch: string }; paths: string[] },
+>(
+  value: T
+) =>
+  result(
+    value,
+    `commit ${value.commit}; branch ${value.dest.branch}; ${value.paths.length} paths`
+  );
+
 const landedResult = async (
   deps: CliDeps,
   { record, committed, commit }: NonNullable<ReturnType<typeof landedDelivery>>,
@@ -67,7 +77,7 @@ const landedResult = async (
   const differing = committed?.data.differing;
   const entries = await entriesBetween(deps, dest.path, from, source);
 
-  return result({
+  return delivered({
     commit,
     source,
     from,
@@ -352,7 +362,7 @@ const land = async (
   await deps.hook?.("deliver:after-delivered");
 
   if (noop) {
-    return result({
+    return delivered({
       commit: from,
       ...data,
       ref,
@@ -372,7 +382,7 @@ const land = async (
     ...(differing.length && { differing }),
   });
 
-  return result({
+  return delivered({
     commit,
     ...data,
     ref,

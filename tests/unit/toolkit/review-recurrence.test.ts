@@ -94,7 +94,10 @@ test("review recurrence marks a finding without opening an escalation", async ()
     );
 
     if (variant === "accepted") {
-      assert.match(result.output.summary, /1 recurrences/u);
+      assert.match(
+        narrow(result.value, withFields({ counts: text })).counts,
+        /1 recurrences/u
+      );
     }
   }
 });

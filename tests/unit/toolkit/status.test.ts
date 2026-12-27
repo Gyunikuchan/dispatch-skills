@@ -19,7 +19,7 @@ import {
   foldLedger,
 } from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
 import { textValue } from "../../../skills/dispatch/scripts/toolkit/narrow.ts";
-import { SUMMARY_MAX_BYTES } from "../../../skills/dispatch/scripts/toolkit/output.ts";
+import { VALUE_MAX_BYTES } from "../../../skills/dispatch/scripts/toolkit/output.ts";
 import {
   checks as planChecks,
   loadPlan,
@@ -35,7 +35,6 @@ import {
   narrow,
   nullable,
   optional,
-  parseJson,
   text,
   withFields,
 } from "../../helpers/guards.ts";
@@ -407,15 +406,11 @@ test("status show still answers with the review budget when a round's coverage i
 });
 
 const resumeShown = async (f: ReturnType<typeof sessionFixture>) => {
-  const { output, value } = await expectCall(f, 0, [
-    "status",
-    "show",
-    "--resume",
-  ]);
+  const { value } = await expectCall(f, 0, ["status", "show", "--resume"]);
 
   assert.ok(
-    fs.statSync(defined(output.path)).size <= 2048,
-    "the --resume result fits 2,048 B"
+    Buffer.byteLength(JSON.stringify(value)) <= VALUE_MAX_BYTES,
+    "the --resume result prints in the reply"
   );
 
   return narrow(value, jsonObject);
@@ -604,11 +599,10 @@ test("resume names the bound design of a design session", async () => {
   });
 });
 
-test("resume cuts a long objective and keeps a parseable summary", async () => {
+test("resume cuts a long objective and prints the route in the reply", async () => {
   const f = sessionFixture({ memory: true });
   patchManifest(f.session, { objective: "é".repeat(3000) });
 
-  const { output } = await expectCall(f, 0, ["status", "show", "--resume"]);
   const value = await resumeShown(f);
   const { governing } = narrow(value, withFields({ governing: jsonObject }));
   const objective = textValue(governing["objective"]);
@@ -616,7 +610,7 @@ test("resume cuts a long objective and keeps a parseable summary", async () => {
   assert.ok(Buffer.byteLength(objective, "utf-8") <= 300);
   assert.match(objective, /^é+…$/u);
 
-  assert.partialDeepStrictEqual(parseJson(output.summary, jsonObject), {
+  assert.partialDeepStrictEqual(value, {
     next: "continue",
     reason: "spec-missing",
   });
@@ -1214,7 +1208,7 @@ test("status runs no Git for an integration path that leaves the session, and hi
   });
 });
 
-test("compact status prints a resumeRef only with diagnostics on, keeping its result within 2048 B and stdout summary JSON within the summary cap", async () => {
+test("compact status prints a resumeRef only with diagnostics on, keeping its result small enough to print", async () => {
   const f = sessionFixture({ memory: true });
 
   const skill = path.join(f.root, "skill");
@@ -1279,21 +1273,16 @@ test("compact status prints a resumeRef only with diagnostics on, keeping its re
 
   openNativeSlot(roundDir, "opencode");
 
-  const { output: out } = await expectCall(f, 0, [
+  const { output: out, value } = await expectCall(f, 0, [
     "status",
     "show",
     "--resume",
   ]);
 
-  const resultBytes = fs.readFileSync(defined(out.path));
-  assert.ok(resultBytes.length <= 2048, `result bytes ${resultBytes.length}`);
-  assert.ok(
-    Buffer.byteLength(out.summary, "utf-8") <= SUMMARY_MAX_BYTES,
-    `summary bytes ${Buffer.byteLength(out.summary, "utf-8")}`
-  );
+  assert.equal(out.path, null);
 
-  const parsedSummary = parseJson(
-    out.summary,
+  const resumed = narrow(
+    value,
     withFields({
       next: text,
       reason: text,
@@ -1304,17 +1293,16 @@ test("compact status prints a resumeRef only with diagnostics on, keeping its re
     })
   );
 
-  assert.equal(parsedSummary.next, "inspect");
-  assert.equal(parsedSummary.reason, "native-pending");
-  assert.equal(parsedSummary.action, "review run");
-  assert.deepEqual(JSON.parse(resultBytes.toString("utf-8")), parsedSummary);
+  assert.equal(resumed.next, "inspect");
+  assert.equal(resumed.reason, "native-pending");
+  assert.equal(resumed.action, "review run");
 
   configure(false);
   const off = await expectCall(f, 0, ["status", "show", "--resume"]);
-  const { resumeRef, ...unreferenced } = parsedSummary;
+  const { resumeRef, ...unreferenced } = resumed;
 
   assert.ok(resumeRef);
-  assert.deepEqual(JSON.parse(off.output.summary), unreferenced);
+  assert.deepEqual(off.value, unreferenced);
 });
 
 test("compact status reports gate-blocked in open integration before review round 1 when the gate fails", async () => {
@@ -1749,7 +1737,7 @@ const syncFixture = async (plan = PLAN) => {
         before: tree,
         after: tree,
         exit: 0,
-        path: `.state/evidence/${index}.json`,
+        path: `.state/evidence/${index}.log`,
       });
     }
   };

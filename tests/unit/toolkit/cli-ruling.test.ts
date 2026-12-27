@@ -336,16 +336,15 @@ const rulingFixture = () => {
       value: raw,
     } = await callTool(f, ["ledger", "append", file]);
 
-    const value =
-      output.path === null
-        ? undefined
-        : narrow(
-            raw,
-            withFields({
-              deduped: optional(flag),
-              warnings: optional(listOf(text)),
-            })
-          );
+    const value = output.ok
+      ? narrow(
+          raw,
+          withFields({
+            deduped: optional(flag),
+            warnings: optional(listOf(text)),
+          })
+        )
+      : undefined;
 
     return { exit, output, value };
   };

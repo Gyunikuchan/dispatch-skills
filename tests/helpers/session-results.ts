@@ -1,4 +1,6 @@
 // What a toolkit call leaves at `path`, as the tests of every tier read it.
+import path from "node:path";
+
 import {
   defined,
   flag,
@@ -57,6 +59,7 @@ export const pendingRun = ({ value }: Result) =>
     value,
     withFields({
       cliWave: optional(text),
+      note: text,
       review: optional(text),
       pending: listOf(
         withFields({
@@ -73,7 +76,7 @@ export const reviewResult = ({ value }: Result) =>
   narrow(
     value,
     withFields({
-      path: optional(text),
+      counts: optional(text),
       review: optional(text),
       round: optional(numeric),
       repositoryChanges: optional(listOf(isRepositoryChange)),
@@ -81,6 +84,16 @@ export const reviewResult = ({ value }: Result) =>
         withFields({ state: text, reason: optional(text) })
       ),
     })
+  );
+
+/** The findings.json that sits beside the `findingsFile` of a completed review value. */
+export const findingsJsonOf = (session: string, value: unknown) =>
+  path.join(
+    session,
+    path.dirname(
+      narrow(value, withFields({ findingsFile: text })).findingsFile
+    ),
+    "findings.json"
   );
 
 export const isRoundFile = withFields({

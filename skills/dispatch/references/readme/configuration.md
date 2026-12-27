@@ -68,7 +68,7 @@ Pins affect one invocation:
 | `(3)`          | Select three eligible targets             |
 | `(all)`        | Select every eligible configured target   |
 
-Each entry in a platform's `targets` list is a separate voice. A model array inside one target is a fallback list for that voice, not extra reviewers. When a model fails, the next one in the array continues the same session at once when a session exists, so its work is kept, and starts fresh otherwise (a mode change or a reserve always starts fresh), while the other voices keep running. A reserve on your host platform starts only after the running platform delegates finish, so give a model that may disappear, such as a free one, a fallback in its array. The run summary names each model that failed, the reason and what took over.
+Each entry in a platform's `targets` list is a separate voice. A model array inside one target is a fallback list for that voice, not extra reviewers. When a model fails, the next one in the array continues the same session at once when a session exists, so its work is kept, and starts fresh otherwise (a mode change or a reserve always starts fresh), while the other voices keep running. A reserve on your host platform starts only after the running platform delegates finish, so give a model that may disappear, such as a free one, a fallback in its array. The `fallbacks` field of a review or platform delegate result names each model that failed, the reason and what took over.
 
 ## Set review breadth
 
@@ -150,7 +150,7 @@ One `session init` call prints the session `path`, the `hostRules` (your host's 
 | `utility` | Host `utility` entry with `contextLimit`, `readingBudget` and `launchAs` |
 | `reasoning` | Each pinnable reasoning platform: configured levels, target count and sandbox |
 
-When `doctor.ok` is false, the session path is still valid; fix the named `reason` with [Run a configuration check](troubleshooting.md#run-a-configuration-check), then rerun `session init`. Run `doctor run --session <returned-session-path>` with `--level <level>` to check coding models at one level, or with `--probe` to check platforms live. Every tool returns JSON with `ok`, `summary` and a result `path`; exit code zero does not mean `ok`, so read `ok` and `summary`, and open the result file only for a value they lack.
+When `doctor.ok` is false, the session path is still valid; fix the named `reason` with [Run a configuration check](troubleshooting.md#run-a-configuration-check), then rerun `session init`. Run `doctor run --session <returned-session-path>` with `--level <level>` to check coding models at one level, or with `--probe` to check platforms live. A tool action replies with JSON that holds `ok` and the result as `value`; a large result goes to a file, and the reply holds `summary` and `path` instead. Exit code zero does not mean `ok`, so read `ok`.
 
 If doctor blocks with `config-invalid`, check that `coding` and `utility` include the host platform. A platform delegate is not a substitute for a native writer. A review or `delegate run` voice on the host platform always runs as a native subagent; a native failure takes a reserve, then `failed`.
 
@@ -158,7 +158,7 @@ If doctor blocks with `config-invalid`, check that `coding` and `utility` includ
 
 Add `--probe` to the doctor command to check CLI launch and supported runtime capabilities for configured `reasoning` platforms, including the host when configured. OpenCode checks standalone configuration, agent discovery, and bubblewrap on Linux when available. Authentication for Claude, Codex, Copilot, and Antigravity is `unprobeable`. Dispatch keeps probe subprocess output in memory. Platform CLIs can still write their own caches.
 
-Whenever `probeSummary.failed` is above 0, read each failed platform's `failureCategory` and `remediation` in the result file, whatever the `reason`: a higher-ranked problem can hide `probe-failed`.
+Whenever `probeSummary.failed` is above 0, read each failed platform's `failureCategory` and `remediation` in the reply's `value`, or in the file at `path` for a large result, whatever the `reason`: a higher-ranked problem can hide `probe-failed`.
 
 | Failure category | Action |
 | --- | --- |

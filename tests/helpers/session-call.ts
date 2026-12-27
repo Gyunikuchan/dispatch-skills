@@ -1,32 +1,24 @@
-// The one place that knows how a toolkit call starts and what it prints: argv defaults, the reply envelope and the value behind `path`.
+// The one place that knows how a toolkit call starts and what it prints: argv defaults, the reply envelope and the value that it prints or names.
 import assert from "node:assert/strict";
 import fs from "node:fs";
+import path from "node:path";
 
 import { parseJson } from "../../skills/dispatch/scripts/lib/json.ts";
+import type { JsonValue } from "../../skills/dispatch/scripts/lib/json.ts";
 import {
   readManifest,
   recordHost,
 } from "../../skills/dispatch/scripts/lib/session.ts";
 import {
-  actionContract,
   parseHost,
   runsOnHost,
 } from "../../skills/dispatch/scripts/toolkit/contracts.ts";
 import type { CliDeps } from "../../skills/dispatch/scripts/toolkit/handler.ts";
-import {
-  STRUCTURED_SUMMARY_MAX_BYTES,
-  SUMMARY_MAX_BYTES,
-} from "../../skills/dispatch/scripts/toolkit/output.ts";
+import { SUMMARY_MAX_BYTES } from "../../skills/dispatch/scripts/toolkit/output.ts";
 import type { Caller } from "./call-context.ts";
 import { defaultTestHost } from "./default-host.ts";
-import {
-  flag,
-  narrow,
-  nullable,
-  optional,
-  text,
-  withFields,
-} from "./guards.ts";
+import { flag, narrow, optional, text, withFields } from "./guards.ts";
+import type { Check } from "./guards.ts";
 import { mainWith } from "./main-with.ts";
 import type { StubDeps } from "./main-with.ts";
 
@@ -38,17 +30,30 @@ export interface CallScope {
 
 // SECTION: The reply
 
+/** The line is parsed JSON, so any field of it is one. */
+const json: Check<JsonValue> = (_value): _value is JsonValue => true;
+
 const envelope = withFields({
   ok: flag,
-  summary: text,
-  path: nullable(text),
+  value: optional(json),
+  summary: optional(text),
+  path: optional(text),
   reason: optional(text),
   step: optional(text),
   help: optional(text),
   hint: optional(text),
 });
 
-export const readOutput = (line: string) => narrow(parseJson(line), envelope);
+/** A line that carries no `summary` or `path` reads them as empty and null. */
+export const readOutput = (line: string) => {
+  const output = narrow(parseJson(line), envelope);
+
+  return {
+    ...output,
+    summary: output.summary ?? "",
+    path: output.path ?? null,
+  };
+};
 
 /** The one line in `lines`: a call that prints more, or leaves its line open, breaks its reader. */
 export const onlyLine = (lines: readonly string[]) => {
@@ -65,10 +70,31 @@ const valueAt = (file: string | null) =>
     ? null
     : parseJson(fs.readFileSync(file, "utf-8"));
 
+const valueOf = ({
+  ok,
+  value,
+  path,
+  reason,
+  summary,
+}: ReturnType<typeof readOutput>): JsonValue => {
+  if (value !== undefined) {
+    return value;
+  }
+
+  // A refusal with no result carries its facts in the line itself.
+  return !ok && path === null ? { reason, message: summary } : valueAt(path);
+};
+
+export const resultFiles = (session: string) => {
+  const directory = path.join(session, ".state", "results");
+
+  return fs.existsSync(directory) ? fs.readdirSync(directory) : [];
+};
+
 export const readReply = (lines: readonly string[]) => {
   const output = readOutput(onlyLine(lines));
 
-  return { output, value: valueAt(output.path) };
+  return { output, value: valueOf(output) };
 };
 
 export const printed = async (
@@ -112,22 +138,10 @@ export const withHost = (
           defaultTestHost(deps.skillRoot),
       ];
 
-const summaryLimit = (args: readonly string[]) => {
-  const structured = actionContract(`${args[0]} ${args[1]}`)?.structured;
-
-  return structured === true ||
-    (structured !== undefined && args.includes(`--${structured}`))
-    ? STRUCTURED_SUMMARY_MAX_BYTES
-    : SUMMARY_MAX_BYTES;
-};
-
-export const boundedReply = (
-  args: readonly string[],
-  lines: readonly string[]
-) => {
+export const boundedReply = (lines: readonly string[]) => {
   const reply = readReply(lines);
 
-  assert.ok(Buffer.byteLength(reply.output.summary) <= summaryLimit(args));
+  assert.ok(Buffer.byteLength(reply.output.summary ?? "") <= SUMMARY_MAX_BYTES);
 
   return reply;
 };
@@ -141,7 +155,7 @@ export const callBare = async (deps: StubDeps, args: readonly string[]) => {
     async (sinkDeps) => await mainWith([...args], sinkDeps)
   );
 
-  return { exit, ...boundedReply(args, lines) };
+  return { exit, ...boundedReply(lines) };
 };
 
 /** Records the host that `args` name, as `session reactivate` does before a run on that platform. */

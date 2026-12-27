@@ -17,6 +17,7 @@ import { parseSlotReport, slotRequests } from "./domain/review-reply.ts";
 import { fanOut } from "./fanout.ts";
 import {
   fallbackNote,
+  nativeDescriptors,
   nativePendingReply,
   underfillNote,
 } from "./fanout/launch.ts";
@@ -304,13 +305,14 @@ const fanOutRound = async (
     );
 
     const blocked = blockedReport(directory, n);
+    const breaker = breakerNote(fanoutDir, skipped);
 
     return {
       nativePending: nativePendingReply(native, cliWave, {
         value: {
           review,
           round: n,
-          pending: native,
+          pending: nativeDescriptors(native),
           ...notice.value,
           ...(cliWave !== undefined && { cliWave }),
           ...(fallbacks.length && { fallbacks }),
@@ -321,7 +323,8 @@ const fanOutRound = async (
           ...(round.underfill && { underfill: round.underfill }),
         },
         before: `${notice.prefix}review ${review}: `,
-        after: `${breakerNote(fanoutDir, skipped)}${blocked.notice ? `; ${blocked.notice}` : ""}${fallbackNote(fallbacks)}${underfillNote(round)}`,
+        noteTail: breaker,
+        after: `${breaker}${blocked.notice ? `; ${blocked.notice}` : ""}${fallbackNote(fallbacks)}${underfillNote(round)}`,
       }),
     } as const;
   }

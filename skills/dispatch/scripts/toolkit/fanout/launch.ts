@@ -203,8 +203,7 @@ const nativePendingNote = (count: number, wave: FanoutState["wave"]) => {
   const noun = count === 1 ? "native slot pending" : "native slots pending";
 
   // Review and delegate run list native entries under different result keys, so the text names neither.
-  const replyHint =
-    "each native entry in the result carries a replyPath; save a reply returned inline to that path";
+  const replyHint = "save a reply returned inline to its `replyPath`";
 
   if (wave === "pending") {
     return `${count} ${noun}; launch them now, then rerun this call to start the CLI wave; ${replyHint}`;
@@ -213,17 +212,50 @@ const nativePendingNote = (count: number, wave: FanoutState["wave"]) => {
   return `${count} ${noun}; wait for every retained handle to finish or be reported, launch any slot without a handle, then rerun to consume; ${replyHint}`;
 };
 
-/** `before` and `after` surround the pending note in its summary. */
-export const nativePendingReply = <T>(
+/** What the host needs to launch and consume a native slot; `launchAs` already states the model and effort. */
+export const nativeDescriptors = (native: readonly NativeOutcome[]) =>
+  native.map(
+    ({
+      slot,
+      attempt,
+      cwd,
+      launchAs,
+      promptPath,
+      replyPath,
+      error,
+      failure,
+    }) => ({
+      slot,
+      attempt,
+      cwd,
+      launchAs,
+      promptPath,
+      replyPath,
+      ...(error !== undefined && { error }),
+      ...(failure && { failure }),
+    })
+  );
+
+/** `before` and `after` surround the pending note in its summary; `noteTail` is what only the note would otherwise lack. */
+export const nativePendingReply = <T extends object>(
   native: readonly NativeOutcome[],
   wave: FanoutState["wave"],
-  { value, before, after }: { value: T; before: string; after: string }
-) => ({
-  ok: false as const,
-  reason: "native-pending" as const,
-  summary: summaryWithItems(
-    `${before}${nativePendingNote(native.length, wave)}${after}`,
-    nativeSummaryItems(native)
-  ),
-  value,
-});
+  {
+    value,
+    before,
+    after,
+    noteTail = "",
+  }: { value: T; before: string; after: string; noteTail?: string }
+) => {
+  const note = nativePendingNote(native.length, wave);
+
+  return {
+    ok: false as const,
+    reason: "native-pending" as const,
+    summary: summaryWithItems(
+      `${before}${note}${after}`,
+      nativeSummaryItems(native)
+    ),
+    value: { ...value, note: `${note}${noteTail}` },
+  };
+};

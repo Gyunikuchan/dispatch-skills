@@ -4,7 +4,7 @@ Authenticate outside Dispatch.
 
 ## Native slots
 
-A review or `delegate run` voice whose platform equals the session host runs as a native subagent instead of a platform delegate. The first call launches no CLI for these slots and returns one descriptor per slot with `slot` (logical target), `state: "native"`, `platform`, `promptPath`, `replyPath`, `attempt` (`<physical slot>#<nonce>`), `cwd`, `launchAs` and, when configured, `model` and `effort`.
+A review or `delegate run` voice whose platform equals the session host runs as a native subagent instead of a platform delegate. The first call launches no CLI for these slots and returns one descriptor per slot with `slot` (logical target), `attempt` (`<physical slot>#<nonce>`), `cwd`, `launchAs` (which holds any configured model and effort), `promptPath` and `replyPath`.
 
 On `native-pending`:
 

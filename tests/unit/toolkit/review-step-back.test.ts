@@ -54,6 +54,9 @@ const withOrigin = () => {
   });
 };
 
+const countsOf = (value: unknown) =>
+  narrow(value, withFields({ counts: text })).counts;
+
 test("origin: the round-2 prompt asks for it and findings.json and the summary carry the reply value", async () => {
   const f = await fixture();
 
@@ -85,7 +88,7 @@ test("origin: the round-2 prompt asks for it and findings.json and the summary c
       failed: 0,
     },
   });
-  assert.match(second.output.summary, /, 1 fix-induced/u);
+  assert.match(countsOf(second.value), /, 1 fix-induced/u);
   assert.ok(
     promptsOf(f)
       .slice(before)
@@ -192,16 +195,6 @@ const acceptAll = async (f: ReviewFixture, ids: readonly string[]) => {
   }
 };
 
-const itemsOf = (f: ReviewFixture, round: number) =>
-  narrow(
-    f.read(round, "findings.json"),
-    withFields({
-      findings: listOf(withFields({ id: text, severity: text, defect: text })),
-    })
-  ).findings.map(
-    (finding) => `${finding.id} ${finding.severity}: ${finding.defect}`
-  );
-
 test("hot units are named with streak and byte delta within the bound", async () => {
   const f = await fixture();
 
@@ -250,10 +243,10 @@ test("hot units are named with streak and byte delta within the bound", async ()
     JSON.stringify(units)
   );
   assert.ok(
-    second.output.summary.includes(
-      `; 2 hot units: T1 ×1 +${t1.delta} B, T2 ×1 +${t2.delta} B; first 2: ${itemsOf(f, 2).join("; ")}`
+    countsOf(second.value).includes(
+      `; 2 hot units: T1 ×1 +${t1.delta} B, T2 ×1 +${t2.delta} B`
     ),
-    second.output.summary
+    countsOf(second.value)
   );
 });
 
@@ -269,10 +262,8 @@ test("a hot spec unit names its streak alone", async () => {
   const second = await f.call();
   assert.equal(second.exit, 0);
   assert.ok(
-    second.output.summary.includes(
-      `; 1 hot unit: spec:REQ-1 ×1; first 1: ${itemsOf(f, 2).join("; ")}`
-    ),
-    second.output.summary
+    countsOf(second.value).includes(`; 1 hot unit: spec:REQ-1 ×1`),
+    countsOf(second.value)
   );
   assert.equal(
     defined(
@@ -365,7 +356,7 @@ const churned = async () => {
     );
     const result = await f.call();
     assert.equal(result.exit, 0, JSON.stringify(result.output));
-    ({ summary } = result.output);
+    summary = countsOf(result.value);
 
     if (round < DEFECTS.length) {
       await acceptAll(f, [`R${round}-F001`]);
@@ -443,7 +434,7 @@ test("step-back: a round of mostly fix-induced findings is marked from round 2 b
     units: [],
     fixInduced: [2, 2],
   });
-  assert.match(second.output.summary, /; step-back due: fix-induced 2 of 2/u);
+  assert.match(countsOf(second.value), /; step-back due: fix-induced 2 of 2/u);
   assert.deepEqual(
     rulingsOf(f, 2).map((entry) => entry.key),
     [
@@ -475,7 +466,7 @@ const recurredMust = async (
   const second = await f.call();
   assert.equal(second.exit, 0, JSON.stringify(second.output));
 
-  return { f, summary: second.output.summary };
+  return { f, summary: countsOf(second.value) };
 };
 
 test("step-back: a MUST that recurs after an accepted MUST marks round 2 and gates its accepted rulings", async () => {

@@ -6,10 +6,9 @@ import { describe, it } from "node:test";
 import { foldLedger } from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
 import { rowsOf } from "../../../skills/dispatch/scripts/toolkit/records.ts";
 import {
-  defined,
   flag,
+  narrow,
   listOf,
-  parseJson,
   text,
   withFields,
 } from "../../helpers/guards.ts";
@@ -440,10 +439,10 @@ describe("worktree deliver records on the Git model", () => {
       const source = await w.git(w.integration, "rev-parse", "HEAD");
       const before = await callerState(w);
 
-      const { summary } = await w.deliverCli();
+      const { value: printed } = await w.deliverCli();
 
-      const first = parseJson(
-        defined(summary, "delivery"),
+      const first = narrow(
+        printed,
         withFields({
           commit: text,
           committed: flag,
@@ -536,14 +535,14 @@ describe("worktree close", () => {
     const f = sessionFixture({ memory: true });
 
     const close = async () => {
-      const { output } = await expectCall(f, 0, [
+      const { value } = await expectCall(f, 0, [
         "worktree",
         "close",
         "--reason",
         "stop",
       ]);
 
-      return output.summary;
+      return JSON.stringify(value);
     };
 
     const kinds = () =>

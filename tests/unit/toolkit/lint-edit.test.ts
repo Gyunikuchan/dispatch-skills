@@ -92,7 +92,7 @@ const fixture = async () => {
     } = await callTool(f, [...action, "--edit", fieldsFile]);
 
     const value =
-      (output.path ?? "") === ""
+      raw === null
         ? undefined
         : narrow(
             raw,
@@ -166,10 +166,6 @@ test("a lint edit records its explicit baseline and the next edit derives it", a
     before,
     after,
   });
-  assert.match(
-    first.summary,
-    new RegExp(`; edit seq ${defined(stored).seq} appended`, "u")
-  );
 
   const next = write("Second change");
   const second = await run(FIELDS);
@@ -227,10 +223,6 @@ test("a lint edit retry returns the stored seq only for matching fields and base
       ...first.value.edit,
       deduped: true,
     });
-    assert.match(
-      retry.summary,
-      new RegExp(`; edit seq ${first.value.edit.seq} deduped`, "u")
-    );
   }
 
   for (const change of [

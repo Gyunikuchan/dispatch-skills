@@ -40,6 +40,7 @@ import {
 } from "../../helpers/review-fixture.ts";
 import type { ReviewFixture } from "../../helpers/review-fixture.ts";
 import { saveRound } from "../../helpers/review-round.ts";
+import { findingsJsonOf } from "../../helpers/session-results.ts";
 import {
   readRound,
   targetSlots,
@@ -548,7 +549,7 @@ for (const kind of ["plan", "code"] as const) {
     const resultValue = narrow(
       result.value,
       withFields({
-        path: text,
+        counts: text,
         unresolvedLoci: listOf(withFields({ id: text, locus: text })),
       })
     );
@@ -557,22 +558,13 @@ for (const kind of ["plan", "code"] as const) {
       { id: "R1-F003", locus: marked },
       { id: "R1-F001", locus: marked },
     ]);
-    assert.match(result.output.summary, /, 2 unresolved loci/u);
-    assert.ok(
-      result.output.summary.includes(
-        `first 3: R1-F003 MUST: ${
-          marked
-        } — Writes get lost; R1-F001 CONSIDER: ${
-          marked
-        } — Naming drifts here; R1-F002 MUST: Retries never stop`
-      ),
-      result.output.summary
-    );
+    assert.match(resultValue.counts, /, 2 unresolved loci/u);
 
-    const roundDir = path.dirname(resultValue.path);
+    const findingsJson = findingsJsonOf(f.session, result.value);
+    const roundDir = path.dirname(findingsJson);
 
     const saved = readJson(
-      resultValue.path,
+      findingsJson,
       withFields({
         findings: listOf(withFields({ id: text, locus: text, scope: text })),
         failed: listOf(jsonObject),
@@ -631,7 +623,7 @@ test("a loose locus that repeats in a later round links to no earlier finding", 
   assert.equal(second.exit, 0);
 
   const [finding] = readJson(
-    narrow(second.value, withFields({ path: text })).path,
+    findingsJsonOf(f.session, second.value),
     withFields({
       findings: listOf(
         withFields({ recurrence: anything, unresolved: anything })
@@ -863,7 +855,18 @@ test("round summary keeps the whole review ID until the byte cap leaves no room,
       });
     };
 
-    scriptDelegate(f, () => CLEAN);
+    // Long unmatched loci push the result past the printed limit, so the summary prints.
+    scriptDelegate(
+      f,
+      oneReviewer(
+        replyOf(
+          ...[1, 2, 3, 4].map(
+            (i) =>
+              [`§ Missing ${i} ${"x".repeat(600)}`, "Gap", "SHOULD"] as const
+          )
+        )
+      )
+    );
     const result = await f.call("code", target, "low");
     assert.equal(result.exit, 0, JSON.stringify(result.output));
     const { review } = narrow(result.value, withFields({ review: text }));
@@ -952,11 +955,8 @@ test("a review round passes its wrap-up policy to the voices and saves their rec
   assert.ok(Object.values(wrapUps).every((records) => records.length === 1));
 });
 
-const lintValue = (result: { output: { path?: string | null } }) =>
-  readJson(
-    defined(result.output.path),
-    withFields({ lintWarnings: optional(listOf(text)) })
-  );
+const lintValue = (result: { value: unknown }) =>
+  narrow(result.value, withFields({ lintWarnings: optional(listOf(text)) }));
 
 test("review run returns every lint warning with the round that it starts or supersedes, native-pending included", async () => {
   for (const native of [false, true]) {
@@ -987,7 +987,6 @@ test("review run returns every lint warning with the round that it starts or sup
 
     for (const code of ["missing-seams", "missing-section"]) {
       assert.ok(lines.some((line) => line.includes(` ${code}: `)));
-      assert.ok(moved.output.summary.includes(code), code);
     }
   }
 });

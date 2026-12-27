@@ -39,6 +39,7 @@ const delegateValueCheck = withFields({
   answers: optional(listOf(answerCheck)),
   failed: optional(listOf(withFields({ cls: text }))),
   cliWave: optional(text),
+  note: optional(text),
   native: optional(
     listOf(
       withFields({
@@ -94,17 +95,11 @@ const fixture = (native = false) => {
       args.push("--host", hostFor());
     }
 
-    const { exit, output } = await callTool(f, [
-      "delegate",
-      "run",
-      question,
-      ...args,
-    ]);
-
-    const raw: unknown =
-      (output.path ?? "").length > 0
-        ? JSON.parse(fs.readFileSync(defined(output.path), "utf-8"))
-        : null;
+    const {
+      exit,
+      output,
+      value: raw,
+    } = await callTool(f, ["delegate", "run", question, ...args]);
 
     return {
       exit,
@@ -167,7 +162,6 @@ test("delegate run returns sanitized source answers and launches a new completed
       text: "Useful answer &lt;!--visible--&gt;",
     },
   ]);
-  assert.match(first.output.summary, /^delegate: 1 answers, 0 failed$/u);
   const callResult = await f.call();
 
   assert.equal(callResult.exit, 0);
@@ -304,11 +298,18 @@ test("delegate run promotes native replies before publishing answers", async () 
   const pending = await f.call();
   assert.equal(pending.exit, 4);
   assert.equal(pending.output.reason, "native-pending");
-  assert.ok(
-    pending.output.summary.includes("launch: model answer, effort high")
-  );
   const native = pending.value.native?.[0];
   assert.ok(native);
+  assert.match(JSON.stringify(native), /launch: model answer, effort high/u);
+  assert.match(pending.value.note ?? "", /to its `replyPath`/u);
+  assert.deepEqual(Object.keys(native).toSorted(), [
+    "attempt",
+    "cwd",
+    "launchAs",
+    "promptPath",
+    "replyPath",
+    "slot",
+  ]);
   const prompt = fs.readFileSync(native.promptPath, "utf-8");
   assert.match(prompt, /Why does this work\?/u);
   assert.ok(
@@ -370,12 +371,10 @@ test("delegate run follows native-first launch wave consume order with a cli slo
   assert.equal(launched.value.cliWave, "pending");
   assert.equal(launched.value.native?.length, 1);
   assert.equal(f.launches.length, 0);
-  assert.match(launched.output.summary, /start the CLI wave/u);
   const waved = await f.call(...pins);
   assert.equal(waved.output.reason, "native-pending");
   assert.equal(waved.value.cliWave, "done");
   assert.ok(f.launches.some((launch) => launch.platform === "agy"));
-  assert.match(waved.output.summary, /rerun to consume/u);
 
   const wavedReplyPath = waved.value.native?.[0]?.replyPath;
   fs.writeFileSync(defined(wavedReplyPath), "Native answer");
@@ -413,12 +412,8 @@ test("delegate run attributes reserve and cross-platform native answers to their
     let result = await f.call();
     let directory: string;
 
-    const note =
-      /; fallback claude\[0\]: reserve took over from target \(unavailable\)/u;
-
     if (native) {
       assert.equal(result.output.reason, "native-pending");
-      assert.match(result.output.summary, note);
       const pending = result.value.native?.[0];
       assert.ok(pending);
       directory = path.dirname(path.dirname(pending.promptPath));
@@ -433,7 +428,6 @@ test("delegate run attributes reserve and cross-platform native answers to their
 
     assert.equal(result.exit, 0);
     const platform = native ? "codex" : "copilot";
-    assert.match(result.output.summary, note);
     assert.deepEqual(result.value.fallbacks, [
       {
         slot: "claude[0]",
@@ -531,10 +525,6 @@ test("delegate summary reports underfill for native-only platforms excluded for 
     resolved: 1,
     excluded: ["copilot"],
   });
-  assert.equal(
-    result.output.summary,
-    "delegate: 1 answers, 0 failed; underfill 1/1 targets, host claude, excluded native-only: copilot"
-  );
 
   writeConfig(f, {
     copilot: {

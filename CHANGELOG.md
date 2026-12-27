@@ -8,6 +8,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 Finish any open session on the version that started it.
 
+- Sessions hold far fewer files and your agent spends fewer reads: a small tool result is now printed in the reply instead of saved to a file, and a check run keeps one log per command, with no JSON copy or index.
 - A session without a plan now shows whether it has a spec and whether you confirmed it, and your agent keeps the spec current with what you decide later, dropped scope included.
 - Agents lose fewer turns to refused calls: `--help` after any action and a bare `help` print help, and no tool action needs `--host`.
 - **Breaking:** A session continues on another platform after one `session reactivate` there, which is now required: a tool action refuses a `--host` that names another platform, and host-dependent actions stop when only other platforms are detected.

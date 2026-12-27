@@ -3,6 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 
+import { isRecord } from "../../../skills/dispatch/scripts/lib/json.ts";
 import { SUMMARY_MAX_BYTES } from "../../../skills/dispatch/scripts/toolkit/output.ts";
 import {
   anything,
@@ -23,7 +24,12 @@ import {
   fixture,
   reviewConfig,
 } from "../../helpers/review-fixture.ts";
-import { callTool, expectCall } from "../../helpers/session-call.ts";
+import {
+  callTool,
+  expectCall,
+  resultFiles,
+} from "../../helpers/session-call.ts";
+import { findingsJsonOf } from "../../helpers/session-results.ts";
 
 const SavedRound = withFields({
   generation: numeric,
@@ -159,7 +165,7 @@ test("standalone review targets accept spec overrides and stable Git snapshots",
     target: string,
     spec: string | null = "mission.spec.md"
   ) => {
-    const { exit, output } = await callTool(f, [
+    const { exit, output, value } = await callTool(f, [
       "review",
       "run",
       target,
@@ -175,10 +181,7 @@ test("standalone review targets accept spec overrides and stable Git snapshots",
     return {
       exit,
       output,
-      value:
-        (output.path ?? "").length > 0
-          ? readJson(defined(output.path), anything)
-          : null,
+      value,
     };
   };
 
@@ -200,7 +203,7 @@ test("standalone review targets accept spec overrides and stable Git snapshots",
 
     const done = await call(kind, target, spec);
     assert.equal(done.exit, 0, JSON.stringify(done));
-    const donePath = narrow(done.value, withFields({ path: text })).path;
+    const donePath = findingsJsonOf(f.session, done.value);
     assert.deepEqual(
       readJson(donePath, withFields({ findings: listOf(anything) })).findings,
       []
@@ -215,9 +218,13 @@ test("standalone review targets accept spec overrides and stable Git snapshots",
   );
 
   f.artifact("strategy.design.context.md", CONTEXT_MAP);
+  const results = resultFiles(f.session);
   const pending = await call("design", design);
-  assert.ok(
-    pending.output.summary.includes("launch: model native, effort high")
+  assert.deepEqual([pending.output.path, pending.output.summary], [null, ""]);
+  assert.deepEqual(resultFiles(f.session), results);
+  assert.match(
+    JSON.stringify(pending.value),
+    /launch: model native, effort high/u
   );
   await finish(pending, "design", design, f.spec);
 
@@ -461,11 +468,11 @@ test("standalone Git reviews survive invalid or missing bound plans", async () =
         `${state} ${target} ${result.output.summary}`
       );
 
-      const resultPath = narrow(result.value, withFields({ path: text })).path;
-
       assert.deepEqual(
-        readJson(resultPath, withFields({ findings: listOf(anything) }))
-          .findings,
+        readJson(
+          findingsJsonOf(f.session, result.value),
+          withFields({ findings: listOf(anything) })
+        ).findings,
         []
       );
     }
@@ -545,6 +552,14 @@ test("review native-pending summary lists distinct summaryLaunch items within th
   assert.equal(exit, 4);
   assert.equal(output.reason, "native-pending");
   assert.equal(value.pending.length, 7);
+  assert.deepEqual(Object.keys(narrow(value.pending[0], isRecord)).toSorted(), [
+    "attempt",
+    "cwd",
+    "launchAs",
+    "promptPath",
+    "replyPath",
+    "slot",
+  ]);
   const { summary } = output;
   assert.ok(
     Buffer.byteLength(summary, "utf-8") <= SUMMARY_MAX_BYTES,

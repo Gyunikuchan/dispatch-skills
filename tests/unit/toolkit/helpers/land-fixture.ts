@@ -2,7 +2,6 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 
-import { parseJson } from "../../../../skills/dispatch/scripts/lib/json.ts";
 import { foldLedger } from "../../../../skills/dispatch/scripts/toolkit/ledger.ts";
 import { rowsOf } from "../../../../skills/dispatch/scripts/toolkit/records.ts";
 import { addCriterion, FILE_PLAN } from "../../../helpers/artifacts.ts";
@@ -18,24 +17,6 @@ import {
 import { createdPath } from "../../../helpers/session-results.ts";
 import type { CheckRepo } from "./check-fixture.ts";
 
-const landSummary = withFields({
-  tasks: listOf(
-    withFields({
-      task: text,
-      launch: numeric,
-      steps: withFields({ submit: text, integrate: text }),
-      commit: text,
-    })
-  ),
-  check: text,
-});
-
-export const summaryOf = (envelope: { summary: string }) => {
-  const { tasks, check } = narrow(parseJson(envelope.summary), landSummary);
-
-  return { tasks, check, only: defined(tasks[0]) };
-};
-
 export const landValue = withFields({
   tasks: listOf(
     withFields({
@@ -49,11 +30,17 @@ export const landValue = withFields({
     withFields({
       executed: numeric,
       reused: numeric,
-      failed: listOf(text),
-      checks: listOf(withFields({ command: text })),
+      failed: listOf(withFields({ command: text })),
+      checks: numeric,
     })
   ),
 });
+
+export const summaryOf = (reply: { value: unknown }) => {
+  const { tasks, check } = narrow(reply.value, landValue);
+
+  return { tasks, check, only: defined(tasks[0]) };
+};
 
 export const exited = async (r: CheckRepo, args: string[]) => {
   const { exit } = await r.run(args);

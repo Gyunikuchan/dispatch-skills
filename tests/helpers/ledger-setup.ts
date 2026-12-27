@@ -198,7 +198,7 @@ export const checkEvidence = (
   before: tree,
   after: tree,
   exit: 0,
-  path: ".state/evidence/run-0.json",
+  path: ".state/evidence/run-0.log",
   ...over,
 });
 
@@ -224,7 +224,7 @@ export const recordPlanChecks = async (
       continue;
     }
 
-    const file = `.state/evidence/${run}-${index}.json`;
+    const file = `.state/evidence/${run}-${index}.log`;
 
     const data = checkEvidence(command, tree, {
       exit: exits[command] ?? 0,

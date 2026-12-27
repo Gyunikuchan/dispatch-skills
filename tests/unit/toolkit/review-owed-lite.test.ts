@@ -91,10 +91,6 @@ test("review run reports an earlier accepted round that has no lite note as skip
       "u"
     )
   );
-  assert.match(
-    result.output.summary,
-    /^warning: fix-review-lite skipped for /u
-  );
 
   // A clean round has no findings hint to keep, so the hint names the skip and prescribes no lint run.
   const hint = defined(result.output.hint);
@@ -219,7 +215,6 @@ test("review run on an earlier round the brief cannot render adds a warning and 
       "u"
     )
   );
-  assert.match(result.output.summary, /^warning: .*round 1 of/u);
 });
 
 const resumeReason = async (f: ReviewFixture) => {

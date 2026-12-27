@@ -22,6 +22,7 @@ import {
 } from "../helpers/guards.ts";
 import { integrationDir, noOpVerification } from "../helpers/ledger-setup.ts";
 import { CLEAN } from "../helpers/review-fixture.ts";
+import { findingsJsonOf } from "../helpers/session-results.ts";
 import { writeStory } from "../helpers/story.ts";
 import { fixture } from "./helpers/e2e.ts";
 import { processReply } from "./helpers/repo-cli.ts";
@@ -143,7 +144,7 @@ test("a session goes from init to one caller commit and its report through the p
 
     assert.equal(result.skipped, undefined);
 
-    return readJson(narrow(defined(result.path), text), replyGuard);
+    return readJson(findingsJsonOf(session, result), replyGuard);
   };
 
   const reviewed = await review(["work.plan.md", "--kind", "plan"]);

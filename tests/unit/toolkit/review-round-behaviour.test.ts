@@ -14,6 +14,7 @@ import {
   defined,
   listOf,
   narrow,
+  optional,
   numeric,
   jsonObject,
   readJson,
@@ -41,6 +42,8 @@ import {
 } from "../../helpers/review-fixture.ts";
 import type { ReviewFixture } from "../../helpers/review-fixture.ts";
 import { expectCall } from "../../helpers/session-call.ts";
+import { findingsJsonOf } from "../../helpers/session-results.ts";
+import { oneReviewer } from "./helpers/review-rounds.ts";
 import { leaseNames, patchManifest } from "./helpers/session.ts";
 
 test("a round saves one finding with both sources and the next prompt lists its ruling as settled", async () => {
@@ -68,7 +71,10 @@ test("a round saves one finding with both sources and the next prompt lists its 
     ),
     reviewedSource
   );
-  assert.match(first.output.summary, /round 1\/2: .*1 SHOULD/u);
+  assert.match(
+    narrow(first.value, withFields({ counts: text })).counts,
+    /1 SHOULD/u
+  );
   await f.add("ruling", {
     subject: "review:plan-work.plan:R1-F001",
     ruling: "accepted",
@@ -100,6 +106,7 @@ test("a plan review is refused at an unapproved level and skipped at a zero-roun
   const low = await f.call("plan", f.plan, "low");
 
   assert.equal(low.exit, 0);
+  assert.deepEqual(low.value, { skipped: true, level: "low" });
   assert.equal(f.launches.length, 0);
   assert.equal(fs.existsSync(path.join(f.directory, "round-1")), false);
 });
@@ -362,7 +369,7 @@ test("a task review prompt carries the spec intent and the raw task section, and
   );
 
   const { findings } = readJson(
-    narrow(result.value, withFields({ path: text })).path,
+    findingsJsonOf(f.session, result.value),
     withFields({ findings: listOf(withFields({ locus: text })) })
   );
 
@@ -600,11 +607,6 @@ test("review native-pending and resumed final results report and retain underfil
     underfilled
   );
 
-  const notice =
-    /; underfill 2\/2 targets, host codex, excluded native-only: copilot[;,]/u;
-
-  assert.match(pending.output.summary, notice);
-
   // The resumed run keeps the roster that it started with, so this change must not reach it.
   reviewConfig(f, {
     platforms: {
@@ -626,7 +628,6 @@ test("review native-pending and resumed final results report and retain underfil
     narrow(done.value, withFields({ underfill: anything })).underfill,
     underfilled
   );
-  assert.match(done.output.summary, notice);
 });
 
 test("review run summary lists first findings by severity", async () => {
@@ -641,7 +642,8 @@ test("review run summary lists first findings by severity", async () => {
   const finding = (severity: keyof typeof rating, i: number) => ({
     ...rating[severity],
     tag: "reliability",
-    locus: `§ Work ${i}`,
+    // Loci long enough to push the result past the printed limit, so the summary prints.
+    locus: `Loose – ${i} – ${"x".repeat(400)}`,
     defect: `${severity} defect ${i}`,
     proposedFix: `Fix defect ${i}`,
   });
@@ -657,9 +659,11 @@ test("review run summary lists first findings by severity", async () => {
   ];
 
   const text = JSON.stringify({ status: "FINDINGS", findings });
-  scriptDelegate(f, () => text);
+  // Unmatched loci do not merge across reviewers, so one reviewer answers.
+  scriptDelegate(f, oneReviewer(text));
   const first = await f.call();
   assert.equal(first.exit, 0, JSON.stringify(first));
+  assert.notEqual(first.output.path, null, JSON.stringify(first.value));
   assert.match(
     first.output.summary,
     /round 1\/2: 2 MUST, 3 SHOULD, 2 CONSIDER, /u
@@ -717,11 +721,6 @@ test("findings file: completed review writes raw Markdown and a JSON template be
 
   assert.equal(resultValue.findingsFile, findingsFile);
   assert.equal(resultValue.rulingsFile, rulingsFile);
-  assert.ok(
-    result.output.summary.includes(
-      `; findings ${findingsFile}; rulings ${rulingsFile}`
-    )
-  );
 
   const markdown = fs.readFileSync(path.join(f.session, findingsFile), "utf-8");
 
@@ -975,7 +974,8 @@ const designRound = async (
   assert.equal(result.exit, 0, JSON.stringify(result.output));
 
   return {
-    summary: result.output.summary,
+    warning: narrow(result.value, withFields({ warning: optional(text) }))
+      .warning,
     prompt: fs.readFileSync(defined(f.launches[0]).request.promptPath, "utf-8"),
   };
 };
@@ -995,13 +995,13 @@ test("review prompts attach the pinned design increment and omit it when the pla
 });
 
 test("a code review whose pinned design is gone still runs and warns that its reviewers lack the design", async () => {
-  const { summary, prompt } = await designRound(true, false, (root) => {
+  const { warning, prompt } = await designRound(true, false, (root) => {
     fs.rmSync(path.join(root, "strategy.design.md"));
   });
 
   assert.match(
-    summary,
-    /^warning: pinned design strategy\.design\.md cannot be read; the reviewers get no design context for I01; /u
+    defined(warning),
+    /^pinned design strategy\.design\.md cannot be read; the reviewers get no design context for I01/u
   );
   assert.doesNotMatch(prompt, /Approved technical-design context/u);
 });
@@ -1107,7 +1107,10 @@ test("review run leaves contrived low-impact findings out of the adjudicated set
     narrow(result.value, withFields({ findingsCount: numeric })).findingsCount,
     3
   );
-  assert.match(result.output.summary, /, 2 omitted[,;]/u);
+  assert.match(
+    narrow(result.value, withFields({ counts: text })).counts,
+    /, 2 omitted[,;]/u
+  );
 });
 
 test("review run settles a slot whose reply finding carries an extra key and warns with the key count", async () => {
@@ -1165,10 +1168,6 @@ test("review run settles a slot whose reply finding carries an extra key and war
   );
 
   assert.deepEqual(warnings, saved.warnings);
-  assert.match(
-    result.output.summary,
-    /; warnings: \S+: 1 unknown finding key/u
-  );
 });
 
 const finding = (impact: string, trigger: string) =>

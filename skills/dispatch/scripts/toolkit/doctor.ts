@@ -287,7 +287,7 @@ export const doctorRun = async ({
       ? { ok: true as const }
       : { ok: false as const, reason: value.reason, exit: 0 as const }),
     value,
-    summary: JSON.stringify(value),
+    summary: `level ${value.level}; ${value.reason ?? "no fault"}`,
     ...(fold && { postFold: fold }),
   };
 };

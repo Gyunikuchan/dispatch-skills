@@ -411,20 +411,20 @@ const creditedOf = (brief: string) =>
   /recorded pass on this exact tree[^:]*: (?<list>[^\n]+)\./u.exec(brief)
     ?.groups?.["list"];
 
-test("a recorded pass on the exact clean tree is credited with its evidence path, newest per command, and a command the plan does not list earns no credit", async () => {
+test("a recorded pass on the exact clean tree is credited with its log path, newest per command, and a command the plan does not list earns no credit", async () => {
   const f = sessionFixture({ memory: true });
 
   await bindPlan(f, PLAN);
-  await recordEvidence(f, TEST_COMMAND, ".state/evidence/one-old.json");
-  await recordEvidence(f, TEST_COMMAND, ".state/evidence/one-new.json");
-  await recordEvidence(f, "node unlisted.js", ".state/evidence/two.json");
+  await recordEvidence(f, TEST_COMMAND, ".state/evidence/one-old.log");
+  await recordEvidence(f, TEST_COMMAND, ".state/evidence/one-new.log");
+  await recordEvidence(f, "node unlisted.js", ".state/evidence/two.log");
 
   const { exit, brief } = await render(f, values(f));
 
   assert.equal(exit, 0);
   assert.equal(
     creditedOf(brief),
-    `${TEST_COMMAND} .state/evidence/one-new.json`
+    `${TEST_COMMAND} .state/evidence/one-new.log`
   );
   assert.doesNotMatch(brief, /one-old|No check has a recorded pass/u);
 });
@@ -448,7 +448,7 @@ test("no credit for a failed run, another command, a dirty run, a moving tree or
     const f = sessionFixture({ memory: true });
 
     await bindPlan(f, PLAN);
-    await recordEvidence(f, TEST_COMMAND, ".state/evidence/one.json", over);
+    await recordEvidence(f, TEST_COMMAND, ".state/evidence/one.log", over);
     stubGit(f, world);
 
     const { exit, brief, reply } = await render(f, values(f));
@@ -466,7 +466,7 @@ test("a partly credited plan gives no credit warning", async () => {
   const f = sessionFixture({ memory: true });
 
   await bindPlan(f, PLAN);
-  await recordEvidence(f, TEST_COMMAND, ".state/evidence/one.json");
+  await recordEvidence(f, TEST_COMMAND, ".state/evidence/one.log");
 
   const run = await render(f, values(f));
 
@@ -510,7 +510,7 @@ test("a failing tree read credits nothing and warns without refusing", async () 
   const failing = sessionFixture({ memory: true });
 
   await bindPlan(failing, PLAN);
-  await recordEvidence(failing, TEST_COMMAND, ".state/evidence/one.json");
+  await recordEvidence(failing, TEST_COMMAND, ".state/evidence/one.log");
 
   failing.deps.run = async (argv) => {
     await Promise.resolve();

@@ -583,7 +583,6 @@ test("a bind returns every lint warning, and no key for a clean plan", async () 
 
     for (const code of codes) {
       assert.ok(lines.includes(` ${code}: `), code);
-      assert.ok(result.output.summary.includes(code), code);
     }
   }
 });
@@ -592,7 +591,7 @@ test("ledger append stores a phase that the toolkit writes with a repair warning
   const f = sessionFixture({ memory: true });
 
   const append = async (phase: string, data: JsonObject) => {
-    const { output } = await expectCall(f, 0, [
+    const { value } = await expectCall(f, 0, [
       "ledger",
       "append",
       f.artifact(
@@ -605,7 +604,7 @@ test("ledger append stores a phase that the toolkit writes with a repair warning
       ),
     ]);
 
-    return output.summary;
+    return JSON.stringify(value);
   };
 
   const commit = "a".repeat(40);

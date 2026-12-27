@@ -39,8 +39,8 @@ const writeTo = async (
   fs.writeFileSync(path.join(r.session, wtPath, file), content);
 };
 
-const commandsOf = (value: unknown) =>
-  narrow(defined(value), landValue).check?.checks.map((row) => row.command);
+const checksOf = (value: unknown) =>
+  narrow(defined(value), landValue).check?.checks;
 
 const PLAN_COMMANDS = [
   'node -e "process.exit(0)"',
@@ -74,10 +74,10 @@ describe("worktree land across tasks", () => {
         ["T2", 1, { submit: "done", integrate: "done" }],
       ]
     );
-    assert.deepEqual(commandsOf(both.value), PLAN_COMMANDS);
-    assert.equal(summaryOf(both.output).check, "2 passed");
+    assert.deepEqual(checksOf(both.value), PLAN_COMMANDS.length);
+    assert.equal(summaryOf(both).check?.checks, 2);
     assert.deepEqual(
-      summaryOf(both.output).tasks.map((row) => row.task),
+      summaryOf(both).tasks.map((row) => row.task),
       ["T1", "T2"]
     );
     assert.equal(
@@ -114,7 +114,7 @@ describe("worktree land across tasks", () => {
     assert.equal(first.output.ok, false);
     assert.equal(first.output.reason, "conflict");
     assert.equal(first.output.step, "integrate");
-    assert.match(first.output.summary, /\bT2\b/u);
+    assert.equal(narrow(first.value, withFields({ task: text })).task, "T2");
     assert.deepEqual(
       doneRows(r).map((row) => row.data.task),
       ["T1"]
@@ -135,6 +135,6 @@ describe("worktree land across tasks", () => {
         { submit: "skipped", integrate: "skipped" },
       ]
     );
-    assert.deepEqual(commandsOf(resumed.value), PLAN_COMMANDS);
+    assert.deepEqual(checksOf(resumed.value), PLAN_COMMANDS.length);
   });
 });

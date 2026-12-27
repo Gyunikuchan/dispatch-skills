@@ -104,13 +104,6 @@ const okResult = (value: unknown = {}) => ({
   value,
 });
 
-const checkResult = (tree: string, extra: JsonObject = {}) =>
-  okResult({
-    checks: [
-      { tree, clean: true, before: tree, after: tree, exit: 0, ...extra },
-    ],
-  });
-
 const NO_MANIFEST: Manifest = {
   schemaVersion: 1,
   folderName: "S",
@@ -539,7 +532,7 @@ const landed = async (plan?: string) => {
           before: COMMIT_B,
           after: COMMIT_B,
           exit: 0,
-          path: ".state/evidence/ev.json",
+          path: ".state/evidence/ev.log",
           ...extra,
         },
       ]);
@@ -883,44 +876,29 @@ describe("stepHint state machine and router hint envelope", () => {
     const l = await landed();
     const other = "d".repeat(40);
 
-    const check = (...args: Parameters<typeof checkResult>) =>
-      l.hint("check run", checkResult(...args));
+    assert.equal(l.hint(), undefined, "no evidence");
 
-    assert.equal(check(COMMIT_B), undefined, "no evidence");
-
-    for (const extra of [
-      { exit: 1 },
-      { clean: false },
-      { after: COMMIT_C },
-      { tree: other, before: other, after: other },
-    ]) {
+    for (const extra of [{ exit: 1 }, { clean: false }, { after: COMMIT_C }]) {
       await l.evidence(extra);
-      assert.equal(check(COMMIT_B), undefined, JSON.stringify(extra));
+      assert.equal(l.hint(), undefined, JSON.stringify(extra));
     }
 
     await l.evidence();
-    assert.equal(check(COMMIT_B), LAND("T2"));
+    assert.equal(l.hint(), LAND("T2"));
 
-    assert.equal(check(COMMIT_C), undefined);
-    assert.equal(check(COMMIT_B, { clean: false }), undefined);
-    assert.equal(check(COMMIT_B, { after: COMMIT_C }), undefined);
+    // A newer record of another command shows that the live tree moved on.
+    await l.evidence({
+      command: "node --version",
+      tree: other,
+      before: other,
+      after: other,
+    });
     assert.equal(l.hint(), undefined);
-
-    // `worktree land` carries its check run under `check`.
-    const land = (tree: string) =>
-      l.hint(
-        "worktree land",
-        okResult({ task: "T1", check: checkResult(tree).value })
-      );
-
-    assert.equal(land(COMMIT_B), LAND("T2"));
-    assert.equal(land(other), undefined);
-    assert.equal(l.hint("worktree land"), undefined);
   });
 
   test("a fix or a caller sync after the pass asks for a new pass on the same tree", async () => {
     const l = await landed();
-    const check = () => l.hint("check run", checkResult(COMMIT_B));
+    const check = () => l.hint();
 
     await l.evidence();
     assert.equal(check(), LAND("T2"));
@@ -950,10 +928,10 @@ describe("stepHint state machine and router hint envelope", () => {
     );
 
     await two.evidence();
-    assert.equal(two.hint("check run", checkResult(COMMIT_B)), undefined);
+    assert.equal(two.hint(), undefined);
 
     await two.evidence({ command: "node --version" });
-    assert.equal(two.hint("check run", checkResult(COMMIT_B)), LAND("T2"));
+    assert.equal(two.hint(), LAND("T2"));
 
     const none = await landed(
       PLAN_SOURCE.replace(

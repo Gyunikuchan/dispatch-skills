@@ -1296,7 +1296,9 @@ export const statusShow = async (ctx: HandlerContext) => {
     return {
       ok: true as const,
       ...result,
-      summary: JSON.stringify(result.value),
+      summary: [result.value.reason, result.value.action]
+        .filter(Boolean)
+        .join("; "),
     };
   }
 
@@ -1313,7 +1315,7 @@ export const statusShow = async (ctx: HandlerContext) => {
   return {
     ok: true as const,
     value,
-    summary: JSON.stringify(value),
+    summary: `level ${value.level ?? "unset"}`,
     postFold: fold,
   };
 };

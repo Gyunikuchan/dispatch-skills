@@ -47,7 +47,7 @@ A retained agent is continued only for an immediate follow-up in the stage it wo
 Each chat stores its primary session under `.scratch/dispatch-skills/<folder>/`:
 
 - **Top level:** `session.db` (tool records; see [Inspect a session database](troubleshooting.md#inspect-a-session-database)) and human deliverables (specs, designs, plans, walkthroughs, reports, and optional `diagnostics.md`).
-- **`.state/`:** Tool internals (prompts, logs, and `.state/evidence/` with `index.json`, the latest passing evidence per check command) and `.state/scratch/` for helper scripts, intermediate data, and backups.
+- **`.state/`:** Tool internals (prompts, check logs in `.state/evidence/`, large tool results) and `.state/scratch/` for helper scripts, intermediate data, and backups.
 - **Continuity:** Continuing in the same chat reuses the session folder; design runs link separate increment sessions from the primary design session. On every host, each increment runs in a child orchestrator that gets the parent's model by the host's rule (Claude Code inherits model and effort; the other hosts set them explicitly, and Antigravity maps only `Model`); a child that cannot launch agents returns `blocked` and the parent runs that increment itself.
 
 ## What Dispatch verifies

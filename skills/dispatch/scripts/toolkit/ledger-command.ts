@@ -111,9 +111,14 @@ export const ledgerAppend = async ({
   const warnings = [...appended.warnings, ...repairWarnings];
   const deduped = results.every((row) => row.deduped);
 
+  const verification = isPhase(stored, "integrate", "verification")
+    ? stored.data.outcome
+    : undefined;
+
   const value = {
     seq: stored.seq,
     deduped,
+    ...(verification !== undefined && { outcome: verification }),
     ...(Array.isArray(input) && { count: items.length, results }),
     ...(warnings.length > 0 && { warnings }),
     ...(lintWarnings.length > 0 && { lintWarnings }),
@@ -126,9 +131,8 @@ export const ledgerAppend = async ({
       })`
     : `seq ${stored.seq}${deduped ? " deduped" : " appended"}`;
 
-  const verified = isPhase(stored, "integrate", "verification")
-    ? `, outcome ${stored.data.outcome}`
-    : "";
+  const verified =
+    verification === undefined ? "" : `, outcome ${verification}`;
 
   return {
     ok: true as const,
@@ -154,7 +158,7 @@ export const ledgerQuery = async ({ session, values }: HandlerContext) => {
   return {
     ok: true as const,
     value,
-    summary: `${value.length} records; last ${JSON.stringify(value.at(-1) ?? null)}`,
+    summary: `${value.length} records`,
     postFold: fold,
   };
 };

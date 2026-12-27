@@ -11,7 +11,7 @@ import { PLAN, resumeSession } from "./helpers/resume-session.ts";
 
 const PATHS = Array.from(
   { length: 60 },
-  (_, i) => `src/conflict-${String(i).padStart(3, "0")}.ts`
+  (_, i) => `src/conflict-${"x".repeat(30)}-${String(i).padStart(3, "0")}.ts`
 );
 
 const conflictPlan = PLAN.replace(

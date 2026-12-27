@@ -2,7 +2,7 @@
 
 - **Status**: Accepted
 - **Date**: 2026-10-25
-- **Updated**: 2026-12-26
+- **Updated**: 2026-12-27
 - **Audience**: Maintainers
 - **Absorbs**: ADR 0024 (increment records, plan normalization, contract-or-cache, shared pure modules)
 
@@ -25,11 +25,11 @@ A frame-per-step state machine made protocol recovery and receipt admission a la
 - **Combined actions:** A fixed, judgment-free call chain may become one action that composes the existing primitives in process (for example [`worktree land`](../../skills/dispatch/references/toolkit.md#worktree-land) and [`worktree create --brief`](../../skills/dispatch/references/toolkit.md#worktree-create)). Each primitive takes the lease it needs ([ADR 0025](0025-session-database.md)) and no lease is held across steps. It stops at the first failure and leaves the records that the separate calls leave, so a rerun resumes idempotently.
 - **One-call session start:** [`session init`](../../skills/dispatch/references/toolkit.md#session-init) starts a run with one call and no file read ([ADR 0015](0015-subagent-routing-and-dispatch-rules.md)). A doctor fault never fails it, so self-build and recovery never deadlock.
 - **Alias recovery sentence:** Each `dispatch-*` alias sends the agent back to `dispatch` and its verb guide, then `session reactivate` and `status show --resume`, because a host can evict the verb guide and keep the alias. Aliases copy no ownership, adjudication or gate rule, so each rule keeps one home.
-- **Evidence per command:** [`check run`](../../skills/dispatch/references/toolkit.md#check-run) appends one `evidence` record per command after its files are written, so a crash leaves at most an unreferenced file. [ADR 0018](0018-verification-stage-order-and-naming.md) owns the reuse default.
+- **Evidence per command:** [`check run`](../../skills/dispatch/references/toolkit.md#check-run) appends one `evidence` record per command after its log is written, so a crash leaves at most an unreferenced log. The record is the only copy of the run's facts and holds the log's hash, so reuse refuses a changed or missing log. [ADR 0018](0018-verification-stage-order-and-naming.md) owns the reuse default.
 - **No time limit on a command:** A Git call or check command may run as long as it needs, but once its process has exited, its result does not wait for a leftover process that is quiet, because such a process can hold the output open for hours.
 - **Fault attribution and contention:** A Git spawn failure faults with the subcommand, directory and error code. On Windows any command retries a transient refusal to start Git, and an idempotent read also retries a silent -1 exit, at most twice with bounded backoff. On every OS, `commit`, `read-tree` and `write-tree` retry within the same bound when Git refuses the index lock, because Git takes that lock before it changes anything. No other failed write retries. Lock release waits the full lock bound, not the caller's acquisition wait, so a transient `EPERM`, `EACCES` or `EBUSY` never strands a lock. Rejected: retrying any other failed Git write (a write that exited silently may have applied).
 - **Unified payload input:** Payload-taking actions accept file paths, stdin or explicit inline flags (`input.ts`), which avoids cross-platform shell-quoting failures.
-- **Key fields on stdout:** The capped stdout summary (`output.ts`) copies the fields that the next call needs, so the next action needs no read of the result file.
+- **Reply form:** A result of at most `VALUE_MAX_BYTES` (`output.ts`) prints as `value` and writes no file. A larger one goes to a file, and the reply prints its `path`, a capped `summary` and the `KEY_FIELDS` that the next call needs. Why: a path costs about 230 bytes, more than the median result of the most frequent calls, and a second read costs a turn. Rejected: print value and summary together, because it prints more than a path and summary did.
 - **One plan normalization:** [`lint run --fix`](../../skills/dispatch/references/toolkit.md#lint-run) rewrites a plan for one normalization only and refuses an approved or reviewed plan, because an unrecorded rewrite breaks the approval chain. Rejected: a `--fix` rewrite of an approved or reviewed plan.
 
 ### Append-only ledger and authority

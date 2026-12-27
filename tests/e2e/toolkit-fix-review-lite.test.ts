@@ -379,7 +379,6 @@ test("brief fix-review-lite on a real repository lists, diffs and searches liter
   assert.equal(briefVal.unresolved, 1);
   // Sensitive paths are search excludes; only the ignored file, the unsafe sensitive path and the unrenderable name are withheld.
   assert.equal(briefVal.withheld, 3);
-  assert.match(brief.output.summary, /3 citations, 1 unresolved, 3 withheld/u);
 
   const diff = fs.readFileSync(briefVal.diffPath, "utf-8");
 
@@ -516,7 +515,6 @@ test("lint run --fix-review-lite from a repository subdirectory renders the cano
 
   assert.equal(exit, 0, JSON.stringify(output));
   assert.equal(output.ok, true);
-  assert.doesNotMatch(output.summary, /nothing-to-review/u);
   assert.ok(briefFiles(g).some((name) => name.startsWith("fix-review-lite")));
 });
 

@@ -75,12 +75,12 @@ describe("worktree land", () => {
     assert.equal(one.output.step, undefined);
     assert.equal(one.output.help, undefined);
 
-    const summary = summaryOf(one.output).only;
+    const summary = summaryOf(one).only;
 
     assert.deepEqual(summary.steps, { submit: "done", integrate: "done" });
     assert.equal(summary.task, "T1");
     assert.equal(summary.launch, 1);
-    assert.equal(summaryOf(one.output).check, "2 passed");
+    assert.equal(summaryOf(one).check?.checks, 2);
     assert.equal(
       summary.commit,
       await landed.gitOut(["rev-parse", "HEAD"], landed.integration)
@@ -92,17 +92,14 @@ describe("worktree land", () => {
         check: withFields({
           executed: numeric,
           failed: listOf(text),
-          checks: listOf(withFields({ command: text })),
+          checks: numeric,
         }),
       })
     ).check;
 
     assert.deepEqual(checkValue.failed, []);
     assert.equal(checkValue.executed, 2);
-    assert.deepEqual(
-      checkValue.checks.map((row) => row.command),
-      PLAN_COMMANDS
-    );
+    assert.equal(checkValue.checks, PLAN_COMMANDS.length);
     assert.deepEqual(
       ledgerEvidence(landed).map((row) => row.data.command),
       [...PLAN_COMMANDS, ...PLAN_COMMANDS]
@@ -120,7 +117,7 @@ describe("worktree land", () => {
 
     assert.equal(second.exit, 0, JSON.stringify(second));
 
-    const secondSummary = summaryOf(second.output).only;
+    const secondSummary = summaryOf(second).only;
 
     assert.equal(secondSummary.launch, 2);
     assert.deepEqual(secondSummary.steps, {
@@ -145,10 +142,6 @@ describe("worktree land", () => {
     assert.equal(first.output.reason, "conflict");
     assert.equal(first.output.step, "integrate");
     assert.equal(first.output.help, "worktree land");
-    assert.equal(
-      first.output.summary,
-      "integrate: conflict; 1 paths; first 1: src/file.ts"
-    );
     assert.deepEqual(
       narrow(
         defined(first.value),
@@ -174,7 +167,7 @@ describe("worktree land", () => {
     const resumed = await landed.run(["worktree", "land", "T1"]);
 
     assert.equal(resumed.exit, 0, JSON.stringify(resumed));
-    assert.deepEqual(summaryOf(resumed.output).only.steps, {
+    assert.deepEqual(summaryOf(resumed).only.steps, {
       submit: "skipped",
       integrate: "skipped",
     });
@@ -204,7 +197,7 @@ describe("worktree land", () => {
     const rerun = await landed.run(["worktree", "land", "T1"]);
 
     assert.equal(rerun.exit, 0, JSON.stringify(rerun));
-    assert.deepEqual(summaryOf(rerun.output).only.steps, {
+    assert.deepEqual(summaryOf(rerun).only.steps, {
       submit: "skipped",
       integrate: "done",
     });
@@ -221,7 +214,7 @@ describe("worktree land", () => {
     const repeat = await landed.run(["worktree", "land", "T1"]);
 
     assert.equal(repeat.exit, 0, JSON.stringify(repeat));
-    assert.deepEqual(summaryOf(repeat.output).only.steps, {
+    assert.deepEqual(summaryOf(repeat).only.steps, {
       submit: "skipped",
       integrate: "skipped",
     });

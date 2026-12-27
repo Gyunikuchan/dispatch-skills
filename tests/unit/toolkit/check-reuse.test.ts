@@ -3,10 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { describe, test } from "node:test";
 
-import {
-  isRecord,
-  parseJson,
-} from "../../../skills/dispatch/scripts/lib/json.ts";
+import { sha256 } from "../../../skills/dispatch/scripts/lib/hash.ts";
 import { appendRecords } from "../../../skills/dispatch/scripts/toolkit/ledger-append.ts";
 import { FILE_PLAN } from "../../helpers/artifacts.ts";
 import {
@@ -17,13 +14,14 @@ import {
   text,
   withFields,
 } from "../../helpers/guards.ts";
+import { resultFiles } from "../../helpers/session-call.ts";
 import { checkRepo, rowsOf } from "./helpers/check-fixture.ts";
 import type { CheckRepo } from "./helpers/check-fixture.ts";
 
 const isCheckRun = withFields({
   executed: numeric,
   reused: numeric,
-  checks: listOf(withFields({ command: text, path: text, logPath: text })),
+  checks: numeric,
 });
 
 const isStatuses = listOf(withFields({ criterion: text, state: text }));
@@ -49,7 +47,7 @@ const sc1State = async (r: CheckRepo) => {
   ).criterionStatuses.find((row) => row.criterion === "SC1")?.state;
 };
 
-const evidenceFile = (r: CheckRepo, command: string) =>
+const logOf = (r: CheckRepo, command: string) =>
   path.join(
     r.session,
     defined(
@@ -58,21 +56,16 @@ const evidenceFile = (r: CheckRepo, command: string) =>
     ).data.path
   );
 
-const readEvidence = (file: string) => {
-  const value = parseJson(fs.readFileSync(file, "utf-8"));
+const logNames = (r: CheckRepo) =>
+  fs.readdirSync(path.join(r.session, ".state/evidence")).toSorted();
 
-  if (!isRecord(value)) {
-    assert.fail("evidence file must be an object");
-  }
-
-  return value;
-};
-
-const logOf = (r: CheckRepo, command: string) =>
-  path.join(
-    r.session,
-    narrow(readEvidence(evidenceFile(r, command))["log"], text)
-  );
+/** The log names of the given records, one per distinct run. */
+const recordedLogs = (r: CheckRepo) =>
+  [
+    ...new Set(
+      rowsOf(r, "evidence").map((row) => path.basename(row.data.path))
+    ),
+  ].toSorted();
 
 describe("toolkit check reuse", () => {
   test("serves a command's stored pass by default and re-executes it under --no-reuse, appending its own record and leaving the earlier files unchanged", async () => {
@@ -84,7 +77,7 @@ describe("toolkit check reuse", () => {
     assert.equal(narrow(first.value, isCheckRun).executed, 2);
     assert.equal(marks(r), "x");
 
-    const firstFile = evidenceFile(r, APPEND);
+    const firstFile = logOf(r, APPEND);
     const firstSnapshot = fs.readFileSync(firstFile, "utf-8");
 
     const reused = await r.run(["check", "run"]);
@@ -93,15 +86,9 @@ describe("toolkit check reuse", () => {
     assert.equal(reused.output.ok, true);
     assert.equal(reusedRun.executed, 0);
     assert.equal(reusedRun.reused, 2);
-    assert.match(
-      reused.output.summary,
-      /^2 checks \(0 executed\).*; reused 2\b/u
-    );
     assert.equal(marks(r), "x");
 
-    for (const item of reusedRun.checks) {
-      assert.ok(fs.existsSync(item.logPath), item.logPath);
-    }
+    assert.equal(logNames(r).length, 2);
 
     const fresh = await r.run(["check", "run", "--no-reuse"]);
     const freshRun = narrow(fresh.value, isCheckRun);
@@ -113,10 +100,13 @@ describe("toolkit check reuse", () => {
     // Every run appended one record per command; a reused result is a record of its own.
     assert.equal(rowsOf(r, "evidence").length, 6);
     assert.equal(fs.readFileSync(firstFile, "utf-8"), firstSnapshot);
+    // One log per executed command and nothing else.
+    assert.equal(logNames(r).length, 4);
+    assert.deepEqual(logNames(r), recordedLogs(r));
     assert.equal(await sc1State(r), "verified");
   });
 
-  test("a failing rerun on the same tree keeps the pass record, leaves the command out of the index and the latest result wins", async () => {
+  test("a failing rerun on the same tree keeps the pass record and the latest result wins", async () => {
     const toggle = `node -e "process.exit(require('fs').readFileSync('ignored','utf-8').trim()==='pass'?0:1)"`;
     const r = await checkRepo(FILE_PLAN.replace(PASS, toggle));
 
@@ -132,7 +122,7 @@ describe("toolkit check reuse", () => {
     assert.equal(pass.output.ok, true);
     assert.equal(await sc1State(r), "verified");
 
-    const passFile = evidenceFile(r, toggle);
+    const passFile = logOf(r, toggle);
     const snapshot = fs.readFileSync(passFile, "utf-8");
 
     mode("fail");
@@ -142,22 +132,6 @@ describe("toolkit check reuse", () => {
     assert.equal(fail.output.reason, "checks-failed");
     assert.equal(await sc1State(r), "missing");
     assert.equal(fs.readFileSync(passFile, "utf-8"), snapshot);
-    assert.equal(
-      Object.hasOwn(
-        narrow(
-          parseJson(
-            fs.readFileSync(
-              path.join(r.session, ".state/evidence/index.json"),
-              "utf-8"
-            )
-          ),
-          isRecord
-        ),
-        toggle
-      ),
-      false
-    );
-
     const reuse = await r.run(["check", "run"]);
     const reuseRun = narrow(reuse.value, isCheckRun);
 
@@ -174,7 +148,7 @@ describe("toolkit check reuse", () => {
     assert.equal(await sc1State(r), "verified");
   });
 
-  test("falls back to execution on a missing or torn evidence file, a mismatched command, an escaping or stale log, or a missing log", async () => {
+  test("falls back to execution on a changed or missing log, a record of the earlier form and a log outside the evidence folder", async () => {
     const r = await checkRepo(appendPlan);
 
     const seed = async () => {
@@ -195,42 +169,47 @@ describe("toolkit check reuse", () => {
       assert.equal(marks(r), `${before}x`, label);
     };
 
-    const damage = async (
-      label: string,
-      change: (file: string, evidence: ReturnType<typeof readEvidence>) => void
+    /** Appends a later record of the command, built from its newest one. */
+    const supersede = async (
+      change: (data: ReturnType<typeof latestData>) => object
     ) => {
-      await seed();
-
-      const file = evidenceFile(r, APPEND);
-
-      change(file, readEvidence(file));
-      await expectFallback(label);
+      await appendRecords(
+        r.session,
+        { kind: "evidence", by: "tool", data: change(latestData()) },
+        r.deps
+      );
     };
 
-    await damage("missing evidence file", (file) => {
-      fs.rmSync(file);
-    });
-    await damage("torn evidence JSON", (file) => {
-      fs.writeFileSync(file, "{torn");
-    });
-    await damage("mismatched command", (file, evidence) => {
-      fs.writeFileSync(file, JSON.stringify({ ...evidence, command: PASS }));
-    });
-    await damage("log outside the evidence directory", (file, evidence) => {
-      fs.writeFileSync(
-        file,
-        JSON.stringify({ ...evidence, log: "../escape.log" })
-      );
-    });
-    await damage("log field of the wrong type", (file, evidence) => {
-      fs.writeFileSync(file, JSON.stringify({ ...evidence, log: 7 }));
-    });
-    await damage("stale log hash", () => {
-      fs.writeFileSync(logOf(r, APPEND), "tampered log");
-    });
-    await damage("missing log file", () => {
-      fs.rmSync(logOf(r, APPEND));
-    });
+    const latestData = () =>
+      defined(
+        rowsOf(r, "evidence").findLast((row) => row.data.command === APPEND),
+        APPEND
+      ).data;
+
+    await seed();
+    fs.writeFileSync(logOf(r, APPEND), "tampered log");
+    await expectFallback("changed log");
+
+    await seed();
+    fs.rmSync(logOf(r, APPEND));
+    await expectFallback("missing log");
+
+    // An earlier session opens: its record validates and is run again.
+    await seed();
+    await supersede(({ logSha256: _, ...data }) => ({
+      ...data,
+      path: ".state/evidence/earlier.json",
+    }));
+    await expectFallback("record without logSha256");
+
+    await seed();
+    fs.writeFileSync(path.join(r.session, "escape.log"), "outside");
+    await supersede((data) => ({
+      ...data,
+      path: "escape.log",
+      logSha256: `sha256:${sha256("outside")}`,
+    }));
+    await expectFallback("log outside the evidence folder");
   });
 
   test("never serves a pass from another tree", async () => {
@@ -266,9 +245,12 @@ describe("toolkit check run checkout", () => {
     assert.equal(refused.output.reason, "invalid-input");
     assert.equal(openings(r).length, 0);
 
+    const results = resultFiles(r.session);
     const opened = await r.run(["check", "run", "--open"]);
 
     assert.equal(opened.exit, 0);
+    assert.deepEqual([opened.output.path, opened.output.summary], [null, ""]);
+    assert.deepEqual(resultFiles(r.session), results);
     assert.deepEqual(opened.value, { checkout: r.integration });
     assert.equal(openings(r).length, 1);
     assert.equal(r.shells.length, 0);

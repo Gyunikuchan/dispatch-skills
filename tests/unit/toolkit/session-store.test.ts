@@ -24,10 +24,10 @@ import { runEntry, entryLine, expectEntry } from "../../helpers/entry-call.ts";
 import {
   defined,
   flag,
+  narrow,
   listOf,
   optional,
   parseJson,
-  readJson,
   text,
   withFields,
 } from "../../helpers/guards.ts";
@@ -335,8 +335,8 @@ test("a child seeded from a design session resumes from its own session database
     child,
   ]);
 
-  const resume = readJson(
-    defined(resumed.path),
+  const resume = narrow(
+    resumed.value,
     withFields({ next: text, reason: text, action: text })
   );
 

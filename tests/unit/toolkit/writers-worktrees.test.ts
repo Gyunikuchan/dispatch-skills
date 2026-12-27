@@ -885,7 +885,6 @@ describe("writer brief lint gate", () => {
 
         for (const code of codes) {
           assert.ok(lintWarnings.some((line) => line.includes(` ${code}: `)));
-          assert.ok(result.output.summary.includes(code), code);
         }
       }
     }

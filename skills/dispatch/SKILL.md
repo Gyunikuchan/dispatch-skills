@@ -31,7 +31,7 @@ Run `delegate run` only when the user asks for a platform delegate or names pins
 
 ## Tool loop
 
-Invoke tools with `node <skills-dir>/dispatch/scripts/dispatch.ts <tool> <action> ... --session <session>`. Inspect `ok` and the summary; read the result `path` only for values the output lacks. Issue independent calls in one turn, as each extra turn rereads your context. `help call table` gives exit and result semantics and record kinds.
+Invoke tools with `node <skills-dir>/dispatch/scripts/dispatch.ts <tool> <action> ... --session <session>`. Inspect `ok` and `value`; read a large result's `path` only for what `summary` lacks. Issue independent calls in one turn, as each extra turn rereads your context. `help call table` gives exit and result semantics and record kinds.
 
 Actions: `session init|reactivate|quota-reprobe|list|seed-increment|controller-capture`, `doctor run`, `status show`, `ledger append|query`, `lint run`, `review run`, `delegate run`, `brief render|explorer|orchestrator|verifier|fix-review-lite`, `worktree create|land|continue|commit|abort|abandon|deliver|reopen|drop|squash|close|cleanup`, `check run`, `report render|complete`, `diagnostics render`. Run `help <action|kind>` for arguments or fields when unsure, and after an `ok:false` result with a `help` field unless its section is in context. At each step read only its linked quality-bar sections and `help <heading>` pointers.
 

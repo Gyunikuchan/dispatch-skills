@@ -18,7 +18,6 @@ import {
   listOf,
   numeric,
   optional,
-  readJson,
   text,
   withFields,
   narrow,
@@ -54,7 +53,7 @@ const fixture = async (source = SPEC) => {
     } = await callTool(f, ["lint", "run", target, ...args]);
 
     const value =
-      (output.path ?? "") === ""
+      raw === null
         ? undefined
         : narrow(
             raw,
@@ -89,7 +88,6 @@ test("lint run --confirm appends confirm first, stamps Status, and keeps the spe
     seq: defined(row).seq,
     deduped: false,
   });
-  assert.match(first.summary, /; confirm seq \d+ appended; stamped/u);
 
   const stamped = fs.readFileSync(file, "utf-8");
   assert.equal(stamped, SPEC.replace("> **Status:** draft", STAMP));
@@ -102,7 +100,6 @@ test("lint run --confirm appends confirm first, stamps Status, and keeps the spe
     deduped: true,
   });
   assert.equal(again.value?.stamped, false);
-  assert.match(again.summary, /; confirm seq \d+ deduped(?!; stamped)/u);
   assert.equal(fs.readFileSync(file, "utf-8"), stamped);
   assert.equal(confirms().length, 1);
 
@@ -267,8 +264,8 @@ test("lint run --confirm refuses lint errors, including a spec with no header St
   assert.equal(refused.reason, "lint-errors");
 
   assert.deepEqual(
-    readJson(
-      defined(refused.path),
+    narrow(
+      refused.value,
       withFields({ errors: listOf(withFields({ code: text })) })
     ).errors.map((item) => item.code),
     ["missing-status"]

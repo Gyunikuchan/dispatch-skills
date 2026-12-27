@@ -384,7 +384,6 @@ describe("writer brief", () => {
       briefPath,
       path.join(f.session, ".state", "briefs", "T1-1.md")
     );
-    assert.ok(result.output.summary.includes(briefPath));
     const brief = briefOf(result.value);
 
     for (const text of [
@@ -854,6 +853,34 @@ describe("explorer brief", () => {
     assert.ok(brief.includes(values.questions));
   });
 
+  test("a map brief is named explorer-map-<n>.md and a research brief explorer-<n>.md", async () => {
+    const f = await fixture();
+
+    const map = await renderExplorer(f, "explorer-name-map", {
+      ...RESEARCH,
+      outputPath: ".scratch/session/work.plan.context.md",
+    });
+
+    const research = await renderExplorer(
+      f,
+      "explorer-name-research",
+      RESEARCH
+    );
+
+    assert.match(
+      path.basename(
+        narrow(map.value, withFields({ briefPath: text })).briefPath
+      ),
+      /^explorer-map-\d+\.md$/u
+    );
+    assert.match(
+      path.basename(
+        narrow(research.value, withFields({ briefPath: text })).briefPath
+      ),
+      /^explorer-\d+\.md$/u
+    );
+  });
+
   test("the reading budget and the launch line come from the host's utility entry, and a host without one gets the blocker", async () => {
     const f = await fixture();
     const { skillRoot } = f.deps;
@@ -1124,7 +1151,7 @@ test("a writer brief names the model and effort of its host's coding entry at th
       const label = `${platform} ${level}`;
       await f.add("level", { level });
 
-      const { output, value } = await expectCall(f, 0, [
+      const { value } = await expectCall(f, 0, [
         "brief",
         "render",
         "T1",
@@ -1137,8 +1164,6 @@ test("a writer brief names the model and effort of its host's coding entry at th
       assert.deepEqual(launch.model, model, label);
       assert.equal(launch.effort, effort, label);
       assert.equal(launch.launchAs, launchAs, label);
-      // The one printed line carries the launch, so the caller need not open the result.
-      assert.ok(output.summary.includes(model?.[0] ?? ""), label);
     }
   } finally {
     f.deps.skillRoot = skillRoot;
@@ -1243,18 +1268,17 @@ const renderWorkers = async (f: Awaited<ReturnType<typeof fixture>>) => {
     label: string;
     exit: number;
     out: ReturnType<typeof f.output>;
+    value: unknown;
   }[] = [];
 
   for (const [label, args, session = f.session] of calls) {
-    const { exit, output: out } = await callTool(f, [
-      ...args,
-      "--session",
-      session,
-      "--host",
-      "codex",
-    ]);
+    const {
+      exit,
+      output: out,
+      value,
+    } = await callTool(f, [...args, "--session", session, "--host", "codex"]);
 
-    results.push({ label, exit, out });
+    results.push({ label, exit, out, value });
   }
 
   return results;
@@ -1330,18 +1354,17 @@ test("worker renders warn about a missing config, render null launch values and 
 
     assert.equal(launched.length, results.length);
 
-    for (const { label, exit, out } of results) {
+    for (const { label, exit, out, value: raw } of results) {
       assert.equal(exit, 0, `${label}: ${out.summary}`);
 
-      const value = readJson(
-        defined(out.path),
+      const value = narrow(
+        raw,
         withFields({
           warnings: listOf(text),
           model: optional(nullable(anything)),
         })
       );
 
-      assert.match(out.summary, /Config file not found/u, label);
       assert.match(
         defined(value.warnings[0]),
         /^Config file not found/u,
@@ -1419,8 +1442,8 @@ test("a utility task launches on the utility entry regardless of level; coding a
 
       assert.equal(rendered.exit, 0, tier);
 
-      const value = readJson(
-        defined(rendered.output.path),
+      const value = narrow(
+        rendered.value,
         withFields({ tier: text, launchAs: nullable(text) })
       );
 
@@ -1534,7 +1557,7 @@ const runVerifierCommand = async (
     fs.writeFileSync(values, JSON.stringify(payload));
   }
 
-  const { exit, output } = await callTool(f, [
+  const { exit, output, value } = await callTool(f, [
     "brief",
     "verifier",
     ...(payload === undefined ? [] : [values]),
@@ -1543,7 +1566,7 @@ const runVerifierCommand = async (
     ...flags,
   ]);
 
-  return { exit, out: output };
+  return { exit, out: output, value };
 };
 
 const runVerifierValues = async (
@@ -1551,13 +1574,12 @@ const runVerifierValues = async (
   payload: unknown,
   flags: readonly string[] = []
 ) => {
-  const { exit, out } = await runVerifierCommand(f, payload, flags);
+  const { exit, out, value } = await runVerifierCommand(f, payload, flags);
 
   return {
     exit,
     out,
-    value:
-      exit === 0 ? readJson(defined(out.path), verifierValueCheck) : undefined,
+    value: exit === 0 ? narrow(value, verifierValueCheck) : undefined,
   };
 };
 

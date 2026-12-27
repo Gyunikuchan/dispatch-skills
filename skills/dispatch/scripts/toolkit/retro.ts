@@ -15,8 +15,7 @@ import {
   ruleOfForm,
   shippedRule,
 } from "./domain/retro-notes.ts";
-import { resultFilePattern } from "./output.ts";
-import { entriesOrEmpty, readStored } from "./stored-file.ts";
+import { entriesOrEmpty } from "./stored-file.ts";
 
 interface RetroRead {
   retroState: RunFacts["retroState"];
@@ -79,7 +78,8 @@ export const readRetro = (file: string, skillRoot?: string): RetroRead => {
   }
 };
 
-const EXPLORER_RESULT = resultFilePattern("brief explorer");
+// NOTE: The brief's file name marks a map explorer, since its kind is a template selector and not rendered text.
+const MAP_BRIEF = /^explorer-map-\d+\.md$/u;
 
 const RETRO_NAMED_MAX = 8;
 
@@ -118,30 +118,17 @@ const missingGrounding = (
     return undefined;
   }
 
-  const results = statePath(session, "results");
   let entries: fs.Dirent[];
 
   try {
-    entries = entriesOrEmpty(results);
+    entries = entriesOrEmpty(statePath(session, "briefs"));
   } catch {
     // oxlint-disable-next-line unicorn/no-useless-undefined -- explicit undefined keeps consistent-return satisfied across the unreadable and warning branches.
     return undefined;
   }
 
-  for (const entry of entries) {
-    if (!entry.isFile() || !EXPLORER_RESULT.test(entry.name)) {
-      continue;
-    }
-
-    const result = readStored(path.join(results, entry.name));
-
-    if (
-      result.state === "ok" &&
-      isRecord(result.value) &&
-      result.value["kind"] === "map"
-    ) {
-      return `Map explorer brief recorded. Add a valid grounding-<phase> item to ${stateRel("retro.json")}, then run diagnostics render.`;
-    }
+  if (entries.some((entry) => entry.isFile() && MAP_BRIEF.test(entry.name))) {
+    return `Map explorer brief recorded. Add a valid grounding-<phase> item to ${stateRel("retro.json")}, then run diagnostics render.`;
   }
 
   // oxlint-disable-next-line unicorn/no-useless-undefined -- explicit undefined keeps consistent-return satisfied across the warning and ungrounded branches.

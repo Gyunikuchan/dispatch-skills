@@ -4,7 +4,6 @@ import path from "node:path";
 import { test } from "node:test";
 
 import { readManifest } from "../../../skills/dispatch/scripts/lib/session.ts";
-import { storyRefusal } from "../../../skills/dispatch/scripts/toolkit/delivery-gates.ts";
 import { parseDiagnostics } from "../../../skills/dispatch/scripts/toolkit/domain/diagnostics-json.ts";
 import { liteNoteKey } from "../../../skills/dispatch/scripts/toolkit/domain/ids.ts";
 import { formatFixCommit } from "../../../skills/dispatch/scripts/toolkit/fix-commit.ts";
@@ -115,9 +114,9 @@ const completeFixture = async (
 const pageOf = (f: { session: string }, stem = "report") =>
   fs.readFileSync(path.join(f.session, `${stem}.walkthrough.html`), "utf-8");
 
-const statusOf = (output: { path: string | null }, criterion: string) =>
-  readJson(
-    defined(output.path),
+const statusOf = ({ value }: { value: unknown }, criterion: string) =>
+  narrow(
+    value,
     withFields({
       statuses: listOf(withFields({ criterion: jsonText, state: jsonText })),
     })
@@ -174,8 +173,8 @@ test("report render prepares a cold read only for an undelivered med or high ris
       const result = await invoke(f, "report", "render");
       assert.equal(result.exit, 0, result.output.summary);
 
-      return readJson(
-        defined(result.output.path),
+      return narrow(
+        result.value,
         withFields({
           story: withFields({ path: jsonText, state: jsonText }),
           coldRead: optional(jsonText),
@@ -370,30 +369,23 @@ test("report render marks an invalid story on the page with its problems", async
     /left out because it has problems:<\/p><ul><li>title/u
   );
 
-  const { story } = readJson(
-    defined(result.output.path),
+  const { story } = narrow(
+    result.value,
     withFields({
       story: withFields({
-        path: jsonText,
-        problems: listOf(withFields({ part: jsonText, message: jsonText })),
+        state: jsonText,
+        problems: listOf(withFields({ part: jsonText })),
       }),
     })
   );
 
-  const refusal = defined(storyRefusal({ ...story, state: "invalid" }));
-
-  const cause = defined(
-    /: (?<cause>title: .*); write it/u.exec(refusal.message)?.groups?.["cause"]
-  );
-
-  assert.ok(
-    result.output.summary.includes(`story invalid: ${cause}`),
-    result.output.summary
-  );
+  assert.equal(story.state, "invalid");
+  assert.ok(story.problems.some(({ part }) => part === "title"));
 });
 
 test("report render shows a story above the word limit and names the excess", async () => {
-  const f = await fixture(1);
+  // Enough criteria for a result above the reply limit, so the summary prints.
+  const f = await fixture(20);
 
   const { tree } = await openIntegration(f);
   await recordPlanChecks(f, tree);
@@ -413,10 +405,9 @@ test("report render shows a story above the word limit and names the excess", as
 
   assert.equal(story.state, "valid");
   assert.match(story.notice, /\b500\b/u);
-  assert.ok(
-    result.output.summary.includes(`story valid; ${story.notice}`),
-    result.output.summary
-  );
+
+  const summary = defined(result.output.summary);
+  assert.ok(summary.includes(`story valid; ${story.notice}`), summary);
   assert.ok(!pageOf(f).includes(story.notice));
 });
 
@@ -565,12 +556,8 @@ test("report render keeps tool evidence for review criteria in the missing secti
   await recordPlanChecks(f, tree);
 
   const result = await invoke(f, "report", "render");
-  assert.match(
-    result.output.summary,
-    /SC verified 1, manual 0, waived 0, missing 1/u
-  );
 
-  assert.equal(statusOf(result.output, "SC1"), "missing");
+  assert.equal(statusOf(result, "SC1"), "missing");
 });
 
 test("report render lists the open findings of every completed review round", async () => {
@@ -724,10 +711,8 @@ test("report refuses to complete without an integration and to render with a pos
   assert.equal(positional.output.reason, "invalid-input");
 });
 
-// The warning lives in the result file that the output names, not in the summary line.
-const warningOf = (output: { path: string | null }) =>
-  readJson(defined(output.path), withFields({ warning: optional(jsonText) }))
-    .warning;
+const warningOf = ({ value }: { value: unknown }) =>
+  narrow(value, withFields({ warning: optional(jsonText) })).warning;
 
 const diagnosticsJsonPath = (f: { session: string }) =>
   path.join(f.session, "diagnostics.json");
@@ -775,7 +760,7 @@ test("report render diagnostics toggle honors config setting for render and comp
   await completeFixture(fDisabled);
   const complete = await invoke(fDisabled, "report", "complete");
   assert.equal(complete.exit, 0, complete.output.summary);
-  assert.equal(warningOf(complete.output), undefined);
+  assert.equal(warningOf(complete), undefined);
   assert.equal(
     fs.existsSync(path.join(fDisabled.session, "diagnostics.md")),
     false
@@ -895,7 +880,7 @@ test("a measurement that fails leaves a complete page and, with diagnostics off,
   const result = await invoke(f, "report", "render", "--host", "claude");
 
   assert.equal(result.exit, 0, result.output.summary);
-  assert.equal(warningOf(result.output), undefined);
+  assert.equal(warningOf(result), undefined);
   assert.match(sectionOf(f), /not measured: the calculation failed/u);
   assert.match(reviewsOf(f), /not measured: the calculation failed/u);
   assert.ok(pageOf(f).includes("Full detail"));
@@ -920,7 +905,7 @@ test("json write: report complete keeps its gate result and puts the JSON warnin
       true
     );
     assert.match(
-      defined(warningOf(completed.output)),
+      defined(warningOf(completed)),
       /^diagnostics\.json not written \(EACCES\); Host retro missing: /u
     );
   } finally {
@@ -939,7 +924,7 @@ test("report complete names the error code of a failed diagnostics render", asyn
 
     assert.equal(completed.exit, 0, completed.output.summary);
     assert.match(
-      defined(warningOf(completed.output)),
+      defined(warningOf(completed)),
       /^diagnostics render failed \(EACCES\); Host retro missing: /u
     );
   } finally {
@@ -975,11 +960,11 @@ test("report complete returns the note warnings of the render, checked against t
   ]);
   const completed = await invoke(f, "report", "complete");
   assert.equal(completed.exit, 0, completed.output.summary);
-  const warning = defined(warningOf(completed.output));
+  const warning = defined(warningOf(completed));
 
   const rendered = await invoke(f, "diagnostics", "render");
   assert.equal(rendered.exit, 0, rendered.output.summary);
-  assert.equal(warning, warningOf(rendered.output));
+  assert.equal(warning, warningOf(rendered));
   assert.ok(warning.includes("readme (unknown component)"), warning);
   assert.match(warning, /Retro notes without a valid rule: stale\. /u);
   assert.doesNotMatch(warning, /private/u);
@@ -992,11 +977,11 @@ test("report render leaves the retro warning to report complete", async () => {
   await completeFixture(f);
   const rendered = await invoke(f, "report", "render");
   assert.equal(rendered.exit, 0, rendered.output.summary);
-  assert.equal(warningOf(rendered.output), undefined);
+  assert.equal(warningOf(rendered), undefined);
   assert.doesNotMatch(rendered.output.summary, /retro/iu);
 
   const completed = await invoke(f, "report", "complete");
-  assert.match(defined(warningOf(completed.output)), /^Host retro missing: /u);
+  assert.match(defined(warningOf(completed)), /^Host retro missing: /u);
 });
 
 test("report render names each integration change as a new, edited or deleted file", async () => {
@@ -1011,8 +996,8 @@ test("report render names each integration change as a new, edited or deleted fi
   const rendered = await invoke(f, "report", "render");
   assert.equal(rendered.exit, 0, rendered.output.summary);
 
-  const { changes } = readJson(
-    defined(rendered.output.path),
+  const { changes } = narrow(
+    rendered.value,
     withFields({
       changes: listOf(withFields({ action: jsonText, path: jsonText })),
     })
@@ -1073,10 +1058,7 @@ test("diagnostics damage cannot suppress successful report completion", async ()
   assert.equal(result.exit, 0, result.output.summary);
   assert.equal(result.output.ok, true);
 
-  assert.equal(
-    "diagnostics" in readJson(defined(result.output.path), withFields({})),
-    false
-  );
+  assert.equal("diagnostics" in narrow(result.value, withFields({})), false);
   assert.ok(fs.existsSync(path.join(f.session, "report.walkthrough.html")));
 });
 
@@ -1113,8 +1095,8 @@ test("a landed delivery renders its caller commit from source with its retained 
 
   assert.match(pageOf(f), /Commit dddddddddddd on main/u);
 
-  const { delivered } = readJson(
-    defined(result.output.path),
+  const { delivered } = narrow(
+    result.value,
     withFields({
       delivered: withFields({
         source: jsonText,
@@ -1182,8 +1164,8 @@ test("review fix status: no current verification leaves the fix not verified", a
   const result = await invoke(f, "report", "render");
   assert.equal(result.exit, 0);
 
-  const value = readJson(
-    defined(result.output.path),
+  const value = narrow(
+    result.value,
     withFields({
       reviewFixes: listOf(
         withFields({
@@ -1238,10 +1220,10 @@ test("report render states the plan risk tier alone when its Risk field has no e
   }
 });
 
-const reviewedFixOf = (output: { path: string | null }) =>
+const reviewedFixOf = ({ value }: { value: unknown }) =>
   defined(
-    readJson(
-      defined(output.path),
+    narrow(
+      value,
       withFields({
         reviewFixes: listOf(
           withFields({ status: jsonText, paths: listOf(jsonText) })
@@ -1373,8 +1355,8 @@ test("review fix status: completed re-review retains earlier fixes and their pat
   const result = await invoke(f, "report", "render");
   assert.equal(result.exit, 0);
 
-  const value = readJson(
-    defined(result.output.path),
+  const value = narrow(
+    result.value,
     withFields({
       reviewFixes: listOf(
         withFields({
@@ -1431,7 +1413,7 @@ test("review fix status: completed re-review retains earlier fixes and their pat
   assert.equal(reviewed.exit, 0);
 
   assert.equal(
-    reviewedFixOf(reviewed.output).status,
+    reviewedFixOf(reviewed).status,
     "re-reviewed",
     "Retain the fix after the integration review starts after it"
   );
@@ -1454,7 +1436,7 @@ test("review fix status: completed re-review retains earlier fixes and their pat
     const rendered = await invoke(f, "report", "render");
     assert.equal(rendered.exit, 0, rendered.output.summary);
 
-    const fix = reviewedFixOf(rendered.output);
+    const fix = reviewedFixOf(rendered);
     assert.equal(fix.status, "re-reviewed");
     assert.deepEqual(fix.paths, ["src/shared.ts", "src/task-1.ts"]);
 
@@ -1512,8 +1494,8 @@ for (const roundKind of [
       const result = await invoke(f, "report", "render");
       assert.equal(result.exit, 0, result.output.summary);
 
-      return readJson(
-        defined(result.output.path),
+      return narrow(
+        result.value,
         withFields({ reviewFixes: listOf(withFields({ status: jsonText })) })
       ).reviewFixes[0]?.status;
     };
@@ -1593,10 +1575,6 @@ test("report render reports missing after a later failure on the same tree", asy
 
   const passed = await invoke(f, "report", "render");
   assert.equal(passed.exit, 0);
-  assert.match(
-    passed.output.summary,
-    /SC verified 2, manual 0, waived 0, missing 0/u
-  );
 
   await append(f, {
     kind: "evidence",
@@ -1606,12 +1584,8 @@ test("report render reports missing after a later failure on the same tree", asy
 
   const failed = await invoke(f, "report", "render");
   assert.equal(failed.exit, 0);
-  assert.match(
-    failed.output.summary,
-    /SC verified 0, manual 0, waived 0, missing 2/u
-  );
 
-  assert.equal(statusOf(failed.output, "SC1"), "missing");
+  assert.equal(statusOf(failed, "SC1"), "missing");
 });
 
 const putRoot = (f: { root: string }, relative: string, body: string) => {
@@ -1669,7 +1643,12 @@ const summaryAfterCleanSync = async (changed: boolean) => {
   assert.equal(rendered.exit, 0);
 
   return {
-    summary: rendered.output.summary,
+    states: narrow(
+      rendered.value,
+      withFields({ statuses: listOf(withFields({ state: jsonText })) })
+    )
+      .statuses.map((row) => row.state)
+      .toSorted(),
     page: pageOf(f),
   };
 };
@@ -1677,19 +1656,13 @@ const summaryAfterCleanSync = async (changed: boolean) => {
 test("report render counts an inspection that a clean sync preserved and asks again after a changed path", async () => {
   const preserved = await summaryAfterCleanSync(false);
 
-  assert.match(
-    preserved.summary,
-    /SC verified 0, inspected 1, manual 0, waived 0, missing 1;/u
-  );
+  assert.deepEqual(preserved.states, ["inspected", "missing"]);
 
   assert.match(preserved.page, /<span class="chip r">Read, not run<\/span>/u);
 
   const changed = await summaryAfterCleanSync(true);
 
-  assert.match(
-    changed.summary,
-    /SC verified 0, manual 0, waived 0, missing 2;/u
-  );
+  assert.deepEqual(changed.states, ["missing", "missing"]);
   assert.doesNotMatch(
     changed.page,
     /<span class="chip r">Read, not run<\/span>/u
@@ -2071,8 +2044,8 @@ test("report render standalone summary writes only the summary without a bound p
   const result = await invoke(f, "report", "render");
   assert.equal(result.exit, 0, result.output.summary);
   assert.deepEqual(
-    readJson(
-      defined(result.output.path),
+    narrow(
+      result.value,
       withFields({
         path: jsonText,
         target: jsonText,
@@ -2324,8 +2297,7 @@ test("report render standalone summary writes both outputs in a bound session an
     const without = await renderReport(f);
     assert.equal(without.summary, undefined);
     assert.equal(
-      "summaryPath" in
-        readJson(defined(without.result.output.path), withFields({})),
+      "summaryPath" in narrow(without.result.value, withFields({})),
       false
     );
 
@@ -2338,10 +2310,7 @@ test("report render standalone summary writes both outputs in a bound session an
     assert.ok(!defined(summary).includes("| A1 |"));
     assert.doesNotMatch(defined(summary), /Checks run|Declared but not run/u);
     assert.equal(
-      readJson(
-        defined(result.output.path),
-        withFields({ summaryPath: jsonText })
-      ).summaryPath,
+      narrow(result.value, withFields({ summaryPath: jsonText })).summaryPath,
       "verification-summary.md"
     );
   });

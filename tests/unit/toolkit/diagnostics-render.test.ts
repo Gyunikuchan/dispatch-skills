@@ -44,6 +44,7 @@ import { measuredSections } from "../../../skills/dispatch/scripts/toolkit/walkt
 import { writeJson } from "../../helpers/files.ts";
 import {
   defined,
+  narrow,
   listOf,
   nullable,
   numeric,
@@ -476,9 +477,9 @@ const reportOf = (f: { session: string }) => storedAt(f.session);
 const claudeInput = (f: { session: string }) =>
   reportOf(f).tokensByPlatform?.find((row) => row.platform === "claude")?.input;
 
-const renderValue = ({ path: file }: { path: string | null }) =>
-  readJson(
-    defined(file),
+const renderValue = ({ value }: { value?: unknown }) =>
+  narrow(
+    value,
     withFields({
       path: optional(nullable(text)),
       warning: optional(text),
@@ -521,7 +522,10 @@ test("diagnostics render writes the pair when enabled, and touches no file when 
 
   fs.writeFileSync(json, "keep\n");
   const off = await render(f);
-  assert.deepEqual([off.ok, off.summary], [true, "diagnostics off"]);
+  assert.deepEqual(
+    [off.ok, off.value],
+    [true, { path: null, diagnostics: "off" }]
+  );
   assert.equal(fs.existsSync(path.join(f.session, "diagnostics.md")), false);
   assert.equal(fs.readFileSync(json, "utf-8"), "keep\n");
 
@@ -757,16 +761,14 @@ test("diagnostics render warns on a missing host retro", async () => {
   const missing = await render(f);
   assert.equal(missing.ok, true);
 
-  for (const line of [renderValue(missing).warning, missing.summary]) {
-    assert.ok(line?.includes(retroPath) === true, line);
-    assert.ok(line.includes("merge retro notes"), line);
-  }
+  const line = renderValue(missing).warning;
+  assert.ok(line?.includes(retroPath) === true, line);
+  assert.ok(line.includes("merge retro notes"), line);
 
   writeJson(retroPath, []);
   const merged = await render(f);
   assert.equal(merged.ok, true);
   assert.equal(renderValue(merged).warning, undefined);
-  assert.ok(!merged.summary.includes("merge retro notes"));
 });
 
 const groundingItem = {
@@ -841,15 +843,14 @@ test("retro warning handles malformed, missing-grounding and clean retros", asyn
     setup(path.join(state, "retro.json"));
 
     if ((kind ?? "") !== "") {
-      writeJson(
+      const briefs = path.join(state, "briefs");
+      fs.mkdirSync(briefs, { recursive: true });
+      fs.writeFileSync(
         path.join(
-          state,
-          "results",
-          "brief-explorer-00000000-0000-4000-8000-000000000001.json"
+          briefs,
+          kind === "map" ? "explorer-map-1.md" : "explorer-1.md"
         ),
-        {
-          kind,
-        }
+        "# Explorer\n"
       );
     }
 
@@ -873,7 +874,6 @@ test("retro warning handles malformed, missing-grounding and clean retros", asyn
             : "grounding-<phase>"
         )
       );
-      assert.ok(output.summary.includes(defined(value.warning)));
     }
   }
 });
@@ -887,21 +887,15 @@ const renderedRetroWarning = async (notes: readonly unknown[]) => {
     "# Rules\n\n## Adjudicate\n"
   );
   writeJson(path.join(f.session, ".state", "retro.json"), notes);
-  writeJson(
-    path.join(
-      f.session,
-      ".state",
-      "results",
-      "brief-explorer-00000000-0000-4000-8000-000000000001.json"
-    ),
-    { kind: "map" }
+  fs.mkdirSync(path.join(f.session, ".state", "briefs"));
+  fs.writeFileSync(
+    path.join(f.session, ".state", "briefs", "explorer-map-1.md"),
+    "# Explorer\n"
   );
   const output = await render(f);
   assert.equal(output.ok, true);
 
   const { warning } = renderValue(output);
-
-  assert.ok(output.summary.includes(warning ?? ""));
 
   return warning;
 };
@@ -1235,7 +1229,6 @@ test("a design session render aggregates its completed increment sessions and wa
   assert.deepEqual(renderValue(on).warnings, [
     "increment I03 session unreadable; omitted from report",
   ]);
-  assert.match(on.summary, /increment I03 session unreadable/u);
 });
 
 test("a failed capture-row read leaves the render partial with one unreadable issue", async () => {

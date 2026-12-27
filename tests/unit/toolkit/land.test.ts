@@ -139,8 +139,7 @@ describe("worktree land on the Git model", () => {
 
     assert.equal(unchecked.exit, 0, JSON.stringify(unchecked));
     assert.equal(narrow(defined(unchecked.value), landValue).check, null);
-    assert.equal(summaryOf(unchecked.output).check, "skipped");
-    assert.deepEqual(summaryOf(unchecked.output).only.steps, STEPS);
+    assert.deepEqual(summaryOf(unchecked).only.steps, STEPS);
     assert.equal(ledgerEvidence(r).length, before);
 
     const pending = await gate(r);
@@ -164,8 +163,8 @@ describe("worktree land on the Git model", () => {
     const checked = await r.run(["worktree", "land", "T1"]);
 
     assert.equal(checked.exit, 0, JSON.stringify(checked));
-    assert.deepEqual(summaryOf(checked.output).only.steps, STEPS);
-    assert.equal(summaryOf(checked.output).check, "2 passed");
+    assert.deepEqual(summaryOf(checked).only.steps, STEPS);
+    assert.equal(summaryOf(checked).check?.checks, 2);
     assert.deepEqual(
       ledgerEvidence(r)
         .slice(before)
@@ -201,11 +200,10 @@ describe("worktree land on the Git model", () => {
 
     assert.equal(once.exit, 0, JSON.stringify(once));
     assert.equal(narrow(defined(once.value), landValue).check, null);
-    assert.equal(summaryOf(once.output).check, "no checks");
     assert.equal(ledgerEvidence(r).length, 0);
   });
 
-  test("a failed check reports its evidence path and a rerun repeats only the check", async () => {
+  test("a failed check reports its log path and a rerun repeats only the check", async () => {
     const r = await checkRepo(failingPlan);
     let fail = false;
 
@@ -221,15 +219,26 @@ describe("worktree land on the Git model", () => {
     assert.equal(failed.output.reason, "checks-failed");
     assert.equal(failed.output.step, "check");
     assert.equal(failed.output.help, "check run");
-    assert.match(
-      failed.output.summary,
-      /^check: checks-failed; 2 checks, 1 failed, 0 mutated, 0 dirty; first 1: node -e "process\.exit\(1\)" \(\.state\/evidence\/[0-9a-f]+\.json\)$/u
+
+    const checked = narrow(
+      defined(failed.value),
+      withFields({
+        checks: numeric,
+        failed: listOf(withFields({ command: text, log: text })),
+        mutated: listOf(text),
+        dirty: listOf(text),
+      })
     );
+
+    const [failure] = checked.failed;
+
     assert.deepEqual(
-      narrow(defined(failed.value), withFields({ failed: listOf(text) }))
-        .failed,
-      [FAIL]
+      [checked.checks, checked.failed.length, checked.mutated, checked.dirty],
+      [2, 1, [], []]
     );
+
+    assert.equal(failure?.command, FAIL);
+    assert.match(fs.readFileSync(failure.log, "utf-8"), /process\.exit/u);
     assert.equal(ledgerEvidence(r).length - before, 2);
 
     const rerun = await r.run(["worktree", "land", "T1"]);
@@ -260,8 +269,8 @@ describe("worktree land on the Git model", () => {
     const rerun = await r.run(["worktree", "land", "T1"]);
 
     assert.equal(rerun.exit, 0, JSON.stringify(rerun));
-    assert.deepEqual(summaryOf(rerun.output).only.steps, STEPS);
-    assert.equal(summaryOf(rerun.output).check, "2 passed");
+    assert.deepEqual(summaryOf(rerun).only.steps, STEPS);
+    assert.equal(summaryOf(rerun).check?.checks, 2);
     assert.deepEqual(
       ledgerEvidence(r)
         .slice(-2)
@@ -294,21 +303,26 @@ describe("worktree land on the Git model", () => {
     assert.equal(stopped.output.reason, "integration-abandoned");
     assert.equal(stopped.output.step, "integrate");
     assert.equal(stopped.output.help, "worktree create");
-    assert.match(stopped.output.summary, /worktree create T1/u);
-    assert.deepEqual(
-      narrow(
-        defined(stopped.value),
-        withFields({ task: text, launch: numeric, candidate: text })
-      ),
-      {
-        task: "T1",
-        launch: 1,
-        candidate: await r.gitOut([
-          "rev-parse",
-          "refs/dispatch/test/abandoned/T1-1",
-        ]),
-      }
+
+    const { message, ...abandoned } = narrow(
+      defined(stopped.value),
+      withFields({
+        task: text,
+        launch: numeric,
+        candidate: text,
+        message: text,
+      })
     );
+
+    assert.match(message, /was abandoned; run worktree create T1 /u);
+    assert.deepEqual(abandoned, {
+      task: "T1",
+      launch: 1,
+      candidate: await r.gitOut([
+        "rev-parse",
+        "refs/dispatch/test/abandoned/T1-1",
+      ]),
+    });
     assert.equal(foldLedger(r.session).records.length, before);
   });
 

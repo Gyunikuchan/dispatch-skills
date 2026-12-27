@@ -26,7 +26,7 @@ A row says what a term is, not the rules or fields it carries: those live in the
 | tool | CLI operation invoked by the orchestrator. |  |
 | ledger | Append-only record of approvals, edits, evidence, writers and integration, stored in the session's `session.db`. |  |
 | follow-up | A change to work that a session already delivered, made in that session and landed as its own commit; not work that a review defers to later. |  |
-| result file | Full output artifact named by a tool's compact stdout path. |  |
+| result file | File of a tool result too large to print, named by the reply's `path`. |  |
 | canonical document | One of the session's four human-read documents: `spec`, `design`, `plan` and `walkthrough` (an HTML page). |  |
 | criterion | Checkable governing outcome. |  |
 | check | Plan command that `check run` executes, listed in `### Checks & Seams`. | contract command |

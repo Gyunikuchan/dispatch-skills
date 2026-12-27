@@ -22,6 +22,7 @@ import { CLEAN } from "../helpers/review-fixture.ts";
 import {
   createdPath,
   isRepositoryChange,
+  findingsJsonOf,
   pendingRun,
   reviewResult,
 } from "../helpers/session-results.ts";
@@ -228,12 +229,7 @@ test("a native-round review lists each class of repository change and a task wor
   );
 
   const persisted = narrow(
-    parseJson(
-      fs.readFileSync(
-        narrow(defined(reviewResult(done).path, "path"), text),
-        "utf-8"
-      )
-    ),
+    parseJson(fs.readFileSync(findingsJsonOf(f.session, done.value), "utf-8")),
     withFields({ repositoryChanges: listOf(isRepositoryChange) })
   );
 

@@ -22,6 +22,7 @@ import {
 import { mainWith } from "../../helpers/main-with.ts";
 import { reportingDelegate } from "../../helpers/reporting-delegate.ts";
 import { unpricedFindings } from "../../helpers/run-facts.ts";
+import { readReply } from "../../helpers/session-call.ts";
 import { sessionFacts } from "../../helpers/session-facts.ts";
 import { sessionFixture } from "../../helpers/session-world.ts";
 import { minimalConfig } from "../../helpers/skill-copy.ts";
@@ -1115,8 +1116,6 @@ test("status returns a recovery ref only after an enabled capture completes", as
     generation: 1,
   };
 
-  let result: unknown;
-
   const deps = {
     ...f.deps,
     skillRoot: skill,
@@ -1126,37 +1125,32 @@ test("status returns a recovery ref only after an enabled capture completes", as
       value,
       recoverySelection,
     }),
-    writeResult: (
-      _session: string,
-      _tool: string,
-      _action: string,
-      payload: unknown
-    ) => {
-      result = payload;
-
-      return path.join(f.session, "result.json");
-    },
   };
 
-  const run = async () =>
-    await mainWith(
+  const run = async () => {
+    f.lines.length = 0;
+
+    return await mainWith(
       ["status", "show", "--resume", "--session", f.session],
       deps
     );
+  };
+
+  const printedValue = () => readReply(f.lines).value;
 
   writeJson(config, minimalConfig({ diagnostics: false }));
   assert.equal(await run(), 0);
-  assert.deepEqual(result, value);
+  assert.deepEqual(printedValue(), value);
   assert.equal(listCaptures(f.session).length, 1);
 
   writeJson(config, minimalConfig({ diagnostics: true }));
   const restoreWrites = failCaptureWrites(f.session);
   assert.equal(await run(), 0);
-  assert.deepEqual(result, value);
+  assert.deepEqual(printedValue(), value);
 
   restoreWrites();
   assert.equal(await run(), 0);
-  const { resumeRef } = narrow(result, withFields({ resumeRef: text }));
+  const { resumeRef } = narrow(printedValue(), withFields({ resumeRef: text }));
 
   const capture = narrow(
     listCaptures(f.session).find(({ name }) => name === `${resumeRef}.json`)
@@ -1165,5 +1159,5 @@ test("status returns a recovery ref only after an enabled capture completes", as
   );
 
   assert.deepEqual(capture.result.recoverySelection, recoverySelection);
-  assert.deepEqual(result, { ...value, resumeRef });
+  assert.deepEqual(printedValue(), { ...value, resumeRef });
 });

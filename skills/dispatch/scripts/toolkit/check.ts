@@ -2,9 +2,9 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 
-import { errorMessage, strictlyWithin, toPosixPath } from "../lib/fs-ext.ts";
+import { strictlyWithin, toPosixPath } from "../lib/fs-ext.ts";
 import { sha256 } from "../lib/hash.ts";
-import { isRecord, sortedJson } from "../lib/json.ts";
+import { sortedJson } from "../lib/json.ts";
 import { writeAtomic } from "../lib/node-fs-ext.ts";
 import { hostOsOf } from "../lib/platform.ts";
 import { statePath } from "../lib/session-paths.ts";
@@ -19,9 +19,8 @@ import type { CliDeps, HandlerContext } from "./handler.ts";
 import { refreshIntegration } from "./integration.ts";
 import { appendRecords, withLedger } from "./ledger-append.ts";
 import { foldLedger } from "./ledger.ts";
-import { summaryWithItems, warningCount } from "./output.ts";
+import { capSummary } from "./output.ts";
 import { loadPlan } from "./plan-view.ts";
-import { rowsOf } from "./records.ts";
 import type { Fold } from "./records.ts";
 import { requireClean } from "./session-checkout.ts";
 
@@ -43,57 +42,7 @@ const CHECK_EVIDENCE = "evidence";
 const checkEvidenceDir = (session: string) =>
   statePath(session, CHECK_EVIDENCE);
 
-const evidenceIndexFile = (session: string) =>
-  path.join(checkEvidenceDir(session), "index.json");
-
-const evidenceIndex = (fold: Fold) =>
-  Object.fromEntries(
-    [...new Set(rowsOf(fold, "evidence").map((row) => row.data.command))]
-      .toSorted((left, right) => (left < right ? -1 : 1))
-      .flatMap((command) => {
-        const row = strictEvidence(fold, command);
-
-        return row
-          ? [[command, { tree: row.data.tree, path: row.data.path }] as const]
-          : [];
-      })
-  );
-
-/** A failed write drops the file, so a stale index never outlives its ledger. */
-const refreshEvidenceIndex = (session: string, fold: Fold) => {
-  const file = evidenceIndexFile(session);
-
-  try {
-    writeAtomic(file, `${JSON.stringify(evidenceIndex(fold), null, 2)}\n`);
-
-    return [];
-  } catch (error) {
-    const warnings = [`evidence index not written: ${errorMessage(error)}`];
-
-    try {
-      fs.rmSync(file, { force: true });
-    } catch (error_) {
-      warnings.push(
-        `stale evidence index not removed: ${errorMessage(error_)}`
-      );
-    }
-
-    return warnings;
-  }
-};
-
 // SECTION: Command run
-
-export interface CheckRecord {
-  command: string;
-  tree: string;
-  clean: boolean;
-  before: string;
-  after: string;
-  exit: number;
-  path: string;
-  logPath: string;
-}
 
 interface RunEnv {
   session: string;
@@ -105,15 +54,15 @@ interface RunEnv {
 }
 
 interface RunState {
-  records: CheckRecord[];
+  failed: { command: string; exit: number; log: string }[];
+  mutated: string[];
+  dirty: string[];
   executed: number;
   reused: number;
-  warnings: string[];
   postFold?: Fold;
 }
 
-const isNonEmptyString = (value: unknown): value is string =>
-  typeof value === "string" && value.length > 0;
+const logDigest = (log: string | Buffer) => `sha256:${sha256(log)}`;
 
 const reusablePass = (
   session: string,
@@ -123,32 +72,20 @@ const reusablePass = (
 ) => {
   const row = strictEvidence(fold, command);
 
-  if (row?.data.tree !== tree) {
+  if (row?.data.tree !== tree || row.data.logSha256 === undefined) {
+    return null;
+  }
+
+  const { path: relative, logSha256 } = row.data;
+  const logPath = path.resolve(session, relative);
+
+  if (!strictlyWithin(checkEvidenceDir(session), logPath)) {
     return null;
   }
 
   try {
-    const relative = row.data.path;
-    const file = path.resolve(session, relative);
-
-    const evidence: unknown = JSON.parse(fs.readFileSync(file, "utf-8"));
-
-    if (
-      !isRecord(evidence) ||
-      evidence["command"] !== command ||
-      !isNonEmptyString(evidence["log"]) ||
-      !isNonEmptyString(evidence["logSha256"])
-    ) {
-      return null;
-    }
-
-    const log = path.resolve(session, evidence["log"]);
-    const directory = checkEvidenceDir(session);
-
-    return strictlyWithin(directory, file) &&
-      strictlyWithin(directory, log) &&
-      `sha256:${sha256(fs.readFileSync(log))}` === evidence["logSha256"]
-      ? { path: relative, logPath: log }
+    return logDigest(fs.readFileSync(logPath)) === logSha256
+      ? { path: relative, logSha256, logPath }
       : null;
   } catch {
     return null;
@@ -159,10 +96,11 @@ interface CommandOutcome {
   exit: number;
   after: string;
   path: string;
+  logSha256: string;
   logPath: string;
 }
 
-/** A command's files are written before the ledger append, so a crash leaves at most an unreferenced file. */
+/** The log is written before the ledger append, so a crash leaves at most an unreferenced log. */
 const runCommand = async (env: RunEnv, state: RunState, command: string) => {
   const { session, deps, cwd, runId } = env;
   const current = await currentTree(deps, session, cwd);
@@ -184,28 +122,14 @@ const runCommand = async (env: RunEnv, state: RunState, command: string) => {
     const log = `$ ${command}\n${result.stdout}${result.stderr}`;
     const stem = sha256(sortedJson({ runId, command }));
     const logPath = path.join(checkEvidenceDir(session), `${stem}.log`);
-    const file = path.join(checkEvidenceDir(session), `${stem}.json`);
 
     writeAtomic(logPath, log);
-    writeAtomic(
-      file,
-      JSON.stringify({
-        command,
-        tree: before,
-        clean,
-        before,
-        after,
-        exit: result.exit,
-        runId,
-        log: toRelPath(session, logPath),
-        logSha256: `sha256:${sha256(Buffer.from(log, "utf-8"))}`,
-      })
-    );
 
     outcome = {
       exit: result.exit,
       after,
-      path: toRelPath(session, file),
+      path: toRelPath(session, logPath),
+      logSha256: logDigest(log),
       logPath,
     };
   }
@@ -237,9 +161,18 @@ const runCommand = async (env: RunEnv, state: RunState, command: string) => {
 
   state.executed += reuse ? 0 : 1;
   state.reused += reuse ? 1 : 0;
-  state.records.push({ ...ledgerData, logPath });
 
-  state.warnings.push(...refreshEvidenceIndex(session, fold));
+  if (ledgerData.exit !== 0) {
+    state.failed.push({ command, exit: ledgerData.exit, log: logPath });
+  }
+
+  if (ledgerData.before !== ledgerData.after) {
+    state.mutated.push(command);
+  }
+
+  if (!clean) {
+    state.dirty.push(command);
+  }
 };
 
 const openIntegration = async (ctx: HandlerContext) =>
@@ -270,16 +203,9 @@ const checkRunSummary = (parts: {
   return `${parts.checks} checks (${parts.executed} executed)${segments.join("")}${parts.tail}`;
 };
 
-const checkRunResult = (state: RunState) => {
-  const { records, executed, reused, warnings, postFold } = state;
-
-  const failed = records.flatMap((r) => (r.exit === 0 ? [] : [r.command]));
-
-  const mutated = records.flatMap((r) =>
-    r.before === r.after ? [] : [r.command]
-  );
-
-  const dirty = records.flatMap((r) => (r.clean ? [] : [r.command]));
+const checkRunResult = (checks: number, state: RunState) => {
+  const { executed, reused, mutated, dirty, postFold } = state;
+  const failed = state.failed.map(({ command }) => command);
 
   let reason: "checks-failed" | "mutated" | "dirty" | undefined;
 
@@ -297,26 +223,17 @@ const checkRunResult = (state: RunState) => {
 
   return {
     ...(reason ? { ok: false as const, reason } : { ok: true as const }),
-    summary: summaryWithItems(
+    summary: capSummary(
       checkRunSummary({
-        checks: records.length,
+        checks,
         executed,
         failed,
         mutated,
         dirty,
-        tail: `${reusedSuffix}${warningCount(warnings)}`,
-      }),
-      warnings
+        tail: reusedSuffix,
+      })
     ),
-    value: {
-      checks: records,
-      executed,
-      reused,
-      failed,
-      mutated,
-      dirty,
-      ...(warnings.length > 0 && { warnings }),
-    },
+    value: { checks, executed, reused, failed: state.failed, mutated, dirty },
     ...(postFold && { postFold }),
   };
 };
@@ -329,14 +246,15 @@ export const checkRun = async (ctx: HandlerContext) => {
   const { checks } = loadPlan(fold, manifest);
 
   const state: RunState = {
-    records: [],
+    failed: [],
+    mutated: [],
+    dirty: [],
     executed: 0,
     reused: 0,
-    warnings: [],
   };
 
   if (checks.length === 0) {
-    return checkRunResult(state);
+    return checkRunResult(0, state);
   }
 
   const cwd = await openIntegration(ctx);
@@ -363,7 +281,7 @@ export const checkRun = async (ctx: HandlerContext) => {
     await runCommand(env, state, command);
   }
 
-  return checkRunResult(state);
+  return checkRunResult(checks.length, state);
 };
 
 /** `--open` lets a plan's setup command run in the checkout before the first check. */

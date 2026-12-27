@@ -251,7 +251,7 @@ export const admit = async (env: ReviewRoundEnv) => {
     return {
       skipped: {
         ok: true,
-        value: { skipped: true },
+        value: { skipped: true, level },
         summary: `review skipped at ${level}`,
       },
     } as const;

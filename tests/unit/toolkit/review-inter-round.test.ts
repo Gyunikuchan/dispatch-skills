@@ -25,6 +25,7 @@ import {
   reviewConfig,
 } from "../../helpers/review-fixture.ts";
 import type { ReviewFixture } from "../../helpers/review-fixture.ts";
+import { findingsJsonOf } from "../../helpers/session-results.ts";
 import {
   readRound,
   readFindings,
@@ -154,9 +155,7 @@ test("a code round names the head range and equal heads state no change", async 
   const roundOf = (round: number) =>
     readJson(
       path.join(
-        path.dirname(
-          path.dirname(narrow(second.value, withFields({ path: text })).path)
-        ),
+        path.dirname(path.dirname(findingsJsonOf(f.session, second.value))),
         `round-${round}`,
         "round.json"
       ),
@@ -674,7 +673,7 @@ test("a code round lists both paths of a rename in its range and since the previ
 
     assert.equal(result.exit, 0, JSON.stringify(result.output));
 
-    const { path: file } = narrow(result.value, withFields({ path: text }));
+    const file = findingsJsonOf(f.session, result.value);
 
     return readJson(
       path.join(path.dirname(file), "round.json"),

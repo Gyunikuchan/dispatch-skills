@@ -22,7 +22,7 @@ import {
   reviewConfig,
 } from "../../helpers/review-fixture.ts";
 import type { ReviewFixture } from "../../helpers/review-fixture.ts";
-import { reviewResult, isRoundFile } from "../../helpers/session-results.ts";
+import { findingsJsonOf, isRoundFile } from "../../helpers/session-results.ts";
 import {
   launchTask,
   modelRepository,
@@ -59,7 +59,7 @@ const integrationReview = async (f: ReviewFixture) => {
 
   assert.equal(result.exit, 0, JSON.stringify(result.output));
 
-  return readJson(defined(reviewResult(result).path, "path"), Findings);
+  return readJson(findingsJsonOf(f.session, result.value), Findings);
 };
 
 test("a code review runs without admission gates and tracks changed targets", async () => {
@@ -102,7 +102,7 @@ test("a code review runs without admission gates and tracks changed targets", as
 
     assert.equal(result.exit, 0, JSON.stringify(result.output));
 
-    return readJson(defined(reviewResult(result).path, "path"), Findings);
+    return readJson(findingsJsonOf(f.session, result.value), Findings);
   };
 
   const first = await review();

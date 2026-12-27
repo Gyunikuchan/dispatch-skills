@@ -39,8 +39,8 @@ import {
   printReply,
   refusalReply,
   stepPrefix,
-  STRUCTURED_SUMMARY_MAX_BYTES,
   toolFailure,
+  VALUE_MAX_BYTES,
   writeResult,
 } from "./output.ts";
 import { binding } from "./records.ts";
@@ -79,8 +79,9 @@ const prepareArgs = (argv: readonly string[]) => {
 };
 
 type PrintedReply = {
-  summary: string;
-  path: string | null;
+  value?: unknown;
+  summary?: string;
+  path?: string;
   step?: StepName;
   help?: ActionRef;
   hint?: string;
@@ -95,25 +96,6 @@ const keyFields = (value: unknown) =>
     )
   );
 
-const parsesAsJson = (summary: string) => {
-  try {
-    JSON.parse(summary);
-
-    return true;
-  } catch {
-    return false;
-  }
-};
-
-/** A clipped JSON string cannot parse, so a larger summary prints a pointer. */
-const structuredSummary = (summary: string) => {
-  const bytes = Buffer.byteLength(summary, "utf-8");
-
-  return bytes <= STRUCTURED_SUMMARY_MAX_BYTES
-    ? summary
-    : JSON.stringify({ truncated: true, bytes });
-};
-
 // oxlint-disable-next-line eslint/complexity -- dispatch branches per handler lookup, host rule, and native-pending reason.
 export const main = async (
   argv: string[],
@@ -122,10 +104,7 @@ export const main = async (
 ) => {
   const argvAction = `${argv[0] ?? ""} ${argv[1] ?? ""}`;
 
-  const print = (
-    reply: PrintedReply,
-    opts: { exit?: 0 | undefined; summaryMaxBytes?: number } = {}
-  ) => {
+  const print = (reply: PrintedReply, exit?: 0) => {
     const { help: target, ...output } = reply;
 
     // Raw argv, not parsed positionals, keeps a parse failure on a valid action pointed at its section.
@@ -143,13 +122,12 @@ export const main = async (
               : undefined) ?? action);
     }
 
-    printReply(
-      deps.stdout,
-      { ...output, ...(help !== undefined && { help }) },
-      opts
-    );
+    printReply(deps.stdout, {
+      ...output,
+      ...(help !== undefined && { help }),
+    });
 
-    return reply.ok ? 0 : (opts.exit ?? REPLY_REASONS[reply.reason].exit);
+    return reply.ok ? 0 : (exit ?? REPLY_REASONS[reply.reason].exit);
   };
 
   let parsed: ReturnType<typeof parseArgs>;
@@ -255,16 +233,21 @@ export const main = async (
         ? { ...outcome.value, resumeRef }
         : { resumeRef };
 
-    outcome = { ...outcome, value, summary: JSON.stringify(value) };
+    outcome = { ...outcome, value };
   }
 
   try {
-    const resultPath = (deps.writeResult ?? writeResult)(
-      session,
-      tool,
-      action,
-      outcome.value
-    );
+    const { value } = outcome;
+
+    // A thrown refusal has no value: its summary holds the whole message.
+    const inline =
+      value !== undefined &&
+      Buffer.byteLength(JSON.stringify(value)) <= VALUE_MAX_BYTES;
+
+    const resultPath =
+      value === undefined || inline
+        ? undefined
+        : (deps.writeResult ?? writeResult)(session, tool, action, value);
 
     const hint = stepHint(contract.hint, outcome.ok, () => {
       const fold = outcome.postFold ?? foldLedger(session);
@@ -272,7 +255,7 @@ export const main = async (
       return {
         fold,
         current: currentHashes(manifest.repositoryRoot, binding(fold)),
-        value: outcome.value,
+        value,
         session,
         manifest,
         phases: phasesOf(config),
@@ -284,42 +267,34 @@ export const main = async (
     const stepped = step === undefined ? undefined : stepHelp(step);
 
     const summary =
-      step === undefined
+      step === undefined || outcome.summary === undefined
         ? outcome.summary
         : `${stepPrefix(step)}${outcome.summary}`;
 
-    const structured =
-      contract.structured !== undefined &&
-      (contract.structured === true ||
-        parsed.values[contract.structured] === true) &&
-      parsesAsJson(summary)
-        ? structuredSummary(summary)
-        : undefined;
-
-    const written = { summary: structured ?? summary, path: resultPath };
+    const body = inline
+      ? { value }
+      : {
+          ...(summary !== undefined && { summary }),
+          ...(resultPath !== undefined && { path: resultPath }),
+        };
 
     return print(
       {
         ...(outcome.ok
           ? {
               ok: true,
-              ...written,
+              ...body,
               ...(contract.okReason !== undefined && {
                 reason: contract.okReason,
               }),
             }
-          : { ok: false, ...written, reason: outcome.reason }),
+          : { ok: false, ...body, reason: outcome.reason }),
         ...(step !== undefined && { step }),
         ...(stepped !== undefined && { help: stepped }),
         ...(hint !== undefined && hint !== "" && { hint }),
-        ...keyFields(outcome.value),
+        ...(resultPath !== undefined && keyFields(value)),
       },
-      {
-        exit: outcome.ok ? undefined : outcome.exit,
-        ...(structured !== undefined && {
-          summaryMaxBytes: STRUCTURED_SUMMARY_MAX_BYTES,
-        }),
-      }
+      outcome.ok ? undefined : outcome.exit
     );
   } catch (error) {
     return print(

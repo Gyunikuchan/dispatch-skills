@@ -876,7 +876,7 @@ export const diagnosticsRender = async ({
     return {
       ok: true as const,
       summary: "diagnostics off",
-      value: { path: null },
+      value: { path: null, diagnostics: "off" as const },
     };
   }
 
@@ -895,11 +895,13 @@ export const diagnosticsRender = async ({
   );
 
   if (written.path === undefined) {
+    const failure = `${written.warning}; existing ${DIAGNOSTICS_REPORT} unchanged`;
+
     return {
       ok: false as const,
       reason: "diagnostics-failed" as const,
-      summary: `${written.warning}; existing ${DIAGNOSTICS_REPORT} unchanged`,
-      value: { path: null },
+      summary: failure,
+      value: { path: null, warning: failure },
     };
   }
 

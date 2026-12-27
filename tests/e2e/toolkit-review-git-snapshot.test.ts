@@ -12,7 +12,7 @@ import {
   withFields,
 } from "../helpers/guards.ts";
 import { CLEAN } from "../helpers/review-fixture.ts";
-import { pendingRun, reviewResult } from "../helpers/session-results.ts";
+import { findingsJsonOf, pendingRun } from "../helpers/session-results.ts";
 import { copySkill } from "../helpers/skill-copy.ts";
 import { reviewRepo, readRoundFile } from "./helpers/review-run.ts";
 import type { ReviewRepo } from "./helpers/review-run.ts";
@@ -164,10 +164,7 @@ test("a worktree review excludes session state from the diff and keeps committed
       assert.deepEqual(
         narrow(
           parseJson(
-            fs.readFileSync(
-              narrow(defined(reviewResult(clean).path, "path"), text),
-              "utf-8"
-            )
+            fs.readFileSync(findingsJsonOf(f.session, clean.value), "utf-8")
           ),
           withFields({ findings: listOf(text) })
         ).findings,

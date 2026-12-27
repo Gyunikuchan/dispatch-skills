@@ -49,7 +49,7 @@ node skills/dispatch/scripts/dispatch.ts session init --objective "optimise-test
 node skills/dispatch/scripts/dispatch.ts doctor run --session <session>
 ```
 
-Read the result JSON at the printed `path` and inspect `ok` and `reason` first:
+Inspect the reply's `ok` and `reason` first, then read its `value`, or the file at `path` for a large result:
 
 - If `ok` is `false` (for example `config-invalid` or `integrity-drift`), stop and report the blocker with `reason` and `problems`.
 - If `ok` is `true`, read `utility[<platform>]` (`models`, `effort`, `contextLimit`, `readingBudget`, `launchAs`) and `writeConcurrency` unchanged (defaults to `DEFAULT_WRITE_CONCURRENCY` in `skills/dispatch/scripts/lib/config.ts` when omitted). Follow `utility[<platform>].launchAs` from [Dispatch routing](../../../skills/dispatch/SKILL.md#routing) and [launch rules](../../../skills/dispatch/references/templates/dispatch-rules.md#launch) when launching scouts and cleanup subagents; unlike Dispatch task worktrees, parallel cleanup subagents here run in utility write mode on strictly disjoint file scopes. Fall back to sequential inline execution in your own context only when `ok` is `true` and your host lacks a subagent launch tool.

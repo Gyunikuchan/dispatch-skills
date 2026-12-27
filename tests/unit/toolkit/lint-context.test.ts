@@ -11,7 +11,6 @@ import {
   listOf,
   nullable,
   numeric,
-  readJson,
   text,
   withFields,
   narrow,
@@ -283,17 +282,14 @@ describe("lint run on a context map", () => {
     };
 
     const check = async (name: string, cited: string, tag = "") => {
-      const {
-        exit,
-        output: { path: out },
-      } = await callTool(f, [
+      const { exit, value } = await callTool(f, [
         "lint",
         "run",
         f.artifact(name, contextMap(cited, tag, sha)),
       ]);
 
-      const { errors, warnings } = readJson(
-        defined(out),
+      const { errors, warnings } = narrow(
+        value,
         withFields({
           errors: listOf(withFields({ code: text })),
           warnings: listOf(withFields({ code: text })),
@@ -372,14 +368,14 @@ describe("lint run on a context map", () => {
       const folder = async (cited: string) => {
         const map = `# Context map: folder\n\n> **Commit:** ${sha}\n\n## Precedent\n- folder: \`${cited}\`\n`;
 
-        const { exit, output } = await callTool(f, [
+        const { exit, value } = await callTool(f, [
           "lint",
           "run",
           f.artifact("folder.context.md", map),
         ]);
 
-        const { errors, warnings } = readJson(
-          defined(output.path),
+        const { errors, warnings } = narrow(
+          value,
           withFields({
             errors: listOf(withFields({ code: text })),
             warnings: listOf(withFields({ code: text })),
@@ -437,7 +433,7 @@ describe("lint run on a context map", () => {
       scoped.artifact("unknown.txt", "text"),
     ]) {
       const { output } = await expectCall(scoped, 1, ["lint", "run", artifact]);
-      assert.match(fs.readFileSync(defined(output.path), "utf-8"), /artifact/u);
+      assert.match(output.summary, /artifact/u);
       assert.equal(output.reason, "invalid-input");
     }
   });

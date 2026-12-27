@@ -14,6 +14,7 @@ import { fanOut } from "./fanout.ts";
 import {
   assertHostNotSandboxed,
   fallbackNote,
+  nativeDescriptors,
   nativePendingReply,
   resolveLaunch,
   underfillNote,
@@ -175,7 +176,7 @@ export const delegateRun = async (ctx: HandlerContext) => {
     const value = {
       answers,
       failed,
-      native,
+      native: nativeDescriptors(native),
       ...(fallbacks.length && { fallbacks }),
       ...(cliWave !== undefined && { cliWave }),
       ...(ignoredReports.length && { ignoredFailureReports: ignoredReports }),

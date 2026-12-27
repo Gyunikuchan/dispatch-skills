@@ -11,7 +11,7 @@ import {
   abandonedRef,
   candidateRef,
 } from "../../skills/dispatch/scripts/toolkit/refs.ts";
-import { defined, narrow, parseJson } from "../helpers/guards.ts";
+import { defined, narrow } from "../helpers/guards.ts";
 import { createdPath, isCleanup, keptRow } from "../helpers/session-results.ts";
 import { prepared, registered } from "./helpers/deliver-fixture.ts";
 import { runRepoCli } from "./helpers/repo-cli.ts";
@@ -259,12 +259,15 @@ describe("toolkit delivery cleanup against OS semantics", () => {
   it("keeps the worktree that holds the working directory of the spawned CLI", async () => {
     const { r, writer } = await prepared();
 
-    const { exit, output } = runRepoCli(
-      ["worktree", "cleanup", "--session", r.session],
-      { cwd: path.join(writer, "src") }
-    );
+    const {
+      exit,
+      output,
+      value: printed,
+    } = runRepoCli(["worktree", "cleanup", "--session", r.session], {
+      cwd: path.join(writer, "src"),
+    });
 
-    const value = parseJson(output.summary, isCleanup);
+    const value = narrow(printed, isCleanup);
     const relative = path.relative(r.session, writer).replaceAll("\\", "/");
 
     assert.equal(exit, 2, JSON.stringify(output));

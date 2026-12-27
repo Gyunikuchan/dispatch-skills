@@ -14,7 +14,7 @@ import {
   minimalSpec,
 } from "../../../helpers/artifacts.ts";
 import { writeFiles } from "../../../helpers/files.ts";
-import { parseJson } from "../../../helpers/guards.ts";
+import { narrow } from "../../../helpers/guards.ts";
 import {
   recordOpened,
   recordPlanChecks,
@@ -226,12 +226,12 @@ export const world = async (options: { bound?: boolean } = {}) => {
   };
 
   const cleanup = async () => {
-    const { exit, output } = await callTool(f, ["worktree", "cleanup"]);
+    const { exit, output, value } = await callTool(f, ["worktree", "cleanup"]);
 
     return {
       exit,
       reason: output.reason,
-      value: parseJson(output.summary, isCleanup),
+      value: narrow(value, isCleanup),
     };
   };
 

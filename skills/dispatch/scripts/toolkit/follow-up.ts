@@ -578,15 +578,18 @@ const reopenedResult = async (
     .filter(({ commit }) => !ownCommits.has(commit))
     .map(({ commit, reason }) => ({ commit, reason }));
 
-  return result({
-    path: checkout,
-    followUp: n,
-    base: data.to,
-    included: data.included,
-    others: others.slice(-OTHERS_SHOWN),
-    othersTotal: others.length,
-    ...(reused && { reused }),
-  });
+  return result(
+    {
+      path: checkout,
+      followUp: n,
+      base: data.to,
+      included: data.included,
+      others: others.slice(-OTHERS_SHOWN),
+      othersTotal: others.length,
+      ...(reused && { reused }),
+    },
+    `follow-up ${n}; ${data.included.length} included, ${others.length} other commits`
+  );
 };
 
 const startReopening = async (
@@ -816,7 +819,10 @@ const dropOnce = async (
   await deps.hook?.("drop:after-files");
   await tx.event("integrate", end);
 
-  return result({ dropped: followUp.n, ref: end.ref, ...files });
+  return result(
+    { dropped: followUp.n, ref: end.ref, ...files },
+    `follow-up ${followUp.n} dropped; ${files.restored.length} restored, ${files.removed.length} removed`
+  );
 };
 
 // SECTION: handlers

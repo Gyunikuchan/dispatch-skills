@@ -43,7 +43,7 @@ import { land } from "./land.ts";
 import { ledgerAppend, ledgerQuery } from "./ledger-command.ts";
 import { lintRun } from "./lint-command.ts";
 import {
-  STRUCTURED_SUMMARY_MAX_BYTES,
+  VALUE_MAX_BYTES,
   SUMMARY_ITEM_LIMIT,
   SUMMARY_MAX_BYTES,
 } from "./output.ts";
@@ -88,8 +88,6 @@ export interface ActionContract {
   readonly hint?: false | HintRule;
   /** The action reports an invalid host config in its own reply, so it runs without one. */
   readonly config?: false;
-  /** A JSON summary prints whole up to the structured bound: always, or under the named boolean flag. */
-  readonly structured?: true | string;
   readonly okReason?: string;
   /** The step whose refusal points `help` at this action. */
   readonly step?: StepName;
@@ -103,7 +101,7 @@ export interface ActionContract {
   ) => string;
 }
 
-/** The next-action fields that a routine step reads from stdout instead of the result file. */
+/** The next-action fields that a routine step reads from stdout when the result went to a file. */
 export const KEY_FIELDS: readonly string[] = [
   "briefPath",
   "findingsCount",
@@ -128,20 +126,10 @@ const LINT_RUN_ARGUMENTS =
 
 const callTableIntro = (): readonly string[] => [
   "A subagent assigned a map may run `lint run` on that map only, without `--edit`; the host runs other tools. Paths: artifact from repo root, record/question from cwd.",
-  `Stdout is \`{ok, summary, path, reason?}\` plus any ${alternatives(
+  `Stdout is one JSON line: \`{ok, value, reason?}\` for a result of <=${VALUE_MAX_BYTES} B as compact JSON; else \`{ok, summary?, path, reason?}\` (read the session JSON at \`path\`) plus any ${alternatives(
     KEY_FIELDS.map((field) => `\`${field}\``),
     "or"
-  )} that the handler returns (\`hint\` <=${HINT_MAX_BYTES} B on \`ok: true\`); \`summary\` <=${SUMMARY_MAX_BYTES} B, except a JSON summary of ${alternatives(
-    Object.entries<ActionContract>(ACTION_CONTRACTS).flatMap(
-      ([action, { structured }]) =>
-        structured === undefined
-          ? []
-          : [
-              `\`${structured === true ? action : `${action} --${structured}`}\``,
-            ]
-    ),
-    "or"
-  )}: whole up to ${STRUCTURED_SUMMARY_MAX_BYTES} B, else \`{"truncated":true,"bytes":<n>}\` (read \`path\` for the value); \`path\` is session JSON or null on usage/write failure. Items: counts, \`first <k>:\` (<=${SUMMARY_ITEM_LIMIT}), \`+<n> more in result\`. Exit: 0 returned, 1 invalid input/usage, 2 fault, 3 lock held, 4 gate or \`native-pending\`.`,
+  )} that it holds; \`{ok: false, summary, reason}\` for a refusal or fault with no result. \`hint\` <=${HINT_MAX_BYTES} B on \`ok: true\`; \`summary\` <=${SUMMARY_MAX_BYTES} B. Items: counts, \`first <k>:\` (<=${SUMMARY_ITEM_LIMIT}), \`+<n> more in result\`. Exit: 0 returned, 1 invalid input/usage, 2 fault, 3 lock held, 4 gate or \`native-pending\`.`,
   "`node <skills-dir>/dispatch/scripts/dispatch.ts help <heading words...>` prints raw text (exit 0, no session); a bare `help` prints this table and an action with `--help` its section. An unknown heading returns `usage` with valid headings, unreadable help `fault` (2). Refusals may include `help` (next heading), except `native-pending`. Tool actions run on the session's recorded host; `session reactivate` changes it.",
   "`\\|` separates alternatives; `?` marks optional record fields. `<...|->` reads a UTF-8 file or stdin (`-`, BOM ignored); prefer `-` or a file above 4,096 B. `ledger append` reads an object or array. `help <kind>` lists fields. Phased records list only the phases an agent appends; `help writer`, `help increment` and, for `integrate`, `help integrate` with `help ledger query` list every phase.",
 ];
@@ -353,13 +341,11 @@ export const ACTION_CONTRACTS = {
     handler: doctorRun,
     hint: false,
     config: false,
-    structured: true,
   },
   "status show": {
     arguments: "status show --session <session> [--resume]",
     handler: statusShow,
     resumeRef: "resume",
-    structured: "resume",
   },
   "lint run": {
     onHost: "fix-review-lite",

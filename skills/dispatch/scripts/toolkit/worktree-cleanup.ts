@@ -853,12 +853,14 @@ export const cleanup = async (ctx: HandlerContext) =>
     const view = await cleanupView(ctx, tx.fold);
     const value = await apply(view, await classify(view));
 
+    const summary = `${value.removed.length} removed, ${value.kept.length} kept`;
+
     return value.kept.some((row) => row.code !== undefined)
       ? {
           ok: false as const,
           value,
           reason: "cleanup-incomplete" as const,
-          summary: capSummary(JSON.stringify(value)),
+          summary,
         }
-      : result(value);
+      : result(value, summary);
   });

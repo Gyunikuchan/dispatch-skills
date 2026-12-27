@@ -1,17 +1,13 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
+import path from "node:path";
 import { test } from "node:test";
 
+import { foldLedger } from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
 import { SUMMARY_MAX_BYTES } from "../../../skills/dispatch/scripts/toolkit/output.ts";
+import { rowsOf } from "../../../skills/dispatch/scripts/toolkit/records.ts";
 import { planOf } from "../../helpers/artifacts.ts";
-import {
-  defined,
-  listOf,
-  narrow,
-  optional,
-  text,
-  withFields,
-} from "../../helpers/guards.ts";
+import { defined } from "../../helpers/guards.ts";
 import { expectCall } from "../../helpers/session-call.ts";
 import { resumeSession } from "./helpers/resume-session.ts";
 
@@ -50,22 +46,21 @@ test("a check run keeps the full 200 KB output of each check in its log file whi
     };
   };
 
-  const { output, value } = await expectCall(s.f, 0, ["check", "run"]);
+  const { output } = await expectCall(s.f, 0, ["check", "run"]);
 
   assert.equal(output.ok, true);
   assert.ok(Buffer.byteLength(output.summary) <= SUMMARY_MAX_BYTES);
 
-  const { checks } = narrow(
-    value,
-    withFields({
-      checks: listOf(withFields({ command: text, logPath: optional(text) })),
-    })
-  );
+  const rows = rowsOf(foldLedger(s.f.session), "evidence");
 
   // The five criteria name one command, which the plan lists once beside the contract command.
-  assert.equal(checks.length, 2);
+  assert.equal(rows.length, 2);
 
-  const large = defined(checks.find((row) => row.command.includes("repeat(")));
+  const large = defined(
+    rows.find((row) => row.data.command.includes("repeat("))
+  );
 
-  assert.ok(fs.statSync(defined(large.logPath)).size >= OUTPUT_BYTES);
+  assert.ok(
+    fs.statSync(path.join(s.f.session, large.data.path)).size >= OUTPUT_BYTES
+  );
 });
