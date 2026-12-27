@@ -58,7 +58,7 @@ The reader has not seen the task, the repository or this session, and decides fr
 
 - Shape: at least one idea and one risk, 1 to 3 checks. A check takes `run` (a command), `path` (a file to read) or neither. Unknown keys are refused.
 - Ideas: the first three show in full, each later one as a title that expands.
-- Word limit: 500 visible words, split on whitespace; `detail.text`, `updates` and the folded part of an idea do not count.
+- Word target: at most 500 visible words, split on whitespace; `detail.text`, `updates` and the folded part of an idea do not count. `report render` reports an excess, and nothing refuses it.
 - Detail: `why`, an idea, a risk, `undo` and a check take `detail: {label, text}`. Use it to explain a visible point, never as the only sign of a problem.
 - Undo: point at no list, command or number of commits: a squash changes them, and the page adds its own revert command.
 - IDs: name no requirement, decision, criterion, task, finding, claim, issue or concern ID outside `refs`, `ref` and delivered file paths. Say what the thing is instead.

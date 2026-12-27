@@ -18,20 +18,27 @@ export const canonical = (file: string) => {
   }
 };
 
-export const repositoryFile = (root: string, relative: string) => {
-  let file: string | undefined;
+/** A file or folder that stays below the root through every link. */
+export const repositoryEntry = (root: string, relative: string) => {
+  let entry: { real: string; stats: fs.Stats } | undefined;
 
   try {
-    const target = fs.realpathSync(path.resolve(root, relative));
+    const real = fs.realpathSync(path.resolve(root, relative));
 
-    if (within(fs.realpathSync(root), target) && fs.statSync(target).isFile()) {
-      file = target;
+    if (within(fs.realpathSync(root), real)) {
+      entry = { real, stats: fs.statSync(real) };
     }
   } catch {
-    /* A missing, escaping or unreadable path leaves `file` unset. */
+    /* A missing, escaping or unreadable path leaves `entry` unset. */
   }
 
-  return file;
+  return entry;
+};
+
+export const repositoryFile = (root: string, relative: string) => {
+  const entry = repositoryEntry(root, relative);
+
+  return entry?.stats.isFile() === true ? entry.real : undefined;
 };
 
 export const readRepositoryFile = (root: string, relative: string) => {

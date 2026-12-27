@@ -472,6 +472,8 @@ const materialize = (
       }
     : null;
 
+  const { path: storyFile, state, problems, notice } = story;
+
   const value = {
     statuses: snapshot.statuses,
     changes,
@@ -484,7 +486,7 @@ const materialize = (
     rejectionConfirmations: snapshot.rejectionConfirmations,
     confirmationError,
     reviewFixes: snapshot.reviewFixes,
-    story: { path: story.path, state: story.state, problems: story.problems },
+    story: { path: storyFile, state, problems, notice },
   };
 
   return { view, value };
@@ -518,6 +520,9 @@ const writeColdRead = (
 
   return file;
 };
+
+const storySummary = (story: StoryState) =>
+  `story ${story.state}${story.state === "invalid" ? `: ${storyCause(story)}` : ""}${story.notice === undefined ? "" : `; ${story.notice}`}`;
 
 /** The page is written first, so a failed later write leaves it in place and the next run rewrites all of them from the ledger. */
 const publishReport = (
@@ -575,7 +580,7 @@ const publishReport = (
   const deviations =
     value.deviations.edits.length + value.deviations.unplannedPaths.length;
 
-  const summary = `walkthrough ${relative}; SC verified ${counts.verified}${counts.inspected > 0 ? `, inspected ${counts.inspected}` : ""}, manual ${counts.manual}, waived ${counts.waived}, missing ${counts.missing}; deviations ${deviations}; user records ${value.userRecords.length}; story ${story.state}${story.state === "invalid" ? `: ${storyCause(story)}` : ""}${coldRead === undefined ? "" : `; cold read ${coldRead}`}`;
+  const summary = `walkthrough ${relative}; SC verified ${counts.verified}${counts.inspected > 0 ? `, inspected ${counts.inspected}` : ""}, manual ${counts.manual}, waived ${counts.waived}, missing ${counts.missing}; deviations ${deviations}; user records ${value.userRecords.length}; ${storySummary(story)}${coldRead === undefined ? "" : `; cold read ${coldRead}`}`;
 
   const confirmation =
     complete || value.confirmationError === undefined

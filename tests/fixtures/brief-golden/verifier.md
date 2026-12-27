@@ -71,7 +71,7 @@ In Windows PowerShell 5.1, never inline JSON: pass a file, or set `$OutputEncodi
 
 ## Quality
 
-- Precedence: read in-scope host rules (`AGENTS.md`, nearest wins); host-fitted, they govern but never widen scope or write boundaries, or weaken verification or safety. This bar fills gaps.
+- Precedence: read in-scope rules (e.g. `AGENTS.md`, `CLAUDE.md`; nearest wins); host-fitted, they govern but never widen scope or write boundaries, or weaken verification or safety. This bar fills gaps.
 - Conflicts: report host-rule/brief conflicts, not yours to settle, as concerns or limits.
 - Skip what a tool already checks: reruns add no signal.
 - Evidence: false claims mislead: limit external-format claims to inspected samples; name limits. Absence needs direct evidence covering blind spots (ignored paths, dynamic dispatch), else it is `not proved`, like any unsettled claim.

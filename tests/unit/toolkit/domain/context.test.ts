@@ -46,19 +46,22 @@ const repoFiles = new Map([
     "export const enabled = true;\nexport function parse() {}\n",
   ],
   ["src/entry.ts", "export function main() {}\n"],
+  ["README.md", "1\n2\n3\n"],
 ]);
+
+const parse = (source: string) =>
+  parseContextMap(source, (ref) => repoFiles.get(ref) ?? null);
 
 // Every cited path is committed unless a case names another status map.
 const lint = (
   source: string,
   pathStatus: ReadonlyMap<string, ContextPathStatus> | null = new Map(
-    citedPaths(parseContextMap(source)).map(
-      (cited) => [cited, "committed"] as const
-    )
+    citedPaths(parse(source)).map((cited) => [cited, "committed"] as const)
   )
 ) =>
-  lintContextMap(parseContextMap(source), {
+  lintContextMap(parse(source), {
     readRepoFile: (ref) => repoFiles.get(ref) ?? null,
+    isRepoFolder: (ref) => ref === "src",
     pathStatus,
   });
 
@@ -168,7 +171,7 @@ test("context lint checks conventions refs and treats the section as optional", 
   );
 });
 
-const commitOf = (source: string) => parseContextMap(source).commit;
+const commitOf = (source: string) => parse(source).commit;
 
 test("parseContextMap reads the commit of the metadata line by the 7 to 64 hex rule", () => {
   assert.equal(commitOf(MAP), "abcdef0");
@@ -201,30 +204,37 @@ test("mapEntries returns each entry with its section, line, text and references"
     "- b — `README.md`, `Makefile`",
   ].join("\n");
 
-  assert.deepEqual(mapEntries(parseContextMap(source)), [
+  assert.deepEqual(mapEntries(parse(source)), [
     {
       section: "Map",
       line: 2,
       text: "- a — `src\\a.ts:2-4`",
-      refs: [{ path: "src/a.ts", start: 2, end: 4 }],
+      refs: [{ path: "src/a.ts", start: 2, end: 4, plainUnlessExists: false }],
     },
     {
       section: "Coverage",
       line: 4,
       text: "- b — `README.md`, `Makefile`",
       refs: [
-        { path: "README.md", start: null, end: null },
-        { path: "Makefile", start: null, end: null },
+        {
+          path: "README.md",
+          start: null,
+          end: null,
+          plainUnlessExists: true,
+        },
+        {
+          path: "Makefile",
+          start: null,
+          end: null,
+          plainUnlessExists: true,
+        },
       ],
     },
   ]);
 });
 
 test("citedPaths lists each safe cited path once in POSIX form", () => {
-  assert.deepEqual(citedPaths(parseContextMap(MAP)), [
-    "src/parser.ts",
-    "src/entry.ts",
-  ]);
+  assert.deepEqual(citedPaths(parse(MAP)), ["src/parser.ts", "src/entry.ts"]);
 
   const odd = MAP.replace("`src/parser.ts:1-2`", "`src\\parser.ts:1-2`")
     .replace('`src/entry.ts:1` — "export', '`./src//entry.ts:1` — "export')
@@ -233,10 +243,7 @@ test("citedPaths lists each safe cited path once in POSIX form", () => {
       "- Dynamic dispatch `../outside.ts:1` `C:\\x.ts:1`"
     );
 
-  assert.deepEqual(citedPaths(parseContextMap(odd)), [
-    "src/parser.ts",
-    "src/entry.ts",
-  ]);
+  assert.deepEqual(citedPaths(parse(odd)), ["src/parser.ts", "src/entry.ts"]);
 });
 
 test("context lint reads a backslash citation as its POSIX path", () => {
@@ -269,8 +276,9 @@ test("context lint fails closed on the Commit and each unclean citation", () => 
 
   const result = lint(MAP, dirty);
   assert.deepEqual(codes(result), uncommitted(4));
-  assert.match(defined(result.defects[0]).message, /src\/parser\.ts/u);
-  assert.doesNotMatch(defined(result.defects[0]).message, /src\/entry\.ts/u);
+  assert.deepEqual(result.defects, []);
+  assert.match(defined(result.warnings[0]).message, /src\/parser\.ts/u);
+  assert.doesNotMatch(defined(result.warnings[0]).message, /src\/entry\.ts/u);
 
   // The marker clears the entry that carries it and no other.
   const one = MAP.replace("- Parser — ", "- Parser (uncommitted) — ");
@@ -321,4 +329,121 @@ test("a missing file keeps context-ref-missing with or without the marker", () =
 
     assert.deepEqual(codes(result), ["context-ref-missing"]);
   }
+});
+
+/** The codes of the map with `tokens` added to one entry. */
+const withTokens = (entry: string, tokens: readonly string[]) =>
+  codes(
+    lint(
+      MAP.replace(
+        entry,
+        `${entry} ${tokens.map((token) => `\`${token}\``).join(" ")}`
+      )
+    )
+  );
+
+const PRECEDENT = "- Parser helper: `src/parser.ts`";
+
+test("a token that claims no path is plain text unless it exists", () => {
+  for (const token of [
+    "npm run build",
+    "src/*.ts",
+    "src/a?.ts",
+    "src/{a,b}.ts",
+    "<skills-dir>/x.md",
+    "$HOME/x",
+    "a|b",
+    "https://example.com/a:3",
+    "@scope/pkg",
+    "/api/users",
+    "localhost:3000",
+    "node:18",
+    "checkStory",
+    "Parser.parse",
+    "package.json",
+    "Makefile",
+    "docs",
+    "..",
+  ]) {
+    assert.deepEqual(withTokens(PRECEDENT, [token]), [], token);
+  }
+
+  // Alone, such tokens cite nothing, so the entry still needs a path.
+  for (const entry of ["- x: `npm test`", "- x: `:7`"]) {
+    assert.deepEqual(
+      codes(lint(MAP.replace(PRECEDENT, entry))),
+      ["context-missing-ref"],
+      entry
+    );
+  }
+});
+
+test("a path claim and each line reference must hold", () => {
+  for (const [tokens, expected] of [
+    [["src", "src/", "src\\parser.ts", "src/parser.ts:1,2", ":2"], []],
+    [["src/gone"], ["context-ref-missing"]],
+    [["src/gone/"], ["context-ref-missing"]],
+    [["src/gone.ts:1"], ["context-ref-missing"]],
+    [["gone.ts:3"], ["context-ref-missing"]],
+    [["../outside.ts"], ["context-ref-unsafe"]],
+    [["C:/outside.ts"], ["context-ref-unsafe"]],
+    [["src/parser.ts:1,9"], ["context-ref-range"]],
+    [[":1-9"], ["context-ref-range"]],
+    // A symbol or a tag between the file and its lines takes nothing from the file.
+    [["Parser.parse", "node:18", ":9"], ["context-ref-range"]],
+  ] as const) {
+    assert.deepEqual(withTokens(PRECEDENT, tokens), expected, tokens.join(" "));
+  }
+});
+
+test("lines without a path belong to the nearest file before them", () => {
+  const flows = "- parse: `src/parser.ts:1` → `src/entry.ts:1`";
+  const flow = (tokens: string) => MAP.replace(flows, `- parse: ${tokens}`);
+
+  assert.deepEqual(codes(lint(flow("`Parser.parse` `:3`"))), [
+    "context-missing-ref",
+  ]);
+  assert.deepEqual(codes(lint(flow("`src/parser.ts` `:2`"))), []);
+  assert.deepEqual(codes(lint(flow("`src/parser.ts` `:3`"))), [
+    "context-ref-range",
+  ]);
+
+  // A slash token that names no file takes no lines, and a bare name that exists does.
+  for (const token of [
+    "application/json",
+    ".github/",
+    "origin/main",
+    "src/",
+    "README.md",
+  ]) {
+    const cited = `\`src/parser.ts:1\` \`${token}\``;
+    const fits = token === "README.md" ? "`:3`" : "`:2`";
+    const over = token === "README.md" ? "`:4`" : "`:3`";
+
+    assert.deepEqual(codes(lint(flow(`${cited} ${fits}`))), [], token);
+    assert.deepEqual(
+      codes(lint(flow(`${cited} ${over}`))),
+      ["context-ref-range"],
+      token
+    );
+  }
+
+  // A missing file keeps its lines, so an earlier file does not hide it.
+  assert.deepEqual(codes(lint(flow("`src/parser.ts:1` `src/gone.ts` `:1`"))), [
+    "context-ref-missing",
+  ]);
+});
+
+/** MAP with an invariant that cites two one-line ranges. */
+const quoting = (quote: string) =>
+  MAP.replace(
+    '`src/parser.ts:1` — "export const enabled = true;"',
+    `\`src/parser.ts:1,2\` — "${quote}"`
+  );
+
+test("an invariant quote may sit in any cited range of its entry", () => {
+  assert.deepEqual(codes(lint(quoting("export function parse() {}"))), []);
+  assert.deepEqual(codes(lint(quoting("export const enabled = false;"))), [
+    "context-quote-mismatch",
+  ]);
 });

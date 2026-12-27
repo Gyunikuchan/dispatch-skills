@@ -111,6 +111,18 @@ test("the story is missing, then invalid, then valid against the diff and the cl
   assert.equal(valid.state, "valid");
   assert.equal(valid.story?.title, "A title");
 
+  // A text above the word limit stays valid and carries the notice.
+  fs.writeFileSync(
+    file,
+    JSON.stringify({
+      ...JSON.parse(story("1")),
+      outcome: "word ".repeat(600),
+    })
+  );
+  const wordy = await state(checkout);
+  assert.equal(wordy.state, "valid");
+  assert.match(defined(wordy.notice), /\b500\b/u);
+
   fs.writeFileSync(file, story("7"));
   const unread = await state(null);
   assert.equal(unread.state, "valid");

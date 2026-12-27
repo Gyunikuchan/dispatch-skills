@@ -760,9 +760,10 @@ test("report complete refuses story-required until the story is valid, also at l
   assert.equal(invalid.output.reason, "story-required");
   assert.match(invalid.output.summary, /: title: /u);
 
-  await writeStory(f);
+  await writeStory(f, { outcome: "word ".repeat(600) });
   const completed = await invoke(f, "report", "complete");
   assert.equal(completed.exit, 0, completed.output.summary);
+  assert.match(completed.output.summary, /story valid; [^;]*\b500\b/u);
 });
 
 test("a landed delivery completes by source and ignores later caller history", async () => {

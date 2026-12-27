@@ -2252,7 +2252,8 @@ test("delivery gates refuse story-required until the story is valid, and name th
     assert.equal(invalid?.route, "story-required");
     assert.match(invalid.message ?? "", /risks: /u);
 
-    await writeStory(s.f);
+    // A text above the word limit does not hold the delivery back.
+    await writeStory(s.f, { outcome: "word ".repeat(600) });
     assert.equal(await s.readiness(), null);
   });
 });

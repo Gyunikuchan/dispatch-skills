@@ -11,6 +11,7 @@ import type {
   Story,
   StoryFacts,
 } from "../../../../skills/dispatch/scripts/toolkit/domain/story.ts";
+import { defined } from "../../../helpers/guards.ts";
 
 const long = Array.from({ length: 30 }, (_, index) => `+line ${index}`);
 
@@ -127,10 +128,21 @@ const sized = (count: number) =>
     });
   });
 
-test("only the words that show before the reader expands anything count, up to the limit", () => {
+const checked = (value: unknown) => checkStory(JSON.stringify(value), facts);
+
+test("only the words that show before the reader expands anything count, and an excess is a notice", () => {
   // Ideas two and three show eight words each.
-  assert.deepEqual(problemsOf(sized(STORY_WORD_LIMIT - 18)), []);
-  assert.deepEqual(problemsOf(sized(STORY_WORD_LIMIT - 17)), ["story"]);
+  assert.equal(checked(sized(STORY_WORD_LIMIT - 18)).notice, undefined);
+
+  const over = sized(STORY_WORD_LIMIT - 17);
+  const result = checked(over);
+  assert.deepEqual("story" in result && result.story, over);
+  assert.match(defined(result.notice), /\b501\b.*\b500\b/u);
+
+  // A broken rule still refuses the story, beside the notice.
+  const broken = checked({ ...over, title: "Meets REQ-1" });
+  assert.ok("problems" in broken);
+  assert.notEqual(broken.notice, undefined);
 });
 
 test("each broken rule is refused at the part to fix", () => {
@@ -315,6 +327,7 @@ test("a proof line may leave its text to the records, unless their words name an
     }));
   });
 
+  assert.equal(checked(long).notice, undefined);
   assert.deepEqual(problemsOf(long), []);
 
   // An issue or concern ID of the run is internal too.

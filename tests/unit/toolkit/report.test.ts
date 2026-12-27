@@ -392,6 +392,34 @@ test("report render marks an invalid story on the page with its problems", async
   );
 });
 
+test("report render shows a story above the word limit and names the excess", async () => {
+  const f = await fixture(1);
+
+  const { tree } = await openIntegration(f);
+  await recordPlanChecks(f, tree);
+  await writeStory(f, { outcome: "word ".repeat(600) });
+
+  const result = await invoke(f, "report", "render");
+  assert.equal(result.exit, 0, result.output.summary);
+  assert.doesNotMatch(pageOf(f), /left out because it has problems/u);
+  assert.ok(pageOf(f).includes("word word"));
+
+  const { story } = readJson(
+    defined(result.output.path),
+    withFields({
+      story: withFields({ state: jsonText, notice: jsonText }),
+    })
+  );
+
+  assert.equal(story.state, "valid");
+  assert.match(story.notice, /\b500\b/u);
+  assert.ok(
+    result.output.summary.includes(`story valid; ${story.notice}`),
+    result.output.summary
+  );
+  assert.ok(!pageOf(f).includes(story.notice));
+});
+
 test("report deferral renders only the latest ceiling deferrals as follow-ups", async () => {
   const f = await fixture();
 

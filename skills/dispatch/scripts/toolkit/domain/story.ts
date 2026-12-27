@@ -669,7 +669,7 @@ const checkParts = (reader: Reader, value: unknown, facts: StoryFacts) => {
 export const checkStory = (
   source: string,
   facts: StoryFacts
-): { story: Story } | { problems: StoryProblem[] } => {
+): ({ story: Story } | { problems: StoryProblem[] }) & { notice?: string } => {
   let value: unknown;
 
   try {
@@ -682,18 +682,16 @@ export const checkStory = (
   checkParts(reader, value, facts);
   const words = reader.words();
 
-  if (words > STORY_WORD_LIMIT) {
-    reader.report(
-      "story",
-      `shows ${words} words; the limit is ${STORY_WORD_LIMIT}, so shorten it or move text into a detail`
-    );
-  }
+  // Length is advice: a finished delivery does not wait for a text edit.
+  const long = words > STORY_WORD_LIMIT && {
+    notice: `the story shows ${words} words, above the limit of ${STORY_WORD_LIMIT}, so shorten it or move text into a detail`,
+  };
 
   if (reader.problems.length > 0) {
-    return { problems: reader.problems };
+    return { problems: reader.problems, ...long };
   }
 
   // SAFETY: no problem means that every part above has its stated shape.
   // oxlint-disable-next-line typescript/no-unsafe-type-assertion
-  return { story: value as Story };
+  return { story: value as Story, ...long };
 };

@@ -40,7 +40,7 @@ const lint = linter({
   "context-quote-missing": "warning",
   "context-quote-mismatch": "defect",
   "context-commit": "defect",
-  "context-uncommitted": "defect",
+  "context-uncommitted": "warning",
   "context-missing-section": "warning",
   "context-missing-ref": "warning",
   "context-size-warning": "warning",
@@ -49,8 +49,11 @@ const lint = linter({
 /** Whether a cited path is committed and clean at the map's `Commit:`. */
 export type ContextPathStatus = "committed" | "uncommitted";
 
+type ReadRepoFile = (relativePath: string) => string | null;
+
 interface ContextLintOptions {
-  readRepoFile: (relativePath: string) => string | null;
+  readRepoFile: ReadRepoFile;
+  isRepoFolder: (relativePath: string) => boolean;
   /** Status per cited path; `null` when Git cannot resolve `Commit:`. */
   pathStatus: ReadonlyMap<string, ContextPathStatus> | null;
 }
@@ -59,39 +62,58 @@ const MARKER = "(uncommitted)";
 
 const COMMIT = /^>\s*\*\*Commit:\*\*\s*(?<cap1>.*?)\s*$/u;
 
-const referenceOf = (value: string, allowBare: boolean): FileRef | null => {
-  const ref = value.trim();
+// A command, glob, package name, URL or web route claims no path.
+const NO_PATH_CLAIM = /[\s*?{}<>$|]|:\/\/|^[@/]/u;
 
-  return (
-    parseLineRef(ref) ??
-    (allowBare || /[/.\\]/u.test(ref) || /^[A-Za-z]:/u.test(ref)
-      ? { path: ref, start: null, end: null }
-      : null)
-  );
+// Lines of a file; with no file before them they belong to an earlier token.
+const LINED = /^(?<cap1>.*?):(?<cap2>L?\d+(?:-L?\d+)?(?:,L?\d+(?:-L?\d+)?)*)$/u;
+
+/** `plainUnlessExists`: the token is a reference only when its path exists below the repository root. */
+const inlineReferences = (text: string, readRepoFile: ReadRepoFile) => {
+  const earlier: { path: string; plainUnlessExists: boolean }[] = [];
+
+  return codeSpans(text)
+    .flatMap((span) => {
+      // A backslash citation reads as its POSIX form, so Git and the file checks see one path.
+      const token = toPosixPath(span.trim());
+      const [, file = token, ranges] = LINED.exec(token) ?? [];
+      const claim = ranges === undefined ? /\/|^[A-Za-z]:/u : /[/.]/u;
+
+      const read =
+        file === ""
+          ? earlier.findLast(
+              (item) =>
+                readRepoFile(item.path) !== null ||
+                (!item.plainUnlessExists && /[^/]\.[^/]+$/u.test(item.path))
+            )
+          : {
+              path: path.posix.normalize(file).replace(/(?<=[^/])\/+$/u, ""),
+              plainUnlessExists: NO_PATH_CLAIM.test(token) || !claim.test(file),
+            };
+
+      if (!read) {
+        return [];
+      }
+
+      earlier.push(read);
+
+      return (
+        ranges
+          ?.split(",")
+          .flatMap((range) => parseLineRef(`${read.path}:${range}`) ?? []) ?? [
+          { path: read.path, start: null, end: null },
+        ]
+      ).map((ref) => ({ ...ref, plainUnlessExists: read.plainUnlessExists }));
+    })
+    .filter((ref) => !ref.plainUnlessExists || safeRelativePath(ref.path));
 };
 
-const inlineReferences = (text: string, allowBare: boolean) =>
-  codeSpans(text).flatMap((span) => {
-    const ref = referenceOf(span, allowBare);
-
-    // A backslash citation reads as its POSIX form, so Git and the file checks see one path.
-    return ref
-      ? [{ ...ref, path: path.posix.normalize(toPosixPath(ref.path)) }]
-      : [];
-  });
-
 const quoteFrom = (text: string) => {
-  const quotes = [
+  const last = [
     ...text.matchAll(/"(?<cap1>(?:\\.|[^"\\])*)"|“(?<cap2>[^”]*)”/gu),
-  ];
+  ].at(-1);
 
-  const last = quotes.at(-1);
-
-  if (!last) {
-    return null;
-  }
-
-  return (last[1] ?? last[2] ?? "")
+  return (last?.[1] ?? last?.[2] ?? "")
     .replaceAll(String.raw`\"`, '"')
     .replaceAll(String.raw`\\`, "\\");
 };
@@ -99,7 +121,7 @@ const quoteFrom = (text: string) => {
 const normalizeWhitespace = (value: string) =>
   value.replaceAll(/\s+/gu, " ").trim();
 
-export const parseContextMap = (source: string) => {
+export const parseContextMap = (source: string, readRepoFile: ReadRepoFile) => {
   const lines = structuralLines(source);
   const commitLine = lines.find((entry) => COMMIT.test(entry.original));
   const commit = COMMIT.exec(commitLine?.original ?? "")?.[1] ?? "";
@@ -120,10 +142,7 @@ export const parseContextMap = (source: string) => {
           .map((entry) => ({
             ...entry,
             section,
-            refs: inlineReferences(
-              entry.text,
-              SECTION_REFS[section] === "path"
-            ),
+            refs: inlineReferences(entry.text, readRepoFile),
           })),
       };
     }),
@@ -146,62 +165,67 @@ export const citedPaths = (map: ContextMap) => [
 
 type AddIssue = (...args: Parameters<typeof lint>) => void;
 
-interface CheckedReference {
-  ref: FileRef;
-  content: string | null;
-  rangeValid: boolean;
-}
-
 const checkReference = (
   ref: FileRef,
   line: number,
-  read: (ref: string) => string | null,
+  { readRepoFile, isRepoFolder }: ContextLintOptions,
   add: AddIssue
-): CheckedReference => {
+) => {
+  const failed = (
+    code: Parameters<AddIssue>[0],
+    message: string,
+    content: string | null = null
+  ) => {
+    add(code, line, message);
+
+    return { ref, content, lines: null };
+  };
+
   if (!safeRelativePath(ref.path)) {
-    add(
+    return failed(
       "context-ref-unsafe",
-      line,
       `Reference path "${ref.path}" is absolute or escapes the repository root.`
     );
-
-    return { ref, content: null, rangeValid: false };
   }
 
-  const content = read(ref.path);
+  // A folder has no text; the empty string marks it as present.
+  const content =
+    readRepoFile(ref.path) ??
+    (ref.start === null && isRepoFolder(ref.path) ? "" : null);
 
   if (content === null) {
-    add(
+    return failed(
       "context-ref-missing",
-      line,
       `Referenced repository file is missing or unreadable: ${ref.path}.`
     );
-
-    return { ref, content: null, rangeValid: false };
   }
 
   if (ref.start !== null && !lineRangeFits(ref, content)) {
-    add(
+    return failed(
       "context-ref-range",
-      line,
-      `Reference line range ${ref.start}-${ref.end} is outside ${ref.path}.`
+      `Reference line range ${ref.start}-${ref.end} is outside ${ref.path}.`,
+      content
     );
-
-    return { ref, content, rangeValid: false };
   }
 
-  return { ref, content, rangeValid: true };
+  const lines = content.split(/\r?\n/u);
+
+  return {
+    ref,
+    content,
+    lines: ref.start === null ? null : lines.slice(ref.start - 1, ref.end),
+  };
 };
 
 const checkInvariantQuote = (
   text: string,
   line: number,
-  checked: readonly CheckedReference[],
+  checked: readonly ReturnType<typeof checkReference>[],
   add: AddIssue
 ) => {
-  const quote = quoteFrom(text);
+  const quote = normalizeWhitespace(quoteFrom(text));
 
-  if (quote === null || !quote.trim()) {
+  if (!quote) {
     add(
       "context-quote-missing",
       line,
@@ -211,27 +235,15 @@ const checkInvariantQuote = (
     return;
   }
 
-  const cited = checked.find(
-    (item) =>
-      item.ref.start !== null && item.rangeValid && item.content !== null
+  const cited = checked.flatMap(({ ref, lines }) =>
+    lines ? [{ ...ref, text: normalizeWhitespace(lines.join("\n")) }] : []
   );
 
-  if (!cited || cited.ref.start === null || cited.content === null) {
-    return;
-  }
-
-  const { start, end } = cited.ref;
-
-  const selected = cited.content
-    .split(/\r?\n/u)
-    .slice(start - 1, end)
-    .join("\n");
-
-  if (!normalizeWhitespace(selected).includes(normalizeWhitespace(quote))) {
+  if (cited.length > 0 && !cited.some((item) => item.text.includes(quote))) {
     add(
       "context-quote-mismatch",
       line,
-      `Invariant quote does not appear in ${cited.ref.path}:${start}-${end}.`
+      `Invariant quote does not appear in ${cited.map((ref) => `${ref.path}:${ref.start}-${ref.end}`).join(", ")}.`
     );
   }
 };
@@ -252,8 +264,9 @@ const missingRefRequirement = (
 
 export const lintContextMap = (
   { commit, commitLine, sections, bytes }: ContextMap,
-  { pathStatus, readRepoFile }: ContextLintOptions
+  options: ContextLintOptions
 ) => {
+  const { pathStatus, readRepoFile, isRepoFolder } = options;
   const found: LintDefect[] = [];
 
   const add: AddIssue = (...args) => {
@@ -286,7 +299,11 @@ export const lintContextMap = (
     for (const entry of entries) {
       // Elsewhere a token without a line is plain text.
       const refs = entry.refs.filter(
-        (ref) => ref.start !== null || SECTION_REFS[section] === "path"
+        (ref) =>
+          (ref.start !== null || SECTION_REFS[section] === "path") &&
+          (!ref.plainUnlessExists ||
+            readRepoFile(ref.path) !== null ||
+            isRepoFolder(ref.path))
       );
 
       const requirement = missingRefRequirement(section, refs, entry.text);
@@ -296,7 +313,7 @@ export const lintContextMap = (
       }
 
       const checked = refs.map((ref) =>
-        checkReference(ref, entry.line, readRepoFile, add)
+        checkReference(ref, entry.line, options, add)
       );
 
       if (section === "Invariants") {

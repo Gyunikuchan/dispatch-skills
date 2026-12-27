@@ -6,7 +6,7 @@ import { writeAtomic } from "../lib/node-fs-ext.ts";
 import { ToolError } from "../lib/tool-error.ts";
 import { artifactHash, artifactKind, DOCUMENT_SUFFIXES } from "./artifacts.ts";
 import type { ArtifactKind } from "./artifacts.ts";
-import { repositoryFile, repositoryReader } from "./contained-path.ts";
+import { repositoryEntry, repositoryReader } from "./contained-path.ts";
 import { lintCitations } from "./domain/citations.ts";
 import {
   citedPaths,
@@ -317,14 +317,17 @@ export const lintContextMapFile = async (
   repositoryRoot: string
 ) => {
   const source = readArtifact(file);
-  const map = parseContextMap(source);
+  const readRepoFile = repositoryReader(repositoryRoot);
+  const map = parseContextMap(source, readRepoFile);
   const { commit } = map;
 
   const lintWith = (
     pathStatus: ReadonlyMap<string, ContextPathStatus> | null
   ) => {
     const { defects: errors, warnings } = lintContextMap(map, {
-      readRepoFile: repositoryReader(repositoryRoot),
+      readRepoFile,
+      isRepoFolder: (at) =>
+        repositoryEntry(repositoryRoot, at)?.stats.isDirectory() === true,
       pathStatus,
     });
 
@@ -363,13 +366,16 @@ export const lintContextMapFile = async (
       .split("/")
       .map((_, end, parts) => parts.slice(0, end + 1).join("/"));
 
+    // The tree lists files only, so a folder is in it through a file below.
     return (
-      chain.some((at) => tree.has(at)) && !chain.some((at) => changed.has(at))
+      (chain.some((at) => tree.has(at)) ||
+        entries.some((entry) => entry.startsWith(`${form}/`))) &&
+      !chain.some((at) => changed.has(at))
     );
   };
 
   const status = (at: string): ContextPathStatus => {
-    const real = repositoryFile(repositoryRoot, at);
+    const real = repositoryEntry(repositoryRoot, at)?.real;
 
     return real !== undefined &&
       [at, toPosixPath(path.relative(realRoot, real))].every(committed)

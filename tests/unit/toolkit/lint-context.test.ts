@@ -88,6 +88,7 @@ const lint = async (name: string, source: string) => {
       errors: listOf(
         withFields({ code: text, message: text, line: nullable(numeric) })
       ),
+      warnings: listOf(withFields({ code: text, message: text })),
     })
   );
 
@@ -106,6 +107,11 @@ const EDIT_FIELDS = {
   rationale: "Clarify",
   diffRef: "edit.diff",
 };
+
+const warned = (result: Awaited<ReturnType<typeof lint>>) =>
+  result.result.warnings.filter(
+    (issue) => issue.code === "context-uncommitted"
+  );
 
 const sixTimes = (code: string) => Array.from({ length: 6 }, () => code);
 
@@ -179,7 +185,7 @@ describe("lint run on a context map", () => {
     assert.equal(output.reason, "fault");
   });
 
-  test("lint run needs (uncommitted) on a citation of an untracked, edited or renamed-in path", async () => {
+  test("lint run warns until (uncommitted) marks a citation of an untracked, edited or renamed-in path", async () => {
     fs.writeFileSync(path.join(scoped.root, "src", "untracked.ts"), "File\n");
     fs.writeFileSync(
       path.join(scoped.root, "src", "edited.ts"),
@@ -194,12 +200,10 @@ describe("lint run on a context map", () => {
     for (const file of ["untracked", "edited", "renamed"]) {
       const cited = `src/${file}.ts`;
       const bare = await lint(`${file}.context.md`, contextMap(cited));
-      assert.equal(bare.exit, 4, file);
-      assert.deepEqual(codes(bare), sixTimes("context-uncommitted"), file);
-      assert.match(
-        defined(bare.result.errors[0]).message,
-        new RegExp(cited, "u")
-      );
+      assert.equal(bare.exit, 0, bare.output.summary);
+      assert.deepEqual(codes(bare), [], file);
+      assert.equal(warned(bare).length, 6, file);
+      assert.match(defined(warned(bare)[0]).message, new RegExp(cited, "u"));
 
       const marked = await lint(
         `${file}-marked.context.md`,
@@ -208,6 +212,7 @@ describe("lint run on a context map", () => {
 
       assert.equal(marked.exit, 0, marked.output.summary);
       assert.deepEqual(marked.result.errors, []);
+      assert.deepEqual(warned(marked), [], file);
     }
   });
 
@@ -287,12 +292,15 @@ describe("lint run on a context map", () => {
         f.artifact(name, contextMap(cited, tag, sha)),
       ]);
 
-      const { errors } = readJson(
+      const { errors, warnings } = readJson(
         defined(out),
-        withFields({ errors: listOf(withFields({ code: text })) })
+        withFields({
+          errors: listOf(withFields({ code: text })),
+          warnings: listOf(withFields({ code: text })),
+        })
       );
 
-      return { exit, codes: errors.map((issue) => issue.code) };
+      return { exit, codes: [...errors, ...warnings].map(({ code }) => code) };
     };
 
     try {
@@ -330,7 +338,7 @@ describe("lint run on a context map", () => {
       changed = ["skills/dispatch/SKILL.md"];
       const edited = await check("link-edited.context.md", cited);
       assert.deepEqual(edited, {
-        exit: 4,
+        exit: 0,
         codes: sixTimes("context-uncommitted"),
       });
       assert.deepEqual(
@@ -348,7 +356,7 @@ describe("lint run on a context map", () => {
       );
 
       assert.deepEqual(fresh, {
-        exit: 4,
+        exit: 0,
         codes: sixTimes("context-uncommitted"),
       });
       assert.deepEqual(
@@ -359,6 +367,48 @@ describe("lint run on a context map", () => {
         ),
         { exit: 0, codes: [] }
       );
+
+      // A folder is committed through the files below it, also through a committed link.
+      const folder = async (cited: string) => {
+        const map = `# Context map: folder\n\n> **Commit:** ${sha}\n\n## Precedent\n- folder: \`${cited}\`\n`;
+
+        const { exit, output } = await callTool(f, [
+          "lint",
+          "run",
+          f.artifact("folder.context.md", map),
+        ]);
+
+        const { errors, warnings } = readJson(
+          defined(output.path),
+          withFields({
+            errors: listOf(withFields({ code: text })),
+            warnings: listOf(withFields({ code: text })),
+          })
+        );
+
+        const found = [...errors, ...warnings].flatMap(({ code }) =>
+          code === "context-missing-section" ? [] : [code]
+        );
+
+        return { exit, codes: found };
+      };
+
+      tree = [".agents/skills/dispatch", "skills/dispatch/SKILL.md"];
+      changed = ["skills/dispatch/SKILL.md"];
+
+      for (const cited of ["skills/", ".agents/skills/dispatch"]) {
+        assert.deepEqual(await folder(cited), { exit: 0, codes: [] }, cited);
+      }
+
+      assert.deepEqual(await folder("fresh/"), {
+        exit: 0,
+        codes: ["context-uncommitted"],
+      });
+      assert.deepEqual(await folder("linked/"), {
+        exit: 4,
+        codes: ["context-ref-missing"],
+      });
+      changed = [];
 
       // A target outside the repository reads as missing, and the marker cannot accept it.
       tree = ["linked"];

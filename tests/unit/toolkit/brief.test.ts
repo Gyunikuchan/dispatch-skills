@@ -634,13 +634,21 @@ describe("writer brief added context", () => {
       assert.equal(block(without, "Scope map entries"), null);
 
       const quoted = {
-        Map: ["- first, case variant — `SRC/First.ts:3`"],
+        Map: [
+          "- first, case variant — `SRC/First.ts:3`",
+          "- bare name — `First.ts`",
+          "- several ranges — `src/first.ts:3,7-9`",
+          "- lines after the path — `src/first.ts:1` then `:12-20`",
+          "- symbol and route — `src/first.ts:1`, `process.env`, `/api/users`",
+        ],
         Flows: ["- flow: `other.ts:1` → `src/first.ts:2-9`"],
         Coverage: ["- surface: `src/first.ts`, `src/consumer.ts`"],
         Precedent: ["- overlap only: {{task}} [x](y) — `src/shared.ts`"],
         Surprises: ["- under directory — `Src/dir/deep/file.ts:1`"],
       };
 
+      // A bare file name is screened only when it exists below the root.
+      fs.writeFileSync(path.join(f.root, ".env"), "KEY=value\n");
       fs.writeFileSync(
         f.mapFile,
         [
@@ -676,7 +684,7 @@ describe("writer brief added context", () => {
         ])
       );
       assert.match(scope, /left out [^\n]*: 4\./u);
-      assert.ok(!scope.includes(".env"));
+      assert.ok(!scope.includes("`.env"));
 
       for (const title of ["Shared plan context", "Plan checks", "Quality"]) {
         assert.equal(block(brief, title), block(without, title), title);

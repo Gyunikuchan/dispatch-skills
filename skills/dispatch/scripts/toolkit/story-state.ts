@@ -35,6 +35,7 @@ interface StoryState {
   state: "valid" | "missing" | "invalid";
   story?: Story;
   problems: StoryProblem[];
+  notice?: string;
   files: DeliveredFile[];
   /** The listed paths that a commit outside this work also changed. */
   shared: string[];
@@ -327,6 +328,6 @@ export const storyState = async (
   });
 
   return "story" in checked
-    ? { ...common, state: "valid", story: checked.story, problems: [] }
-    : { ...common, state: "invalid", problems: checked.problems };
+    ? { ...common, ...checked, state: "valid", problems: [] }
+    : { ...common, ...checked, state: "invalid" };
 };

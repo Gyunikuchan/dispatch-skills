@@ -11,7 +11,11 @@ import {
   renderBriefTemplate,
   resolveHost,
 } from "./brief-shared.ts";
-import { readRepositoryFile, canonical } from "./contained-path.ts";
+import {
+  canonical,
+  readRepositoryFile,
+  repositoryEntry,
+} from "./contained-path.ts";
 import { mapEntries, parseContextMap } from "./domain/context.ts";
 import { specRefs } from "./domain/ids.ts";
 import {
@@ -96,9 +100,16 @@ const scopeMapEntries = (
     (file) => planPathKey(file.replace(/\/$/u, ""))
   );
 
-  const matched = mapEntries(parseContextMap(map)).filter((entry) =>
-    entry.refs.some((ref) =>
-      owned.some((file) => `${planPathKey(ref.path)}/`.startsWith(`${file}/`))
+  // A bare file name also names an owned path by its base name.
+  const names = new Set(owned.map((file) => path.posix.basename(file)));
+
+  const parsed = parseContextMap(map, (at) => readRepositoryFile(root, at));
+
+  const matched = mapEntries(parsed).filter((entry) =>
+    entry.refs.some(
+      (ref) =>
+        (ref.plainUnlessExists && names.has(planPathKey(ref.path))) ||
+        owned.some((file) => `${planPathKey(ref.path)}/`.startsWith(`${file}/`))
     )
   );
 
@@ -108,22 +119,30 @@ const scopeMapEntries = (
 
   const scope = sessionScope(root, session);
 
+  // A symbol such as `process.env` matches the sensitive names, so only an existing path counts.
+  const pathsOf = (entry: (typeof matched)[number]) =>
+    entry.refs
+      .filter(
+        (ref) =>
+          !ref.plainUnlessExists ||
+          repositoryEntry(root, ref.path) !== undefined
+      )
+      .map((ref) => ref.path);
+
   const sensitive = new Set(
     sensitiveScan(
       root,
-      matched
-        .flatMap((entry) => entry.refs.map((ref) => ref.path))
-        .filter(safeRelativePath),
+      matched.flatMap(pathsOf).filter(safeRelativePath),
       scope
     ).flagged
   );
 
   const kept = matched.filter((entry) =>
-    entry.refs.every(
-      (ref) =>
-        safeRelativePath(ref.path) &&
-        !scope.inSessions(ref.path) &&
-        !sensitive.has(ref.path)
+    pathsOf(entry).every(
+      (cited) =>
+        safeRelativePath(cited) &&
+        !scope.inSessions(cited) &&
+        !sensitive.has(cited)
     )
   );
 
