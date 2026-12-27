@@ -125,10 +125,13 @@ export const requireCallerFree = async (
   {
     delivery,
     resumed = false,
+    written = resumed,
     stale,
   }: {
     delivery?: TreeWrite;
     resumed?: boolean;
+    /** Whether an earlier attempt can have written the paths of `delivery`. */
+    written?: boolean;
     stale?: StaleWrite | undefined;
   }
 ) => {
@@ -160,17 +163,35 @@ export const requireCallerFree = async (
   const changed = await dirtyPaths(caller);
   const dirty = changed.filter((p) => touched.some((q) => overlaps(p, q)));
 
+  // Only these can hold an earlier write: restoring any other path would drop the user's own edit.
+  const restorable = new Set([
+    ...(written ? paths : []),
+    ...(stale?.paths ?? []),
+  ]);
+
   const refuseOthers = (ours: ReadonlySet<string>) => {
     const blocked = dirty.filter((p) => !ours.has(p));
 
     if (blocked.length) {
+      const earlier = blocked.filter((p) => restorable.has(p));
+      const own = blocked.filter((p) => !restorable.has(p));
+
+      const advice = [
+        ...(earlier.length
+          ? [
+              `restore ${own.length ? `${earlier.join(", ")} ` : ""}with git restore --source=${ref} -- <path>, or move or discard them`,
+            ]
+          : []),
+        ...(own.length
+          ? [
+              `commit, stash or move ${earlier.length ? own.join(", ") : "them"}`,
+            ]
+          : []),
+      ];
+
       refuse(
         "caller-dirty",
-        `Caller paths overlap delivered paths: ${blocked.join(
-          ", "
-        )}; restore with git restore --source=${
-          ref
-        } -- <path>, or move or discard them`
+        `Caller paths overlap delivered paths: ${blocked.join(", ")}; ${advice.join("; ")}`
       );
     }
   };

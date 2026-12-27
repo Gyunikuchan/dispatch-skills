@@ -109,6 +109,7 @@ Scope after round 1: `Full review`, the whole target, on a rerun (the slots of t
 
 Refusals: invalid input/kind/revision, malformed `--pins`, unknown or excluded platform (`invalid-input`); unreadable or conflicting spec; `lint-errors`; `missing-confirmation`; `level-unapproved`; missing integration or finished launch; `nothing-to-review` (integration with no done task, or an empty diff); `host-sandboxed` (exit 4); `native-pending`; `target-moved` (the target changed since the round started); `escalation-open`; `review-ceiling`; `coverage-decision` and `coverage-required` (exit 4; [failed-slot coverage](review-coverage.md#failed-slot-coverage) owns the user decisions and the unreadable state).
 - `review-ceiling` follows the [continuation rule](review-rules.md#rounds-and-convergence); `escalation-open` follows [rejections](review-rules.md#rejections-and-confirmation). Resolve under the [review escalation Decision Frame](decision-frame.md#review-escalation) with an [escalation record](#escalation). `review-ceiling`, and `escalation-open` for an open ceiling, return `value.skeleton` (summary ends `; skeleton <JSON>`): fill option, evidence and the user's quote, then append it.
+- `findings-pending`: the last completed round holds a finding with no ruling; append the rulings (that round's `rulings.json`), then rerun.
 - `level-unapproved`: at a staffed level no live or usable reviewer is configured (restore or configure one); a zero-round level skips a first review and refuses a later round unless a MUST rejection awaits confirmation.
 
 ### report render
@@ -210,7 +211,7 @@ Inspection carry, on the paths that a criterion and its `Review:` lines name: a 
 Write and commit. Refusals before any caller write: `lock-held` (exit 3, another delivery owns it); `caller-dirty` (wrong branch, staged index, or a modified, untracked or ignored caller path overlapping a delivered one; the user commits or moves their own change, then rerun); `unsupported-sparse` (sparse checkout); `unsupported-entry` (delivered gitlink). Other caller changes stay. A stale earlier write of this session is withdrawn first (`withdrawn {dest,from,source}`; its unedited files return to caller HEAD content) and delivered anew; a `delivered-source` ref that the source does not descend from refuses `recovery-blocked`.
 The commit runs with your message and the caller hooks. `staged-changes`: a staged path outside the delivered ones, or one that differs from the source. `delivered-content-changed`: a delivered path differs from the source. `commit-failed` restores the index and leaves the changes in the caller: repair the cause and rerun. `caller-moved` after the write: rerun when the caller is on the recorded branch at a descendant of the base, else ask the user. `commit-differs` (the made commit lacks parent `from` or the source tree): it stays in the caller, recorded as `commit-differs {commits}` and not as landed; rerun to merge it into integration, where checks run. It counts as work once that sync lists it under `own`, which needs the caller branch to hold it still. `differing` lists delivered paths that hooks changed, with a `warning`; hook edits elsewhere go undetected.
 
-Recovery. Rerun after any interruption. A resumed write accepts delivered paths equal to base or source; another path refuses `caller-dirty` naming it: restore it with `git restore --source=<ref> -- <path>` or discard it. A commit made but not recorded syncs into integration like any caller commit. Also `integration-pending` and `no-integration`. A delivery record holding `mode` needs a new session.
+Recovery. Rerun after any interruption. A resumed write accepts delivered paths equal to base or source; another path refuses `caller-dirty` naming it: where an earlier write can have changed it, restore it with `git restore --source=<ref> -- <path>` or discard it; else commit, stash or move it. A commit made but not recorded syncs into integration like any caller commit. Also `integration-pending` and `no-integration`. A delivery record holding `mode` needs a new session.
 
 ### worktree reopen
 
@@ -482,7 +483,7 @@ On `native-pending`, launch descriptors under [native slots](platforms.md#native
 
 ## Session commands
 
-These commands use --session-dir rather than --session and run before tool calls. Each session folder holds one `session.db` with the ledger, manifest, tool-internal records and leases; agents read records with `ledger query`, never the file. Every session-scoped action refuses a legacy folder with `legacy-session` (exit 4), and a lease wait or SQLite busy timeout refuses `lock-held` (exit 3).
+These commands run before tool calls; those with `--session-dir` also take `--session`. Each session folder holds one `session.db` with the ledger, manifest, tool-internal records and leases; agents read records with `ledger query`, never the file. Every session-scoped action refuses a legacy folder with `legacy-session` (exit 4), and a lease wait or SQLite busy timeout refuses `lock-held` (exit 3).
 
 ### session init
 
@@ -499,7 +500,7 @@ Resume selection. After the [SKILL.md](../SKILL.md) resume rules, reactivate the
 ### session reactivate
 
 <!-- GENERATED: session:reactivate -->
-`session reactivate --session-dir <session> --host <platform>`<!-- END GENERATED: session:reactivate --> reactivates the same session idempotently and records the host as `init` does. Tool actions run on that host. They refuse `invalid-input` for a `--host` of another platform and, if host-dependent, for no recorded host or an environment that names only other platforms. Run this to declare a missing host or move to another platform. A platform that sets no session variable, started from another's shell, passes `--host <platform>` (the recorded one) instead. Stdout: {ok:true, summary, path:<sessionDir>, reused:true, hostRules, instructions, doctor} with the same byte cap, `hostRules`, `instructions`, `doctor` (no `codingByLevel`) and fault handling.
+`session reactivate --session-dir <session> --host <platform>`<!-- END GENERATED: session:reactivate --> reactivates the same session idempotently and records the host as `init` does. Run it from the session's repository folder or from a worktree under `<session>/.state/worktrees/` (`session quota-reprobe` likewise). Tool actions run on that host. They refuse `invalid-input` for a `--host` of another platform and, if host-dependent, for no recorded host or an environment that names only other platforms. Run this to declare a missing host or move to another platform. A platform that sets no session variable, started from another's shell, passes `--host <platform>` (the recorded one) instead. Stdout: {ok:true, summary, path:<sessionDir>, reused:true, hostRules, instructions, doctor} with the same byte cap, `hostRules`, `instructions`, `doctor` (no `codingByLevel`) and fault handling.
 
 ### session quota-reprobe
 

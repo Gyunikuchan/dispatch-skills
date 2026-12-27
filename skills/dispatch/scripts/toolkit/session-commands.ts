@@ -16,6 +16,7 @@ import { statePath, SESSION_ROOT } from "../lib/session-paths.ts";
 import {
   initSession,
   isManifestError,
+  owningRepository,
   reactivateSession,
   readManifest,
   recordHost,
@@ -499,7 +500,10 @@ export const quotaReprobe = ({
   const session = requiredText(command, "session-dir");
 
   try {
-    if (sessionOwnershipFault(session, repo, readManifest(session))) {
+    const manifest = readManifest(session);
+    const owner = owningRepository(session, repo, manifest);
+
+    if (sessionOwnershipFault(session, owner, manifest)) {
       throw new ToolError("usage", "Quota session ownership mismatch");
     }
 
@@ -708,9 +712,11 @@ export const reactivateCommand = (input: SessionInput): SessionReply => {
   const { command, repo } = input;
   const host = present(command.host, "--host");
 
+  const session = path.resolve(requiredText(command, "session-dir"));
+
   const dir = reactivateSession(
-    path.resolve(requiredText(command, "session-dir")),
-    repo
+    session,
+    owningRepository(session, repo, readManifest(session))
   );
 
   return bindHost(input, host, { path: dir, reused: true });

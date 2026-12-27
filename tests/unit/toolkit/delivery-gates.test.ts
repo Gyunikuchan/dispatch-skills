@@ -7,7 +7,12 @@ import type { Phases } from "../../../skills/dispatch/scripts/lib/config-types.t
 import { readConfig } from "../../../skills/dispatch/scripts/lib/config.ts";
 import { isRecord } from "../../../skills/dispatch/scripts/lib/json.ts";
 import type { LevelMap } from "../../../skills/dispatch/scripts/lib/level.ts";
-import { readManifest } from "../../../skills/dispatch/scripts/lib/session.ts";
+import { quotaStore } from "../../../skills/dispatch/scripts/lib/quota-store.ts";
+import {
+  canonicalRepositoryRoot,
+  readManifest,
+} from "../../../skills/dispatch/scripts/lib/session.ts";
+import { cliHealth } from "../../../skills/dispatch/scripts/toolkit/cli-health.ts";
 import { rejectionRequest } from "../../../skills/dispatch/scripts/toolkit/confirmations.ts";
 import { deliveryReadiness } from "../../../skills/dispatch/scripts/toolkit/delivery-gates.ts";
 import type { Finding } from "../../../skills/dispatch/scripts/toolkit/domain/types.ts";
@@ -41,6 +46,7 @@ import { sessionFixture } from "../../helpers/session-world.ts";
 import { minimalConfig } from "../../helpers/skill-copy.ts";
 import { writeStory } from "../../helpers/story.ts";
 import { confirmRejection, rejectMust } from "./helpers/rejection.ts";
+import { patchManifest } from "./helpers/session.ts";
 
 const BASE = "a".repeat(40);
 const REVIEWED = "b".repeat(40);
@@ -511,6 +517,8 @@ const build = async (plan = PLAN) => {
     append,
     round,
     roundDir,
+    session: f.session,
+    root: f.root,
     put,
     ruling,
     fix,
@@ -1350,6 +1358,36 @@ test("an open failed slot, a user decision, unreadable coverage state or an inco
       block?.message ?? "",
       /codex\[0\].*opencode\[1\].*accept reduced coverage.*one more coverage round/u
     );
+    assert.doesNotMatch(block?.message ?? "", /quota-reprobe/u);
+
+    // Two rounds that ended dead close both slots, so no round runs before a reprobe.
+    patchManifest(s.session, {
+      repositoryRoot: canonicalRepositoryRoot(s.root),
+    });
+
+    for (const round of [1, 2]) {
+      for (const slot of [SLOT_A, SLOT_B]) {
+        cliHealth(quotaStore(s.session)).settleDeadCli(
+          { platform: "codex", slot },
+          {
+            kind: "round-failure",
+            review: "code-integration",
+            round,
+            cls: "empty-output",
+          },
+          round
+        );
+      }
+    }
+
+    const closed = await s.readiness();
+
+    assert.equal(
+      (closed?.message ?? "").split("session quota-reprobe").length,
+      2,
+      closed?.message
+    );
+    assert.match(closed?.message ?? "", /a grant runs no round/u);
 
     // A failed slot file without a failure entry cannot be trusted.
     fs.rmSync(path.join(s.roundDir(2), "gen-1/attempts.json"));

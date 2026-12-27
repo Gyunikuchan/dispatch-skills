@@ -107,6 +107,11 @@ test("roster: a CONSIDER narrows the next round to the first target", async () =
 
   assert.equal(callResult.exit, 0);
   const [first] = targetSlots(readRound(f, 1));
+  await f.add("ruling", {
+    subject: "review:plan-work.plan:R1-F001",
+    ruling: "deferred",
+    rationale: "Later",
+  });
   fs.appendFileSync(f.plan, "\n## Fix\nChanged.\n");
   const callResult2 = await f.call();
 
@@ -115,6 +120,12 @@ test("roster: a CONSIDER narrows the next round to the first target", async () =
   assert.match(readRound(f, 2).scope, /^Re-review round 2 \(narrowed\)/u);
   assert.equal(readRound(f, 1).mode, "full");
   assert.equal(readRound(f, 2).mode, "narrowed");
+
+  await f.add("ruling", {
+    subject: "review:plan-work.plan:R2-F001",
+    ruling: "deferred",
+    rationale: "Later",
+  });
 
   // Past the cap nothing requires a round, so it reads the whole target with every target.
   const callResult7 = await f.call();
@@ -962,6 +973,11 @@ test("review run returns every lint warning with the round that it starts or sup
 
     assert.equal(lintValue(clean).lintWarnings, undefined);
 
+    await f.add("ruling", {
+      subject: "review:plan-work.plan:R1-F001",
+      ruling: "deferred",
+      rationale: "Later",
+    });
     fs.writeFileSync(f.plan, warnedPlan());
     const moved = await f.call("plan", f.plan);
     const lines = defined(lintValue(moved).lintWarnings);

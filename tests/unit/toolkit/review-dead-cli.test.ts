@@ -9,6 +9,7 @@ import {
 } from "../../../skills/dispatch/scripts/lib/session-db.ts";
 import { canonicalRepositoryRoot } from "../../../skills/dispatch/scripts/lib/session.ts";
 import { appendRecords } from "../../../skills/dispatch/scripts/toolkit/ledger-append.ts";
+import { coverageBreakerNote } from "../../../skills/dispatch/scripts/toolkit/review-notices.ts";
 import {
   defined,
   jsonObject,
@@ -81,6 +82,10 @@ const deadRound = async (f: ReviewFixture, pins?: string) => {
   };
 };
 
+/** How often a message names the recovery from the dead-CLI breaker. */
+const recoveries = (message: string) =>
+  message.split("session quota-reprobe").length - 1;
+
 // Accepting the round's finding and editing the plan makes the next round a full re-review of every target.
 const settleRound = async (f: ReviewFixture, step: number) => {
   await f.add("ruling", {
@@ -112,6 +117,7 @@ test("dead-CLI breaker routes round 3 to the reserve", async () => {
     const { providers, summary } = await deadRound(f);
     claudeLaunches.push(count(providers, "claude"));
     reserveLaunches.push(count(providers, "copilot"));
+    assert.equal(recoveries(summary), step < 3 ? 0 : 1, summary);
     // The routed round launches no claude, so only the summary shows why the reserve answers.
     assert.match(
       summary,
@@ -185,6 +191,75 @@ test("a host reserve reports the failed CLI model while it is pending and after 
   assert.deepEqual(reported(settled), taken);
 });
 
+test("a tripped slot with no fallback names the recovery, also when every slot fails", async () => {
+  for (const othersAnswer of [true, false]) {
+    const f = await fixture();
+    let step = 0;
+    deadClaude(f, () => step, ["claude", "agy"]);
+
+    for (step = 1; step <= 2; step += 1) {
+      const { summary } = await deadRound(f);
+      assert.equal(recoveries(summary), 0);
+      await settleRound(f, step);
+    }
+
+    if (!othersAnswer) {
+      scriptDelegate(f, () => "");
+    }
+
+    const { output } = await f.call();
+
+    assert.equal(output.ok, othersAnswer);
+
+    if (!othersAnswer) {
+      assert.equal(output.reason, "review-failed");
+    }
+
+    assert.equal(recoveries(output.summary), 1, output.summary);
+  }
+});
+
+test("a native-pending round names the recovery for its tripped slot", async () => {
+  const f = await fixture();
+  let step = 0;
+  deadClaude(f, () => step, ["claude", "agy", "codex"]);
+
+  for (step = 1; step <= 3; step += 1) {
+    const call = async () =>
+      await callTool(f, [
+        "review",
+        "run",
+        f.plan,
+        "--kind",
+        "plan",
+        "--level",
+        "medium",
+        "--host",
+        "codex",
+      ]);
+
+    const launched = await call();
+    assert.equal(launched.output.reason, "native-pending");
+    assert.equal(recoveries(launched.output.summary), step < 3 ? 0 : 1);
+
+    const { pending } = narrow(
+      launched.value,
+      withFields({ pending: listOf(withFields({ replyPath: text })) })
+    );
+
+    fs.writeFileSync(
+      defined(pending[0]).replyPath,
+      report("§ Work", `Reserve defect ${step}`, "SHOULD")
+    );
+
+    if (step < 3) {
+      const settled = await call();
+      assert.equal(settled.exit, 0);
+      await settleRound(f, step);
+    }
+  }
+});
+
 test("dead-CLI breaker is bypassed in round 3 by pins naming the target", async () => {
   const f = await fixture();
   let step = 0;
@@ -228,6 +303,13 @@ test("dead-CLI breaker holds in a later review", async () => {
     "agy",
     "copilot",
   ]);
+});
+
+test("a coverage gate past the ceiling names no recovery", () => {
+  const closed = { live: [], skipped: ["agy[0]"] };
+
+  assert.equal(recoveries(coverageBreakerNote(closed, false)), 1);
+  assert.equal(coverageBreakerNote(closed, true), "");
 });
 
 // SECTION: Dead-slot coverage
@@ -354,6 +436,8 @@ test("coverage: a continuation whose only open slot is dead runs the narrowed li
     third.result.output.summary
   );
 
+  assert.equal(recoveries(third.result.output.summary), 1);
+
   // A skipped slot stays open, so the decision that delivery reads is unchanged.
   assert.ok(
     third.result.output.summary.includes(
@@ -449,4 +533,6 @@ test("coverage: when every open slot is dead and the decision is user, past the 
   assert.equal(stopped.result.output.reason, "coverage-decision");
   assert.match(stopped.result.output.summary, /accept/u);
   assert.deepEqual(stopped.platforms, []);
+  assert.equal(recoveries(stopped.result.output.summary), 1);
+  assert.match(stopped.result.output.summary, /a grant runs no round/u);
 });

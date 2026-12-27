@@ -182,6 +182,11 @@ test("a code round names the head range and equal heads state no change", async 
     );
   }
 
+  await f.add("ruling", {
+    subject: `review:${narrow(first.value, withFields({ review: text })).review}:R2-F001`,
+    ruling: "deferred",
+    rationale: "Later",
+  });
   const third = await f.call("code", "main..feature", "low");
   assert.equal(third.exit, 0, JSON.stringify(third.output));
   assert.equal(roundOf(3).interRound?.["diff"], UNCHANGED_TARGET);

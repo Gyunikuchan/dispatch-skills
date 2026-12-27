@@ -39,14 +39,22 @@ test("review recurrence marks a finding without opening an escalation", async ()
 
     assert.equal(callResult.exit, 0);
 
-    if (variant !== "late") {
-      await f.add("ruling", {
-        subject: "review:plan-work.plan:R1-F001",
-        ruling: variant === "rejected" ? "rejected" : "accepted",
-        rationale: "Resolution",
-        fix: variant === "rejected" ? "" : "proposed",
-      });
-    }
+    // The late variant revises a first ruling while round 2 fans out.
+    await f.add(
+      "ruling",
+      variant === "late"
+        ? {
+            subject: "review:plan-work.plan:R1-F001",
+            ruling: "deferred",
+            rationale: "Later",
+          }
+        : {
+            subject: "review:plan-work.plan:R1-F001",
+            ruling: variant === "rejected" ? "rejected" : "accepted",
+            rationale: "Resolution",
+            fix: variant === "rejected" ? "" : "proposed",
+          }
+    );
 
     if (variant !== "unchanged") {
       fs.appendFileSync(f.plan, "\n## Fixed\nChanged.\n");

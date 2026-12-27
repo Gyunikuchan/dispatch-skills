@@ -15,6 +15,7 @@ import {
   listOf,
   narrow,
   numeric,
+  jsonObject,
   readJson,
   text,
   withFields,
@@ -863,6 +864,11 @@ test("review round resumes a finalizing round after a deferred ruling but not af
       }
     };
 
+    await f.add("ruling", {
+      subject: "review:plan-work.plan:R1-F001",
+      ruling: "deferred",
+      rationale: "Later",
+    });
     await f.call();
     delete f.deps.hook;
 
@@ -1368,4 +1374,143 @@ test("a round whose target moves while it publishes appends no escalation", asyn
       assert.equal(opened.length, 1);
     }
   }
+});
+
+// SECTION: Findings without a ruling
+
+const twoFindings = (f: ReviewFixture) => {
+  scriptDelegate(f, (platform) =>
+    report("§ Work", platform === "agy" ? "Writes overlap" : "Reads stall")
+  );
+};
+
+const ruleFirstRound = async (f: ReviewFixture, id: string) =>
+  await f.add("ruling", {
+    subject: `review:plan-work.plan:${id}`,
+    ruling: "deferred",
+    rationale: "Later",
+  });
+
+test("a new round is refused until every finding of the last round has a ruling", async () => {
+  const f = await fixture();
+
+  twoFindings(f);
+  const result1 = await f.call();
+
+  assert.equal(result1.exit, 0);
+  await ruleFirstRound(f, "R1-F001");
+  fs.appendFileSync(f.plan, "\n## Fix\nChanged.\n");
+  f.launches.length = 0;
+  const refused = await f.call();
+
+  assert.equal(refused.exit, 4, JSON.stringify(refused.output));
+  assert.equal(refused.output.reason, "findings-pending");
+  assert.match(refused.output.summary, /R1-F002/u);
+  assert.doesNotMatch(refused.output.summary, /R1-F001/u);
+  assert.equal(f.launches.length, 0);
+  assert.equal(fs.existsSync(path.join(f.directory, "round-2")), false);
+
+  await ruleFirstRound(f, "R1-F002");
+  const run = await f.call();
+
+  assert.equal(run.exit, 0, JSON.stringify(run.output));
+  assert.ok(f.launches.length > 0);
+});
+
+// A finding added to the finished round 1 is one that no ruling names.
+const addUnruled = (f: ReviewFixture) => {
+  const file = path.join(f.directory, "round-1/findings.json");
+  const saved = readJson(file, withFields({ findings: listOf(jsonObject) }));
+  const [first] = saved.findings;
+
+  fs.writeFileSync(
+    file,
+    JSON.stringify({
+      ...saved,
+      findings: [...saved.findings, { ...first, id: "R1-F009" }],
+    })
+  );
+};
+
+test("an interrupted round still runs while a finding of the round before has no ruling", async () => {
+  const f = await fixture();
+
+  scriptDelegate(f, () => report("§ Work", "Note", "CONSIDER"));
+  const result2 = await f.call();
+
+  assert.equal(result2.exit, 0);
+  await ruleFirstRound(f, "R1-F001");
+  fs.appendFileSync(f.plan, "\n## Fix\nChanged.\n");
+  f.deps.hook = (point) => {
+    if (point === "review:after-pending") {
+      throw new Error("interrupt");
+    }
+  };
+
+  await f.call();
+  delete f.deps.hook;
+  addUnruled(f);
+  const resumed = await f.call();
+
+  assert.equal(resumed.exit, 0, JSON.stringify(resumed.output));
+});
+
+test("a native-pending round still runs while a finding of the round before has no ruling", async () => {
+  const f = await fixture();
+
+  reviewConfig(f, { platforms: { codex: { native: ["native"] } } });
+  f.deps.liveness = {};
+  f.caller.host = "codex";
+  const launched = await f.call();
+
+  const [{ replyPath } = { replyPath: "" }] = narrow(
+    launched.value,
+    withFields({ pending: listOf(withFields({ replyPath: text })) })
+  ).pending;
+
+  fs.writeFileSync(replyPath, report("§ Work", "Note", "CONSIDER"));
+  const result3 = await f.call();
+
+  assert.equal(result3.exit, 0);
+  await ruleFirstRound(f, "R1-F001");
+  fs.appendFileSync(f.plan, "\n## Fix\nChanged.\n");
+  const result4 = await f.call();
+
+  assert.equal(result4.output.reason, "native-pending");
+  addUnruled(f);
+  const resumed = await f.call();
+
+  assert.equal(resumed.output.reason, "native-pending");
+});
+
+test("a user-quoted rerun runs while a finding has no ruling", async () => {
+  const f = await fixture();
+
+  twoFindings(f);
+  const result5 = await f.call();
+
+  assert.equal(result5.exit, 0);
+  fs.mkdirSync(path.join(f.directory, "round-1/gen-1"), { recursive: true });
+  fs.writeFileSync(
+    path.join(f.directory, "round-1/gen-1/checkout-report.json"),
+    JSON.stringify({
+      repositoryCheck: { state: "unavailable", reason: "test" },
+      asOfSeq: 0,
+    })
+  );
+  await appendRecords(
+    f.session,
+    {
+      kind: "note",
+      by: "user",
+      quote: "Rerun after inspection",
+      key: "repository-rerun:plan-work.plan:1:0",
+      data: { text: "rerun" },
+    },
+    f.deps
+  );
+  const rerun = await f.call();
+
+  assert.equal(rerun.exit, 0, JSON.stringify(rerun.output));
+  assert.ok(fs.existsSync(path.join(f.directory, "round-2/round.json")));
 });

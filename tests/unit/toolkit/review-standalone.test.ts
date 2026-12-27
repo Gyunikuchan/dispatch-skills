@@ -66,6 +66,11 @@ test("plan and design review rounds update the bound findings section", async ()
       /- \*\*Round 1\*\*: 1 finding/u
     );
 
+    await f.add("ruling", {
+      subject: `review:${narrow(first.value, withFields({ review: text })).review}:R1-F001`,
+      ruling: "deferred",
+      rationale: "Later",
+    });
     fs.appendFileSync(target, "\n## Follow-up\nChanged for round two.\n");
     const second = await f.call(kind, target);
     assert.equal(second.exit, 0, JSON.stringify(second));

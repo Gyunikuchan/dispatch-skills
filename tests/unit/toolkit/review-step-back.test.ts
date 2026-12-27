@@ -167,6 +167,11 @@ test("a resumed round stores finding units under its saved sequence and a clean 
   const result = readFindings(g, 1);
   assert.ok(Array.isArray(result.units));
   assert.equal(result.asOfSeq, saved);
+  await g.add("ruling", {
+    subject: "review:plan-work.plan:R1-F001",
+    ruling: "deferred",
+    rationale: "Later",
+  });
   scriptDelegate(g, () => CLEAN);
   const callResult42 = await g.call();
 

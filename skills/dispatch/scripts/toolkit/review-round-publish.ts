@@ -40,7 +40,11 @@ import {
   renderFindingsFile,
   rulingsTemplate,
 } from "./review-findings.ts";
-import { blockedReport, hotUnitsNotice } from "./review-notices.ts";
+import {
+  blockedReport,
+  breakerNote,
+  hotUnitsNotice,
+} from "./review-notices.ts";
 import { refuseIfMoved } from "./review-round-plan.ts";
 import { checkoutCheck, rulingRows } from "./review-round-view.ts";
 import type { RoundView } from "./review-round-view.ts";
@@ -177,10 +181,12 @@ export const settleRound = async (
     replies,
     captured,
     ignoredReports,
+    skipped,
   }: {
     replies: readonly SlotOutcome[];
     captured: Capture;
     ignoredReports: readonly string[];
+    skipped: readonly string[];
   }
 ) => {
   const {
@@ -217,7 +223,7 @@ export const settleRound = async (
 
     const failedSummary = `${
       notice ? `${notice}; ` : ""
-    }Every review slot failed${underfillNote(round)}${repositoryNotice(checkout, "; ")}${ignoredSuffix}`;
+    }Every review slot failed${breakerNote(reviewGenerationDirectory(dir, round.generation), skipped)}${underfillNote(round)}${repositoryNotice(checkout, "; ")}${ignoredSuffix}`;
 
     try {
       writeRepositoryReport(dir, round.generation, checkout);
@@ -367,7 +373,9 @@ export const roundResult = (
     pending,
     ignoredReports,
     published: { findingsFile, rulingsFile },
+    skipped,
   }: {
+    skipped: readonly string[];
     round: Round;
     notice: RoundNotice;
     pending: Finalized;
@@ -402,6 +410,11 @@ export const roundResult = (
     reviewGenerationDirectory(dir, round.generation)
   );
 
+  const breaker = breakerNote(
+    reviewGenerationDirectory(dir, round.generation),
+    skipped
+  );
+
   const bySeverity = SEVERITIES.flatMap((severity) =>
     pending.findings.filter((finding) => finding.severity === severity)
   );
@@ -427,7 +440,7 @@ export const roundResult = (
 
   const summaryReview =
     Buffer.byteLength(
-      `${notice.prefix}review ${review}${countsAndFiles}`,
+      `${notice.prefix}review ${review}${countsAndFiles}${breaker}`,
       "utf-8"
     ) >
     SUMMARY_MAX_BYTES - Buffer.byteLength("…", "utf-8")
@@ -436,7 +449,7 @@ export const roundResult = (
 
   const countsHead = `${notice.prefix}review ${summaryReview}${
     countsAndFiles
-  }${blocked.notice ? `; ${blocked.notice}` : ""}${fallbackNote(fallbacks)}${underfillNote(round)}${
+  }${breaker}${blocked.notice ? `; ${blocked.notice}` : ""}${fallbackNote(fallbacks)}${underfillNote(round)}${
     replyWarnings.length ? `; warnings: ${replyWarnings.join("; ")}` : ""
   }`;
 

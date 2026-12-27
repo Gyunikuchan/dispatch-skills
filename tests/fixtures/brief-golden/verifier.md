@@ -43,7 +43,7 @@ Lasting and external effects are the user's risk: no agent changes persistent or
 
 - `observed`: you or a verifier drove the real behaviour. Requires `action`, `observed` and `evidence`.
 - `tested`: a credited or baseline check covers it; rerunning a test is never `observed`. Requires `evidence`.
-- `inspected`: you read source; nothing ran. Requires `source`.
+- `inspected`: you read source; nothing ran. Requires `source`. For a REQ it makes the outcome `partial`, so first use a credited test that covers it.
 - `not proved`: blocked, or its proof costs more than the risk. Requires `reason`: that block or cost. Unread evidence is neither, so first read the REQ's tests, source and session records.
 - `failed`: observed behaviour contradicts it. Requires `issue` as `1:V<k>`.
 

@@ -346,6 +346,12 @@ describe("worktree deliver refusals on the Git model", () => {
       assert.equal(result.exit, 4, JSON.stringify(result));
       assert.equal(result.reason, expected ?? "caller-dirty");
 
+      // No earlier write exists, so a restore would drop the caller's own edit.
+      if (expected === undefined) {
+        assert.doesNotMatch(result.summary ?? "", /git restore/u);
+        assert.match(result.summary ?? "", /commit, stash or move/u);
+      }
+
       const after = await callerState(w);
 
       assert.equal(after.head, before.head);
@@ -358,6 +364,61 @@ describe("worktree deliver refusals on the Git model", () => {
       assert.equal(phases(w, "delivered").length, 0);
     });
   }
+});
+
+describe("worktree deliver caller-dirty advice on the Git model", () => {
+  it("names no restore command on the first write after a reopened delivery", async () => {
+    await withWorld(async (w) => {
+      // The Git model holds no reopen, so its record follows a delivery that left the source ref.
+      const source = await w.deliver();
+
+      await w.setRef(SOURCE_REF, source);
+      await w.setRef("refs/heads/main", source);
+      await w.add("integrate", {
+        phase: "reopened",
+        from: source,
+        to: source,
+        head: source,
+        merge: source,
+        included: [],
+      });
+      await change(w, { "src/file.ts": "follow-up\n" });
+      await unaffected(w, await w.git(w.integration, "rev-parse", "HEAD"));
+      await w.review(2);
+      await w.prove();
+      fs.writeFileSync(path.join(w.root, "src/file.ts"), "caller");
+
+      const refused = await w.deliverCli();
+
+      assert.equal(refused.reason, "caller-dirty", JSON.stringify(refused));
+      assert.doesNotMatch(refused.summary ?? "", /git restore/u);
+    });
+  });
+
+  it("names the restore command for the paths of a stale write alone", async () => {
+    await withWorld(async (w) => {
+      // The first delivery records its start and stops, so `src/file.ts` may hold its write.
+      await w.review();
+      await w.prove();
+      await delivers(w);
+      await change(w, { "new-file": "new\n" });
+      await unaffected(w, await w.git(w.integration, "rev-parse", "HEAD"));
+      await w.review(2);
+      await w.evidence();
+      delete w.f.deps.hook;
+      fs.writeFileSync(path.join(w.root, "src/file.ts"), "caller");
+      fs.writeFileSync(path.join(w.root, "new-file"), "caller");
+
+      const refused = await w.deliverCli();
+
+      assert.equal(refused.reason, "caller-dirty", JSON.stringify(refused));
+      assert.match(
+        refused.summary ?? "",
+        /restore src\/file\.ts with git restore/u
+      );
+      assert.match(refused.summary ?? "", /commit, stash or move new-file/u);
+    });
+  });
 });
 
 const SOURCE_REF = "refs/dispatch/test/delivered-source";

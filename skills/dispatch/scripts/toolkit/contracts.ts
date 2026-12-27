@@ -180,6 +180,7 @@ export const ACTION_CONTRACTS = {
       "coverage-decision",
       "coverage-required",
       "review-failed",
+      "findings-pending",
     ]),
     hint: reviewRunHint,
     positionals: {
@@ -594,7 +595,8 @@ const parseSessionValues = ({
 const readSessionFlags = (
   args: string[],
   flags: Record<string, string>,
-  booleans: readonly string[]
+  booleans: readonly string[],
+  sessionAlias: boolean
 ) => {
   for (let token = args.shift(); token !== undefined; token = args.shift()) {
     if (token === "--") {
@@ -607,7 +609,9 @@ const readSessionFlags = (
       );
     }
 
-    const name = token.slice(2);
+    // `--session` is the flag name of every other toolkit action.
+    const name =
+      sessionAlias && token === "--session" ? "session-dir" : token.slice(2);
 
     if (!ALL_SESSION_FLAGS.has(name) || Object.hasOwn(flags, name)) {
       throw usage(`Invalid or repeated flag ${token} for session`);
@@ -656,7 +660,8 @@ export const parseSessionCommand = (
   const positional = readSessionFlags(
     args,
     flags,
-    grammar.flatMap(({ flag, type }) => (type === "boolean" ? [flag] : []))
+    grammar.flatMap(({ flag, type }) => (type === "boolean" ? [flag] : [])),
+    grammar.some(({ flag }) => flag === "session-dir")
   );
 
   const allowed = grammar

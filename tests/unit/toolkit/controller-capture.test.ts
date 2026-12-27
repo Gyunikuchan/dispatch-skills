@@ -54,6 +54,7 @@ const captureFixture = (memory = false) => {
 
   return {
     ...f,
+    cliDeps: deps,
     controller: path.join(f.session, "controller"),
     capture,
   };
@@ -108,6 +109,19 @@ describe("session controller-capture refuses before any copy", () => {
 
     assert.equal(exit, 2);
     assert.equal(out.reason, "fault");
+    assert.match(out.summary, /different repository/u);
+    assert.equal(fs.existsSync(f.controller), false);
+  });
+  it("rejects a run from a worktree of the session, whose code it would freeze", async () => {
+    const f = captureFixture(true);
+    const worktree = path.join(f.session, ".state", "worktrees", "T1-1");
+    fs.mkdirSync(worktree, { recursive: true });
+    fs.writeFileSync(path.join(worktree, ".git"), "gitdir: elsewhere\n");
+    f.cliDeps.cwd = () => worktree;
+
+    const { exit, out } = await f.capture();
+
+    assert.equal(exit, 2);
     assert.match(out.summary, /different repository/u);
     assert.equal(fs.existsSync(f.controller), false);
   });

@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 
+import { toPosixPath } from "../lib/fs-ext.ts";
 import type { Level } from "../lib/level.ts";
 import { lastSeq } from "../lib/session-db.ts";
 import { ToolError } from "../lib/tool-error.ts";
@@ -30,6 +31,7 @@ import { captureReviewTarget } from "./review-capture.ts";
 import type { CodeTarget } from "./review-capture.ts";
 import { comparedDirs } from "./review-checkout.ts";
 import type { CheckoutCheck } from "./review-checkout.ts";
+import { coverageBreakerNote } from "./review-notices.ts";
 import {
   finishedRounds,
   readRound,
@@ -194,6 +196,39 @@ const ceilingSkeleton = (review: string, id: string) => ({
   },
 });
 
+/** A new round over findings that hold no ruling would report them again at full cost. */
+const refuseUnruled = (
+  { cache, review, directory, ctx }: ReviewRoundEnv,
+  n: number
+) => {
+  const last = finishedRounds(
+    savedRounds(directory).filter(({ number }) => number < n)
+  ).at(-1);
+
+  if (!last) {
+    return;
+  }
+
+  const rulings = rowsOf(cache.fold(), "ruling");
+
+  const unruled = last.findings.findings.flatMap(({ id }) =>
+    findingRulings(rulings, review, id).length ? [] : [id]
+  );
+
+  if (unruled.length) {
+    const file = toPosixPath(
+      path.relative(ctx.session, path.join(last.dir, "rulings.json"))
+    );
+
+    refuse(
+      "findings-pending",
+      `Round ${last.metadata.round} has findings with no ruling: ${unruled.join(
+        ", "
+      )}; append their rulings (${file}), then rerun review run`
+    );
+  }
+};
+
 /** The admitted budget and round facts, or the skip result of a fresh review at a zero-round level; every other admission outcome refuses. */
 export const admit = async (env: ReviewRoundEnv) => {
   const { level, review, cap, directory } = env;
@@ -259,6 +294,8 @@ export const admit = async (env: ReviewRoundEnv) => {
 
   // NOTE: a started all-failed round has no findings.json and counts as neither complete nor incomplete, so its reuse skips the new-round decision.
   if (admitted.state === "requires-coverage-decision") {
+    const past = n > admitted.ceiling;
+
     throw new ToolError(
       "coverage-decision",
       `Coverage stays open for ${
@@ -268,10 +305,10 @@ export const admit = async (env: ReviewRoundEnv) => {
       }; ask the user to accept reduced coverage (user escalation coverage:${
         review
       }:<key>, summary "accept: <slot>[, <slot>]")${
-        n > admitted.ceiling
+        past
           ? `; no coverage round runs past ceiling ${admitted.ceiling}`
           : ' or grant one more coverage round (summary "grant: <reason>")'
-      }, with their quote`
+      }, with their quote${coverageBreakerNote(facts.coverageSlots, past)}`
     );
   }
 
@@ -283,6 +320,10 @@ export const admit = async (env: ReviewRoundEnv) => {
     !env.cache.rejections().some((state) => state.state === "pending")
   ) {
     throw new ToolError("level-unapproved", noReviewer(env));
+  }
+
+  if (!existingRound && !facts.rerun) {
+    refuseUnruled(env, n);
   }
 
   return { admitted, facts } as const;

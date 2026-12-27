@@ -28,6 +28,7 @@ import { openEscalations, rowsOf } from "./records.ts";
 import type { Fold } from "./records.ts";
 import { admission } from "./review-admission.ts";
 import { roundApplies } from "./review-binding.ts";
+import { coverageBreakerNote } from "./review-notices.ts";
 import { completedReviewRounds, reviewedRound } from "./review-state.ts";
 import type { CompletedRound } from "./review-state.ts";
 import { storyState, workState } from "./story-state.ts";
@@ -284,11 +285,19 @@ const coverageBlock = (
   }
 
   // The message follows launch admission, which can stop a rerun for a user decision once the coverage round is used.
-  const budget = coverage.open.length
-    ? admission(ctx.session, fold, INTEGRATION_REVIEW).budget
+  const admitted = coverage.open.length
+    ? admission(ctx.session, fold, INTEGRATION_REVIEW)
     : null;
 
+  const budget = admitted?.budget;
   const user = budget?.state === "requires-coverage-decision";
+
+  const breaker = admitted
+    ? coverageBreakerNote(
+        admitted.facts.coverageSlots,
+        admitted.budget.nextRound > admitted.budget.ceiling
+      )
+    : "";
 
   return reviewBlock(
     "coverage-required",
@@ -302,7 +311,7 @@ const coverageBlock = (
                     : " or grant one more coverage round"
                 }`
               : "; rerun them"
-          }`
+          }${breaker}`
         : `round ${coverage.incomplete} is incomplete`
     }`
   );

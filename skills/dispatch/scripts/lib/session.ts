@@ -1,7 +1,13 @@
 import fs from "node:fs";
 import path from "node:path";
 
-import { isEexist, nodeErrorCode, samePath, toPosixPath } from "./fs-ext.ts";
+import {
+  isEexist,
+  nodeErrorCode,
+  samePath,
+  toPosixPath,
+  strictlyWithin,
+} from "./fs-ext.ts";
 import { sha256 } from "./hash.ts";
 import { isRecord, parseJson } from "./json.ts";
 import {
@@ -16,7 +22,7 @@ import {
   writeManifestBody,
 } from "./session-db.ts";
 import type { SeedRow } from "./session-db.ts";
-import { SESSION_ROOT, statePath } from "./session-paths.ts";
+import { SESSION_ROOT, SESSION_WORKTREES, statePath } from "./session-paths.ts";
 import { ToolError } from "./tool-error.ts";
 
 /** Names the files of the retired session layout; only the legacy check reads them. */
@@ -466,6 +472,19 @@ export const sessionOwnershipFault = (
   )
     ? undefined
     : "outside-root";
+};
+
+/** A worktree that the session owns counts as the repository folder that owns the session. */
+export const owningRepository = (
+  sessionDir: string,
+  repositoryRoot: string,
+  manifest: Manifest
+) => {
+  const worktrees = path.join(fs.realpathSync(sessionDir), SESSION_WORKTREES);
+
+  return strictlyWithin(worktrees, fs.realpathSync(repositoryRoot))
+    ? manifest.repositoryRoot
+    : repositoryRoot;
 };
 
 export const reactivateSession = (

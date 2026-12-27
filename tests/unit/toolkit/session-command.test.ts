@@ -169,3 +169,23 @@ test("seed-increment reads --brief as a flag without a value", () => {
     "parent-model-effort": "gpt-5, high",
   });
 });
+
+test("--session names the session folder for each action that takes --session-dir, and only once", () => {
+  for (const action of [
+    "reactivate",
+    "quota-reprobe",
+    "controller-capture",
+  ] as const) {
+    const [, ...others] = REQUIRED[action];
+    const args = ["session", action, ...others.flat(), "--session", "chat"];
+
+    assert.equal(
+      parseSessionCommand(args).flags["session-dir"],
+      "chat",
+      action
+    );
+    assert.throws(() => parse(action, "--session", "chat"), isUsage, action);
+  }
+
+  assert.throws(() => parse("list", "--session", "chat"), isUsage);
+});

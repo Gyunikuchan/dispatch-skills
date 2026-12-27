@@ -331,7 +331,11 @@ const land = async (
 
   await deps.hook?.("deliver:before-apply");
   await requireSource(deps, cwd, source);
-  await requireCallerFree(delivery, { delivery, resumed: true });
+  await requireCallerFree(delivery, {
+    delivery,
+    resumed: true,
+    written: resuming,
+  });
   await apply(delivery);
   await deps.hook?.("deliver:after-apply");
   await requireSource(deps, cwd, source);

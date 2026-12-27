@@ -35,7 +35,7 @@ import type { Fold } from "./records.ts";
 import { writeReviewerInput } from "./review-capture.ts";
 import type { Capture } from "./review-capture.ts";
 import { writeBaselineIfMissing } from "./review-checkout.ts";
-import { blockedReport, userDecisions } from "./review-notices.ts";
+import { blockedReport, breakerNote, userDecisions } from "./review-notices.ts";
 import { chooseRound, refuseIfMoved } from "./review-round-plan.ts";
 import {
   publishRound,
@@ -130,8 +130,10 @@ const fanOutRound = async (
     notice,
     designContext,
     observeRecovery,
+    skipped,
   }: {
     round: Round;
+    skipped: readonly string[];
     current: Capture;
     reviewerArtifact: string;
     fanoutDir: string;
@@ -319,7 +321,7 @@ const fanOutRound = async (
           ...(round.underfill && { underfill: round.underfill }),
         },
         before: `${notice.prefix}review ${review}: `,
-        after: `${blocked.notice ? `; ${blocked.notice}` : ""}${fallbackNote(fallbacks)}${underfillNote(round)}`,
+        after: `${breakerNote(fanoutDir, skipped)}${blocked.notice ? `; ${blocked.notice}` : ""}${fallbackNote(fallbacks)}${underfillNote(round)}`,
       }),
     } as const;
   }
@@ -404,6 +406,7 @@ export const runReviewRound = async (env: ReviewRoundEnv) => {
       notice,
       designContext: design.section,
       observeRecovery,
+      skipped: plan.skipped,
     });
 
     if ("nativePending" in fanned) {
@@ -411,7 +414,10 @@ export const runReviewRound = async (env: ReviewRoundEnv) => {
     }
 
     ({ ignoredReports } = fanned);
-    pending = await settleRound(view, round, fanned);
+    pending = await settleRound(view, round, {
+      ...fanned,
+      skipped: plan.skipped,
+    });
   }
 
   const published = await publishRound(view, round, pending);
@@ -422,5 +428,6 @@ export const runReviewRound = async (env: ReviewRoundEnv) => {
     pending,
     ignoredReports,
     published,
+    skipped: plan.skipped,
   });
 };

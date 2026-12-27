@@ -44,6 +44,8 @@ import type { FinishedRound, Round, RoundMode } from "./review-state.ts";
 interface RoundPlan {
   round: Round;
   warnings: string[];
+  /** The open coverage slots that this call left out as dead. */
+  skipped: readonly string[];
   lintWarnings: string[];
 }
 
@@ -512,7 +514,7 @@ const planGeneration = async (
     ...(optional && { optional }),
   };
 
-  return { round, warnings };
+  return { round, warnings, skipped };
 };
 
 /** Saves a planned round with the files its reviewers read, round.json last. */
@@ -604,6 +606,7 @@ const supersede = async (
   return {
     round: await writeGeneration(view, planned.round, captured),
     warnings: planned.warnings,
+    skipped: planned.skipped,
     lintWarnings,
   };
 };
@@ -643,6 +646,7 @@ export const chooseRound = async (
     return {
       round: await writeGeneration(view, planned.round, current),
       warnings: planned.warnings,
+      skipped: planned.skipped,
       lintWarnings,
     };
   }
@@ -670,6 +674,7 @@ export const chooseRound = async (
     warnings: ignored.length
       ? [`${ignored.join(" and ")} ignored: the saved round keeps its roster`]
       : [],
+    skipped: [],
     lintWarnings: [],
   };
 };

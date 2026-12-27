@@ -70,6 +70,11 @@ describe("toolkit delivery recovery", () => {
             JSON.stringify(refusedDelivery.output),
             /src\/file\.ts/u
           );
+          // The interrupted write can have changed the path, so the advice restores it.
+          assert.match(
+            refusedDelivery.output.summary,
+            /git restore --source=/u
+          );
           assert.deepEqual(caller(r), before);
           assert.equal(
             fs.readFileSync(path.join(r.root, "src/file.ts"), "utf-8"),

@@ -70,6 +70,11 @@ test("explicit pins override the roster of the round before", async () => {
   const first = await f.call();
   assert.equal(first.exit, 0, JSON.stringify(first));
   assert.deepEqual(platformsOf(f, 1), ["claude", "agy"]);
+  await f.add("ruling", {
+    subject: "review:plan-work.plan:R1-F001",
+    ruling: "deferred",
+    rationale: "Later",
+  });
   f.launches.length = 0;
   fs.appendFileSync(f.plan, "\n## Update\nRevised.\n");
   scriptDelegate(f, () => CLEAN);
@@ -332,6 +337,11 @@ test("a later round without the flags keeps the granted values of a reused slot"
   const first = await runPlan(f, "medium", ["--effort", "high"]);
   assert.equal(first.exit, 0, JSON.stringify(first));
 
+  await f.add("ruling", {
+    subject: "review:plan-work.plan:R1-F001",
+    ruling: "deferred",
+    rationale: "Later",
+  });
   fs.appendFileSync(f.plan, "\n## Update\nRevised.\n");
   scriptDelegate(f, () => CLEAN);
 

@@ -1,7 +1,7 @@
 import { escalationReview } from "./domain/ids.ts";
 import type { StepBack } from "./domain/types.ts";
 import type { BlockedAttempt } from "./fanout/store.ts";
-import { savedOutcome } from "./fanout/store.ts";
+import { readState, savedOutcome } from "./fanout/store.ts";
 import { clipBytes, SUMMARY_MAX_BYTES } from "./output.ts";
 import { isQuotedByUser } from "./records.ts";
 import type { LedgerRecord } from "./records.ts";
@@ -13,6 +13,33 @@ import {
 } from "./review-state.ts";
 
 type BlockedEntry = { slot: string } & BlockedAttempt;
+
+const BREAKER_RECOVERY =
+  "after its CLI works again, session quota-reprobe lets a dead-cli-breaker reviewer run";
+
+const breakerStopped = (dir: string) => {
+  try {
+    return Object.values(readState(dir).failures ?? {}).some((failures) =>
+      failures.some(({ reason }) => reason === "dead-cli-breaker")
+    );
+  } catch {
+    // NOTE: the note is advisory, so an unreadable state never fails a round.
+    return false;
+  }
+};
+
+/** Empty unless the breaker ended a slot of the generation in `dir`, or skipped one. */
+export const breakerNote = (dir: string, skipped: readonly string[]) =>
+  skipped.length || breakerStopped(dir) ? `; ${BREAKER_RECOVERY}` : "";
+
+/** For a coverage gate: empty without a breaker-closed slot, and past the ceiling, where no recovery earns another round. */
+export const coverageBreakerNote = (
+  { live, skipped }: { live: readonly string[]; skipped: readonly string[] },
+  past: boolean
+) =>
+  past || !skipped.length
+    ? ""
+    : `; ${BREAKER_RECOVERY}${live.length ? "" : ", and a grant runs no round until then"}`;
 
 interface BlockerEntry {
   slot: string;

@@ -770,3 +770,50 @@ test("session list reports the objective, host and next step of a new session", 
     [["Ship the importer", "claude", "spec-missing"]]
   );
 });
+
+const linkedCheckout = (dir: string) => {
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(dir, ".git"), "gitdir: elsewhere\n");
+
+  return dir;
+};
+
+test("reactivate and quota-reprobe run from a worktree that the session owns and from no other", async () => {
+  const { f, deps } = entryFixture();
+
+  const owned = linkedCheckout(
+    path.join(f.session, ".state", "worktrees", "T1-1")
+  );
+
+  const reactivate = [
+    "session",
+    "reactivate",
+    "--session",
+    f.session,
+    "--host",
+    "claude",
+  ];
+
+  const fromOwned = { ...deps, cwd: () => owned };
+
+  const reply = narrow(
+    await expectEntry(fromOwned, 0, reactivate),
+    withFields({ path: text })
+  );
+
+  assert.equal(reply.path, fs.realpathSync(f.session));
+  await entryLine(fromOwned, 0, reprobeArgs(f.session));
+
+  for (const other of [
+    linkedCheckout(path.join(f.root, "linked")),
+    linkedCheckout(
+      path.join(f.session, "..", "other", ".state", "worktrees", "T1-1")
+    ),
+  ]) {
+    const from = { ...deps, cwd: () => other };
+    const refused = await expectEntry(from, 2, reactivate);
+
+    assert.match(refused.summary, /run the command from/u);
+    await expectEntry(from, 1, reprobeArgs(f.session));
+  }
+});

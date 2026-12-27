@@ -39,6 +39,7 @@ export const REFUSALS = {
   "commit-failed": { exit: 4, avoidable: false },
   "coverage-decision": { exit: 4, avoidable: false },
   "coverage-required": { exit: 4, avoidable: false },
+  "findings-pending": { exit: 4, avoidable: true },
   "criteria-unmet": { exit: 4, avoidable: false },
   "delivered-content-changed": { exit: 4, avoidable: false },
   "escalation-open": { exit: 4, avoidable: false },
