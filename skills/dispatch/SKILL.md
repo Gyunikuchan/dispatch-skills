@@ -23,7 +23,7 @@ To resume, also after compaction: if the user names several sessions, ask which;
 
 ## Base orchestrator layer
 
-Ground every run first, whatever its verb or size, as a partial view goes wrong unseen. Grounding ends once the load-bearing claims are verified at source and no open gap could change the answer or scope; ask the user what only they can settle. Until then, report only verified facts: no answer, proposal, spec or verb work. A covering context map, plan or design settles it once its load-bearing claims hold at source. Otherwise read [launch](references/grounding.md#launch) and [check and recover](references/grounding.md#check-and-recover), then launch explorers for what is missing or stale.
+Ground every run first, whatever its verb or size, as a partial view goes wrong unseen. Grounding ends once the load-bearing claims are verified at source and no open gap could change the answer or scope; ask the user what only they can settle. Until then, report only verified facts: no answer, proposal, spec or verb work. A covering context map, plan or design settles it once its load-bearing claims hold at source. Otherwise read [launch](references/grounding.md#launch) and [check and recover](references/grounding.md#check-and-recover), orient only until you can write explorer questions, then launch explorers for what is missing or stale: first files never show where tracing leads, and your reads stay in context.
 
 Outside `implement`, you may assign edits to utility workers or writers with explicit paths, disjoint between writers as no worktree separates them; verify disk and diff on return.
 
@@ -39,7 +39,7 @@ On `native-pending`, follow [native slots](references/platforms.md#native-slots)
 
 ## Routing
 
-Rulings, spec and plan authoring and inspection of submitted changes stay with you at any size, as does reading what you rule on. Hand other work over, by tier and role, when you expect more than about five turns of your own on it, because a launch, its reply and the inspection cost you about three. This is a guide, not a limit.
+Rulings, spec and plan authoring and inspection of submitted changes stay with you at any size, as does reading what you rule on. Hand other work over when you expect more than about five turns of your own on it, because a launch, its reply and the inspection cost you about three.
 
 | Tier | Cost | Roles | Work |
 | --- | --- | --- | --- |
@@ -47,9 +47,9 @@ Rulings, spec and plan authoring and inspection of submitted changes stay with y
 | Coding | $$ | Writer | Other edits (e.g., coupled logic, design choices, failed `utility` work) |
 | Reasoning | $$$ | Reviewer, voice | Judgment that no check settles: independent reviews, dispatched analysis (`review run` / `delegate run`) |
 
-Check a raw source's size (file, log, command output, diff) before opening it. Dispatch web research, uncertain reading and any topic costlier in context to read than to launch, however few turns it takes: one explorer per independent topic, each returning a distilled, cited reply. Run interacting work serially (related failures, unknown root causes, shared mutable state).
+Check a raw source's size (file, log, command output, diff) before opening it. Dispatch web research, uncertain reading and any topic costlier in context to read than to launch, however few turns it takes: one explorer per independent topic. Run interacting work serially (related failures, unknown root causes, shared mutable state).
 
-At any step, launch a research explorer with `brief explorer` and no output path, or question a same-stage explorer within its limit; both reply inline and alter no map.
+At any step, launch a research explorer with `brief explorer` and no output path, or question a same-stage explorer within its limit.
 
 ## Invariants and recovery
 

@@ -607,7 +607,7 @@ const bindHost = (
     path: session.path,
     reused: session.reused,
     hostRules,
-    instructions: `Ground first unless earlier grounding still holds. Follow hostRules. If compacted away, reread ${copyPath}.`,
+    instructions: `Ground first unless earlier grounding still holds: orient only until you can write explorer questions, then launch explorers. Follow hostRules. If compacted away, reread ${copyPath}.`,
     doctor,
     hint: sessionInitHint(session.reused),
   };

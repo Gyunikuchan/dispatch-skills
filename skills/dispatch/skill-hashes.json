@@ -1,6 +1,6 @@
 {
   "$version": "0.9.5",
-  "SKILL.md": "cdd9befa01e8d2d9c5acbe2609d0b3e46738ecf78ce3582cd5abd2e98008c08a",
+  "SKILL.md": "ed3751d8b0c953d4a82bad85d4a19c57c1dd3d63c0d589e7253e37f736ba4747",
   "references/artifact-readability.md": "e76144c1ff67428471d741c68562d49e92002139def704832134bedc8bad0750",
   "references/decision-frame.md": "d73aec0b2a517dc24828b2ef5e9e29e7ffcf24583e4b0e01e53555df6cd6e43f",
   "references/diagnostics-format.md": "b389dbc0f3adb9050fca32f1b409c6043ee75c32d19270bb66db9350a174a451",
@@ -319,7 +319,7 @@
   "scripts/toolkit/review-state.ts": "ed2a53431842271b3fba197e0be0795e085fe80af2980adb33cdc79f5f2a7cf2",
   "scripts/toolkit/review.ts": "c1138499bb63649181e124e3030c8a24f9c10c00831133e0bb5dc300ce7dc9a9",
   "scripts/toolkit/session-checkout.ts": "bf17e33d648f5cf097488b70a026da1520b7dc8ed788cba08499e21328404a14",
-  "scripts/toolkit/session-commands.ts": "070e2cd91014cda49d3395a16f31198233e526e99ad5033fd181c92e6bfc883f",
+  "scripts/toolkit/session-commands.ts": "a9c38c299b69897ab394afa1d40284d1bf2da5f09eb302c8b6059b4d869d104b",
   "scripts/toolkit/session-scope.ts": "d61b5f2834d5bb729d7cd23613e92eef140728671765e6b13390cf60f2bbeeb4",
   "scripts/toolkit/squash.ts": "3376cc5648a1c661affe5b4addacefc92a0ec270f5341b3fa926fa8c0384181a",
   "scripts/toolkit/status-view.ts": "9751e66146e3b51563cb0283c1a9090823e485a38ab004b0d136efe325dae37e",

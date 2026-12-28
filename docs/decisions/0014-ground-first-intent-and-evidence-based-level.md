@@ -2,7 +2,7 @@
 
 - **Status**: Accepted
 - **Date**: 2026-10-29
-- **Updated**: 2026-12-27
+- **Updated**: 2026-12-29
 - **Audience**: Maintainers
 
 ## Context
@@ -16,7 +16,8 @@ A recommendation, a run level or a spec that comes before the problem is underst
 - **Ground first:** The [base layer](../../skills/dispatch/SKILL.md#base-orchestrator-layer) grounds every run, whatever its verb or size, because a result built on a partial view is wrong in ways that neither the orchestrator nor the user can see. That section owns when grounding ends and when earlier artifacts settle a request.
 - **Rejected: exempting standalone review.** It contradicts spec authoring, which grounds a review with no spec, and a review from a partial view judges the wrong change.
 - **Rejected: deciding by request size.** The first files never show where tracing leads: a request about a commit was answered from a 30.9 KB inline diff and more inline files, with no explorer.
-- **Rejected: a list of forbidden reads.** The orchestrator needs some understanding to choose the right explorers, so the rule states the principle.
+- **Orientation has an end:** The orchestrator needs some understanding to choose the right explorers, so it reads until it can write their questions, then launches them. An earlier wording, "orient enough to choose the questions", named no next step and was cut on 2026-12-27 to save bytes. A run then did its whole request round inline, about eight turns of raw output, until the user asked for explorers. The end point stands in the base layer and in the `session init` `instructions`.
+- **Rejected: a list of forbidden reads.** Which reads serve orientation depends on the request, so the rule states the principle.
 - **No toolkit gate:** The session that showed the failure made no later toolkit call to gate. The `session init` `instructions` reach every run before any source is read, and repository rules reserve blocking for user gates and work loss.
 - **Maps:** Each grounding's map explorer leaves a linted context map, with or without a spec, so findings survive compaction and show staleness ([grounding](../../skills/dispatch/references/grounding.md)).
 
