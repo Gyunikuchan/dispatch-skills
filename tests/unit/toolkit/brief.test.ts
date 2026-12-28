@@ -1075,7 +1075,7 @@ const MAP_LINT =
 
 // Text that only a non-solo render holds.
 const NESTING_TEXT = [
-  /only decides whether to split/u,
+  /Split threshold for this host/u,
   /startup cost/u,
   /Consolidate the partial maps|Consolidate their replies/u,
   /Launch each subagent as its `launchAs`/u,

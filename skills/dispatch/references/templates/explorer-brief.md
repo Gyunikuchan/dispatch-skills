@@ -30,16 +30,18 @@ Answer the questions, not a general survey.
 ## Limit
 <!-- /solo -->
 
-Reading budget for this host: {{budget}}.<!-- solo --> Finish the topic whole in this explorer, even past the budget, and launch no subagent.
+<!-- solo -->
+Finish the topic whole in this explorer, however much you read, and launch no subagent.
 <!-- /solo -->
 
 <!-- nesting -->
+Split threshold for this host: {{budget}}. It is no reading limit: finish the topic whole, even past it.
 
-Work solo by default. Add up the file and command output you expect to read; look for a split only above the budget. It only decides whether to split and never ends coverage early.
+Work solo by default. Add up the file and command output you expect to read; look for a split only above the threshold.
 
-After recon, hand off only an independent sub-topic (no other shard reads its files) that saves more reading than an explorer's startup cost (brief, rules, recon). Use the fewest explorers that bring the remaining reading within the budget, at most four, as each adds claims to verify.
+After recon, hand off only an independent sub-topic (no other shard reads its files) that saves more reading than an explorer's startup cost (brief, rules, recon). Use the fewest explorers that bring the remaining reading below the threshold, at most four, as each adds claims to verify.
 
-If none qualifies, stay solo past the budget and finish the topic whole.
+If none qualifies, stay solo.
 
 {{dispatchRules}}
 

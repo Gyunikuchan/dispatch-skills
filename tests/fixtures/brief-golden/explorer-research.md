@@ -15,13 +15,14 @@ Answer the questions, not a general survey.
 
 ## Limit and nesting rules
 
-Reading budget for this host: 150 KB of file and command output.
 
-Work solo by default. Add up the file and command output you expect to read; look for a split only above the budget. It only decides whether to split and never ends coverage early.
+Split threshold for this host: 150 KB of file and command output. It is no reading limit: finish the topic whole, even past it.
 
-After recon, hand off only an independent sub-topic (no other shard reads its files) that saves more reading than an explorer's startup cost (brief, rules, recon). Use the fewest explorers that bring the remaining reading within the budget, at most four, as each adds claims to verify.
+Work solo by default. Add up the file and command output you expect to read; look for a split only above the threshold.
 
-If none qualifies, stay solo past the budget and finish the topic whole.
+After recon, hand off only an independent sub-topic (no other shard reads its files) that saves more reading than an explorer's startup cost (brief, rules, recon). Use the fewest explorers that bring the remaining reading below the threshold, at most four, as each adds claims to verify.
+
+If none qualifies, stay solo.
 
 ## Launch
 
