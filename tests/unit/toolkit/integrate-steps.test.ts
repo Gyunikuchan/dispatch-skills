@@ -75,6 +75,43 @@ const integrateStep = async (
     { handler: taskStep(integrate) }
   );
 
+// Two tasks that make the same edit, with the first one landed.
+const sameEdit = async () => {
+  const r = await checkRepo(twoTasks);
+
+  skipLowApproval(r);
+  await r.level();
+  await candidate(r);
+  await candidate(r, "T2");
+  const landed = await integrateStep(r, "T1");
+
+  assert.equal(landed.exit, 0);
+
+  return r;
+};
+
+// A conflict of T1 with every path resolved to `resolution` and staged.
+const stoppedPick = async (resolution: string) => {
+  const r = await checkRepo(twoTasks);
+
+  skipLowApproval(r);
+  await r.level();
+  await candidate(r);
+
+  const file = path.join(r.integration, "src/file.ts");
+
+  fs.writeFileSync(file, "integration\n");
+  await r.run(["worktree", "commit", "--reason", "prepare conflict"]);
+  const conflict = await integrateStep(r, "T1");
+
+  assert.equal(conflict.output.reason, "conflict");
+
+  fs.writeFileSync(file, resolution);
+  await r.gitOut(["add", "src/file.ts"], r.integration);
+
+  return r;
+};
+
 describe("integrate steps on the Git model", () => {
   it("recovers continue after a resolved conflict commit", async () => {
     const r = await checkRepo(twoTasks);
@@ -383,6 +420,49 @@ describe("integrate steps on the Git model", () => {
 
     assert.equal(committed.output.reason, "no-changes");
     assert.match(committed.output.summary, /staged changes; run git reset in/u);
+  });
+
+  it("lands a task whose edit the integration already holds", async () => {
+    const r = await sameEdit();
+    const landed = await integrateStep(r, "T2");
+
+    assert.equal(landed.exit, 0, JSON.stringify(landed.output));
+    assert.equal(rows(r, "done").length, 2);
+    assert.equal(rows(r, "conflict").length, 0);
+  });
+
+  it("continues a conflict that was resolved to the integration side", async () => {
+    const r = await stoppedPick("integration\n");
+    const continued = await r.run(["worktree", "continue", "T1"]);
+
+    assert.equal(continued.exit, 0, JSON.stringify(continued.output));
+    assert.equal(rows(r, "done").length, 1);
+  });
+
+  it("finishes a fully staged pick on a rerun of land", async () => {
+    const r = await stoppedPick("resolved\n");
+    const landed = await integrateStep(r, "T1");
+
+    assert.equal(landed.exit, 0, JSON.stringify(landed.output));
+    assert.equal(rows(r, "done").length, 1);
+    assert.equal(rows(r, "conflict").length, 1);
+  });
+
+  it("recovers an empty pick that committed before its record", async () => {
+    const r = await sameEdit();
+
+    const crashed = await integrateStep(r, "T2", {
+      hook: crashAt("integrate:after-pick"),
+    });
+
+    assert.equal(crashed.exit, 2);
+
+    const head = await r.gitOut(["rev-parse", "HEAD"], r.integration);
+    const recovered = await integrateStep(r, "T2");
+
+    assert.equal(recovered.exit, 0, JSON.stringify(recovered.output));
+    assert.equal(await r.gitOut(["rev-parse", "HEAD"], r.integration), head);
+    assert.equal(rows(r, "done").length, 2);
   });
 
   it("opens the integration on the branch that a failed worktree add left", async () => {

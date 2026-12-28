@@ -308,7 +308,7 @@ interface Block {
   // trailing hard-break marker candidate
   brk: "spaces" | "backslash" | null;
   hard: boolean;
-  // list item that can interrupt a paragraph
+  // opens a list item that can interrupt a paragraph
   interrupts: boolean;
   closed: boolean;
   closeWidth: number;
@@ -494,6 +494,63 @@ const startsBlock = (content: string, width: number) => {
     LIST.test(content) ||
     fenceOpener(content) !== null
   );
+};
+
+const interruptsParagraph = (content: string) => {
+  const item = LIST.exec(content);
+  const marker = item?.[1] ?? "";
+
+  return (
+    (item?.[3] ?? "").trim() !== "" &&
+    // oxlint-disable-next-line unicorn/prefer-number-coercion -- parseInt reads the leading digits of markers like "1)"; Number() rejects trailing delimiters.
+    (!/^\d/u.test(marker) || Number.parseInt(marker, 10) === 1)
+  );
+};
+
+// The fence opener of a line, also behind the list markers that open their items on it.
+const itemFenceOpener = (content: string) => {
+  let rest = content;
+
+  for (let item = LIST.exec(rest); item; item = LIST.exec(rest)) {
+    const gap = indentWidth(item[2] ?? "");
+
+    // NOTE: a gap of 5 or more columns makes the rest indented code.
+    if (gap < 1 || gap > 4) {
+      break;
+    }
+
+    rest = item[3] ?? "";
+  }
+
+  return {
+    markers: content.slice(0, content.length - rest.length),
+    opener: fenceOpener(rest),
+  };
+};
+
+// Whether a line indented `width` columns belongs to a list item and is not indented code there.
+const inListItem = (blocks: Block[], level: number, width: number) => {
+  let least = width;
+
+  for (let j = blocks.length - 1; j >= 0; j -= 1) {
+    const b = blocks[j];
+
+    // NOTE: the recorded width of a blank or HTML block is not its indentation.
+    if (b?.level !== level || b.kind === "blank" || b.kind === "html") {
+      continue;
+    }
+
+    const content = indentWidth(b.head);
+
+    // A head with a marker opens an item, also when its first block is a fence.
+    if (b.head.trim() !== "" && content <= least) {
+      return width < content + 4;
+    }
+
+    least = Math.min(least, b.width);
+  }
+
+  return false;
 };
 
 // Keeps code spans, escapes, autolinks, inline HTML and link destinations verbatim;
@@ -692,10 +749,9 @@ const dropBlank = (items: Block[], k: number) => {
   const first = items[start];
 
   const ruleB =
-    after.kind === "list" &&
-    after.level === 0 &&
-    after.width === 0 &&
     after.interrupts &&
+    after.level === 0 &&
+    leading(after.head) === "" &&
     before.kind === "para" &&
     before.level === 0 &&
     first !== undefined &&
@@ -787,6 +843,23 @@ export const canonicalMarkdown = (text: string) => {
       continue;
     }
 
+    const { markers, opener } = itemFenceOpener(content);
+
+    if (opener && (width < 4 || inListItem(blocks, level, width))) {
+      const head = lead + markers;
+
+      fence = make("fence", level, indentWidth(head), {
+        head,
+        fenceChar: opener.char,
+        fenceLen: opener.len,
+        info: opener.info,
+        interrupts: interruptsParagraph(content),
+      });
+      blocks.push(fence);
+      i += 1;
+      continue;
+    }
+
     if (prev?.kind === "verbatim" && prev.level === level && width >= 4) {
       blocks.push(
         make("verbatim", level, width, { lines: [wrap(level, rest)] })
@@ -827,20 +900,6 @@ export const canonicalMarkdown = (text: string) => {
         );
       }
 
-      i += 1;
-      continue;
-    }
-
-    const opener = fenceOpener(content);
-
-    if (opener) {
-      fence = make("fence", level, width, {
-        head: lead,
-        fenceChar: opener.char,
-        fenceLen: opener.len,
-        info: opener.info,
-      });
-      blocks.push(fence);
       i += 1;
       continue;
     }
@@ -928,17 +987,13 @@ export const canonicalMarkdown = (text: string) => {
     if (item) {
       const marker = item[1] ?? "";
       const body = item[3] ?? "";
-      const numeric = /^\d/u.test(marker);
       blocks.push(
         make("list", level, width, {
           // NOTE: the gap after the marker passes verbatim; its width sets content indent and indented code.
           head: lead + marker + (item[2] ?? ""),
           text: body,
           brk: trailingBreak(body),
-          interrupts:
-            body.trim() !== "" &&
-            // oxlint-disable-next-line unicorn/prefer-number-coercion -- parseInt reads the leading digits of markers like "1)"; Number() rejects trailing delimiters.
-            (!numeric || Number.parseInt(marker, 10) === 1),
+          interrupts: interruptsParagraph(content),
         })
       );
       i += 1;

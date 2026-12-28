@@ -39,7 +39,21 @@ const PLAN = lines(
   "***",
   "",
   "First line  ",
-  "second line"
+  "second line",
+  "",
+  "- ```sh",
+  "  run",
+  "  ```",
+  "",
+  "Prose *after* the list fence.",
+  "",
+  "| a |",
+  "| - |",
+  "",
+  "Run:",
+  "- ```sh",
+  "  run",
+  "  ```"
 );
 
 const REWRITE = lines(
@@ -76,7 +90,22 @@ const REWRITE = lines(
   "___",
   "",
   "First line\\",
-  "second line"
+  "second line",
+  "",
+  "- ```sh",
+  "  run",
+  "  ```",
+  "",
+  "Prose   _after_ the list fence.",
+  "",
+  "|a  |",
+  "|---|",
+  "",
+  "Run:",
+  "",
+  "- ```sh",
+  "  run",
+  "  ```"
 );
 
 const MEANING_CHANGES: [label: string, before: string, after: string][] = [
@@ -150,6 +179,62 @@ const MEANING_CHANGES: [label: string, before: string, after: string][] = [
   ["autolink", "<https://a.example>", "<https://b.example>"],
   ["inline HTML spacing", '<a href="x">y</a>', '<a  href="x">y</a>'],
   ["indented code inside list item", "-     code", "- code"],
+  [
+    "code in a marker-line fence",
+    lines("- ```", "  a  _b_ c", "  ```"),
+    lines("- ```", "  a *b* c", "  ```"),
+  ],
+  [
+    "code at column 0 in a marker-line fence",
+    lines("- ```", "a  _b_ c", "```"),
+    lines("- ```", "a *b* c", "```"),
+  ],
+  [
+    "code in a fence under a nested item",
+    lines("- a", "  - b", "    ~~~", "    a  _b_ c", "    ~~~"),
+    lines("- a", "  - b", "    ~~~", "    a *b* c", "    ~~~"),
+  ],
+  [
+    "under-indented code in a list fence after a blank line",
+    lines("- a", "  - b", "", "    ~~~", "  a  _b_ c", "    ~~~"),
+    lines("- a", "  - b", "", "    ~~~", "  a *b* c", "    ~~~"),
+  ],
+  [
+    "code in a fence below a wrapped line of its item",
+    lines("- item", "  text:", "    ~~~", "    a  _b_ c", "    ~~~"),
+    lines("- item", "  text:", "    ~~~", "    a *b* c", "    ~~~"),
+  ],
+  [
+    "code in a later fence below a marker-line fence",
+    lines("- ```", "  x", "  ```", "", "```", "a  _b_ c", "```"),
+    lines("- ```", "  x", "  ```", "", "```", "a *b* c", "```"),
+  ],
+  [
+    "code in an indented fence of an item that opens with a fence",
+    lines(
+      "- ~~~",
+      "  x",
+      "  ~~~",
+      "  text:",
+      "    ~~~",
+      "    a  _b_ c",
+      "    ~~~"
+    ),
+    lines(
+      "- ~~~",
+      "  x",
+      "  ~~~",
+      "  text:",
+      "    ~~~",
+      "    a *b* c",
+      "    ~~~"
+    ),
+  ],
+  [
+    "fence character in indented code outside a list",
+    lines("para", "", "    - ```sh"),
+    lines("para", "", "    - ~~~sh"),
+  ],
   ["multiline code span spacing", lines("`a", "b  c`"), lines("`a", "b c`")],
   [
     "HTML pre block spacing",
@@ -173,6 +258,13 @@ test("formatter-only rewrites share one canonical form", () => {
   assert.equal(canonicalMarkdown(REWRITE), canonical);
   assert.equal(canonicalMarkdown(PLAN.replaceAll("\n", "\r\n")), canonical);
   assert.equal(canonicalMarkdown(REWRITE.replaceAll("\n", "\r\n")), canonical);
+});
+
+test("a list marker followed by 5 columns opens no fence", () => {
+  assert.equal(
+    canonicalMarkdown(lines("-     ```sh", "", "Some *prose*")),
+    canonicalMarkdown(lines("-     ```sh", "", "Some   _prose_"))
+  );
 });
 
 test("meaning changes alter the canonical form", () => {

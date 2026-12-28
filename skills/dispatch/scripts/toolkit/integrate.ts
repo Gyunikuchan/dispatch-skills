@@ -122,6 +122,25 @@ const conflicts = async (
   };
 };
 
+// NOTE: `cherry-pick --continue` stops again on a pick that changes nothing, so `commit` ends every stopped pick.
+const finishPick = async (
+  ctx: HandlerContext,
+  tx: LedgerTransaction,
+  id: string,
+  cwd: string
+) => {
+  await gitOk(ctx.deps, cwd, ["add", "-A"]);
+  await gitOk(ctx.deps, cwd, [
+    "commit",
+    "--allow-empty",
+    "--no-edit",
+    "--cleanup=strip",
+  ]);
+  await ctx.deps.hook?.("continue:after-commit");
+
+  return await done(tx, id, await headCommit(ctx.deps, cwd));
+};
+
 /** A rerun records a pick that committed before its record. */
 export const integrate = async (ctx: HandlerContext, id: string) =>
   await withPostFold(ctx.session, ctx.deps, async (tx) => {
@@ -144,7 +163,11 @@ export const integrate = async (ctx: HandlerContext, id: string) =>
       const pick = await pickState(ctx, cwd, hash);
 
       if (pick.kind === "picking") {
-        return await conflicts(tx, id, await unmergedPaths(ctx.deps, cwd));
+        const unmerged = await unmergedPaths(ctx.deps, cwd);
+
+        return unmerged.length > 0
+          ? await conflicts(tx, id, unmerged)
+          : await finishPick(ctx, tx, id, cwd);
       }
 
       if (pick.kind === "foreign") {
@@ -193,7 +216,7 @@ export const integrate = async (ctx: HandlerContext, id: string) =>
       });
     }
 
-    const args = ["cherry-pick", "-x", hash];
+    const args = ["cherry-pick", "-x", "--keep-redundant-commits", hash];
     const picked = await git(ctx.deps, cwd, args);
 
     if (picked.exit) {
@@ -250,16 +273,7 @@ export const continueIntegration = async (ctx: HandlerContext) => {
       );
     }
 
-    await gitOk(ctx.deps, cwd, ["add", "-A"]);
-    await gitOk(
-      ctx.deps,
-      cwd,
-      ["-c", "core.editor=true", "cherry-pick", "--continue"],
-      { GIT_EDITOR: "true" }
-    );
-    await ctx.deps.hook?.("continue:after-commit");
-
-    return await done(tx, id, await headCommit(ctx.deps, cwd));
+    return await finishPick(ctx, tx, id, cwd);
   });
 };
 

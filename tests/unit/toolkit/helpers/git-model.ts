@@ -319,12 +319,19 @@ const LOG_PATHS = [
 
 const COMMIT_FLAGS = new Set(["-q", "--amend", "--no-edit", "--allow-empty"]);
 
+const PICK_COMMIT = "--allow-empty --no-edit --cleanup=strip";
+
 const commitOptions = (args: readonly string[]) => {
   const paragraphs = args.filter((_, at) => args[at - 1] === "-m");
   const flags = args.filter((arg, at) => arg !== "-m" && args[at - 1] !== "-m");
   const message = cleanMessage(paragraphs.join("\n\n"));
   const amend = flags.includes("--amend");
   const kept = flags.includes("--no-edit");
+
+  // The one form that ends a stopped pick takes the pick's message.
+  if (args.join(" ") === PICK_COMMIT) {
+    return { amend, quiet: false, allowEmpty: true, message: undefined };
+  }
 
   // Exactly one message source: `-m`, or the amended commit under `--no-edit`.
   return args.at(-1) !== "-m" &&
@@ -2349,8 +2356,14 @@ export const gitModel = (ignored: readonly string[] = []) => {
     const options = commitOptions(args);
     const head = headCommit(checkout);
 
-    // A commit in the middle of a pick takes its author and state from the pick.
-    if (options === undefined || checkout.pick !== undefined) {
+    const picking = args.join(" ") === PICK_COMMIT;
+
+    // A commit in the middle of a pick takes its author and state from the pick, so only the form that ends a pick runs there.
+    if (
+      options === undefined ||
+      picking !== (checkout.pick !== undefined) ||
+      checkout.unmerged !== undefined
+    ) {
       return unmodelled(["commit", ...args]);
     }
 
@@ -2368,7 +2381,7 @@ export const gitModel = (ignored: readonly string[] = []) => {
     const id = commitIndex(
       checkout,
       amended?.parents ?? (head === undefined ? [] : [head]),
-      message ?? amended?.message ?? ""
+      message ?? amended?.message ?? checkout.pick?.message ?? ""
     );
 
     return ok(quiet ? "" : committed(checkout, id));
@@ -2479,10 +2492,10 @@ export const gitModel = (ignored: readonly string[] = []) => {
     return ok();
   };
 
-  // `cherry-pick -x`: a path that only the pick changed takes its blob; a path both sides changed stops the pick when the changes overlap.
+  // `cherry-pick -x --keep-redundant-commits`: a path that only the pick changed takes its blob; a path both sides changed stops the pick when the changes overlap.
   // oxlint-disable-next-line eslint/complexity -- one branch per outcome of a path.
   const pick = (cwd: string, checkout: Checkout, spec: string) => {
-    const argv = ["cherry-pick", "-x", spec];
+    const argv = ["cherry-pick", "-x", "--keep-redundant-commits", spec];
     const id = commitOf(checkout, spec);
     const picked = commits.get(id ?? "");
     const head = headCommit(checkout);
@@ -2563,17 +2576,6 @@ export const gitModel = (ignored: readonly string[] = []) => {
       };
     }
 
-    // A pick that changes nothing stops for the user to decide.
-    if (checkout.index === undefined) {
-      checkout.pick = { commit: id, message };
-
-      return {
-        exit: 1,
-        stdout: "nothing to commit\n",
-        stderr: "The previous cherry-pick is now empty\n",
-      };
-    }
-
     return ok(committed(checkout, commitIndex(checkout, [head], message)));
   };
 
@@ -2582,14 +2584,19 @@ export const gitModel = (ignored: readonly string[] = []) => {
     checkout: Checkout,
     args: readonly string[]
   ) => {
-    const [mode = "", spec, ...extra] = args;
+    const [mode = "", flag, spec, ...extra] = args;
     const head = headCommit(checkout);
 
-    if (mode === "-x" && spec !== undefined && extra.length === 0) {
+    if (
+      mode === "-x" &&
+      flag === "--keep-redundant-commits" &&
+      spec !== undefined &&
+      extra.length === 0
+    ) {
       return pick(cwd, checkout, spec);
     }
 
-    if (args.length !== 1 || !["--continue", "--abort"].includes(mode)) {
+    if (args.length !== 1 || mode !== "--abort") {
       return unmodelled(["cherry-pick", ...args]);
     }
 
@@ -2597,33 +2604,18 @@ export const gitModel = (ignored: readonly string[] = []) => {
       return fatal("no cherry-pick or revert in progress");
     }
 
-    if (mode === "--abort") {
-      const index = indexEntries(checkout, undefined);
+    const index = indexEntries(checkout, undefined);
+    const before = treeOf(head);
 
-      const before = treeOf(head);
+    writeOut(cwd, before, [
+      ...new Set([...changed(before, index), ...(checkout.unmerged ?? [])]),
+    ]);
 
-      writeOut(cwd, before, [
-        ...new Set([...changed(before, index), ...(checkout.unmerged ?? [])]),
-      ]);
+    checkout.index = undefined;
+    checkout.unmerged = undefined;
+    checkout.pick = undefined;
 
-      checkout.index = undefined;
-      checkout.unmerged = undefined;
-      checkout.pick = undefined;
-
-      return ok();
-    }
-
-    if (checkout.unmerged !== undefined) {
-      return fatal("Exiting because of an unresolved conflict.");
-    }
-
-    if (checkout.index === undefined) {
-      return unmodelled(["cherry-pick", ...args]);
-    }
-
-    return ok(
-      committed(checkout, commitIndex(checkout, [head], checkout.pick.message))
-    );
+    return ok();
   };
 
   // SECTION: worktrees
@@ -2817,9 +2809,7 @@ export const gitModel = (ignored: readonly string[] = []) => {
     env: NodeJS.ProcessEnv | undefined,
     args: readonly string[]
   ): Result => {
-    // An editor that accepts the message as it is changes nothing here.
-    const [command = "", ...rest] =
-      args[0] === "-c" && args[1] === "core.editor=true" ? args.slice(2) : args;
+    const [command = "", ...rest] = args;
 
     const checkout = checkoutOf(cwd);
 

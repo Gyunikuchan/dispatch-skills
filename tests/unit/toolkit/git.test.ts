@@ -215,7 +215,7 @@ describe("silent Git exit on Windows", () => {
       ["commit", ["commit", "-m", "x"]],
       ["merge", ["merge", "--no-ff", "topic"]],
       ["worktree", ["worktree", "prune"]],
-      ["cherry-pick", ["-c", "core.editor=true", "cherry-pick", "--continue"]],
+      ["cherry-pick", ["cherry-pick", "-x", "--keep-redundant-commits", "abc"]],
     ] as const) {
       const f = scripted("win32", [silent]);
       const message = await fault(gitRaw(f.deps, CWD, [...args]));

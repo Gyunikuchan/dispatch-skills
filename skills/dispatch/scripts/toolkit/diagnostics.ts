@@ -13,6 +13,7 @@ import { writeAtomic, writeJsonAtomic } from "../lib/node-fs-ext.ts";
 import type { PlatformId } from "../lib/platform-registry.ts";
 import { loadPricing } from "../lib/pricing.ts";
 import type { Pricer } from "../lib/pricing.ts";
+import { withoutSessionId } from "../lib/session-id.ts";
 import {
   DIAGNOSTICS_FILE,
   DIAGNOSTICS_REPORT,
@@ -814,7 +815,7 @@ const incrementRuns = (
         readRun(dir, foldLedger(dir), "rendered", {
           manifest: readManifest(dir),
           host,
-          deps: { ...deps, env: {} },
+          deps: { ...deps, env: withoutSessionId(host, deps.env) },
           excludeWindows: windowsOf(runs),
         })
       );

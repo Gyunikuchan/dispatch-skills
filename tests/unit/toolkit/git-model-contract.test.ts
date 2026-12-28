@@ -100,8 +100,10 @@ test("git-model: unmodelled argv throws", async () => {
     ["reset", "-q", first],
     ["cherry-pick", first],
     ["cherry-pick", "--skip"],
+    ["cherry-pick", "--continue"],
+    ["cherry-pick", "-x", first],
     // A merge has no single change to pick.
-    ["cherry-pick", "-x", merged],
+    ["cherry-pick", "-x", "--keep-redundant-commits", merged],
     ["-c", "core.editor=vi", "commit", "-m", "x"],
     ["rev-list", "--count", "HEAD"],
     // A merge makes Git's order depend on dates, so only `--first-parent` or one commit is modelled.

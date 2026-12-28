@@ -122,6 +122,46 @@ describe("toolkit integrate step", () => {
     assert.equal(rows(r, "done").length, 1);
   });
 
+  it("keeps the candidate's author and message when a conflict resolves to the integration side", async () => {
+    const r = await toolkitRepo();
+
+    await r.approveLow();
+
+    const hash = await candidate(r);
+
+    fs.writeFileSync(path.join(r.integration, "src/file.ts"), "integration\n");
+
+    const prepared = await r.run([
+      "worktree",
+      "commit",
+      "--reason",
+      "prepare conflict",
+    ]);
+
+    assert.equal(prepared.exit, 0);
+    const conflict = await integrateStep(r, "T1");
+
+    assert.equal(conflict.output.reason, "conflict");
+
+    fs.writeFileSync(path.join(r.integration, "src/file.ts"), "integration\n");
+    r.git(["add", "src/file.ts"], r.integration);
+
+    const continued = await r.run(["worktree", "continue", "T1"]);
+
+    assert.equal(continued.exit, 0, JSON.stringify(continued.output));
+    assert.equal(rows(r, "done").length, 1);
+
+    const read = (format: string, commit: string) =>
+      r.git(["log", "-1", `--format=${format}`, commit], r.integration);
+
+    assert.equal(read("%an <%ae> %ad", "HEAD"), read("%an <%ae> %ad", hash));
+
+    const message = read("%B", "HEAD");
+
+    assert.ok(message.includes(`(cherry picked from commit ${hash})`), message);
+    assert.doesNotMatch(message, /^#/mu);
+  });
+
   // Both callers test the -z unmerged-path read only for emptiness; this case pins a quoted non-ASCII path through the conflict, continue and done records (a plan cannot declare a path with a space).
   it("reports and resolves a conflict on a path that Git quotes without -z", async () => {
     const r = await toolkitRepo(FILE_PLAN.replaceAll("src/file.ts", SPECIAL), {

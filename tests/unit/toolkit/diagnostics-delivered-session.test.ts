@@ -114,7 +114,7 @@ test("report complete and diagnostics render read a delivered session", async ()
 
 // SECTION: design and increment sessions share one host session
 
-// NOTE: an increment render reads with an empty environment, so its host store is the OS home.
+// NOTE: an increment render reads the render's environment without its session ID, so its host store is this home unless a store variable moves it.
 const HOME = os.homedir();
 const HOST = "shared-host";
 const CLAUDE_DIR = path.join(HOME, ".claude", "projects", "p");
@@ -164,7 +164,7 @@ const capture = (
   start: number,
   end: number,
   launches: { role: string; file: string }[],
-  hostId = HOST
+  hostId: string | null = HOST
 ) => {
   writeCapture(
     session,
@@ -172,9 +172,11 @@ const capture = (
     captureBody("lint-run", {
       start,
       end,
-      host: "claude",
-      hostId,
-      hostThread: hostThreadOf("claude", hostId, session),
+      ...(hostId !== null && {
+        host: "claude",
+        hostId,
+        hostThread: hostThreadOf("claude", hostId, session),
+      }),
       launches,
     })
   );
@@ -182,10 +184,10 @@ const capture = (
 
 const posix = (file: string) => file.split(path.sep).join("/");
 
-/** A design session and one completed increment session per window, all captured on one Claude host session unless the increments name their own. */
+/** A design session and one completed increment session per window, all captured on one Claude host session unless the increments name their own, or none (`null`). */
 const designWithIncrements = async (
   windows: [number, number][],
-  incrementHost = HOST
+  incrementHost: string | null = HOST
 ) => {
   const f = diagnosedSession();
 
@@ -451,4 +453,52 @@ test("a usage row that two host sessions hold warns that the runs counted it twi
     "- Coverage warning: reconcile usage-counted-once: 2 != 0",
   ]);
   assert.deepEqual(await reconcileWarnings("increment-agent"), []);
+});
+
+const responseAgents = (report: Report) =>
+  report.agents?.responseRows?.flatMap((row) =>
+    row.agent?.state === "value" ? [String(row.agent.value)] : []
+  ) ?? [];
+
+test("a design report reads an increment's host usage from a moved host store", async () => {
+  const { f, render } = await designWithIncrements(
+    [[3000, 4000]],
+    "increment-host"
+  );
+
+  const store = path.join(f.root, "moved-store");
+  const projects = path.join(store, "projects", "p");
+
+  const report = await render(
+    f.session,
+    {
+      [path.join(projects, `${HOST}.jsonl`)]: assistant("d1", 1500, 10, 1),
+      [path.join(projects, "increment-host.jsonl")]: assistant(
+        "i1",
+        3500,
+        20,
+        2
+      ),
+    },
+    { CLAUDE_CODE_SESSION_ID: HOST, CLAUDE_CONFIG_DIR: store }
+  );
+
+  assert.equal(stageTokens(report), 33);
+  assert.ok(responseAgents(report).includes("run 2 host-1"));
+});
+
+test("an increment whose captures name no host takes no usage of the rendering session", async () => {
+  const { f, render } = await designWithIncrements([[3000, 4000]], null);
+
+  const report = await render(
+    f.session,
+    { [path.join(CLAUDE_DIR, `${HOST}.jsonl`)]: hostTranscript() },
+    { CLAUDE_CODE_SESSION_ID: HOST }
+  );
+
+  assert.equal(stageTokens(report), 165);
+  assert.deepEqual(
+    responseAgents(report).filter((agent) => agent.startsWith("run 2 ")),
+    []
+  );
 });
