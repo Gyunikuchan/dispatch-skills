@@ -4,15 +4,13 @@ import type { DatabaseSync, SQLOutputValue } from "node:sqlite";
 import { isCount } from "../json.ts";
 import { xdgDir } from "../platform.ts";
 import { turnWith } from "./counters.ts";
-import { mapNullableCounters, MAX_DESCENDANTS, note } from "./read.ts";
+import { mapNullableCounters, note } from "./read.ts";
 import type { FieldMap } from "./read.ts";
 import type { HostNote, HostNotes, ModelCall, StoreRead } from "./store.ts";
 
 interface OpencodeReadOptions {
   fromMs: number;
   toMs: number;
-  maxSessions?: number;
-  maxRows?: number;
 }
 
 // NOTE: a launch prompt is matched on its first 16 KiB only; a path past that cut gives no role.
@@ -42,65 +40,30 @@ export const opencodeDbPath = (
   env: (name: string) => string | undefined
 ) => path.join(opencodeDataDir(home, env), "opencode.db");
 
-interface DepthWalk {
-  ids: string[];
-  depths: Map<string, number>;
-  truncated: boolean;
-}
-
-const walkDepths = (
-  db: DatabaseSync,
-  rootSessionId: string,
-  maxSessions: number
-): DepthWalk => {
+const walkDepths = (db: DatabaseSync, rootSessionId: string) => {
   const depths = new Map<string, number>([[rootSessionId, 0]]);
-  let truncated = false;
   let frontier = [rootSessionId];
-  let depth = 0;
-  let remaining = maxSessions;
 
-  while (frontier.length > 0) {
+  for (let depth = 1; frontier.length > 0; depth += 1) {
     const placeholders = frontier.map(() => "?").join(",");
 
-    // The extra row only signals that descendants exceed the cap; it never enters the visited set.
     const children = db
       .prepare(
-        `SELECT id FROM session_v2 WHERE parent_id IN (${placeholders}) ORDER BY id LIMIT ?`
+        `SELECT id FROM session_v2 WHERE parent_id IN (${placeholders}) ORDER BY id`
       )
-      .all(...frontier, remaining + 1);
+      .all(...frontier);
 
-    if (children.length === 0) {
-      break;
-    }
+    frontier = [];
 
-    const next: string[] = [];
-
-    for (const child of children) {
-      const { id } = child;
-
-      if (typeof id !== "string" || depths.has(id)) {
-        continue;
+    for (const { id } of children) {
+      if (typeof id === "string" && !depths.has(id)) {
+        depths.set(id, depth);
+        frontier.push(id);
       }
-
-      if (next.length >= remaining) {
-        truncated = true;
-        break;
-      }
-
-      depths.set(id, depth + 1);
-      next.push(id);
     }
-
-    if (truncated) {
-      break;
-    }
-
-    frontier = next;
-    remaining -= next.length;
-    depth += 1;
   }
 
-  return { ids: [...depths.keys()], depths, truncated };
+  return { ids: [...depths.keys()], depths };
 };
 
 const readToolCounts = (
@@ -271,9 +234,7 @@ export const readOpencodeMessages = (
   rootSessionId: string,
   options: OpencodeReadOptions
 ): StoreRead => {
-  const { maxSessions = MAX_DESCENDANTS, maxRows = 100_000 } = options;
-
-  const { ids, depths, truncated } = walkDepths(db, rootSessionId, maxSessions);
+  const { ids, depths } = walkDepths(db, rootSessionId);
 
   const placeholders = ids.map(() => "?").join(",");
 
@@ -295,9 +256,8 @@ export const readOpencodeMessages = (
         AND session_id IN (${placeholders})
         AND time_created >= ? AND time_created <= ?
       ORDER BY time_created, id
-      LIMIT ?
     `)
-    .all(...ids, options.fromMs, options.toMs, maxRows + 1);
+    .all(...ids, options.fromMs, options.toMs);
 
   const toolCounts = readToolCounts(db, placeholders, ids, options);
 
@@ -306,7 +266,7 @@ export const readOpencodeMessages = (
   const notes: HostNotes = {};
 
   // The query spans the root and its descendants, so a fault of any session is noted at the host.
-  for (const row of rows.slice(0, maxRows)) {
+  for (const row of rows) {
     const call = buildCall(row, depths, toolCounts);
 
     if (typeof call === "string") {
@@ -321,13 +281,6 @@ export const readOpencodeMessages = (
     note(notes, "host", fault);
   }
 
-  // Session truncation wins: it limits which sessions the row cap is applied to.
-  if (truncated) {
-    note(notes, "subagent", "too many candidates");
-  } else if (rows.length > maxRows) {
-    note(notes, "host", "read budget reached");
-  }
-
   const userRows = db
     .prepare(`
       SELECT time_created
@@ -335,9 +288,8 @@ export const readOpencodeMessages = (
       WHERE type = 'user' AND session_id = ?
         AND time_created >= ? AND time_created <= ?
       ORDER BY time_created, id
-      LIMIT ?
     `)
-    .all(rootSessionId, options.fromMs, options.toMs, maxRows + 1);
+    .all(rootSessionId, options.fromMs, options.toMs);
 
   const launchPrompts = readUserTexts(db, ids.slice(1));
 
@@ -350,9 +302,7 @@ export const readOpencodeMessages = (
   return {
     calls,
     ...(notes.host && { limited: true }),
-    ...(userRows.length <= maxRows && {
-      userMessages: userRows.map((r) => r["time_created"]).filter(isCount),
-    }),
+    userMessages: userRows.map((r) => r["time_created"]).filter(isCount),
     agents: [...descendants].map((id) => ({
       id,
       launchPrompt: launchPrompts.get(id),

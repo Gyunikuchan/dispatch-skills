@@ -625,7 +625,7 @@ const recoveryLines = ({
     ...(other.length > 0 ? [`- ${other.join(", ")}`] : []),
     ...(quotaRefusals > 0
       ? [
-          `- ${plural(quotaRefusals, "quota refusal")} before any response, counted as $0`,
+          `- ${plural(quotaRefusals, "refusal")} before any response, counted as $0`,
         ]
       : []),
     ...slotRecoveryLines(reviewRecovery),

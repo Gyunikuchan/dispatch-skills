@@ -379,150 +379,40 @@ test("readOpencodeMessages returns descendant messages when the root has none", 
   );
 });
 
-test("readOpencodeMessages caps descendant sessions with one session cap across breadth and depth", (t) => {
-  const breadthDb = openDatabase(t);
-  seedOpencodeDb(
-    breadthDb,
-    [
-      { id: "root" },
-      { id: "a", parentId: "root" },
-      { id: "b", parentId: "root" },
-      { id: "c", parentId: "root" },
-      { id: "a1", parentId: "a" },
-    ],
-    [
-      {
-        sessionId: "root",
-        createdMs: 1000,
-        data: assistant({ input: 1, output: 1 }),
-      },
-      {
-        sessionId: "a",
-        createdMs: 2000,
-        data: assistant({ input: 2, output: 1 }),
-      },
-      {
-        sessionId: "b",
-        createdMs: 3000,
-        data: assistant({ input: 3, output: 1 }),
-      },
-      {
-        sessionId: "c",
-        createdMs: 4000,
-        data: assistant({ input: 4, output: 1 }),
-      },
-      {
-        sessionId: "a1",
-        createdMs: 5000,
-        data: assistant({ input: 5, output: 1 }),
-      },
-    ]
-  );
-
-  const breadth = readOpencodeMessages(breadthDb, "root", {
-    fromMs: 0,
-    toMs: 10_000,
-    maxSessions: 2,
-  });
-
-  assert.deepEqual(breadth.notes, { subagent: { "too many candidates": 1 } });
-  assert.deepEqual(
-    breadth.calls.map((call) => [call.responseActor, call.depth, call.input]),
-    [
-      ["root", 0, 1],
-      ["a", 1, 2],
-      ["b", 1, 3],
-    ]
-  );
-
-  const chainDb = openDatabase(t);
-  seedOpencodeDb(
-    chainDb,
-    [
-      { id: "root" },
-      { id: "a", parentId: "root" },
-      { id: "b", parentId: "a" },
-      { id: "c", parentId: "b" },
-    ],
-    [
-      {
-        sessionId: "root",
-        createdMs: 1000,
-        data: assistant({ input: 1, output: 1 }),
-      },
-      {
-        sessionId: "a",
-        createdMs: 2000,
-        data: assistant({ input: 2, output: 1 }),
-      },
-      {
-        sessionId: "b",
-        createdMs: 3000,
-        data: assistant({ input: 3, output: 1 }),
-      },
-      {
-        sessionId: "c",
-        createdMs: 4000,
-        data: assistant({ input: 4, output: 1 }),
-      },
-    ]
-  );
-
-  const chain = readOpencodeMessages(chainDb, "root", {
-    fromMs: 0,
-    toMs: 10_000,
-    maxSessions: 2,
-  });
-
-  assert.deepEqual(chain.notes, { subagent: { "too many candidates": 1 } });
-  assert.deepEqual(
-    chain.calls.map((call) => [call.depth, call.input]),
-    [
-      [0, 1],
-      [1, 2],
-      [2, 3],
-    ]
-  );
-});
-
-test("readOpencodeMessages caps message rows and reports row truncation", (t) => {
+test("readOpencodeMessages reads more than 256 subagents", (t) => {
   const db = openDatabase(t);
+  const children = Array.from({ length: 257 }, (_, i) => `child-${i}`);
   seedOpencodeDb(
     db,
-    [{ id: "root" }],
-    [1000, 2000, 3000, 4000].map((createdMs, index) => ({
-      sessionId: "root",
-      createdMs,
-      data: assistant({ input: index + 1, output: 1 }),
+    [{ id: "root" }, ...children.map((id) => ({ id, parentId: "root" }))],
+    children.map((sessionId) => ({
+      sessionId,
+      createdMs: 1000,
+      data: assistant({ input: 1, output: 1 }),
     }))
   );
 
-  const read = readOpencodeMessages(db, "root", {
-    fromMs: 0,
-    toMs: 10_000,
-    maxRows: 2,
-  });
+  const read = readOpencodeMessages(db, "root", { fromMs: 0, toMs: 10_000 });
 
-  assert.deepEqual(
-    read.calls.map((call) => call.atMs),
-    [1000, 2000]
-  );
-  assert.deepEqual(read.notes, { host: { "read budget reached": 1 } });
+  assert.deepEqual(read.notes, {});
+  assert.equal(read.agents?.length, 257);
+});
 
-  assert.deepEqual(
-    readOpencodeMessages(db, "root", {
-      fromMs: 0,
-      toMs: 10_000,
-      maxRows: 0,
-    }),
-    {
-      calls: [],
-      limited: true,
-      userMessages: [],
-      agents: [],
-      notes: { host: { "read budget reached": 1 } },
-    }
-  );
+test("readOpencodeMessages reads more than 100,000 assistant rows and as many user rows", (t) => {
+  const db = openDatabase(t);
+  seedOpencodeDb(db, [{ id: "root" }], []);
+  db.exec(`
+    WITH RECURSIVE n(i) AS (SELECT 0 UNION ALL SELECT i + 1 FROM n WHERE i < 100000)
+    INSERT INTO session_message
+    SELECT kind || i, 'root', kind, 1000, '{"tokens":{"input":1,"output":1}}'
+    FROM n, (SELECT 'assistant' AS kind UNION ALL SELECT 'user')
+  `);
+
+  const read = readOpencodeMessages(db, "root", { fromMs: 0, toMs: 10_000 });
+
+  assert.deepEqual(read.notes, {});
+  assert.equal(read.calls.length, 100_001);
+  assert.equal(read.userMessages?.length, 100_001);
 });
 
 test("readOpencodeMessages resolves its database under XDG_DATA_HOME or the home data directory", () => {
@@ -544,7 +434,7 @@ test("readOpencodeMessages resolves its database under XDG_DATA_HOME or the home
   );
 });
 
-test("readOpencodeMessages reads the times of the root's user messages independently of assistant row truncation", (t) => {
+test("readOpencodeMessages reads the times of the root's user messages only", (t) => {
   const db = openDatabase(t);
   seedOpencodeDb(
     db,
@@ -583,24 +473,9 @@ test("readOpencodeMessages reads the times of the root's user messages independe
     ]
   );
 
-  const cappedUsers = readOpencodeMessages(db, "root", {
-    fromMs: 0,
-    toMs: 5000,
-    maxRows: 2,
-  });
+  const read = readOpencodeMessages(db, "root", { fromMs: 0, toMs: 5000 });
 
-  assert.deepEqual(cappedUsers.notes, {});
-  assert.equal(cappedUsers.userMessages, undefined);
-  assert.equal(cappedUsers.calls.length, 1);
-
-  const uncapped = readOpencodeMessages(db, "root", {
-    fromMs: 0,
-    toMs: 5000,
-    maxRows: 3,
-  });
-
-  assert.deepEqual(uncapped.notes, {});
-  assert.deepEqual(uncapped.userMessages, [1000, 2000, 3000]);
+  assert.deepEqual(read.userMessages, [1000, 2000, 3000]);
 });
 
 test("readOpencodeMessages names each child session that made a call, with its own first user text", (t) => {

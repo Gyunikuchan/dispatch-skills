@@ -30,37 +30,10 @@ export const nodeHostUsageFs: HostUsageFs = {
       throw error;
     }
   },
-  read(file, maxBytes) {
-    const fd = fs.openSync(file, "r");
-
-    try {
-      const chunks: Buffer[] = [];
-      let total = 0;
-
-      while (total < maxBytes) {
-        const data = Buffer.allocUnsafe(
-          Math.min(1024 * 1024, maxBytes - total)
-        );
-
-        const count = fs.readSync(fd, data, 0, data.length, null);
-
-        if (!count) {
-          break;
-        }
-
-        chunks.push(data.subarray(0, count));
-        total += count;
-      }
-
-      return Buffer.concat(chunks, total);
-    } finally {
-      fs.closeSync(fd);
-    }
-  },
+  read: (file) => fs.readFileSync(file),
   decompress:
     typeof zlib.zstdDecompressSync === "function"
-      ? (data, maxBytes) =>
-          zlib.zstdDecompressSync(data, { maxOutputLength: maxBytes })
+      ? (data) => zlib.zstdDecompressSync(data)
       : null,
   readDb(file, use) {
     // NOTE: SQLite reports a missing file without its native code.

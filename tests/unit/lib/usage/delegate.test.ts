@@ -34,7 +34,6 @@ function baseQuery(
     // eslint-disable-next-line unicorn/no-useless-undefined -- intentional test pattern.
     env: () => undefined,
     cwd: "/repo/my app",
-    budget: { remaining: 1024 * 1024 },
     ...overrides,
   };
 }
@@ -373,7 +372,7 @@ const makeFs = (storeOf: () => OpencodeStore) => ({
   readDb: opencodeDb("sess-1", storeOf),
 });
 
-test("opencode delegate reads DB in window, marks truncated or skipped incomplete, and skips query when budget is spent", () => {
+test("opencode delegate reads DB in window, marks skipped rows incomplete", () => {
   const okFs = makeFs(() => ({
     messages: [
       {
@@ -405,27 +404,6 @@ test("opencode delegate reads DB in window, marks truncated or skipped incomplet
     le100k: { input: 100, output: 10, reasoning: 2 },
   });
 
-  const truncatedFs = makeFs(() => ({
-    messages: [
-      {
-        sessionId: "ses_0",
-        depth: 0,
-        createdMs: 12_000,
-        model: "p/m",
-        effort: null,
-        input: 10,
-        output: 1,
-      },
-    ],
-    over: "sessions",
-  }));
-
-  assert.equal(
-    readDelegateSession(baseQuery({ platform: "opencode", fs: truncatedFs }))
-      .complete,
-    false
-  );
-
   const skippedFs = makeFs(() => ({
     messages: [
       {
@@ -446,12 +424,6 @@ test("opencode delegate reads DB in window, marks truncated or skipped incomplet
       .complete,
     false
   );
-
-  const spent = readDelegateSession(
-    baseQuery({ platform: "opencode", fs: okFs, budget: { remaining: 0 } })
-  );
-
-  assert.equal(spent.complete, false);
 });
 
 const unrecordedRead = (over: OpencodeStore = {}) =>
@@ -508,12 +480,7 @@ test("opencode delegate drops the usage of an unrecorded step read with any othe
     output: 1,
   };
 
-  const defects: OpencodeStore[] = [
-    { skipped: 1 },
-    { over: "rows" },
-    { over: "sessions" },
-    { messages: [invalid] },
-  ];
+  const defects: OpencodeStore[] = [{ skipped: 1 }, { messages: [invalid] }];
 
   for (const over of defects) {
     const read = unrecordedRead(over);
@@ -616,7 +583,7 @@ test("agy delegate reads mode-profile storeDir and treats wholeSecond created_at
   );
 });
 
-test("incomplete reads: missing, unreadable, budget-exhausted, empty window, and traversal id", () => {
+test("incomplete reads: missing, unreadable, empty window, and traversal id", () => {
   const emptyFs = usageFs({});
   assert.equal(
     readDelegateSession(baseQuery({ platform: "claude", fs: emptyFs }))
@@ -636,6 +603,7 @@ test("incomplete reads: missing, unreadable, budget-exhausted, empty window, and
   );
 
   assert.equal(noUsage.complete, false);
+  assert.equal(noUsage.noCalls, true);
   assert.equal(usageOf(noUsage), undefined);
   assert.deepEqual(noUsage.responses, [
     { role: "delegate", basis: "unavailable", coverage: "unknown" },
@@ -653,17 +621,6 @@ test("incomplete reads: missing, unreadable, budget-exhausted, empty window, and
     }),
   });
 
-  assert.equal(
-    readDelegateSession(
-      baseQuery({
-        platform: "claude",
-        fs: validFileFs,
-        budget: { remaining: 5 },
-      })
-    ).complete,
-    false
-  );
-
   const throwingFs: HostUsageFs = {
     ...validFileFs,
     read() {
@@ -671,11 +628,12 @@ test("incomplete reads: missing, unreadable, budget-exhausted, empty window, and
     },
   };
 
-  assert.equal(
-    readDelegateSession(baseQuery({ platform: "claude", fs: throwingFs }))
-      .complete,
-    false
+  const thrown = readDelegateSession(
+    baseQuery({ platform: "claude", fs: throwingFs })
   );
+
+  assert.equal(thrown.complete, false);
+  assert.equal(thrown.noCalls, undefined);
 
   let accesses = 0;
 
@@ -895,7 +853,6 @@ const delegateRead = (count: number) =>
     env: () => {},
     cwd: "p",
     fs: usageFs(delegateSubagentFiles(count)),
-    budget: { remaining: 1024 * 1024 },
   });
 
 test("agents dropped: a delegate read whose root and 32 subagents exceed the label cap reports the drop, 31 subagents do not", () => {

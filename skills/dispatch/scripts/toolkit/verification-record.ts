@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 
+import { errorMessage } from "../lib/fs-ext.ts";
 import { readManifest } from "../lib/session.ts";
 import { ToolError } from "../lib/tool-error.ts";
 import { readSpec } from "./artifacts.ts";
@@ -9,8 +10,8 @@ import {
   deriveOutcome,
   parseClaimDocument,
   storedTable,
+  inScopeGaps,
   tableData,
-  uncoveredReqs,
 } from "./claim-table.ts";
 import type { ClaimDocument, ClaimTable } from "./claim-table.ts";
 import { repositoryReader, sessionRegularFile } from "./contained-path.ts";
@@ -24,6 +25,7 @@ import { noOwnRowWarnings, noReqListWarning } from "./proof-view.ts";
 import {
   assertVerificationClosure,
   binding,
+  rowsOf,
   VERIFICATION_STORED,
 } from "./records.ts";
 import type { Fold, RecordInput } from "./records.ts";
@@ -161,12 +163,9 @@ const specIdentity = (
     };
   }
 
-  const { reqs } = scoped;
-
-  const gaps = uncoveredReqs(
-    reqs === undefined
-      ? read.reqIds
-      : read.reqIds.filter((id) => reqs.includes(id)),
+  const gaps = inScopeGaps(
+    read.reqIds,
+    scoped.reqs,
     scoped.rows.map(({ req }) => req)
   );
 
@@ -181,7 +180,7 @@ const checkReference = (session: string, field: string, relative: string) => {
 };
 
 /** The row and evidence gaps go to `gaps`. */
-export const claimDocument = (
+const claimDocument = (
   session: string,
   kind: "claims" | "corrections",
   field: string,
@@ -271,6 +270,49 @@ const readVerificationFiles = (
   }
 
   return { documents, correctionsDocument };
+};
+
+/** A row with a gap is dropped with a warning, because the append would refuse it. */
+export const unrecordedClaims = (
+  session: string,
+  fold: Fold,
+  cycle: number,
+  except?: string
+) => {
+  const folder = cycleRel(cycle);
+
+  const named = new Set(
+    rowsOf(fold, "integrate", "verification").flatMap(({ data }) =>
+      (data.claims ?? []).map((file) => path.posix.normalize(file))
+    )
+  );
+
+  const documents: ClaimDocument[] = [];
+  const warnings: string[] = [];
+
+  for (const name of cycleFiles(path.join(session, folder), "claims")) {
+    const relative = `${folder}/${name}`;
+
+    if (!named.has(relative) && relative !== except) {
+      try {
+        documents.push(
+          claimDocument(
+            session,
+            "claims",
+            "claims",
+            relative,
+            sessionFile(session, "claims", relative),
+            cycle,
+            warnings
+          )
+        );
+      } catch (error) {
+        warnings.push(`${relative} not carried: ${errorMessage(error)}`);
+      }
+    }
+  }
+
+  return { documents, warnings };
 };
 
 const recordReports = (session: string, data: VerificationInput["data"]) => {

@@ -7,16 +7,18 @@ import { totals } from "./usage-math.ts";
 export const isLaunchedCli = ({ surface, launched }: InvocationFacts) =>
   surface === "cli" && launched;
 
-/** The provider refused the launch before any response, so it spent nothing; an `unknown` response row records none. */
-export const isQuotaRefusal = (i: InvocationFacts) =>
+/** The provider refused the launch before any response, so it spent nothing; an `unknown` response row records none. A capacity failure whose session could not be read may hide spending. */
+export const isFreeRefusal = (i: InvocationFacts) =>
   isLaunchedCli(i) &&
-  i.outcome === "quota" &&
+  (i.outcome === "quota" ||
+    (i.outcome === "capacity" &&
+      i.coverage?.includes("transcript unavailable") !== true)) &&
   i.usage === undefined &&
   (i.responses ?? []).every(({ coverage }) => coverage === "unknown");
 
 /** A launch that owes a cost: one without usage is unmeasured, not free. */
 export const couldSpend = (i: InvocationFacts) =>
-  isLaunchedCli(i) && !isQuotaRefusal(i);
+  isLaunchedCli(i) && !isFreeRefusal(i);
 
 export const measured = (i: InvocationFacts) =>
   isLaunchedCli(i) ? i.usage : undefined;
@@ -66,10 +68,10 @@ export const yieldIdentityOf = (i: InvocationFacts) => ({
   effort: i.effort ?? null,
 });
 
-/** `undefined` outside the review rounds and for a launch that never ran or was refused for quota. */
+/** `undefined` outside the review rounds and for a launch that never ran or was a free refusal. */
 export const yieldRowOf = (i: InvocationFacts) =>
   i.reviewRound === undefined ||
-  isQuotaRefusal(i) ||
+  isFreeRefusal(i) ||
   !(i.surface === "native" ? i.nativeState === "completed" : i.launched)
     ? undefined
     : yieldIdentityOf(i);

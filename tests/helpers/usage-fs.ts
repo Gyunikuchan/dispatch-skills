@@ -54,7 +54,7 @@ export const usageFs = (
           }
         : null;
     },
-    read(file: string, max: number) {
+    read(file: string) {
       const name = path.normalize(file);
       reads.push(name);
       const data = entries.get(name);
@@ -63,7 +63,7 @@ export const usageFs = (
         throw new Error(`Missing fixture file ${file}`);
       }
 
-      return data.subarray(0, max);
+      return data;
     },
     decompress: null,
     readDb: missingDb,
@@ -85,5 +85,4 @@ export const query = {
     { stage: "spec" as const, atMs: 0 },
     { stage: "plan" as const, atMs: 2000 },
   ],
-  budget: { remaining: 1024 * 1024 },
 };

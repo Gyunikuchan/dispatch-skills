@@ -74,14 +74,6 @@ export const seedOpencodeDb = (
   }
 };
 
-const FILLERS = {
-  sessions:
-    "INSERT INTO session_v2 SELECT 'ses_x' || i, $root FROM n WHERE $at > 0 LIMIT 257",
-  rows: `INSERT INTO session_message SELECT 'x' || i, $root, 'assistant', $at, '{"tokens":{"input":0,"output":0}}' FROM n`,
-  "user turns":
-    "INSERT INTO session_message SELECT 'x' || i, $root, 'user', $at, '{}' FROM n",
-};
-
 export interface OpencodeMessage extends Counters {
   depth: number;
   sessionId?: string;
@@ -103,8 +95,6 @@ export interface OpencodeStore {
   unrecorded?: number;
   userMessageTimes?: readonly number[];
   userTexts?: ReadonlyMap<string, string>;
-  /** Adds rows of one kind until the read passes its cap for them. */
-  over?: keyof typeof FILLERS;
 }
 
 const modelOf = (model: string | null, effort: string | null) => {
@@ -207,12 +197,5 @@ export const opencodeDb = (
           insert.run(`a${index}`);
         }
       }
-    }
-
-    if (store.over !== undefined) {
-      db.prepare(
-        `WITH RECURSIVE n(i) AS (SELECT 0 UNION ALL SELECT i + 1 FROM n WHERE i < 100000)
-        ${FILLERS[store.over]}`
-      ).run({ root, at });
     }
   });

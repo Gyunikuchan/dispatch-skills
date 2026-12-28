@@ -8,9 +8,6 @@ export const HOST_ROLES = ["host", "subagent"] as const;
 export type HostRole = (typeof HOST_ROLES)[number];
 
 export const HOST_NOTES = [
-  "subagents over size cap",
-  "read budget reached",
-  "too many candidates",
   "zstd unavailable",
   "unparsed lines",
   "unrecorded steps",
@@ -24,13 +21,10 @@ export type HostNotes = Partial<
   Record<HostRole, Partial<Record<HostNote, number>>>
 >;
 
-/** What a noted fault costs a read: `stopped` ends it, so later sessions are missing too; `partial` loses records; `unrecorded` loses only token counts, so the sums stay a lower bound. */
-type ReadGap = "unrecorded" | "partial" | "stopped";
+/** What a noted fault costs a read: `partial` loses records; `unrecorded` loses only token counts, so the sums stay a lower bound. */
+type ReadGap = "unrecorded" | "partial";
 
 const NOTE_GAPS: Readonly<Record<HostNote, ReadGap>> = {
-  "subagents over size cap": "partial",
-  "read budget reached": "stopped",
-  "too many candidates": "partial",
   "zstd unavailable": "partial",
   "unparsed lines": "partial",
   "unrecorded steps": "unrecorded",
@@ -38,7 +32,7 @@ const NOTE_GAPS: Readonly<Record<HostNote, ReadGap>> = {
   "unverified candidates": "partial",
 };
 
-const GAP_ORDER: readonly ReadGap[] = ["stopped", "partial", "unrecorded"];
+const GAP_ORDER: readonly ReadGap[] = ["partial", "unrecorded"];
 
 export const readGap = (
   notes: HostNotes | undefined,
@@ -60,7 +54,6 @@ export const HOST_UNAVAILABLE = [
   "invalid host id",
   "invalid session start",
   "host id file missing",
-  "transcript over size cap",
   "zstd unavailable",
   "no usage records",
   "host id not captured",
@@ -144,17 +137,12 @@ export interface Generation {
   counters?: Counters;
 }
 
-export interface ReadBudget {
-  remaining: number;
-}
-
 export interface StoreQuery {
   sessionId: string;
   startMs: number;
   endMs: number;
   home: string;
   env: (name: string) => string | undefined;
-  budget: ReadBudget;
   /** The model that a transcript without one ran on. */
   hostModel?: string | undefined;
   /** The folder the session ran in; without it, a reader searches the folders of its store. */
@@ -163,15 +151,11 @@ export interface StoreQuery {
   storeDir?: string;
 }
 
-/** A read without a budget gets the default one. */
-export type SessionQuery = Omit<StoreQuery, "budget"> &
-  Partial<Pick<StoreQuery, "budget">>;
-
 export interface HostUsageFs {
   list: (dir: string) => string[];
   stat: (file: string) => { size: number; mtimeMs: number } | null;
-  read: (file: string, maxBytes: number) => Buffer;
-  decompress: ((data: Buffer, maxBytes: number) => Buffer) | null;
+  read: (file: string) => Buffer;
+  decompress: ((data: Buffer) => Buffer) | null;
   /** A missing file throws ENOENT and stays missing. */
   readDb: <T>(file: string, use: (db: DatabaseSync) => T) => T;
 }

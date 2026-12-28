@@ -88,25 +88,30 @@ const nativeAnswer = (
 const h1Of = (invocations: InvocationFacts[]) =>
   only(unpricedFindings(facts({ invocations })), "H1");
 
-test("H1 leaves out a free quota refusal that a later valid answer recovered", () => {
-  assert.deepEqual(
-    h1Of([
-      // A later attempt of the slot.
-      quotaFailure("aaaaaaaaaaaaaaaa", "agy[0]"),
-      answer("aaaaaaaaaaaaaaaa", "agy[0]"),
-      // A CLI reserve.
-      quotaFailure("bbbbbbbbbbbbbbbb", "agy[1]"),
-      answer("bbbbbbbbbbbbbbbb", "claude[0]", { targetSlot: "agy[1]" }),
-      // A completed native reserve.
-      quotaFailure("cccccccccccccccc", "agy[2]"),
-      nativeAnswer("cccccccccccccccc", "claude[1]", {
-        nativeState: "completed",
-        targetSlot: "agy[2]",
-      }),
-    ]),
-    []
-  );
-});
+for (const outcome of ["quota", "capacity"]) {
+  const refusal = (subject: string, slot: string) =>
+    quotaFailure(subject, slot, { outcome });
+
+  test(`H1 leaves out a free ${outcome} refusal that a later valid answer recovered`, () => {
+    assert.deepEqual(
+      h1Of([
+        // A later attempt of the slot.
+        refusal("aaaaaaaaaaaaaaaa", "agy[0]"),
+        answer("aaaaaaaaaaaaaaaa", "agy[0]"),
+        // A CLI reserve.
+        refusal("bbbbbbbbbbbbbbbb", "agy[1]"),
+        answer("bbbbbbbbbbbbbbbb", "claude[0]", { targetSlot: "agy[1]" }),
+        // A completed native reserve.
+        refusal("cccccccccccccccc", "agy[2]"),
+        nativeAnswer("cccccccccccccccc", "claude[1]", {
+          nativeState: "completed",
+          targetSlot: "agy[2]",
+        }),
+      ]),
+      []
+    );
+  });
+}
 
 test("H1 keeps a quota refusal that no later valid answer recovered", () => {
   const finding = quotaFinding([

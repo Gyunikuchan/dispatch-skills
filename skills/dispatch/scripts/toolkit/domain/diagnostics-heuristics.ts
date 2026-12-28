@@ -11,7 +11,7 @@ import type { RoleLabel } from "./dispatch-role.ts";
 import { DASH, formatDuration, pct, num } from "./format.ts";
 import type { HostUsageFacts } from "./host-usage.ts";
 import { attemptIdOf } from "./invocation-rows.ts";
-import { isLaunchedCli, isQuotaRefusal, measured } from "./launch-facts.ts";
+import { isLaunchedCli, isFreeRefusal, measured } from "./launch-facts.ts";
 import { phaseName } from "./phase-names.ts";
 import { reviewCapOf } from "./recovery.ts";
 import type {
@@ -257,7 +257,7 @@ const h1Failures = (
   // A single failure that a retry or reserve absorbs is designed behavior; only repeated failures waste work.
   const wasted = failed.filter(
     (i) =>
-      !(isQuotaRefusal(i) && recoveredByFallback(i, run.invocations)) &&
+      !(isFreeRefusal(i) && recoveredByFallback(i, run.invocations)) &&
       ((i.slot !== undefined &&
         (bySlot.get(`${i.subject ?? i.phase}|${i.slot}`) ?? 0) >= 2) ||
         (byPlatform.get(i.platform) ?? 0) >= 2)

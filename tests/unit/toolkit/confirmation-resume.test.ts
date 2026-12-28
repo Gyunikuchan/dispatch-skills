@@ -19,6 +19,7 @@ import {
   reviewConfig,
 } from "../../helpers/review-fixture.ts";
 import type { ReviewFixture } from "../../helpers/review-fixture.ts";
+import { coolQuota } from "./helpers/session.ts";
 
 type Request = ReviewFixture["launches"][number]["request"];
 
@@ -81,7 +82,11 @@ const crashable = (f: ReviewFixture) => {
 };
 
 /** `answers` names the platform that raises the rejected MUST; when it is not claude, claude fails on quota and that platform is its reserve. */
-const rejected = async (answers = "claude", models = ["fake"]) => {
+const rejected = async (
+  answers = "claude",
+  models = ["fake"],
+  refusing?: string
+) => {
   const f = await fixture();
   reviewConfig(f, {
     platforms: { claude: [models], agy: ["fake"], codex: ["fake"] },
@@ -90,6 +95,10 @@ const rejected = async (answers = "claude", models = ["fake"]) => {
   scriptDelegate(f, (platform, request) => {
     if (platform === "claude" && answers !== "claude") {
       return fail("quota");
+    }
+
+    if (platform === "claude" && request.model === refusing) {
+      return fail("capacity");
     }
 
     const raises = platform === answers;
@@ -331,4 +340,171 @@ test("re-entry after a crash in the fresh launch does not repeat the seeded resu
   script(f, (_, request) => agreement(request));
   assert.equal(await exitOf(f), 0);
   assert.deepEqual(launched(f), [["claude", "fresh-session"]]);
+});
+
+const attempts = (f: ReviewFixture) =>
+  f.launches.map(({ request }) => [
+    request.model,
+    request.resume,
+    request.nudge,
+  ]);
+
+/** Round 1 ends with the second model's answer, because the first one refuses it. */
+const answeredBySecond = async () => {
+  const f = await rejected("claude", ["fake", "second", "third"], "fake");
+
+  // Past any cooldown of round 1.
+  f.deps.clock = () => 86_400_000;
+
+  return f;
+};
+
+const wholePrompt = (request: Request | undefined) => {
+  assert.match(
+    fs.readFileSync(request?.promptPath ?? "", "utf-8"),
+    /Request ID: /u
+  );
+};
+
+test("a confirmation-only round starts at the first model and passes the session to the model that answered", async () => {
+  const f = await answeredBySecond();
+
+  script(f, (_, request) =>
+    request.model === "fake" ? fail("capacity") : agreement(request)
+  );
+  assert.equal(await exitOf(f), 0);
+  assert.deepEqual(attempts(f), [
+    ["fake", PRIOR, undefined],
+    ["second", PRIOR, undefined],
+  ]);
+  wholePrompt(f.launches[0]?.request);
+  wholePrompt(f.launches[1]?.request);
+});
+
+test("from the model that answered, the session ends with its failure", async () => {
+  for (const [cls, next] of [
+    ["timeout", "third"],
+    ["not-found", "fake"],
+  ] as const) {
+    const f = await answeredBySecond();
+
+    script(f, (platform, request) => {
+      if (platform !== "claude" || request.resume === null) {
+        return agreement(request);
+      }
+
+      return fail(request.model === "fake" ? "capacity" : cls);
+    });
+    assert.equal(await exitOf(f), 0, cls);
+    assert.deepEqual(
+      attempts(f).slice(0, 3),
+      [
+        ["fake", PRIOR, undefined],
+        ["second", PRIOR, undefined],
+        [next, null, undefined],
+      ],
+      cls
+    );
+  }
+});
+
+test("re-entry between the two launches continues at the second model", async () => {
+  const f = await answeredBySecond();
+
+  let down = false;
+  f.deps.clock = () => {
+    if (down) {
+      throw new Error("crash");
+    }
+
+    return 86_400_000;
+  };
+
+  script(f, (_, request) => {
+    if (request.model === "fake") {
+      return fail("capacity");
+    }
+
+    down = true;
+
+    return fail("timeout");
+  });
+  assert.notEqual(await exitOf(f), 0);
+
+  down = false;
+  script(f, (_, request) => agreement(request));
+  assert.equal(await exitOf(f), 0);
+  assert.deepEqual(attempts(f), [["second", PRIOR, undefined]]);
+});
+
+test("a cooldown passes the session on before the answering model and drops it at that model", async () => {
+  for (const [cooled, expected] of [
+    ["fake", [["second", PRIOR, undefined]]],
+    [
+      "second",
+      [
+        ["fake", PRIOR, undefined],
+        ["third", null, undefined],
+      ],
+    ],
+  ] as const) {
+    const f = await answeredBySecond();
+
+    coolQuota(f, { platform: "claude", model: cooled, mode: "cli" });
+    script(f, (_, request) =>
+      cooled === "second" && request.model === "fake"
+        ? fail("capacity")
+        : agreement(request)
+    );
+    assert.equal(await exitOf(f), 0, cooled);
+    assert.deepEqual(attempts(f), expected, cooled);
+  }
+});
+
+test("an answer in the second mode starts the round at the first model of that mode", async () => {
+  const f = await answeredBySecond();
+
+  f.deps.modes = () => ["cli", "desktop"];
+  rewrite(logFile(f, 1), { mode: "desktop" });
+  script(f, (_, request) => agreement(request));
+  assert.equal(await exitOf(f), 0);
+  assert.deepEqual(
+    f.launches.map(({ request, mode }) => [request.model, mode]),
+    [["fake", "desktop"]]
+  );
+});
+
+test("an interrupted confirmation saved without the answering model resumes by the rules of its current model", async () => {
+  const f = await answeredBySecond();
+
+  let down = false;
+  f.deps.clock = () => {
+    if (down) {
+      throw new Error("crash");
+    }
+
+    return 86_400_000;
+  };
+
+  script(f, () => {
+    down = true;
+
+    return fail("timeout");
+  });
+  assert.notEqual(await exitOf(f), 0);
+
+  const state = logFile(f, 2);
+  const saved = parseJson(fs.readFileSync(state, "utf-8"));
+  assert.ok(isRecord(saved));
+  delete saved["answeredModel"];
+  fs.writeFileSync(state, JSON.stringify(saved));
+
+  down = false;
+  script(f, (_, request) =>
+    request.resume === null ? agreement(request) : fail("timeout")
+  );
+  assert.equal(await exitOf(f), 0);
+  assert.deepEqual(attempts(f)[0], ["fake", PRIOR, undefined]);
+  // The current model counts as the answering one, so the next model gets no session.
+  assert.deepEqual(attempts(f)[1], ["second", null, undefined]);
 });

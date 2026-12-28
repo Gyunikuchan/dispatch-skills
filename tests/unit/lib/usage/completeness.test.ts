@@ -93,28 +93,17 @@ test("a noted fault costs a delegate its usage, and a host session only the coun
   }
 });
 
-test("a read that the budget stopped reports no silent session, and leaves its subagents unknown", () => {
+test("a read with a noted host fault and no call is silent, and only its host is unknown", () => {
   for (const name of HOST_NOTES) {
     const { host } = verdictsOf({
       calls: [],
       notes: { host: { [name]: 1 } },
     });
 
-    const stopped = name === "read budget reached";
-
-    assert.equal(
-      host.unavailable,
-      stopped ? undefined : "no usage records",
-      name
-    );
+    assert.equal(host.unavailable, "no usage records", name);
     assert.deepEqual(
       host.responses?.map(({ role, coverage }) => [role, coverage]),
-      stopped
-        ? [
-            ["host", "unknown"],
-            ["subagent", "unknown"],
-          ]
-        : [["host", "unknown"]],
+      [["host", "unknown"]],
       name
     );
   }

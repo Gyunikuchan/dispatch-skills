@@ -45,11 +45,7 @@ test("turns: claude counts the last in-window message usage row fields once by s
     ),
   });
 
-  const result = readStore(
-    "claude",
-    { ...query, startMs: 2000, budget: { remaining: 100_000 } },
-    fs
-  );
+  const result = readStore("claude", { ...query, startMs: 2000 }, fs);
 
   assert.deepEqual(result.childSessionIds?.toSorted(), ["1", "2"]);
 
@@ -178,11 +174,7 @@ test("claude selects only the current transcript and its children", () => {
     { [older]: 100, [newer]: 200 }
   );
 
-  const result = readStore(
-    "claude",
-    { ...query, budget: { remaining: 100_000 } },
-    fs
-  );
+  const result = readStore("claude", { ...query }, fs);
 
   assert.deepEqual(
     result.rows.map((row) => row.input),
@@ -196,11 +188,8 @@ test("claude selects only the current transcript and its children", () => {
   });
 
   assert.equal(
-    readStore(
-      "claude",
-      { ...query, sessionId: "missing", budget: { remaining: 1000 } },
-      unrelated
-    ).unavailable,
+    readStore("claude", { ...query, sessionId: "missing" }, unrelated)
+      .unavailable,
     "host id file missing"
   );
   assert.deepEqual(unrelated.reads, []);
@@ -228,15 +217,15 @@ test("claude hides host read errors and retains child counters", () => {
   ]) {
     const result = readStore(
       "claude",
-      { ...query, budget: { remaining: 10_000 } },
+      { ...query },
       {
         ...fs,
-        read: (file, max) => {
+        read: (file) => {
           if (file.endsWith("host.jsonl")) {
             throw Object.assign(new Error("private sentinel"), { code });
           }
 
-          return fs.read(file, max);
+          return fs.read(file);
         },
       }
     );
@@ -291,11 +280,7 @@ test("claude ignores unrelated records, rejects malformed usage, and keeps valid
     ),
   });
 
-  const result = readStore(
-    "claude",
-    { ...query, budget: { remaining: 10_000 } },
-    fs
-  );
+  const result = readStore("claude", { ...query }, fs);
 
   assert.equal(result.rows[0]?.input, 6);
   assert.equal(result.notes?.host?.["unparsed lines"], 3);
@@ -315,7 +300,7 @@ test("claude ignores unrelated records, rejects malformed usage, and keeps valid
 
   const partial = readStore(
     "claude",
-    { ...query, budget: { remaining: 10_000 } },
+    { ...query },
     usageFs({ [host]: "{bad\n", [child]: lines(childMessage) })
   );
 
@@ -349,7 +334,6 @@ test("claude honors its config root and skips stale child files", () => {
       ...query,
       startMs: 2000,
       env: (name) => (name === "CLAUDE_CONFIG_DIR" ? "/custom" : undefined),
-      budget: { remaining: 10_000 },
     },
     fs
   );
@@ -360,11 +344,13 @@ test("claude honors its config root and skips stale child files", () => {
   );
 });
 
-test("claude retains host rows and notes child size and exhausted-budget stops", () => {
-  const host = "/home/.claude/projects/p/host.jsonl";
-  const child = "/home/.claude/projects/p/host/subagents/agent-1.jsonl";
+const childFile = (id: number) =>
+  `/home/.claude/projects/p/host/subagents/agent-${id}.jsonl`;
 
-  const message = {
+test("claude counts files above 64 MiB each and above 256 MiB in total", () => {
+  const host = "/home/.claude/projects/p/host.jsonl";
+
+  const message = lines({
     type: "assistant",
     timestamp: new Date(3000).toISOString(),
     message: {
@@ -372,53 +358,26 @@ test("claude retains host rows and notes child size and exhausted-budget stops",
       model: "m",
       usage: { input_tokens: 2, output_tokens: 1 },
     },
-  };
+  });
 
-  const text = lines(message);
-  const oversizedFs = usageFs({ [host]: text, [child]: "x" });
+  const fs = usageFs({
+    [host]: message,
+    [childFile(1)]: message,
+    [childFile(2)]: message,
+    [childFile(3)]: message,
+  });
 
-  const oversized = readStore(
-    "claude",
-    { ...query, budget: { remaining: 256 * 1024 * 1024 } },
-    {
-      ...oversizedFs,
-      stat: (file) =>
-        file.endsWith("agent-1.jsonl")
-          ? { size: 64 * 1024 * 1024 + 1, mtimeMs: 10_000 }
-          : oversizedFs.stat(file),
-    }
-  );
+  const result = readStore("claude", query, {
+    ...fs,
+    stat: (file) => {
+      const info = fs.stat(file);
 
-  assert.equal(oversized.rows.length, 1);
-  assert.equal(oversized.notes?.subagent?.["subagents over size cap"], 1);
+      return info && { ...info, size: 100 * 1024 * 1024 };
+    },
+  });
 
-  const budgetFs = usageFs({ [host]: text, [child]: text });
-
-  const exhausted = readStore(
-    "claude",
-    { ...query, budget: { remaining: Buffer.byteLength(text) } },
-    budgetFs
-  );
-
-  assert.equal(exhausted.rows.length, 1);
-  assert.equal(exhausted.notes?.subagent?.["read budget reached"], 1);
-
-  const hostOversizedFs = usageFs({ [host]: "x", [child]: text });
-
-  const hostOversized = readStore(
-    "claude",
-    { ...query, budget: { remaining: 256 * 1024 * 1024 } },
-    {
-      ...hostOversizedFs,
-      stat: (file) =>
-        file.endsWith("host.jsonl")
-          ? { size: 64 * 1024 * 1024 + 1, mtimeMs: 10_000 }
-          : hostOversizedFs.stat(file),
-    }
-  );
-
-  assert.equal(hostOversized.unavailable, "transcript over size cap");
-  assert.equal(hostOversized.rows[0]?.role, "subagent");
+  assert.equal(result.rows.length, 4);
+  assert.deepEqual(result.notes, {});
 });
 
 test("claude preserves host counters when child listing or stat fails", () => {
@@ -439,7 +398,7 @@ test("claude preserves host counters when child listing or stat fails", () => {
 
   const listFailure = readStore(
     "claude",
-    { ...query, budget: { remaining: 10_000 } },
+    { ...query },
     {
       ...fs,
       list: (dir) => {
@@ -457,7 +416,7 @@ test("claude preserves host counters when child listing or stat fails", () => {
 
   const statFailure = readStore(
     "claude",
-    { ...query, budget: { remaining: 10_000 } },
+    { ...query },
     {
       ...fs,
       stat: (file) => {
@@ -492,7 +451,7 @@ test("claude refuses all attribution when a matching project cannot be inspected
 
   const result = readStore(
     "claude",
-    { ...query, budget: { remaining: 10_000 } },
+    { ...query },
     {
       ...fs,
       stat: (file) => {
@@ -531,7 +490,7 @@ test("claude reports selected host and child files that vanish before read", () 
 
     const result = readStore(
       "claude",
-      { ...query, budget: { remaining: 10_000 } },
+      { ...query },
       {
         ...fs,
         stat: (file) => {
@@ -564,7 +523,7 @@ test("claude reports selected host and child files that vanish before read", () 
 
   const discoveryResult = readStore(
     "claude",
-    { ...query, budget: { remaining: 10_000 } },
+    { ...query },
     {
       ...discoveryFs,
       stat: (file) =>
@@ -592,7 +551,7 @@ const sonnetMessage = (id: string, input: number) => ({
 test("claude nested subagents count depth-2 transcripts", () => {
   const result = readStore(
     "claude",
-    { ...query, budget: { remaining: 100_000 } },
+    { ...query },
     usageFs({
       "/home/.claude/projects/p/host.jsonl": lines(sonnetMessage("h", 1)),
       "/home/.claude/projects/p/host/subagents/agent-1.jsonl": lines(
@@ -649,7 +608,7 @@ test("claude reads the 5m and 1h shares of a cache write and leaves an unsplit w
 
   const hostResult = readStore(
     "claude",
-    { ...query, budget: { remaining: 100_000 } },
+    { ...query },
     usageFs({
       "/home/.claude/projects/p/host.jsonl": lines(splitMsg, unsplitMsg),
     })
@@ -721,11 +680,7 @@ test("streaming tool_use blocks accumulate unique ids across chunks without dupl
 
   const fs = usageFs({ [host]: lines(chunk1, chunk2, textOnly) });
 
-  const result = readStore(
-    "claude",
-    { ...query, budget: { remaining: 100_000 } },
-    fs
-  );
+  const result = readStore("claude", { ...query }, fs);
 
   assert.equal(result.rows.length, 2);
   assert.equal(result.rows[0]?.toolCalls, 2);
@@ -824,11 +779,7 @@ test("claude extracts root host user turns by stage while excluding meta and too
     ),
   });
 
-  const result = readStore(
-    "claude",
-    { ...query, budget: { remaining: 100_000 } },
-    fs
-  );
+  const result = readStore("claude", { ...query }, fs);
 
   assert.equal(result.userTurns, 3);
   assert.deepEqual(result.userTurnsByStage, { spec: 1, plan: 2 });
@@ -863,7 +814,6 @@ const subagentRoles = (
     "claude",
     {
       ...query,
-      budget: { remaining: 100_000 },
       launches: { sessionName: "design-session", launches },
     },
     usageFs({
@@ -957,7 +907,6 @@ test("subagent spans: a subagent that names a launched file reports its first an
       "claude",
       {
         ...query,
-        budget: { remaining: 100_000 },
         launches: { sessionName: "design-session", launches },
       },
       usageFs({
@@ -1110,7 +1059,7 @@ const advisorCall = (usage: CallUsage) => ({
 const readCalls = (...records: unknown[]) =>
   readStore(
     "claude",
-    { ...query, budget: { remaining: 100_000 } },
+    { ...query },
     usageFs({ "/home/.claude/projects/p/host.jsonl": lines(...records) })
   );
 
@@ -1193,11 +1142,7 @@ test("claude counts an advisor call at its own model and each main call by its o
     "/home/.claude/projects/p/host/subagents/agent-1.jsonl": lines(message),
   };
 
-  const host = readStore(
-    "claude",
-    { ...query, budget: { remaining: 100_000 } },
-    usageFs(files)
-  );
+  const host = readStore("claude", { ...query }, usageFs(files));
 
   assert.deepEqual(project(host.rows.slice(0, 3)), expected("host"));
   assert.deepEqual(project(host.rows.slice(3)), expected("subagent"));
@@ -1292,7 +1237,7 @@ test("claude counts each call above the standard rate once in host and subagent 
   const counted = (...records: unknown[]) =>
     readStore(
       "claude",
-      { ...query, budget: { remaining: 100_000 } },
+      { ...query },
       usageFs({
         "/home/.claude/projects/p/host.jsonl": lines(...records),
         "/home/.claude/projects/p/host/subagents/agent-1.jsonl": lines(
@@ -1351,11 +1296,7 @@ test("claude dates the answer to its question tool, which is no user turn", () =
     ),
   });
 
-  const read = readStore(
-    "claude",
-    { ...query, budget: { remaining: 100_000 } },
-    fs
-  );
+  const read = readStore("claude", { ...query }, fs);
 
   assert.deepEqual(read.userMessageTimes, [3000]);
   assert.equal(read.userTurns, 0);

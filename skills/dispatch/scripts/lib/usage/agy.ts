@@ -7,21 +7,16 @@ import { LEVELS, isLevel } from "../level.ts";
 import { turnWith } from "./counters.ts";
 import type { Counters } from "./counters.ts";
 import {
-  MAX_DESCENDANTS,
-  MAX_FILE_BYTES,
-  fitsBudget,
   isLiveChild,
   mapCounters,
   note,
   readErrorReason,
   readRoleTranscript,
   recordTime,
-  spendBudget,
   storeRoot,
   transcriptRows,
 } from "./read.ts";
 import type { FieldMap, RecordTime } from "./read.ts";
-import { readGap } from "./store.ts";
 import type {
   Generation,
   HostNotes,
@@ -95,25 +90,8 @@ const readAgyStore = (query: StoreQuery, fsPort: HostUsageFs): StoreRead => {
     const dbFile = conversationDb(root, id);
 
     try {
-      const statDb = fsPort.stat(dbFile);
-
-      if (!statDb) {
-        return [];
-      }
-
-      const dbSize = statDb.size + (fsPort.stat(`${dbFile}-wal`)?.size ?? 0);
-
-      if (dbSize > MAX_FILE_BYTES) {
-        note(notes, role, "unreadable files");
-      } else if (fitsBudget(query.budget, dbSize, notes, role)) {
-        const blobs = fsPort.readDb(dbFile, generationBlobs);
-
-        spendBudget(
-          query.budget,
-          blobs.reduce((sum, blob) => sum + blob.byteLength, 0)
-        );
-
-        return blobs.map(decodeAgyGenMetadata);
+      if (fsPort.stat(dbFile)) {
+        return fsPort.readDb(dbFile, generationBlobs).map(decodeAgyGenMetadata);
       }
     } catch {
       note(notes, role, "unreadable files");
@@ -170,33 +148,17 @@ const readAgyStore = (query: StoreQuery, fsPort: HostUsageFs): StoreRead => {
         continue;
       }
 
-      if (!fitsBudget(query.budget, 0, notes, "subagent")) {
-        break;
-      }
-
-      const descFile = path.join(subDir, name);
       let cid: string | null = null;
 
       try {
-        const stat = fsPort.stat(descFile);
+        const buf = fsPort.read(path.join(subDir, name));
 
-        if (stat) {
-          const capped = Math.min(stat.size, 65_536);
+        const conversationId = row(JSON.parse(buf.toString("utf-8")))?.[
+          "conversationId"
+        ];
 
-          if (!fitsBudget(query.budget, capped, notes, "subagent")) {
-            break;
-          }
-
-          const buf = fsPort.read(descFile, capped);
-          spendBudget(query.budget, buf.length);
-
-          const conversationId = row(JSON.parse(buf.toString("utf-8")))?.[
-            "conversationId"
-          ];
-
-          if (typeof conversationId === "string") {
-            cid = conversationId;
-          }
+        if (typeof conversationId === "string") {
+          cid = conversationId;
         }
       } catch {
         // The descriptor name supplies the ID if the descriptor cannot be read.
@@ -225,13 +187,7 @@ const readAgyStore = (query: StoreQuery, fsPort: HostUsageFs): StoreRead => {
 
     const transcriptFile = transcriptPath(root, id);
 
-    const text = readRoleTranscript(
-      fsPort,
-      transcriptFile,
-      query.budget,
-      result,
-      role
-    );
+    const text = readRoleTranscript(fsPort, transcriptFile, result, role);
 
     if (text === undefined) {
       return { discoveredChildren, launchPrompt: undefined };
@@ -477,10 +433,6 @@ const readAgyStore = (query: StoreQuery, fsPort: HostUsageFs): StoreRead => {
     0
   );
 
-  if (readGap(notes, "host") === "stopped") {
-    return result;
-  }
-
   result.userMessages = userMessages;
 
   const unvisitedSorted = (candidates: readonly string[]) => {
@@ -516,37 +468,16 @@ const readAgyStore = (query: StoreQuery, fsPort: HostUsageFs): StoreRead => {
   recordChildrenParent(query.sessionId, hostChildren);
   let currentQueue = unvisitedSorted(hostChildren);
 
-  let liveCount = 0;
-  let excess = 0;
   let depth = 1;
 
   while (currentQueue.length > 0) {
-    if (readGap(notes, "subagent") === "stopped") {
-      break;
-    }
-
-    const eligibleThisLevel: string[] = [];
-
-    for (const childId of currentQueue) {
-      if (!isLiveChild(fsPort, transcriptPath(root, childId), query, notes)) {
-        continue;
-      }
-
-      if (liveCount < MAX_DESCENDANTS) {
-        liveCount += 1;
-        eligibleThisLevel.push(childId);
-      } else {
-        excess += 1;
-      }
-    }
+    const live = currentQueue.filter((childId) =>
+      isLiveChild(fsPort, transcriptPath(root, childId), query, notes)
+    );
 
     const candidates: string[] = [];
 
-    for (const childId of eligibleThisLevel) {
-      if (readGap(notes, "subagent") === "stopped") {
-        break;
-      }
-
+    for (const childId of live) {
       const fallback = subagentFallbackModels.get(childId) ?? "unknown";
 
       const childRes = processConversation(
@@ -556,10 +487,6 @@ const readAgyStore = (query: StoreQuery, fsPort: HostUsageFs): StoreRead => {
         depth,
         subagentParents.get(childId)
       );
-
-      if (readGap(notes, "subagent") === "stopped") {
-        break;
-      }
 
       agents.push({ id: childId, launchPrompt: childRes.launchPrompt });
 
@@ -574,10 +501,6 @@ const readAgyStore = (query: StoreQuery, fsPort: HostUsageFs): StoreRead => {
 
     currentQueue = unvisitedSorted(candidates);
     depth += 1;
-  }
-
-  if (excess > 0) {
-    note(notes, "subagent", "too many candidates", excess);
   }
 
   return result;

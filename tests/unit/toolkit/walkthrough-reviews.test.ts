@@ -63,7 +63,7 @@ const row = (
   ...over,
 });
 
-/** A launch that ran out of quota records no usage, and one that never ran no effort. */
+/** A launch that was refused records no usage, and one that never ran no effort. */
 const refused = (model: string, over: Partial<InvocationFacts> = {}) => {
   const { usage: _usage, ...rest } = reply(model, {
     outcome: "quota",
@@ -387,12 +387,12 @@ test("rounds show only when reviewers differ, and one that found nothing keeps i
   assert.match(textOf(differ), /3 rounds/u);
 });
 
-test("a reviewer that never replied is named apart, also after a quota refusal", () => {
+test("a reviewer that never replied is named apart, also after a quota or capacity refusal", () => {
   const facts = run([row("beta")], [{ rows: [0], ...ok }]);
 
   const asked = [
     refused("gamma"),
-    refused("gamma", { reviewRound: 2 }),
+    refused("gamma", { reviewRound: 2, outcome: "capacity" }),
     // Replied in round 1; skipped without a launch in round 2, which records no effort.
     unlaunched("beta", { reviewRound: 2 }),
     unlaunched("unavailable"),
@@ -410,6 +410,7 @@ test("a reviewer that never replied is named apart, also after a quota refusal",
 
   assert.match(page, /No reply from: delta, gamma\./u);
   assert.equal(yieldRowOf(defined(asked[0])), undefined);
+  assert.equal(yieldRowOf(defined(asked[1])), undefined);
 });
 
 test("names drop the provider, add effort then platform when shared, and keep unnamed models apart", () => {

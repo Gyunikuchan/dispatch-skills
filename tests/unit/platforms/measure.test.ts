@@ -263,6 +263,28 @@ test("a zero report counts only when an event or a successful launch proves it",
   }
 });
 
+test("an empty window that was read is no usage, unless stdout holds tokens", () => {
+  const empty = { complete: false, noCalls: true } as const;
+  const tokens = sessionWide({ input: 9, output: 3 });
+  const zero = sessionWide({ input: 0, output: 0 });
+
+  for (const [read, stdout, coverage] of [
+    [empty, undefined, ["no usage"]],
+    [empty, zero, ["no usage", "unverified zero"]],
+    [{ complete: false }, undefined, ["transcript unavailable"]],
+    [empty, tokens, ["transcript unavailable"]],
+  ] as const) {
+    const launch = measureLaunch({
+      read,
+      stdout,
+      ok: false,
+      baseline: { known: false },
+    });
+
+    assert.deepEqual(launch.coverage, coverage);
+  }
+});
+
 const generation = (
   model: string | null,
   input: number,

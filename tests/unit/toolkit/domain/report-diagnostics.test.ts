@@ -1367,7 +1367,7 @@ test("host rows preserve totals and notes, scrub labels, and surface unavailabil
         ],
         notes: {
           host: { "unparsed lines": 2 },
-          subagent: { "read budget reached": 1 },
+          subagent: { "unreadable files": 1 },
         },
       },
     ],
@@ -1401,7 +1401,7 @@ test("host rows preserve totals and notes, scrub labels, and surface unavailabil
       exact(2),
       exact(6),
       exact(4),
-      "host measured (unparsed lines 2) · subagents measured (read budget reached 1) · delegates 1/1 measured",
+      "host measured (unparsed lines 2) · subagents measured (unreadable files 1) · delegates 1/1 measured",
     ]
   );
 
@@ -4192,13 +4192,13 @@ test("coverage gap: a subagent reader note is the only reason and sets partial",
     hostUsages: [
       {
         ...measuredHostUsage(),
-        notes: { subagent: { "read budget reached": 1 } },
+        notes: { subagent: { "unreadable files": 1 } },
       },
     ],
   });
 
   assert.deepEqual(coverageWarnings(subject), [
-    "- Coverage warning: partial (read budget reached)",
+    "- Coverage warning: partial (unreadable files)",
   ]);
 });
 

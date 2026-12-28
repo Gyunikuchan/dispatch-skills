@@ -92,13 +92,13 @@ const continueAfter = (
     resumed.cls === "empty-output";
 
   const waitMs =
-    outcome.cls === "capacity"
-      ? Math.min(outcome.retryAfterMs ?? CAPACITY_WAIT_MS, CAPACITY_WAIT_CAP_MS)
-      : 0;
+    outcome.cls === "capacity" ? (outcome.retryAfterMs ?? CAPACITY_WAIT_MS) : 0;
 
   return sessionId === null ||
     emptyAgain ||
     resumesUsed >= MAX_RESUMES ||
+    // A resume before the hint ends fails again.
+    waitMs > CAPACITY_WAIT_CAP_MS ||
     deadline - now <= waitMs
     ? { kind: "finish", outcome, stalled: true }
     : {

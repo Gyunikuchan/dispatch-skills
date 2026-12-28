@@ -125,6 +125,19 @@ describe("lint run on a context map", () => {
     assert.equal(result.result.hash, artifactHash("context", CONTEXT_MAP));
   });
 
+  test("lint run accepts a file of another repository named in plain text", async () => {
+    const result = await lint(
+      "other-repo.context.md",
+      CONTEXT_MAP.replace(
+        "## Flows",
+        "- Caller: other-repo src/caller.ts, not in this repository\n\n## Flows"
+      )
+    );
+
+    assert.equal(result.exit, 0, result.output.summary);
+    assert.deepEqual(result.result.errors, []);
+  });
+
   test("lint run fails closed on a missing, malformed or unresolvable Commit", async () => {
     const cases: [string, string, number | null, boolean][] = [
       [

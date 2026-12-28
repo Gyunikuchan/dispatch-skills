@@ -32,7 +32,7 @@ A section without data is absent, as is a table column that is unmeasured in eve
 
 | Id | Flags |
 | --- | --- |
-| `H1` | Failed CLI attempts of one failure class; a quota refusal that spent nothing and that a fallback recovered is left out |
+| `H1` | Failed CLI attempts of one failure class; a quota or capacity refusal that spent nothing and that a fallback recovered is left out |
 | `H2` | A review that re-raises a rejected finding, or answers `patch` to the three-round step-back 3 times in a row |
 | `H3` | A round that rejected more than half of 3 or more findings |
 | `H4`, `H10` | Under half of input and cache tokens read from cache: a platform delegate's platform (`H4`), or a host or subagent role with at least 100,000 such tokens (`H10`) |
@@ -50,7 +50,7 @@ A section without data is absent, as is a table column that is unmeasured in eve
 - Calls with fast mode, US-only inference or paid web search price at the standard rate; a warning gives their count.
 - Usage is stored per model and effort in prompt-size bands `le100k`, `le200k`, `le272k` and `gt272k` (uncached input + cache read + cache write). A range means a tier or cache lifetime that the data does not fix.
 - A transcript is read once per usage row, also for a host session spawned by another. An advisor call counts to its parent agent.
-- A quota refusal before any response counts as $0 and has no reviewer row.
+- A quota or capacity refusal before any response counts as $0 and has no reviewer row, except a capacity refusal whose session could not be read.
 - `partial` marks a gap measured in the run (`Measurement gaps` in the Summary states it); the real total can be higher.
 - `median of N earlier … runs`: stored reports of the same verb beside this session, needing 3; `Earlier median` likewise needs 3 reports that priced the stage.
 - `per 100 changed lines`: run cost over added plus removed lines of the landed delivery; a binary file counts no lines.
@@ -131,7 +131,7 @@ Coverage and cost reasons, in `coverage` and `costNotes`:
 - `no usage`, `transcript unavailable`, `invalid counters`, `unverified zero`: inspect that platform's session storage; `no usage` also covers a launch the model provider refused.
 - `unrecorded steps`: a cut-off OpenCode step left no record; read counts as lower bounds.
 - `tier unknown`, `cache TTL unknown`: read the range as bounds, or set both cache lifetime rates.
-- Host read notes: `no adapter`, `no host id`, `invalid host id`, `host id file missing`, `invalid session start`, `transcript over size cap` (64 MiB per file), `read budget reached` (256 MiB per session), `too many candidates`, `zstd unavailable`, `no usage records`, `read-error:*`.
+- Host read notes: `no adapter`, `no host id`, `invalid host id`, `host id file missing`, `invalid session start`, `zstd unavailable`, `no usage records`, `read-error:*`.
 - `host sessions unread <n>`: render on the machine that holds the transcripts, else accept the lower bound. A host that deleted old transcripts loses that spend on a new render.
 
 ## Writing

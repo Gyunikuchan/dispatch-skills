@@ -6,7 +6,7 @@ import type { Pricer } from "../../lib/pricing.ts";
 import type { CostCoverage } from "./cost-coverage.ts";
 import { costCoverage, hasPartialCaptures } from "./cost-coverage.ts";
 import type { InvocationFacts, RunFacts } from "./diagnostics-facts.ts";
-import { isLaunchedCli, isQuotaRefusal } from "./launch-facts.ts";
+import { isLaunchedCli, isFreeRefusal } from "./launch-facts.ts";
 import { phaseName, reviewSubjectKey } from "./phase-names.ts";
 import {
   UNAVAILABLE_COUNT,
@@ -182,8 +182,7 @@ const churnOfRun = (
     }
 
     partial ||=
-      churned &&
-      unattributed.some((i) => i.phase === key && !isQuotaRefusal(i));
+      churned && unattributed.some((i) => i.phase === key && !isFreeRefusal(i));
   }
 
   const asValue = (list: readonly Cost[], n: number): CostValue =>
@@ -372,7 +371,7 @@ export const recoveryOf = (
             cause,
             {
               count: driverMs.length,
-              // Only quota refusals leave a cause without a unit.
+              // Only free refusals leave a cause without a unit.
               cost:
                 units.length === 0 ? { low: 0, high: 0 } : costValueOf(cost),
               partial: cost.priced && units.some(hasPartialCost),

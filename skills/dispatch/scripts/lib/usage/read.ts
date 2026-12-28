@@ -11,7 +11,6 @@ import type {
   HostRole,
   HostUnavailable,
   HostUsageFs,
-  ReadBudget,
   StoreQuery,
   StoreRead,
 } from "./store.ts";
@@ -131,15 +130,33 @@ const tryJson = (raw: string): JsonValue | undefined => {
   }
 };
 
+function* linesOf(input: string | Buffer): Generator<string> {
+  if (typeof input === "string") {
+    yield* input.split("\n");
+
+    return;
+  }
+
+  // One line at a time, because one string cannot hold a file above about 512 MiB.
+  for (let start = 0; start < input.length;) {
+    const newline = input.indexOf("\n", start);
+    const end = newline === -1 ? input.length : newline;
+
+    yield input.toString("utf-8", start, end);
+    start = end + 1;
+  }
+}
+
 /**
  * Each non-blank transcript line as its object, or null when the JSON is not one.
  *
  * @yields {JsonObject | null | undefined} `undefined` for a line that does not parse; a caller that returns there stops at the first bad line.
  */
 export function* transcriptRows(
-  text: string
+  input: string | Buffer
 ): Generator<JsonObject | null | undefined> {
-  for (const line of text.split(/\r?\n/u)) {
+  // A `\r` that stays before the split is JSON whitespace.
+  for (const line of linesOf(input)) {
     if (!line.trim()) {
       continue;
     }
@@ -164,140 +181,6 @@ export const recordTime = (value: unknown): RecordTime | undefined => {
     : undefined;
 };
 
-export const MAX_DESCENDANTS = 256;
-
-export const MAX_FILE_BYTES = 64 * 1024 * 1024;
-export const MAX_TOTAL_BYTES = 256 * 1024 * 1024;
-
-/** Whether the budget still covers `size` bytes; one that does not is spent and noted, so the read stops. */
-export const fitsBudget = (
-  budget: ReadBudget,
-  size: number,
-  notes: HostNotes,
-  role: HostRole
-) => {
-  if (budget.remaining > 0 && size <= budget.remaining) {
-    return true;
-  }
-
-  budget.remaining = 0;
-  note(notes, role, "read budget reached");
-
-  return false;
-};
-
-export const spendBudget = (budget: ReadBudget, bytes: number) => {
-  budget.remaining = Math.max(0, budget.remaining - bytes);
-};
-
-interface TranscriptRead {
-  text?: string;
-  stop?: "file cap" | "budget" | "zstd";
-}
-
-export const readTranscript: (
-  fs: HostUsageFs,
-  file: string,
-  budget: ReadBudget
-) => TranscriptRead = (fs, file, budget) => {
-  const stat = fs.stat(file);
-
-  if (!stat) {
-    return {};
-  }
-
-  const limit = Math.min(MAX_FILE_BYTES, budget.remaining);
-
-  const stop = () => {
-    const reason = limit === MAX_FILE_BYTES ? "file cap" : "budget";
-
-    if (reason === "budget") {
-      budget.remaining = 0;
-    }
-
-    return { stop: reason } as const;
-  };
-
-  if (limit <= 0) {
-    return stop();
-  }
-
-  const compressed = file.endsWith(".zst");
-
-  if (compressed && stat.size > MAX_FILE_BYTES * 2) {
-    return { stop: "file cap" };
-  }
-
-  if (!compressed && stat.size > limit) {
-    return stop();
-  }
-
-  if (compressed && !fs.decompress) {
-    return { stop: "zstd" };
-  }
-
-  const input = fs.read(file, compressed ? MAX_FILE_BYTES * 2 + 1 : limit + 1);
-
-  if (compressed && input.length > MAX_FILE_BYTES * 2) {
-    return { stop: "file cap" };
-  }
-
-  if (!compressed && input.length > limit) {
-    return stop();
-  }
-
-  let decoded: Buffer;
-
-  try {
-    decoded = compressed && fs.decompress ? fs.decompress(input, limit) : input;
-  } catch (error) {
-    if (nodeErrorCode(error) === "ERR_BUFFER_TOO_LARGE") {
-      budget.remaining -= limit;
-
-      return stop();
-    }
-
-    throw error;
-  }
-
-  if (decoded.length > limit) {
-    budget.remaining -= limit;
-
-    return stop();
-  }
-
-  budget.remaining -= decoded.length;
-
-  return { text: decoded.toString("utf-8") };
-};
-
-const hostUnavailable = (stop: "file cap" | "budget" | "zstd" | undefined) => {
-  if (stop === "zstd") {
-    return "zstd unavailable";
-  }
-
-  if (stop !== undefined) {
-    return "transcript over size cap";
-  }
-
-  return "read-error:ENOENT";
-};
-
-const subagentNote = (
-  stop: "file cap" | "budget" | "zstd" | undefined,
-  oversizedSubagent: HostNote
-) => {
-  if (stop === "zstd") {
-    return "zstd unavailable";
-  }
-
-  if (stop !== undefined) {
-    return oversizedSubagent;
-  }
-
-  return "unreadable files";
-};
-
 /** A failed host read makes usage unavailable; a failed subagent read only notes unreadable files. */
 export const readFailed = (
   result: StoreRead,
@@ -311,38 +194,40 @@ export const readFailed = (
   }
 };
 
+/** The decoded bytes of a transcript; undefined when it cannot be read, which is noted. */
 export const readRoleTranscript = (
   fs: HostUsageFs,
   file: string,
-  budget: ReadBudget,
   result: StoreRead,
-  role: HostRole,
-  oversizedSubagent: HostNote = "subagents over size cap"
-): string | undefined => {
-  let text: string | undefined;
+  role: HostRole
+): Buffer | undefined => {
+  const unread = (reason: "zstd unavailable" | "read-error:ENOENT") => {
+    if (role === "host") {
+      result.unavailable = reason;
+    } else {
+      note(
+        (result.notes ??= {}),
+        role,
+        reason === "zstd unavailable" ? reason : "unreadable files"
+      );
+    }
+  };
 
   try {
-    const { text: readText, stop } = readTranscript(fs, file, budget);
-    text = readText;
-
-    if (text === undefined) {
-      if (stop === "budget") {
-        note((result.notes ??= {}), role, "read budget reached");
-      } else if (role === "host") {
-        result.unavailable = hostUnavailable(stop);
-      } else {
-        note(
-          (result.notes ??= {}),
-          role,
-          subagentNote(stop, oversizedSubagent)
-        );
-      }
+    if (!fs.stat(file)) {
+      unread("read-error:ENOENT");
+    } else if (!file.endsWith(".zst")) {
+      return fs.read(file);
+    } else if (fs.decompress) {
+      return fs.decompress(fs.read(file));
+    } else {
+      unread("zstd unavailable");
     }
   } catch (error) {
     readFailed(result, role, readErrorReason(error));
   }
 
-  return text;
+  return undefined;
 };
 
 /** Whether a subagent's file changed since the window started; a file that cannot be checked is noted. */

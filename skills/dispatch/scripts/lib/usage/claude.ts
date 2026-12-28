@@ -17,7 +17,7 @@ import {
   transcriptRows,
 } from "./read.ts";
 import type { FieldMap, RecordTime } from "./read.ts";
-import { readGap, TOOL_LABELS } from "./store.ts";
+import { TOOL_LABELS } from "./store.ts";
 import type {
   ContextCause,
   ContextMessage,
@@ -440,7 +440,7 @@ const toolCounter = () => {
 };
 
 // oxlint-disable-next-line eslint/complexity -- each guard rejects one malformed shape of an assistant record.
-const parseTranscript = (text: string, gap: (count?: number) => void) => {
+const parseTranscript = (text: Buffer, gap: (count?: number) => void) => {
   const messages = new Map<
     string,
     {
@@ -713,7 +713,7 @@ const readClaudeStore = (query: StoreQuery, fs: HostUsageFs): StoreRead => {
     depth: number,
     actor: string
   ): string | undefined => {
-    const text = readRoleTranscript(fs, file, query.budget, result, role);
+    const text = readRoleTranscript(fs, file, result, role);
 
     if (text === undefined) {
       return undefined;
@@ -738,26 +738,20 @@ const readClaudeStore = (query: StoreQuery, fs: HostUsageFs): StoreRead => {
 
   read(found.file, "host", 0, query.sessionId);
 
-  if (readGap(notes, "host") !== "stopped") {
-    const files = subagentFiles(
-      { file: found.file, sessionId: query.sessionId },
-      fs,
-      () => {
-        note(notes, "subagent", "unreadable files");
-      }
-    );
+  const files = subagentFiles(
+    { file: found.file, sessionId: query.sessionId },
+    fs,
+    () => {
+      note(notes, "subagent", "unreadable files");
+    }
+  );
 
-    for (const { file, id, folders } of files) {
-      const nested = folders.filter((name) => name !== "subagents");
+  for (const { file, id, folders } of files) {
+    const nested = folders.filter((name) => name !== "subagents");
 
-      if (isLiveChild(fs, file, query, notes)) {
-        const launchPrompt = read(file, "subagent", 1 + nested.length, id);
-        agents.push({ id, launchPrompt });
-      }
-
-      if (readGap(notes, "subagent") === "stopped") {
-        break;
-      }
+    if (isLiveChild(fs, file, query, notes)) {
+      const launchPrompt = read(file, "subagent", 1 + nested.length, id);
+      agents.push({ id, launchPrompt });
     }
   }
 

@@ -26,8 +26,10 @@ export const MAX_REPORT_RESUMES = 3;
 interface VoiceSession {
   /** Null until the provider names one, so the next launch is fresh. */
   sessionId: string | null;
-  /** `handoff`: a failed alias left the session to the next one. `confirmation`: an earlier round left it; it gets the whole prompt and no later alias takes it over. */
+  /** `handoff`: a failed alias left the session to the next one. `confirmation`: an earlier round left it; it gets the whole prompt and no alias after `answeredModel` takes it over. */
   origin: "own" | "handoff" | "confirmation";
+  /** The model that answered the earlier round, of a `confirmation` session. */
+  answeredModel?: string | null;
   /** What a resumed launch asks for: the rest of the answer, or only its report. */
   pending: "stall" | "report";
   resumesUsed: number;
@@ -75,6 +77,9 @@ const isSavedSession = (value: unknown): value is SavedSession =>
   (value["origin"] === "own" ||
     value["origin"] === "handoff" ||
     value["origin"] === "confirmation") &&
+  (value["answeredModel"] === undefined ||
+    value["answeredModel"] === null ||
+    typeof value["answeredModel"] === "string") &&
   (value["pending"] === "stall" || value["pending"] === "report") &&
   isCount(value["resumesUsed"]) &&
   isCount(value["reportResumes"]);
@@ -198,6 +203,13 @@ export const openVoiceSession = (
       session: {
         sessionId,
         origin: saved.origin,
+        // NOTE: a state saved without the field is at the model that answered.
+        ...(saved.origin === "confirmation" && {
+          answeredModel:
+            saved.answeredModel === undefined
+              ? saved.model
+              : saved.answeredModel,
+        }),
         pending: saved.pending,
         resumesUsed: saved.resumesUsed,
         reportResumes: saved.reportResumes,
@@ -239,10 +251,11 @@ export const openVoiceSession = (
           ...freshSession(),
           sessionId,
           origin: "confirmation",
+          answeredModel: saved.model,
           // Without the prior total a session-wide report has no known baseline.
           baseline: savedBaseline(saved.baseline) ?? { known: false },
         },
-        position,
+        position: { model: 0, mode: position.mode },
         openLaunch: undefined,
       };
     } catch {

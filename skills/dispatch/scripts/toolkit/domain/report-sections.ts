@@ -22,7 +22,7 @@ import type {
 import { DASH } from "./format.ts";
 import {
   couldSpend,
-  isQuotaRefusal,
+  isFreeRefusal,
   measured,
   yieldRowKey,
   yieldRowOf,
@@ -657,7 +657,7 @@ export const sectionsOf = (
     runtimeMs: countOf(
       [...yieldBuckets.values()].flatMap((bucket) => bucket.spans)
     ),
-    quotaRefusals: runs.flatMap((run) => run.invocations).filter(isQuotaRefusal)
+    quotaRefusals: runs.flatMap((run) => run.invocations).filter(isFreeRefusal)
       .length,
     unique: holders.size,
     raised: raisedTotal,

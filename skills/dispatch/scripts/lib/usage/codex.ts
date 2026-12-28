@@ -4,7 +4,6 @@ import { isCount, row } from "../json.ts";
 import type { JsonObject } from "../json.ts";
 import { turnWith } from "./counters.ts";
 import {
-  MAX_DESCENDANTS,
   mapCounters,
   note,
   readErrorReason,
@@ -15,7 +14,6 @@ import {
   transcriptRows,
 } from "./read.ts";
 import type { FieldMap } from "./read.ts";
-import { readGap } from "./store.ts";
 import type {
   HostNotes,
   HostRole,
@@ -278,28 +276,16 @@ const readCodexStore = (query: StoreQuery, fs: HostUsageFs) => {
     }
   };
 
-  const readText = (file: string, role: HostRole) =>
-    readRoleTranscript(
-      fs,
-      file,
-      query.budget,
-      result,
-      role,
-      "unverified candidates"
-    );
-
   for (const { file, id, failed } of sortedHosts) {
-    const text = failed ? undefined : readText(file, "host");
+    const text = failed
+      ? undefined
+      : readRoleTranscript(fs, file, result, "host");
 
     if (text === undefined) {
       break;
     }
 
     parseLines(transcriptRows(text), "host", 0, seen, id);
-  }
-
-  if (readGap(notes, "host") === "stopped") {
-    return result;
   }
 
   // No record at all is read as unknown, not as 0 turns.
@@ -322,23 +308,11 @@ const readCodexStore = (query: StoreQuery, fs: HostUsageFs) => {
   const sorted = candidates.toSorted((a, b) => b.file.localeCompare(a.file));
 
   // Unknown mtimes count as live so incomplete history remains visible.
-  const live = sorted
-    .filter((f) => f.mtime >= query.startMs)
-    .slice(0, MAX_DESCENDANTS);
+  const liveIds = new Set(
+    sorted.filter((f) => f.mtime >= query.startMs).map((f) => f.id)
+  );
 
-  const liveIds = new Set(live.map((f) => f.id));
-  const eligible = sorted.filter((f) => liveIds.has(f.id));
-  const selected = eligible.slice(0, MAX_DESCENDANTS);
-  const omitted = eligible.slice(MAX_DESCENDANTS);
-  const incomplete = new Set(omitted.map((f) => f.id));
-
-  const excess =
-    sorted.filter((f) => f.mtime >= query.startMs && !liveIds.has(f.id))
-      .length + omitted.length;
-
-  if (excess) {
-    note(notes, "subagent", "too many candidates", excess);
-  }
+  const incomplete = new Set<string>();
 
   const childSeen = new Map<string, Set<number>>();
   const parentIds = new Map<File, string>();
@@ -350,7 +324,9 @@ const readCodexStore = (query: StoreQuery, fs: HostUsageFs) => {
       return "waits";
     }
 
-    const text = f.failed ? undefined : readText(f.file, "subagent");
+    const text = f.failed
+      ? undefined
+      : readRoleTranscript(fs, f.file, result, "subagent");
 
     const rows = transcriptRows(text ?? "");
     const first = rows.next();
@@ -385,11 +361,11 @@ const readCodexStore = (query: StoreQuery, fs: HostUsageFs) => {
     return "accepted";
   };
 
-  let queue = selected.toReversed();
+  let queue = sorted.filter((f) => liveIds.has(f.id)).toReversed();
   let accepted = true;
 
   // A parent's file can sort after its child's, so a file whose parent is not accepted yet waits for the next round.
-  while (accepted && readGap(notes, "subagent") !== "stopped") {
+  while (accepted) {
     const waiting: File[] = [];
     const waitingIds = new Set<string>();
     accepted = false;
@@ -409,10 +385,6 @@ const readCodexStore = (query: StoreQuery, fs: HostUsageFs) => {
         waitingIds.add(f.id);
       } else {
         incomplete.add(f.id);
-      }
-
-      if (readGap(notes, "subagent") === "stopped") {
-        break;
       }
     }
 

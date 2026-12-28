@@ -57,6 +57,19 @@ export const uncoveredReqs = (
   return reqIds.filter((id) => !covered.has(id));
 };
 
+/** `scopedReqs` are the REQs of the verified increment; absent keeps every spec REQ in scope. */
+export const inScopeGaps = (
+  reqIds: readonly string[],
+  scopedReqs: readonly string[] | undefined,
+  reqFields: Iterable<string>
+) =>
+  uncoveredReqs(
+    scopedReqs === undefined
+      ? reqIds
+      : reqIds.filter((id) => scopedReqs.includes(id)),
+    reqFields
+  );
+
 const ROW_TEXT_KEYS = ["action", "observed", "reason", "issue"] as const;
 
 const ROW_KEYS = [

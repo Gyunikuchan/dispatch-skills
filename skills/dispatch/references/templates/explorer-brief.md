@@ -59,7 +59,7 @@ For callers and references, use the first available tool in this order, moving o
 3. Text search
 
 <!-- kind: research -->
-Mark consumers found only by text search as `(text-only)`.
+Mark text-search-only consumers `(text-only)`.
 
 <!-- /kind: research -->
 <!-- kind: map -->
@@ -123,7 +123,7 @@ Write no files. Reply inline within {{replyLimit}} UTF-8 bytes, because the call
 
 - the distilled answer
 - the cited sources
-- open items: what you did not read or settle, and why; unresolved dynamic dispatch{{friction}}
+- open items: what you did not read or settle, and why; for each item reported not found, where you searched; unresolved dynamic dispatch{{friction}}
 <!-- nesting -->
 - the model and tokens of each explorer you launched, or `unavailable`
 

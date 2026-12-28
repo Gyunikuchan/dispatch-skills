@@ -530,7 +530,6 @@ test("response evidence retains verified aliases across captures and distinguish
       env: () => {},
       cwd: "/repo",
       fs: hostFs,
-      budget: { remaining: 1024 },
     });
 
     assert.ok((responses?.length ?? 0) > 0);

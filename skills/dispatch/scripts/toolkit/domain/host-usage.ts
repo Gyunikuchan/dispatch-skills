@@ -366,7 +366,7 @@ const foldHostResponses = (
   for (const role of HOST_ROLES) {
     const incomplete =
       readGap(result.notes, role) !== undefined ||
-      (role === "host" ? hasText(result.unavailable) : hostGap === "stopped");
+      (role === "host" && hasText(result.unavailable));
 
     if (incomplete && !aggregates.some((group) => group.role === role)) {
       aggregates.push({

@@ -58,7 +58,7 @@ const readCopilotStore = (query: StoreQuery, fs: HostUsageFs): StoreRead => {
   }
 
   const unread: StoreRead = { calls: [] };
-  const text = readRoleTranscript(fs, file, query.budget, unread, "host");
+  const text = readRoleTranscript(fs, file, unread, "host");
 
   if (text === undefined) {
     return unread;

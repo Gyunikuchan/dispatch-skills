@@ -188,39 +188,22 @@ test("opencode host read lists each child session once and never the root", () =
   assert.deepEqual(raw.childSessionIds, ["ses_child-1", "ses_child-2"]);
 });
 
-test("opencode host usage notes skipped messages and row and session caps", () => {
+test("opencode host usage notes skipped messages", () => {
   const rows = readHostUsage(
     "opencode",
     input,
     port(() => ({
       messages: [message(0, 1000, "p/m", null, 1, 1)],
       skipped: 2,
-      over: "rows",
     }))
   );
 
   assert.equal(rows.unavailable, undefined);
   assert.equal(rows.notes?.host?.["unparsed lines"], 2);
-  assert.equal(rows.notes?.host?.["read budget reached"], 1);
   assert.deepEqual(
     rows.responses?.map((r) => [r.role, r.coverage, r.observed]),
-    [
-      ["host", "partial", 99_998],
-      ["subagent", "unknown", undefined],
-    ]
+    [["host", "partial", 1]]
   );
-
-  const sessions = readHostUsage(
-    "opencode",
-    input,
-    port(() => ({
-      messages: [message(0, 1000, "p/m", null, 1, 1)],
-      over: "sessions",
-    }))
-  );
-
-  assert.equal(sessions.notes?.subagent?.["too many candidates"], 1);
-  assert.equal(sessions.notes?.host, undefined);
 });
 
 test("opencode host usage maps read failures to allowlisted reasons without leaking locators", () => {
@@ -384,7 +367,6 @@ test("opencode extracts unified turns, user turns by stage, and tool calls when 
         { stage: "spec", atMs: 0 },
         { stage: "plan", atMs: 3000 },
       ],
-      budget: { remaining: 10_000 },
     },
     port(() => ({
       messages: [
@@ -406,24 +388,6 @@ test("opencode extracts unified turns, user turns by stage, and tool calls when 
   );
 });
 
-test("opencode omits userTurns when the user messages are over the read limit while preserving assistant turns", () => {
-  const result = readStore(
-    "opencode",
-    { ...input, sessionId: "ses_host-1", budget: { remaining: 10_000 } },
-    port(() => ({
-      messages: [message(0, 2500, "p/m0", null, 10, 5)],
-      over: "user turns",
-    }))
-  );
-
-  assert.equal(result.userTurns, undefined);
-  assert.equal(result.userTurnsByStage, undefined);
-  assert.equal(result.notes?.host, undefined);
-  assert.equal(result.rows[0]?.turns, 1);
-  assert.equal(result.rows[0]?.toolCalls, undefined);
-  assert.equal(result.rows[0]?.toolTurns, undefined);
-});
-
 const briefLaunches = [
   {
     role: "explorer" as const,
@@ -435,7 +399,6 @@ const launchedInput = {
   ...input,
   sessionId: "ses_host-1",
   launches: { sessionName: "design", launches: briefLaunches },
-  budget: { remaining: 10_000 },
 };
 
 test("dispatch role: a child session takes the role of its own first user message", () => {

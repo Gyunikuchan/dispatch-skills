@@ -97,6 +97,8 @@ export interface SessionRead {
   /** More agents answered than the responses can name. */
   agentsDropped?: true;
   generations?: Generation[];
+  /** The session was read whole and holds no call in the window. */
+  noCalls?: boolean;
 }
 
 const responseCounts = (
@@ -225,10 +227,16 @@ export const readDelegateSession = (query: DelegateQuery): SessionRead => {
 
   const invalidCounters = !incomplete && rows.some((r) => !baseCounters(r));
 
+  const noCalls =
+    rows.length === 0 &&
+    gap === undefined &&
+    (result.unavailable ?? "no usage records") === "no usage records";
+
   const attributed: Pick<
     SessionRead,
-    "responses" | "agentsDropped" | "generations"
+    "responses" | "agentsDropped" | "generations" | "noCalls"
   > = {
+    ...(noCalls && { noCalls }),
     ...responseCounts(
       query,
       result,

@@ -3644,7 +3644,7 @@ test("a rerun gives a failed native-only slot a fresh attempt with its blocked e
 
 interface Step {
   status: "fail";
-  cls: "quota" | "context-overflow" | "auth";
+  cls: "quota" | "context-overflow" | "auth" | "capacity";
   sessionId?: string;
 }
 
@@ -3745,7 +3745,7 @@ const handoffRun = async (
 };
 
 test("alias handoff: the next alias resumes the failed alias's session with its own model and the continue nudge", async () => {
-  for (const cls of ["quota", "context-overflow"] as const) {
+  for (const cls of ["quota", "context-overflow", "capacity"] as const) {
     const { outcomes, seen } = await handoffRun("codex", ["a", "b"], {
       a: failStep(cls, "S"),
     });

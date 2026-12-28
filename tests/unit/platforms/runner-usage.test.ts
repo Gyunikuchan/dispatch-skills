@@ -15,8 +15,10 @@ import type {
   Invocation,
   StdoutUsage,
 } from "../../../skills/dispatch/scripts/platforms/types.ts";
+import { isFreeRefusal } from "../../../skills/dispatch/scripts/toolkit/domain/launch-facts.ts";
 import { buildGenMetadataBlob } from "../../helpers/agy-blob.ts";
 import { defined } from "../../helpers/guards.ts";
+import { bare } from "../../helpers/run-facts.ts";
 import { agyDb, opencodeDb } from "../../helpers/usage-db.ts";
 import type { OpencodeStore } from "../../helpers/usage-db.ts";
 import {
@@ -923,6 +925,57 @@ for (const fixture of [
     );
   });
 }
+
+test("a capacity refusal with an empty session window is a free refusal, and an unread session is not", async () => {
+  const refusal = JSON.stringify({
+    type: "error",
+    sessionID: "ses_oc_1",
+    error: {
+      type: "provider.rate-limit",
+      message: "provider overloaded",
+      retryAfterMs: 3_600_000,
+    },
+  });
+
+  const unreadable = memUsageFs(
+    {},
+    {
+      readDb: () => {
+        throw new Error("locked");
+      },
+    }
+  );
+
+  for (const [fs, coverage, free] of [
+    [opencodeSessionFs({}), ["no usage"], true],
+    [unreadable, ["transcript unavailable"], false],
+  ] as const) {
+    const h = harness(posix);
+    h.ports.readSession = storeOf(fs);
+
+    const pending = launchDelegate(
+      withSettings(opencode),
+      { ...req, collectDiagnostics: true },
+      "cli",
+      h.ports
+    );
+
+    await flush();
+    h.finish(ok({ exit: 1, stdout: refusal }));
+    const done = await pending;
+    const invocation = defined(done.invocations[0]);
+
+    assert.equal(invocation.outcome, "capacity");
+    assert.deepEqual(invocation.coverage, coverage);
+    assert.equal(invocation.usage, undefined);
+    assert.equal(
+      isFreeRefusal(
+        bare({ outcome: invocation.outcome, coverage: invocation.coverage })
+      ),
+      free
+    );
+  }
+});
 
 test("a valid launch-window response measures zero even on failure", async () => {
   const h = harness(posix);

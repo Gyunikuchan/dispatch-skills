@@ -3,7 +3,6 @@ import path from "node:path";
 import { test } from "node:test";
 
 import { normalizeAgyModelEffort } from "../../../../skills/dispatch/scripts/lib/usage/agy.ts";
-import { MAX_FILE_BYTES } from "../../../../skills/dispatch/scripts/lib/usage/read.ts";
 import { launchDigest } from "../../../../skills/dispatch/scripts/toolkit/domain/dispatch-role.ts";
 import { billedTokens } from "../../../../skills/dispatch/scripts/toolkit/domain/usage-math.ts";
 import { buildGenMetadataBlob } from "../../../helpers/agy-blob.ts";
@@ -699,14 +698,14 @@ test("an agy step whose generation disagrees falls back to the host model", () =
   assert.equal(resMismatch.notes?.host?.["unparsed lines"], 1);
 });
 
-test("agy reads at most 256 live subagents and leaves out stale ones", () => {
+test("agy reads more than 256 live subagents and leaves out stale ones", () => {
   const capFiles = {
     [hostTranscript]: lines(hostStep),
   };
 
   const capTimes: Record<string, number> = {};
 
-  for (let i = 0; i < 262; i += 1) {
+  for (let i = 0; i < 261; i += 1) {
     const cid = `sub-${String(i).padStart(3, "0")}`;
     const desc = path.join(subagentsDir, `${cid}.json`);
 
@@ -739,125 +738,43 @@ test("agy reads at most 256 live subagents and leaves out stale ones", () => {
     fsCap
   );
 
-  // Of 262 children, 4 are stale and 256 of the 258 live ones are read, so 2 are left out.
-  assert.equal(resCap.notes?.subagent?.["too many candidates"], 2);
+  assert.deepEqual(resCap.notes, {});
+  assert.equal(
+    resCap.rows.filter((row) => row.role === "subagent").length,
+    257
+  );
 });
 
-test("agy reads no transcript or database over the size cap", () => {
-  const oversizedFs = createAgyFs({
-    [hostTranscript]: lines(hostStep),
-  });
-
-  const resOversizedHost = readStore(
-    "agy",
-    { ...query, sessionId: hostId, budget: { remaining: 256 * 1024 * 1024 } },
+test("agy reads transcripts and databases above 64 MiB", () => {
+  const fs = createAgyFs(
     {
-      ...oversizedFs,
-      stat: (f) =>
-        f.endsWith("transcript.jsonl")
-          ? { size: MAX_FILE_BYTES + 1, mtimeMs: 1000 }
-          : oversizedFs.stat(f),
-    }
-  );
-
-  assert.equal(resOversizedHost.unavailable, "transcript over size cap");
-
-  const fsOversizedSub = createAgyFs({
-    [hostTranscript]: lines(hostStep, hostGeneric),
-    [child1Descriptor]: JSON.stringify({ conversationId: child1Id }),
-    [child1Transcript]: "x",
-  });
-
-  const resOversizedSub = readStore(
-    "agy",
-    { ...query, sessionId: hostId, budget: { remaining: 256 * 1024 * 1024 } },
-    {
-      ...fsOversizedSub,
-      stat: (f) =>
-        f.includes(child1Id) && f.endsWith("transcript.jsonl")
-          ? { size: MAX_FILE_BYTES + 1, mtimeMs: 1000 }
-          : fsOversizedSub.stat(f),
-    }
-  );
-
-  assert.equal(resOversizedSub.notes?.subagent?.["subagents over size cap"], 1);
-
-  const dbBlob = buildGenMetadataBlob({ input: 150, output: 20 });
-
-  const fsOversizedDb = createAgyFs(
-    {
-      [hostTranscript]: lines(singleStep),
+      [hostTranscript]: lines(hostStep, hostGeneric),
+      [child1Descriptor]: JSON.stringify({ conversationId: child1Id }),
+      [child1Transcript]: lines(singleStep),
     },
     {},
     {
-      [path.join(root, "conversations", `${hostId}.db`)]: [dbBlob],
+      [path.join(root, "conversations", `${hostId}.db`)]: [
+        buildGenMetadataBlob({ input: 150, output: 20 }),
+      ],
     }
   );
-
-  const resOversizedDb = readStore(
-    "agy",
-    { ...query, sessionId: hostId, budget: { remaining: 256 * 1024 * 1024 } },
-    {
-      ...fsOversizedDb,
-      stat: (f) =>
-        f.endsWith(".db")
-          ? { size: MAX_FILE_BYTES + 1, mtimeMs: 1000 }
-          : fsOversizedDb.stat(f),
-    }
-  );
-
-  assert.equal(resOversizedDb.notes?.host?.["unreadable files"], 1);
-  assert.equal(resOversizedDb.rows.length, 1);
-  assert.equal(resOversizedDb.rows[0]?.model, "unknown");
-});
-
-test("agy subagent discovery stops at the read budget", () => {
-  const hostTranscriptContent = lines(hostStep, hostGeneric);
-  const descContent = JSON.stringify({ conversationId: child1Id });
-
-  const fsDescBudget = createAgyFs({
-    [hostTranscript]: hostTranscriptContent,
-    [child1Descriptor]: descContent,
-  });
-
-  const resDescBudget = readStore(
-    "agy",
-    {
-      ...query,
-      sessionId: hostId,
-      budget: {
-        remaining:
-          Buffer.byteLength(hostTranscriptContent) +
-          Buffer.byteLength(descContent) -
-          1,
-      },
-    },
-    fsDescBudget
-  );
-
-  assert.equal(resDescBudget.notes?.subagent?.["read budget reached"], 1);
-});
-
-test("a large agy subagent descriptor spends at most 64 KiB and its file name still finds the child", () => {
-  const transcript = lines(singleStep);
 
   const result = readStore(
     "agy",
+    { ...query, sessionId: hostId },
     {
-      ...query,
-      sessionId: hostId,
-      budget: { remaining: 64 * 1024 + 2 * Buffer.byteLength(transcript) },
-    },
-    createAgyFs({
-      [hostTranscript]: transcript,
-      [child1Descriptor]: JSON.stringify({
-        conversationId: child1Id,
-        pad: "x".repeat(70_000),
+      ...fs,
+      stat: (file) => ({
+        size: 200 * 1024 * 1024,
+        mtimeMs: fs.stat(file)?.mtimeMs ?? 10_000,
       }),
-      [child1Transcript]: transcript,
-    })
+    }
   );
 
+  assert.equal(result.unavailable, undefined);
+  assert.equal(result.notes?.host?.["unreadable files"], undefined);
+  assert.equal(result.notes?.subagent, undefined);
   assert.deepEqual(
     result.rows.map((row) => row.role),
     ["host", "subagent"]

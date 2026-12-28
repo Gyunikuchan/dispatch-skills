@@ -38,7 +38,7 @@ export const readRaw = (
   }
 };
 
-/** One store read with the query's own budget, its calls placed as a host report places them. */
+/** One store read, its calls placed as a host report places them. */
 export const readStore = (
   platform: PlatformId,
   query: Parameters<typeof placeCalls>[1] & StoreQuery,

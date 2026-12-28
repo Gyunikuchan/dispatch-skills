@@ -3,6 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { describe, test } from "node:test";
 
+import { incrementDesignSource } from "../../../scripts/fixtures/brief-golden-inputs.ts";
 import { readManifest } from "../../../skills/dispatch/scripts/lib/session.ts";
 import { artifactHash } from "../../../skills/dispatch/scripts/toolkit/artifacts.ts";
 import { appendRecords } from "../../../skills/dispatch/scripts/toolkit/ledger-append.ts";
@@ -19,6 +20,7 @@ import {
   successCriteria,
   agentDetails,
   traceability,
+  cleanSpec,
 } from "../../helpers/artifacts.ts";
 import {
   defined,
@@ -798,9 +800,12 @@ const TESTED = {
 /** Records cycle 1, so that `INSPECTED` and `TESTED` are carried rows. */
 const carryRows = async (
   { f, write }: ReturnType<typeof claimsFixture>,
-  { bound = true }: { bound?: boolean } = {}
+  {
+    bound = true,
+    spec = minimalSpec(),
+  }: { bound?: boolean; spec?: string } = {}
 ) => {
-  f.artifact("work.spec.md", minimalSpec());
+  f.artifact("work.spec.md", spec);
 
   if (bound) {
     f.artifact("work.plan.md", PLAN);
@@ -925,6 +930,103 @@ describe("lint run claims files", () => {
     assert.equal(value.cycle, 1);
     assert.equal(fs.readFileSync(file, "utf-8"), before);
     assert.equal(foldLedger(f.session).records.length, ledger);
+  });
+
+  test("lint run warns of each in-scope REQ that no row of the cycle names", async () => {
+    const third = { ...INSPECTED, id: "A3", req: "REQ-3" };
+    const lacking = [INSPECTED, TESTED];
+
+    type Fixture = ReturnType<typeof claimsFixture>;
+
+    const bindSpec = async ({ f }: Fixture) => {
+      f.artifact("work.spec.md", cleanSpec(3));
+      f.artifact("work.plan.md", PLAN);
+      await recordBound(f, { spec: "work.spec.md", plan: "work.plan.md" });
+    };
+
+    /** Another claims file of the linted cycle. */
+    const beside = (content: unknown) => async (fixture: Fixture) => {
+      await bindSpec(fixture);
+      fixture.write("verification/2/claims.json", content);
+    };
+
+    const cases: [
+      string,
+      (fixture: Fixture) => Promise<unknown>,
+      unknown[],
+      string | undefined,
+    ][] = [
+      ["a REQ without a row", bindSpec, lacking, "REQ-3"],
+      ["a row for every REQ", bindSpec, [...lacking, third], undefined],
+      [
+        "a carried row",
+        async (fixture) => {
+          await carryRows(fixture, { spec: cleanSpec(3) });
+        },
+        [third],
+        undefined,
+      ],
+      [
+        "a row in another claims file of the cycle",
+        beside({ rows: [third] }),
+        lacking,
+        undefined,
+      ],
+      [
+        "a REQ outside the increment",
+        async ({ f }) => {
+          f.artifact("work.spec.md", cleanSpec(3));
+          f.artifact(
+            "work.design.md",
+            incrementDesignSource([["I01", "none", "all", "none"]]).replace(
+              "REQ-1 strategy\nWhat.",
+              "- REQ-1, REQ-2 → Load rows in `I01`."
+            )
+          );
+          patchManifest(f.session, { increment: "I01" });
+          await recordBound(f, {
+            spec: "work.spec.md",
+            design: "work.design.md",
+          });
+        },
+        lacking,
+        undefined,
+      ],
+      [
+        "another claims file that cannot be parsed",
+        beside("{nope"),
+        lacking,
+        undefined,
+      ],
+      [
+        "another claims file with a dropped row",
+        beside({ rows: [{ ...third, source: [] }] }),
+        lacking,
+        undefined,
+      ],
+      ["no bound spec", async () => {}, lacking, undefined],
+    ];
+
+    for (const [name, arrange, rows, missing] of cases) {
+      const fixture = claimsFixture();
+      const { write, run } = fixture;
+
+      write("verification/1/test.log", "ok\n");
+      await arrange(fixture);
+
+      const { exit, summary, value } = await run(
+        write("verification/2/claims-2.json", { rows })
+      );
+
+      assert.equal(exit, 0, `${name}: ${summary}`);
+      assert.deepEqual(
+        narrow(value, withFields({ warnings: listOf(text) })).warnings.map(
+          (warning) => warning.split(";")[0]
+        ),
+        missing === undefined ? [] : [`REQ gaps: ${missing}`],
+        name
+      );
+    }
   });
 
   test("lint run warns report-missing for a claims file without its report and still passes", async () => {

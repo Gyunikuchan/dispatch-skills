@@ -36,7 +36,7 @@ export const memUsageFs = (
   return {
     list: (dir) => now().list(dir),
     stat: (file) => now().stat(file),
-    read: (file, maxBytes) => now().read(file, maxBytes),
+    read: (file) => now().read(file),
     decompress: null,
     readDb: missingDb,
     ...extra,

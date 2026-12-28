@@ -18,7 +18,6 @@ import {
 } from "./brief-shared.ts";
 import { readBriefValues, TEXT } from "./brief-values.ts";
 import { assembleTable } from "./claim-table.ts";
-import type { ClaimDocument } from "./claim-table.ts";
 import { containedSessionPath } from "./contained-path.ts";
 import {
   currentTree,
@@ -40,11 +39,10 @@ import { lateFixScope, testTouchedPaths } from "./late-fix-paths.ts";
 import { appendRecords } from "./ledger-append.ts";
 import { foldLedger } from "./ledger.ts";
 import { boundPlan } from "./plan-view.ts";
-import { binding, rowsOf } from "./records.ts";
+import { binding } from "./records.ts";
 import type { Fold } from "./records.ts";
 import {
   claimsName,
-  cycleFiles,
   cycleRel as cycleRelOf,
   parseCycle,
   reportName,
@@ -52,8 +50,7 @@ import {
 } from "./verification-layout.ts";
 import {
   carriedTable,
-  claimDocument,
-  sessionFile,
+  unrecordedClaims,
   verifiedReqScope,
 } from "./verification-record.ts";
 import {
@@ -255,44 +252,6 @@ const assertCycleContained = (session: string, cycleRel: string) => {
       }
     }
   }
-};
-
-/** A row with a gap is dropped with a warning, because the append would refuse it. */
-const unrecordedClaims = (session: string, fold: Fold, cycle: number) => {
-  const folder = cycleRelOf(cycle);
-
-  const named = new Set(
-    rowsOf(fold, "integrate", "verification").flatMap(({ data }) =>
-      (data.claims ?? []).map((file) => path.posix.normalize(file))
-    )
-  );
-
-  const documents: ClaimDocument[] = [];
-  const warnings: string[] = [];
-
-  for (const name of cycleFiles(path.join(session, folder), "claims")) {
-    const relative = `${folder}/${name}`;
-
-    if (!named.has(relative)) {
-      try {
-        documents.push(
-          claimDocument(
-            session,
-            "claims",
-            "claims",
-            relative,
-            sessionFile(session, "claims", relative),
-            cycle,
-            warnings
-          )
-        );
-      } catch (error) {
-        warnings.push(`${relative} not carried: ${errorMessage(error)}`);
-      }
-    }
-  }
-
-  return { documents, warnings };
 };
 
 // SECTION: Revision and credited checks

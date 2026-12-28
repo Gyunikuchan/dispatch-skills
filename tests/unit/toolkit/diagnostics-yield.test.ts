@@ -1410,46 +1410,48 @@ test("the yield Total row sums Raised over every row", () => {
   });
 });
 
-test("a reviewer whose platform reports another model name has one row with its rounds and cost, and a quota refusal has none", () => {
-  const f = sessionFixture({ memory: true });
+for (const outcome of ["quota", "capacity"]) {
+  test(`a reviewer whose platform reports another model name has one row with its rounds and cost, and a ${outcome} refusal has none`, () => {
+    const f = sessionFixture({ memory: true });
 
-  const review = "plan-renamed";
-  const subject = roundSubject(f.session, review, 1);
+    const review = "plan-renamed";
+    const subject = roundSubject(f.session, review, 1);
 
-  saveReviewedRound({
-    session: f.session,
-    review,
-    round: 1,
-    roster: [
-      rosterSlot("opencode[0]", "opencode", { model: "configured" }),
-      rosterSlot("opencode[1]", "opencode", { model: "refused" }),
-    ],
-    outcomes: [done("opencode[0]", "opencode", "reported")],
-    findings: [finding("R1-F001", { sources: ["opencode[0]"] })],
+    saveReviewedRound({
+      session: f.session,
+      review,
+      round: 1,
+      roster: [
+        rosterSlot("opencode[0]", "opencode", { model: "configured" }),
+        rosterSlot("opencode[1]", "opencode", { model: "refused" }),
+      ],
+      outcomes: [done("opencode[0]", "opencode", "reported")],
+      findings: [finding("R1-F001", { sources: ["opencode[0]"] })],
+    });
+
+    const launch = (slot: string, model: string) =>
+      attempt(subject, { slot, platform: "opencode", model, tokens: 10 });
+
+    const { usage: _usage, ...refused } = launch("opencode[1]", "refused");
+
+    captureRuns(f.session, [
+      { ...launch("opencode[0]", "configured"), slotState: "done" },
+      { ...refused, outcome },
+    ]);
+
+    const facts = sessionFacts(
+      f.session,
+      { records: [], lastSeq: 0 },
+      "complete"
+    );
+
+    const { rows, issues } = defined(facts.reviewYield);
+
+    assert.deepEqual(rows.map(rowLabel), ["platform:opencode/configured/-"]);
+    assert.equal(rows[0]?.rounds, 1);
+    assert.deepEqual(issues[0]?.rows, [0]);
   });
-
-  const launch = (slot: string, model: string) =>
-    attempt(subject, { slot, platform: "opencode", model, tokens: 10 });
-
-  const { usage: _usage, ...refused } = launch("opencode[1]", "refused");
-
-  captureRuns(f.session, [
-    { ...launch("opencode[0]", "configured"), slotState: "done" },
-    { ...refused, outcome: "quota" },
-  ]);
-
-  const facts = sessionFacts(
-    f.session,
-    { records: [], lastSeq: 0 },
-    "complete"
-  );
-
-  const { rows, issues } = defined(facts.reviewYield);
-
-  assert.deepEqual(rows.map(rowLabel), ["platform:opencode/configured/-"]);
-  assert.equal(rows[0]?.rounds, 1);
-  assert.deepEqual(issues[0]?.rows, [0]);
-});
+}
 
 /** The turns of the review round of one measured launch and one more launch, which `second` builds for the round's subject. */
 const roundTurnsWith = (second: (subject: string) => object) => {
@@ -1504,34 +1506,36 @@ const secondLaunch = (
   ...extra,
 });
 
-test("a quota refusal leaves the reviewer turns of a round exact, while a timeout or a refusal with a partial response does not", () => {
-  const exact = roundTurnsWith((subject) =>
-    secondLaunch(subject, { outcome: "quota" })
-  );
+for (const outcome of ["quota", "capacity"]) {
+  test(`a ${outcome} refusal leaves the reviewer turns of a round exact, while a timeout or a refusal with a partial response does not`, () => {
+    const exact = roundTurnsWith((subject) =>
+      secondLaunch(subject, { outcome })
+    );
 
-  assert.equal(exact?.reviewerTurns, 5);
-  assert.equal(exact?.reviewerTurnsUnmeasured, undefined);
+    assert.equal(exact?.reviewerTurns, 5);
+    assert.equal(exact?.reviewerTurnsUnmeasured, undefined);
 
-  const timedOut = roundTurnsWith((subject) =>
-    secondLaunch(subject, { outcome: "timeout" })
-  );
+    const timedOut = roundTurnsWith((subject) =>
+      secondLaunch(subject, { outcome: "timeout" })
+    );
 
-  assert.equal(timedOut?.reviewerTurnsUnmeasured, 1);
+    assert.equal(timedOut?.reviewerTurnsUnmeasured, 1);
 
-  const partial = roundTurnsWith((subject) =>
-    secondLaunch(subject, {
-      outcome: "quota",
-      responses: [
-        {
-          stage: "code review",
-          role: "delegate",
-          basis: "claude-assistant-message",
-          coverage: "partial",
-          observed: 3,
-        },
-      ],
-    })
-  );
+    const partial = roundTurnsWith((subject) =>
+      secondLaunch(subject, {
+        outcome,
+        responses: [
+          {
+            stage: "code review",
+            role: "delegate",
+            basis: "claude-assistant-message",
+            coverage: "partial",
+            observed: 3,
+          },
+        ],
+      })
+    );
 
-  assert.equal(partial?.reviewerTurnsUnmeasured, 1);
-});
+    assert.equal(partial?.reviewerTurnsUnmeasured, 1);
+  });
+}

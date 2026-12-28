@@ -189,11 +189,14 @@ const nativePendingNote = (count: number, wave: FanoutState["wave"]) => {
   // Review and delegate run list native entries under different result keys, so the text names neither.
   const replyHint = "save a reply returned inline to its `replyPath`";
 
+  const exitHint =
+    "`ok: false` with exit code 4 is the expected result of this step";
+
   if (wave === "pending") {
-    return `${count} ${noun}; launch them now, then rerun this call to start the CLI wave; ${replyHint}`;
+    return `${count} ${noun}; launch them now, then rerun this call to start the CLI wave; ${replyHint}; ${exitHint}`;
   }
 
-  return `${count} ${noun}; wait for every retained handle to finish or be reported, launch any slot without a handle, then rerun to consume; ${replyHint}`;
+  return `${count} ${noun}; wait for every retained handle to finish or be reported, launch any slot without a handle, then rerun to consume; ${replyHint}; ${exitHint}`;
 };
 
 /** What the host needs to launch and consume a native slot; `launchAs` already states the model and effort. */

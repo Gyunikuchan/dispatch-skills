@@ -3,16 +3,74 @@ import path from "node:path";
 
 import { toPosixPath, within } from "../lib/fs-ext.ts";
 import { sha256 } from "../lib/hash.ts";
+import { readManifest } from "../lib/session.ts";
 import { ToolError } from "../lib/tool-error.ts";
-import { artifactKind } from "./artifacts.ts";
-import { assembleTable, parseClaimDocument } from "./claim-table.ts";
+import { artifactKind, readSpec } from "./artifacts.ts";
+import {
+  assembleTable,
+  inScopeGaps,
+  parseClaimDocument,
+} from "./claim-table.ts";
+import type { ClaimDocument } from "./claim-table.ts";
 import { sessionRegularFile } from "./contained-path.ts";
 import { foldLedger } from "./ledger.ts";
+import { binding } from "./records.ts";
+import type { Fold } from "./records.ts";
 import { cycleOfPath, parseCycle, reportRel } from "./verification-layout.ts";
-import { carriedTable, reuseRefusal } from "./verification-record.ts";
+import {
+  carriedTable,
+  reuseRefusal,
+  unrecordedClaims,
+  verifiedReqScope,
+} from "./verification-record.ts";
 
 const refuse = (message: string): never => {
   throw new ToolError("invalid-input", message);
+};
+
+/** Silent when another claims file of the cycle is faulty, because it can hold the missing row. */
+const reqGapWarnings = (
+  session: string,
+  fold: Fold,
+  relative: string,
+  document: ClaimDocument,
+  cycle: number
+) => {
+  const spec = binding(fold)?.spec;
+
+  const reqIds =
+    spec === undefined
+      ? undefined
+      : readSpec(readManifest(session).repositoryRoot, spec)?.reqIds;
+
+  if (reqIds === undefined) {
+    return [];
+  }
+
+  const others = unrecordedClaims(session, fold, cycle, relative);
+
+  if (others.warnings.length > 0) {
+    return [];
+  }
+
+  const { table } = assembleTable(
+    carriedTable(fold),
+    [...others.documents, document],
+    undefined,
+    cycle
+  );
+
+  const gaps = inScopeGaps(
+    reqIds,
+    verifiedReqScope(session, fold).reqs,
+    table.rows.map(({ req }) => req)
+  );
+
+  return gaps.length > 0
+    ? [
+        `REQ gaps: ${gaps.join(", ")}; add a row for each, graded not proved when nothing proves it`,
+      ]
+    : [];
 };
 
 type DocumentKind = "claims" | "corrections";
@@ -95,8 +153,10 @@ export const lintDocument = (
     gaps
   );
 
+  const fold = foldLedger(realSession);
+
   const { reused } = assembleTable(
-    carriedTable(foldLedger(realSession)),
+    carriedTable(fold),
     [document],
     undefined,
     cycle
@@ -117,6 +177,12 @@ export const lintDocument = (
     kind === "claims" && sessionRegularFile(realSession, report) === undefined
       ? [`report-missing: ${report} is absent; the verifier writes it`]
       : [];
+
+  if (kind === "claims") {
+    warnings.push(
+      ...reqGapWarnings(realSession, fold, relative, document, cycle)
+    );
+  }
 
   return {
     hash: `sha256:${sha256(bytes)}`,

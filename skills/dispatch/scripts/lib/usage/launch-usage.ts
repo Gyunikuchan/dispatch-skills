@@ -9,7 +9,7 @@ import type {
 import type {
   HostResponseBasis,
   CallEvidence,
-  SessionQuery,
+  StoreQuery,
   HostUsageFs,
   ResponseCoverage,
 } from "./store.ts";
@@ -67,7 +67,7 @@ export type CoverageReason = (typeof COVERAGE_REASONS)[number];
 
 type UsageSource = "session" | "stdout";
 
-export interface DelegateQuery extends SessionQuery {
+export interface DelegateQuery extends StoreQuery {
   platform: PlatformId;
   resumed: boolean;
   cwd: string;

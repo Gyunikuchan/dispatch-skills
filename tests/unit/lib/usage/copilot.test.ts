@@ -2,7 +2,6 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import type { JsonObject } from "../../../../skills/dispatch/scripts/lib/json.ts";
-import { MAX_FILE_BYTES } from "../../../../skills/dispatch/scripts/lib/usage/read.ts";
 import { launchDigest } from "../../../../skills/dispatch/scripts/toolkit/domain/dispatch-role.ts";
 import { readHostUsage, readStore } from "../../../helpers/host-usage.ts";
 import { lines, usageFs, query } from "../../../helpers/usage-fs.ts";
@@ -236,7 +235,7 @@ test("Copilot orphan, cyclic and conflicting links never become root work", () =
   assert.ok(result.rows.every((r) => r.evidence?.tokens === "complete"));
 });
 
-test("Copilot bounded storage failures avoid reads and never enumerate sessions", () => {
+test("Copilot missing storage avoids reads and never enumerates sessions", () => {
   const fs = usageFs({});
   fs.list = () => {
     throw new Error("must not enumerate");
@@ -246,22 +245,23 @@ test("Copilot bounded storage failures avoid reads and never enumerate sessions"
     readStore("copilot", query, fs).unavailable,
     "host id file missing"
   );
-  fs.stat = () => ({ size: MAX_FILE_BYTES + 1, mtimeMs: 0 });
-  assert.equal(
-    readStore(
-      "copilot",
-      { ...query, budget: { remaining: MAX_FILE_BYTES * 2 } },
-      fs
-    ).unavailable,
-    "transcript over size cap"
-  );
-  fs.stat = () => ({ size: 2, mtimeMs: 0 });
-  assert.equal(
-    readStore("copilot", { ...query, budget: { remaining: 1 } }, fs).notes
-      ?.host?.["read budget reached"],
-    1
-  );
   assert.deepEqual(fs.reads, []);
+});
+
+test("Copilot reads an event file above 64 MiB", () => {
+  const fs = usageFs({
+    "/home/.copilot/session-state/host/events.jsonl": lines(
+      receipt(1, { inputTokens: 7, outputTokens: 1 })
+    ),
+  });
+
+  const result = readStore("copilot", query, {
+    ...fs,
+    stat: () => ({ size: 64 * 1024 * 1024 + 1, mtimeMs: 10_000 }),
+  });
+
+  assert.equal(result.unavailable, undefined);
+  assert.equal(result.rows.length, 1);
 });
 
 test("Copilot live copies and root spawning tasks preserve mixed configuration", () => {

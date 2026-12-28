@@ -305,7 +305,14 @@ export const measureLaunch = ({
   const coverage = new Set<CoverageReason>();
 
   if (read && !read.unrecordedSteps) {
-    coverage.add("transcript unavailable");
+    // A launch whose stdout holds tokens did spend, so its missing calls are a gap.
+    const silent =
+      read.noCalls === true &&
+      (!stdout ||
+        (baseCounters(stdout.counters) !== undefined &&
+          !hasUsageTokens(stdout.counters)));
+
+    coverage.add(silent ? "no usage" : "transcript unavailable");
   }
 
   if (read?.invalidCounters) {

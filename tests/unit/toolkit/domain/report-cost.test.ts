@@ -1838,7 +1838,7 @@ test("two reviewer rows that name one subagent both stay unavailable", () => {
   ]);
 });
 
-// SECTION: quota refusals
+// SECTION: free refusals
 
 const refused = (extra: Partial<InvocationFacts> = {}) =>
   bare({
@@ -1874,42 +1874,58 @@ const partialTotal = ({ summary, warnings }: Model) =>
   summary.costPartial ||
   warnings.some((line) => line.includes("Coverage warning"));
 
-test("a quota refusal without a response costs zero, is counted and marks no total partial", () => {
-  const without = quotaReport();
+for (const outcome of ["quota", "capacity"]) {
+  test(`a ${outcome} refusal without a response costs zero, is counted and marks no total partial`, () => {
+    const without = quotaReport();
 
-  const model = quotaReport(
-    refused({
-      responses: [
-        {
-          stage: "code review",
-          role: "delegate",
-          basis: "unavailable",
-          coverage: "unknown",
-        },
-        {
-          stage: "code review",
-          role: "subagent",
-          basis: defined(HOST_RESPONSE_BASES[0]),
-          coverage: "unknown",
-        },
-      ],
-    })
-  );
+    const model = quotaReport(
+      refused({
+        outcome,
+        responses: [
+          {
+            stage: "code review",
+            role: "delegate",
+            basis: "unavailable",
+            coverage: "unknown",
+          },
+          {
+            stage: "code review",
+            role: "subagent",
+            basis: defined(HOST_RESPONSE_BASES[0]),
+            coverage: "unknown",
+          },
+        ],
+      })
+    );
 
-  assert.deepEqual(model.roles, without.roles);
-  assert.deepEqual(model.stages, without.stages);
-  assert.deepEqual(model.tokensByPlatform, without.tokensByPlatform);
-  assert.deepEqual(model.agents.responseRows, without.agents.responseRows);
-  assert.equal(model.reviewHealth.yieldTotal.quotaRefusals, 1);
-  assert.equal(partialTotal(model), false);
-  assert.deepEqual(model.summary.cost, without.summary.cost);
-  assert.deepEqual(model.summary.waste.cost, usdOf(0));
-  assert.partialDeepStrictEqual(model.recovery.wasteShare, exact(0));
-});
+    assert.deepEqual(model.roles, without.roles);
+    assert.deepEqual(model.stages, without.stages);
+    assert.deepEqual(model.tokensByPlatform, without.tokensByPlatform);
+    assert.deepEqual(model.agents.responseRows, without.agents.responseRows);
+    assert.equal(model.reviewHealth.yieldTotal.quotaRefusals, 1);
+    assert.equal(partialTotal(model), false);
+    assert.deepEqual(model.summary.cost, without.summary.cost);
+    assert.deepEqual(model.summary.waste.cost, usdOf(0));
+    assert.partialDeepStrictEqual(model.recovery.wasteShare, exact(0));
+  });
+}
 
 test("a launch that failed otherwise, or a refused one with a response, still marks the total partial", () => {
   for (const second of [
     refused({ outcome: "timeout" }),
+    refused({ outcome: "capacity", coverage: ["transcript unavailable"] }),
+    refused({
+      outcome: "capacity",
+      responses: [
+        {
+          stage: "code review",
+          role: "delegate",
+          basis: defined(HOST_RESPONSE_BASES[0]),
+          coverage: "partial",
+          observed: 1,
+        },
+      ],
+    }),
     refused({
       responses: [
         {
@@ -1927,6 +1943,14 @@ test("a launch that failed otherwise, or a refused one with a response, still ma
     assert.equal(partialTotal(model), true);
     assert.equal(model.reviewHealth.yieldTotal.quotaRefusals, 0);
   }
+
+  // Its usage is a cost, so the refusal is not free.
+  const spent = quotaReport({
+    ...refused({ outcome: "capacity" }),
+    usage: { input: 10, output: 1 },
+  });
+
+  assert.equal(spent.reviewHealth.yieldTotal.quotaRefusals, 0);
 
   const withResponse = quotaReport(
     refused({

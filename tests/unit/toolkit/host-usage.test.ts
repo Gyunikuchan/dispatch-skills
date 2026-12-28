@@ -685,7 +685,7 @@ test("readHostUsage omits subagentCount, maxSubagentDepth, userTurns, and turn/t
       claude: {
         read: () => ({
           calls: [hostRow, subRow],
-          notes: { subagent: { "read budget reached": 1 } },
+          notes: { subagent: { "unreadable files": 1 } },
           userMessages: [2100, 2200, 2300],
         }),
       },

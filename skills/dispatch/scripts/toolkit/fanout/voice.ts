@@ -532,15 +532,18 @@ export const cliVoice = (
 
       const { cls, reason, cutShort } = ended;
 
-      // The session of an earlier round ends with its first failure, so no later model takes it over.
       if (session.origin === "confirmation") {
         openLaunch = undefined;
-        resetSession();
 
-        if (retriesAfterResume(cls)) {
-          position = { model: 0, mode: 0 };
-          allDead = true;
-          continue;
+        // The session of an earlier round passes on up to the model that answered, and ends with that model's first failure.
+        if (position.model >= models.indexOf(session.answeredModel ?? null)) {
+          resetSession();
+
+          if (retriesAfterResume(cls)) {
+            position = { model: 0, mode: 0 };
+            allDead = true;
+            continue;
+          }
         }
       }
 
@@ -578,9 +581,11 @@ export const cliVoice = (
       position = next;
 
       if (sameMode && session.sessionId !== null) {
+        // A passed-on confirmation keeps its origin: a refused launch may not have stored the prompt.
         session = {
           ...session,
-          origin: "handoff",
+          origin:
+            session.origin === "confirmation" ? "confirmation" : "handoff",
           pending: "stall",
           resumesUsed: 0,
           reportResumes: 0,

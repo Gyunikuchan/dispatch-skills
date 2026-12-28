@@ -2,7 +2,7 @@
 
 - **Status**: Accepted
 - **Date**: 2026-11-15
-- **Updated**: 2026-12-27
+- **Updated**: 2026-12-28
 - **Audience**: Maintainers
 - **Absorbs**: ADR 0020 (diagnostics.json)
 
@@ -27,6 +27,9 @@ Maintainers tune routing (cheaper explorer, utility and writer models) for effic
 - **Tokens by band, not dollars:** Counters are stored per model, effort and prompt-size band, so historical runs stay repriceable when rate tables change.
 - **Cut output is never a source:** A delegate launch whose output passed the capture limit reads its session, because cut output holds partial totals.
 - **Transcripts and the rate table are the only cost source:** A CLI's own cost figure would add a second source with no accuracy gain: Claude's figure equals the estimate, and OpenCode stores 0 for subscription launches, so old sessions could not be repriced either. Cost is therefore a list-price equivalent, and the report says so.
+- **No limit on reads:** The readers have no size or count limit and hold one file at a time, because a limit hid most of the cost of two long runs, and their reports showed only `partial`.
+- **Rejected: higher limits.** Sessions grow into them.
+- **A free refusal costs $0:** A quota or capacity refusal without usage or response counts as $0, except a capacity refusal whose session could not be read, because counting it as unknown marked almost every report partial and so hid real gaps.
 - **No usage snapshot:** Diagnostics adds no table for one. A snapshot helps only a re-render after the host's transcript retention, which no retained session has reached, and cannot hold fold dimensions added later. `diagnostics.json` already gives agents every value.
 
 ### Rates and matching

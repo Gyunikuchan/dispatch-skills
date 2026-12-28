@@ -2,7 +2,7 @@
 
 - **Status**: Accepted
 - **Date**: 2026-09-29
-- **Updated**: 2026-12-26
+- **Updated**: 2026-12-28
 - **Audience**: Maintainers
 
 ## Context
@@ -114,7 +114,8 @@ Review waves took most of the toolkit wall time: a round waited for its slowest 
 
 - **Early wrap-up:** A slow fresh CLI voice of a review round is asked to answer from its work so far, so no voice is dropped. [Configuration](../../skills/dispatch/references/readme/configuration.md#tune-early-wrap-up) owns the stop times, defaults and exclusions. No voice is stopped before 15 minutes, and the peer grace starts only once 75% of all the round's voices, native ones included, have settled with at least one success, because reviewers need proper time and the slowest ones often raise findings that no other voice raises. Rounds of three or fewer voices therefore run to the runner's own stop. [ADR 0021](0021-provider-runner-lifecycle.md#resume-and-wrap-up) holds the runner mechanics.
 - **Diff packet:** Each review prompt, except a confirmation-only one, carries a Dispatch-built block of at most `DIFF_PACKET_BYTES`: changed files, whole hunks while they fit and a count of omitted sensitive paths. Code review reads the captured range; plan and design read the inter-round diff from round 2. It is data, never a conclusion, so it does not anchor a fresh reviewer. Every path passes the sensitive-path screen before Git prints content or counts, and a failed build omits the packet instead of refusing the round. Limits: the screen pairs renames at Git's default similarity, and the Scope line still lists changed path names.
-- **Confirmation resume:** A confirmation-only voice resumes the previous round's session of its source slot, when that slot answered on its own CLI and its model is still configured. A `not-found`, `empty-output`, `context-overflow`, `launch-error` or `refusal` failure may only mean that the session is gone, so the slot gets one fresh launch before the cascade or a reserve.
+- **Confirmation resume:** A confirmation-only voice resumes the previous round's session of its source slot, when that slot answered on its own CLI and its model is still configured. Like every round, it starts at the first model of the list, and it passes the session on until the model that answered before: a refused free launch costs seconds and no money, and a continued session saves the next model the first reading. The exception, which the user chose to keep, is a model in its quota cooldown (`QUOTA_COOLDOWN_MS`, per platform, model and launch mode): it is skipped, and the session ends there if it is the model that answered. From that model on, a `not-found`, `empty-output`, `context-overflow`, `launch-error` or `refusal` failure may only mean that the session is gone, so the slot gets one fresh launch from the first model before the cascade or a reserve.
+- **Rejected: a confirmation start at the model that answered,** which never tries the free models again after one fallback.
 - **Full re-reviews never resume,** because a resumed reviewer anchors on its earlier verdict and stale file content.
 - **Limit:** Early wrap-up yield is unproven for a trigger earlier than the recorded ones: those came after about 25 minutes and still credited about 3.4 findings per round.
 - **Idle limits and resume:** Streaming delegates get phase-aware idle limits, and a stopped or unfinished CLI slot resumes its session ([platform controls](../../skills/dispatch/references/platforms.md#shared-platform-controls), [ADR 0021](0021-provider-runner-lifecycle.md#resume-and-wrap-up)). An unclassified output line gets the longer in-step limit. Why: a tight uniform limit caused false stops (up to 137 s observed inside a step versus no silent gaps above 60 s between steps).
