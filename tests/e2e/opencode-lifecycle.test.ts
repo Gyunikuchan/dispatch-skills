@@ -492,11 +492,13 @@ test("OpenCode private runs settle a timeout, an output cap and an exit that lea
             ports
           );
 
+          const elapsedMs = Date.now() - startedAt;
+
           // A missing args file is either a start slower than the ceiling or a launch fault; the outcome and elapsed time tell them apart.
           assert.ok(
             fs.existsSync(fixture.argsPath),
             `${scenario} fixture never started: ${JSON.stringify({
-              elapsedMs: Date.now() - startedAt,
+              elapsedMs,
               outcome: result.outcome,
             })}`
           );
@@ -528,10 +530,20 @@ test("OpenCode private runs settle a timeout, an output cap and an exit that lea
           }
 
           if (scenario === "cap") {
-            assert.equal(result.outcome.status, "fail");
-            assert.equal(
-              result.outcome.status === "fail" ? result.outcome.cls : "",
-              "buffer"
+            const settled = JSON.stringify(result.outcome);
+
+            assert.ok(
+              elapsedMs < fixture.request.timeoutMs,
+              `the deadline, not the cap, stopped the run: ${settled}`
+            );
+
+            // The cmd shim can end by itself before taskkill reaches it, and a loaded host can pass the teardown bound: both leave the exit unconfirmed.
+            assert.ok(
+              (result.outcome.status === "fail" &&
+                result.outcome.cls === "buffer") ||
+                (process.platform === "win32" &&
+                  unconfirmedExit(result.outcome)),
+              settled
             );
           }
 
