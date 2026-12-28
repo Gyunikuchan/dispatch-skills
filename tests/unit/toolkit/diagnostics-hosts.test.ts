@@ -419,6 +419,53 @@ test("the rendering session keeps its host row and round tokens when it owns a c
   }
 });
 
+const lookedFacts = (looks: { call: string; hostId: string }[]) => {
+  const f = sessionFixture({ memory: true });
+  hostCapture(f, "host-a", 1000, 1100);
+
+  for (const [index, { call, hostId }] of looks.entries()) {
+    const start = 3000 + index;
+
+    writeCapture(
+      f.session,
+      `look-${start}.json`,
+      captureBody(call, { start, end: start + 1, host: "claude", hostId })
+    );
+  }
+
+  const hostFs = claudeFamilyFs({
+    "host-a": {
+      lines: [usageLine("a1", 1050, 10, 1), usageLine("a2", 2900, 40, 1)],
+    },
+    "env-b": { lines: [usageLine("b1", 2050, 20, 2)] },
+  });
+
+  const facts = familyFacts(f, hostFs);
+
+  return {
+    inputs: (facts.hostUsages ?? []).map((usage) => inputOf(usage, "host")),
+    end: facts.captureSpan?.end,
+    reads: [...new Set(hostFs.reads)],
+  };
+};
+
+test("a conversation that only looked at the session adds no cost, no time and no read", () => {
+  assert.deepEqual(
+    lookedFacts([
+      { call: "status-show", hostId: "env-b" },
+      { call: "ledger-query", hostId: "env-b" },
+    ]),
+    { inputs: [10], end: 1100, reads: ["host-a.jsonl"] }
+  );
+
+  // The same call by a conversation that also worked on the session counts.
+  assert.deepEqual(lookedFacts([{ call: "status-show", hostId: "host-a" }]), {
+    inputs: [50],
+    end: 3001,
+    reads: ["host-a.jsonl"],
+  });
+});
+
 test("a render outside any host adds no row for host-less captures beside host-named ones", () => {
   const { inputs, roundTokens } = renderFromEnvB(() => ({}), "");
 

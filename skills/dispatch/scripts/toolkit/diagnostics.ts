@@ -197,6 +197,29 @@ interface RunRead {
 
 const isRender = (capture: StoredCapture) => isCall(capture, "report render");
 
+const isLook = (capture: StoredCapture) =>
+  isCall(capture, "status show") || isCall(capture, "ledger query");
+
+const hostKeyOf = ({ host, hostThread, hostId }: StoredCapture) =>
+  hostThread === undefined && hostId === undefined
+    ? undefined
+    : JSON.stringify([host, hostThread ?? hostId]);
+
+/** A conversation that only looked at the session did other work, so neither its calls nor its usage belong to the run. */
+const withoutOnlookers = (captures: StoredCapture[]) => {
+  const working = new Set(
+    captures.flatMap((capture) => (isLook(capture) ? [] : [hostKeyOf(capture)]))
+  );
+
+  return working.size === 0
+    ? captures
+    : captures.filter((capture) => {
+        const key = hostKeyOf(capture);
+
+        return key === undefined || working.has(key);
+      });
+};
+
 /** Only a finished render marks turns, because the store may not yet hold the turn of an open one. */
 const renderMarksOf = (renders: readonly StoredCapture[]) =>
   renders.flatMap(({ walkthrough, result, start, host, hostId }) =>
@@ -472,7 +495,7 @@ const readRun = (
   const { captures: stored, ...store } = readStore();
 
   const captures = detachDropped(
-    stored.filter((capture) => !isRender(capture)),
+    withoutOnlookers(stored.filter((capture) => !isRender(capture))),
     dropped
   );
 

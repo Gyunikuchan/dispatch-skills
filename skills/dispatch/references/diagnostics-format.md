@@ -136,6 +136,6 @@ Coverage and cost reasons, in `coverage` and `costNotes`:
 
 ## Writing
 
-- A render reads every host session that wrote a capture. Captures are written with diagnostics on or off; refusal messages and recovery selections only with it on.
+- A render reads every host session that wrote a capture, except one that only looked (`status show`, `ledger query`): it did other work. Captures are written with diagnostics on or off; refusal messages and recovery selections only with it on.
 - A failed render, removal of the earlier `diagnostics.json` or report write is `diagnostics-failed` (exit 4). A failed JSON write keeps the new report, leaves no JSON and warns `diagnostics.json not written (<code>)`.
 - With diagnostics off, `diagnostics render` reports `diagnostics off` and writes nothing.

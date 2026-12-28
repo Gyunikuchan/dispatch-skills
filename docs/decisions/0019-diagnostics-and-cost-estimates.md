@@ -64,7 +64,7 @@ Maintainers tune routing (cheaper explorer, utility and writer models) for effic
 
 ### Attribution and layout
 
-- **Count once:** Each usage row counts in one run, and a host session that another captured session spawned is read once, so no usage counts twice. Copilot stays a documented telemetry gap there.
+- **Count once:** Each usage row counts in one run, and a host session that another captured session spawned is read once, so no usage counts twice. A conversation that only looked at the session counts to no run, because its usage paid for other work. Copilot stays a documented telemetry gap there.
 - **Reconciliation never blocks:** A failed check between independent sources adds a Coverage warning, because a telemetry gap must not lose the report.
 - **Tier rollup:** Spend rolls up by Dispatch tier, so a maintainer sees which tier tuning moves.
 - **Reviewer yield:** Raised findings measure thoroughness, accepted and exclusive issues measure usefulness, and a cumulative total compares fairly only beside the rounds behind it.
