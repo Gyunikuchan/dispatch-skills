@@ -53,6 +53,10 @@ Maintainers tune routing (cheaper explorer, utility and writer models) for effic
 - **Why:** The main agent is often the largest cost, and context is paid again on every later call, so new tokens alone rank the sources wrongly.
 - **Estimate:** Each source costs its first write plus its share of each later cache read until a compaction, at the main agent's average rates, so the sources never add up to more than its cost. Built-in tools are named; other tools share one name, so no command, path or server name is recorded.
 - **Claude Code only:** The split needs per-message context from the transcript; other hosts read as not measured.
+- **Scripted calls:** The text that a script delivered is shared over the calls that the transcript records for it, by the length of their results, so each share goes to the row of the same call outside a script. Without this, one delivery tool hid every source. It is an estimate: a result that the script read and did not return still draws a share.
+- **Rejected: match the delivered lines to the results.** It is more code and gained little in a trial on two sessions.
+- **Rejected: use the recorded lengths unchanged.** It sizes text that the model never got.
+- **Rejected: split shell output by kind of command.** About half or more of it comes from batched commands of several kinds.
 - **Rejected: metrics for repeated reads and the largest single results.** Measured repeats are too small to matter, and the host already caps result size.
 
 ### Attribution and layout

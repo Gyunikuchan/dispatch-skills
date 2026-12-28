@@ -63,7 +63,7 @@ Measured for a Claude Code host only; `partial` when one host session gives no d
 - Re-read tokens: each later cache read is shared over the sources still in context, in proportion to their size, until a compaction.
 - Cost: new tokens at the main agent's average cache-write cost per token, plus re-read tokens at its average cache-read cost. Advisor calls are left out. Source costs never add up to more than the main agent's cost.
 - The split and the costs are estimates. `Without a source` is the rest.
-- Source names: built-in tool groups (`shell output`, `file reads`, …), `other tools` for every other tool, `toolkit: <action>`, and `rules: <shipped file>`.
+- Source names: built-in tool groups (`shell output`, `file reads`, …), `other tools` for every other tool, `toolkit: <action>`, and `rules: <shipped file>`. Calls that a script made take the names of the same calls outside a script. The text that the script returned is shared over them by the length of their results, so a file that the script read but did not return can draw a share; without a recorded call it reads `other tools`.
 - A turn is a message of the main agent; `tool turns` called a tool.
 
 ### Cache rebuilds

@@ -233,10 +233,69 @@ const attachmentCauses = (entry: JsonObject): ContextCause[] => {
   return [{ ...cause, textLength: length }];
 };
 
+// The results of these tools carry what a script returned, not what a tool of their own did.
+const SCRIPT_DELIVERY_TOOLS: ReadonlySet<unknown> = new Set(["REPL", "Poll"]);
+
+/** The length of the script output that an attachment carries; null when it can hold anything else. */
+const scriptOutputLength = (attachment: ReturnType<typeof row>) => {
+  if (attachment?.["type"] !== "poll_events") {
+    return null;
+  }
+
+  const { envelopes, kinds } = attachment;
+
+  if (!Array.isArray(envelopes)) {
+    return null;
+  }
+
+  // Without envelopes there is no output whose kind matters.
+  const isOutput =
+    envelopes.length === 0 ||
+    (envelopes.every((envelope) => typeof envelope === "string") &&
+      Array.isArray(kinds) &&
+      kinds.every(
+        (kind) => typeof kind === "string" && kind.startsWith("repl-")
+      ));
+
+  return isOutput ? textLength(envelopes.flatMap(blocksIn)) : null;
+};
+
+/** A successful call of a script keeps its result in `hostContent`, a failed one in its message. */
+const recordedLength = (entry: JsonObject, result: JsonObject) => {
+  const kept = blocksIn(entry["hostContent"]).find(
+    (block) =>
+      block["type"] === "tool_result" &&
+      block["tool_use_id"] === result["tool_use_id"]
+  );
+
+  return textLength(blocksIn((kept ?? result)["content"]));
+};
+
+/** The model got the delivered text, not the results of the calls, so those only weigh their shares of it. */
+const scriptedCauses = (
+  delivered: number,
+  calls: readonly ContextCause[]
+): ContextCause[] => {
+  if (delivered === 0) {
+    return [];
+  }
+
+  const total = calls.reduce((sum, call) => sum + call.textLength, 0);
+
+  return total === 0
+    ? [{ kind: "tool-result", textLength: delivered }]
+    : calls.map((call) => ({
+        ...call,
+        textLength: (delivered * call.textLength) / total,
+      }));
+};
+
 /** Collects what enters the session between its messages. */
 const causeCollector = (uses: ToolUses) => {
   let pending: ContextCause[] = [];
   let compacted = false;
+  let delivered = 0;
+  let scripted: ContextCause[] = [];
 
   return {
     received(entry: JsonObject) {
@@ -247,7 +306,13 @@ const causeCollector = (uses: ToolUses) => {
       }
 
       if (entry["type"] === "attachment") {
-        pending.push(...attachmentCauses(entry));
+        const output = scriptOutputLength(row(entry["attachment"]));
+
+        if (output === null) {
+          pending.push(...attachmentCauses(entry));
+        } else {
+          delivered += output;
+        }
 
         return;
       }
@@ -257,10 +322,21 @@ const causeCollector = (uses: ToolUses) => {
           return true;
         }
 
-        pending.push({
-          ...toolCause(uses.get(block["tool_use_id"])),
-          textLength: textLength(blocksIn(block["content"])),
-        });
+        const use = uses.get(block["tool_use_id"]);
+
+        if (entry["isVirtual"] === true) {
+          scripted.push({
+            ...toolCause(use),
+            textLength: recordedLength(entry, block),
+          });
+        } else if (SCRIPT_DELIVERY_TOOLS.has(use?.["name"])) {
+          delivered += textLength(blocksIn(block["content"]));
+        } else {
+          pending.push({
+            ...toolCause(use),
+            textLength: textLength(blocksIn(block["content"])),
+          });
+        }
 
         return false;
       });
@@ -273,9 +349,15 @@ const causeCollector = (uses: ToolUses) => {
       }
     },
     take() {
-      const taken = { causes: pending, compacted };
+      const taken = {
+        causes: [...pending, ...scriptedCauses(delivered, scripted)],
+        compacted,
+      };
+
       pending = [];
       compacted = false;
+      delivered = 0;
+      scripted = [];
 
       return taken;
     },
