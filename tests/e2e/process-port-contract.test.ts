@@ -204,6 +204,22 @@ const isAlive = (pid: number) => {
   }
 };
 
+/** A released process keeps nothing alive, so this holds the event loop with a timer, as the owner does. */
+const settledWithin = async <T>(done: Promise<T>, ms: number) => {
+  const settled = new AbortController();
+
+  const expired = async () => {
+    await delay(ms, undefined, { signal: settled.signal });
+    throw new Error(`not settled within ${ms} ms`);
+  };
+
+  try {
+    return await Promise.race([done, expired()]);
+  } finally {
+    settled.abort();
+  }
+};
+
 const observe = async (scenario: ProcessScenario) => {
   const existing = new Set(fs.readdirSync(parentCwd));
   const logPath = path.join(root, "out.log");
@@ -251,7 +267,11 @@ const observe = async (scenario: ProcessScenario) => {
     running.release();
   }
 
-  const { exit, stdout, truncated, stderrTail } = await running.done;
+  const { exit, stdout, truncated, stderrTail } = await settledWithin(
+    running.done,
+    10_000
+  );
+
   let descendantAlive = false;
 
   if (scenario.program.descendant === true) {
