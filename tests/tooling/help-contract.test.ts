@@ -9,6 +9,7 @@ import {
   ACTION_CONTRACTS,
   SESSION_CONTRACTS,
   TOOL_ACTIONS,
+  TOOL_NAMES,
 } from "../../skills/dispatch/scripts/toolkit/contracts.ts";
 import type { ActionContract } from "../../skills/dispatch/scripts/toolkit/contracts.ts";
 import { DELIVERY_REASONS } from "../../skills/dispatch/scripts/toolkit/delivery-gates.ts";
@@ -30,6 +31,8 @@ import {
   splitRow,
 } from "../../skills/dispatch/scripts/toolkit/domain/markdown-structure.ts";
 import { RULINGS } from "../../skills/dispatch/scripts/toolkit/domain/severity.ts";
+import { USAGE } from "../../skills/dispatch/scripts/toolkit/domain/tool-actions.ts";
+import type { ActionName } from "../../skills/dispatch/scripts/toolkit/domain/tool-actions.ts";
 import {
   CONTRACTS,
   KINDS,
@@ -37,8 +40,15 @@ import {
 } from "../../skills/dispatch/scripts/toolkit/records.ts";
 import type { RecordSchema } from "../../skills/dispatch/scripts/toolkit/records.ts";
 import { RESUME_ROUTES } from "../../skills/dispatch/scripts/toolkit/resume.ts";
+import {
+  argumentsOf,
+  callFaults,
+  flagFaults,
+} from "../helpers/command-forms.ts";
+import { expectEntry } from "../helpers/entry-call.ts";
 import { defined } from "../helpers/guards.ts";
-import { readOverlay, scanTree } from "../integration/scan.ts";
+import { sessionFixture } from "../helpers/session-world.ts";
+import { markdownFiles, readOverlay, scanTree } from "../integration/scan.ts";
 
 const readReference = (name: string) =>
   readOverlay(`skills/dispatch/references/${name}`);
@@ -401,6 +411,162 @@ test("the design route table states each route as the toolkit returns it, and ea
       !explained.has(route.action)
         ? [`${reason}: ${route.action}`]
         : []
+    ),
+    []
+  );
+});
+
+/** The first line of each section that the refusal's suggestions name. */
+const suggestedSections = (summary: string) =>
+  defined(/did you mean (?<names>.+)\?$/u.exec(summary)?.groups?.["names"])
+    .split(/, | or /u)
+    .map((name) => sectionOf(name).split("\n", 1)[0] ?? "");
+
+const headingRefusal = async (...words: string[]) => {
+  const { deps } = sessionFixture({ memory: true });
+  const refused = await expectEntry(deps, 1, ["help", ...words]);
+
+  assert.equal(refused.reason, "usage");
+
+  return refused.summary;
+};
+
+test("an unknown help heading that is part of real headings suggests them, at most three", async () => {
+  assert.match(
+    await headingRefusal("verification"),
+    /did you mean verification re-check\?$/u
+  );
+
+  // Several headings hold the word; each suggestion is a section that help prints.
+  const several = suggestedSections(await headingRefusal("recovery"));
+
+  assert.equal(several.length, 2);
+  assert.ok(several.every((title) => title.endsWith("recovery")));
+  assert.equal(suggestedSections(await headingRefusal("run")).length, 3);
+
+  assert.match(await headingRefusal("no", "such"), /"no such"; tools: /u);
+});
+
+/** Every shipped guide but the toolkit reference, which the usage lines generate. */
+const GUIDES = [
+  "skills/dispatch/SKILL.md",
+  ...markdownFiles("skills/dispatch/references").filter(
+    (file) => !file.endsWith("/toolkit.md")
+  ),
+  ...markdownFiles("skills").filter((file) =>
+    /^skills\/dispatch-[^/]+\/SKILL\.md$/u.test(file)
+  ),
+];
+
+/** The code spans and fenced lines of a guide. */
+const codeOf = (markdown: string) => {
+  const code: string[] = [];
+  let fence = "";
+
+  for (const line of markdown.split("\n")) {
+    const marker = /^\s*(?<marker>`{3,}|~{3,})/u.exec(line)?.groups?.["marker"];
+
+    if (fence === "" && marker !== undefined) {
+      fence = marker;
+    } else if (marker?.startsWith(fence) === true && line.trim() === marker) {
+      fence = "";
+    } else if (fence === "") {
+      code.push(...spans(line));
+    } else {
+      code.push(line.trim());
+    }
+  }
+
+  return code;
+};
+
+const SHOWN = new RegExp(
+  String.raw`^(?:node (?:\S*dispatch\.ts|"\{\{cliPath\}\}") )?(?<name>help|${Object.keys(USAGE).join("|")})(?!\S)(?<rest>.*)$`,
+  "u"
+);
+
+const NO_FAULTS: readonly string[] = [];
+const NOTHING = { kind: "none", faults: NO_FAULTS } as const;
+
+/** What a piece of code shows: a help topic, a call, or a mention of options; nothing for other code and for a bare action name. */
+const shownIn = (code: string) => {
+  const { name, rest = "" } = SHOWN.exec(code)?.groups ?? {};
+
+  if (name === undefined) {
+    return NOTHING;
+  }
+
+  if (name === "help") {
+    return { kind: "help", faults: helpFaults(rest.trim()) } as const;
+  }
+
+  const argv = argumentsOf(rest);
+
+  if (argv.length === 0) {
+    return NOTHING;
+  }
+
+  // Options alone, or `...` in place of arguments, show no whole call.
+  return argv.includes("...") || argv.every((arg) => arg.startsWith("--"))
+    ? ({ kind: "mention", faults: flagFaults(code) } as const)
+    : ({
+        kind: "call",
+        // SAFETY: `SHOWN` matches `help` or a key of `USAGE`.
+        // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- a match cannot narrow the name.
+        faults: callFaults(name as ActionName, argv),
+      } as const);
+};
+
+/** A topic with a placeholder names no one section. */
+const helpFaults = (topic: string) =>
+  topic === "" ||
+  topic.includes("<") ||
+  topic === "call table" ||
+  TOOL_NAMES.includes(topic) ||
+  helpSection(toolkitText(), topic) !== null
+    ? []
+    : [`no help section for ${topic}`];
+
+test("the toolkit accepts every call and help topic that a shipped guide shows", () => {
+  const shown = GUIDES.flatMap((file) =>
+    codeOf(readOverlay(file)).flatMap((code) => {
+      const found = shownIn(code);
+
+      return found.kind === "none"
+        ? []
+        : [{ ...found, at: `${file}: ${code}` }];
+    })
+  );
+
+  for (const kind of ["call", "help", "mention"]) {
+    assert.ok(
+      shown.some((entry) => entry.kind === kind),
+      `no ${kind} found`
+    );
+  }
+
+  assert.deepEqual(
+    shown.flatMap(({ at, faults }) => faults.map((fault) => `${at}: ${fault}`)),
+    []
+  );
+});
+
+test("the guide check rejects a call, mention or help topic that the toolkit would refuse", () => {
+  const planted = {
+    "wrong option": "worktree abandon <task> --cause <reason>",
+    "wrong option in a template call":
+      'node "{{cliPath}}" lint run "{{outputPath}}" --cause <reason>',
+    "missing value": "worktree abandon <task> --reason",
+    "stray argument": "worktree close now --reason <reason>",
+    "missing required option": "session reactivate --session-dir <session>",
+    "missing positional": "worktree abandon --reason <reason>",
+    "mention of a foreign option": "worktree land --no-reuse --open",
+    "unknown help topic": "help no such topic",
+  };
+
+  assert.deepEqual(
+    Object.entries(planted).flatMap(([fault, code]) =>
+      shownIn(code).faults.length > 0 ? [] : [fault]
     ),
     []
   );

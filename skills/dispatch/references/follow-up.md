@@ -4,7 +4,7 @@ A follow-up is one more change to work that already landed. It lands as its own 
 
 ## Take the request
 
-Take this conversation's session, else find it with `session list`, and run `session reactivate`. Then choose by the request:
+Take this conversation's session, else find it with `session list`, and run `session reactivate --session-dir <session> --host <platform>`. Then choose by the request:
 
 - **A change within the approved scope:** run `worktree reopen` before any edit. The request is the approval, the commit included, so ask for no other.
 - **A changed requirement or settled decision:** reopen first, because `worktree drop` restores the files as they were at the reopening. Then, before the code, update the spec with the user's words, and the plan criteria that it makes wrong, under the [revision protocol](spec-stage.md#revision-protocol). The request is the quote for the new `confirm` and `approval`; ask only where it can be read in more than one way.

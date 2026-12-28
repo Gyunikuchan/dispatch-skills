@@ -96,7 +96,7 @@ const boundedHint = (
 };
 
 const EXPLORER_CALL =
-  'help brief explorer — brief explorer --objective "<objective>" --questions "<questions>" --output-path <path> --session <session>';
+  'brief explorer --objective "<objective>" --questions "<questions>" --output-path <path> --session <session>';
 
 const SCOPE_ROUND = `Scope Round map — wait for it, update it if the reply changed the spec; launch only if none started — ${EXPLORER_CALL}`;
 const GROUND = `Ground — ${EXPLORER_CALL}`;
@@ -157,8 +157,8 @@ const completedReviewHint = (
     const hint = boundedHint(
       (file) =>
         stepBack
-          ? `Record step-back — help ruling — fill every ruling ${FIX_VALUES} and the step-back ruling, then ledger append ${file} --session <session>`
-          : `Adjudicate findings — help ruling — fill every ruling ${FIX_VALUES}, then ledger append ${file} --session <session>`,
+          ? `Record step-back — fill every ruling ${FIX_VALUES} and the step-back ruling, then ledger append ${file} --session <session>`
+          : `Adjudicate findings — fill every ruling ${FIX_VALUES}, then ledger append ${file} --session <session>`,
       rulingsFile,
       "<rulingsFile>",
       HINT_MAX_BYTES - reserve
@@ -170,7 +170,7 @@ const completedReviewHint = (
   // NOTE: the owed round is behind this one, so no lite brief can address it; a clean round has no findings hint to keep.
   if (owed !== undefined) {
     return formatHint(
-      `Fix-review-lite owed — help brief fix-review-lite — skip a text-only round: brief fix-review-lite --skip --reason "<reason>" --session <session>; owed ${owed.review} round ${owed.round}`
+      `Fix-review-lite owed — skip a text-only round: brief fix-review-lite --skip --reason "<reason>" --session <session>; owed ${owed.review} round ${owed.round}`
     );
   }
 
@@ -230,7 +230,7 @@ const bindOffer = ({
 
   if (
     (kind !== "plan" && kind !== "design") ||
-    errors.length + warnings.length > 0 ||
+    errors.length > 0 ||
     (bound?.plan ?? bound?.[kind]) !== undefined
   ) {
     // oxlint-disable-next-line unicorn/no-useless-undefined -- explicit undefined keeps consistent-return satisfied.
@@ -251,7 +251,7 @@ const bindOffer = ({
     confirmGate(fold, currentHashes(root, { spec }).spec).allowed
     ? offer(
         fold,
-        "Bind — save record to a file, then ledger append <file> --session <session>",
+        `Bind — ${warnings.length > 0 ? "weigh the warnings, then " : ""}save record to a file, then ledger append <file> --session <session>`,
         {
           kind: "bind",
           by: "orchestrator",
@@ -391,6 +391,9 @@ const startsScopeRound = (fold: Fold) => {
 
   return last?.kind === "confirm" && !binding(fold);
 };
+
+export const verifierBriefHint: HintRule = () =>
+  "Close the cycle — after the lead returns, fill head, reason and open (accepted unfixed issue IDs, else []) in value.record, add its later claims files to claims, save it, then ledger append <file> --session <session>";
 
 export const lintRunHint: HintRule<typeof lintRun> = (view) => {
   const step = "confirm" in view.value ? view.value.confirm : undefined;

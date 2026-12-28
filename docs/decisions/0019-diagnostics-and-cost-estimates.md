@@ -2,7 +2,7 @@
 
 - **Status**: Accepted
 - **Date**: 2026-11-15
-- **Updated**: 2026-12-28
+- **Updated**: 2026-12-29
 - **Audience**: Maintainers
 - **Absorbs**: ADR 0020 (diagnostics.json)
 
@@ -101,6 +101,18 @@ Maintainers tune routing (cheaper explorer, utility and writer models) for effic
 - **Applied twice:** The sanitizer applies the same rule on read, so a hand-edited capture cannot carry other text.
 - **Rejected: a blocklist.** It needs token boundaries that refusal text does not give.
 - **Where it shows:** Only the repeated-refusal finding quotes messages.
+
+### Comparing runs after a cost change
+
+- **Why:** A cost change is judged by the next runs against a fixed baseline, because total cost alone proves nothing: run sizes differ too much.
+- **Baseline:** 11 `implement` runs of 2026-12-27 and 2026-12-28, USD at list price. Total 232.60 (stage rows are rounded and sum to 232.62). By stage: spec 54.29, plan 20.91, plan review 40.59, implementation 60.57, code review 33.23, lite review 6.07, verification 12.46, walkthrough 3.62, delivery 0.88. Refused toolkit calls 77, `help` lookups 184, compactions 33. Accepted findings: plan review 75 in 18 rounds, code review 19 in 13 rounds. Changes after delivery 0.
+- **Measures and how to compute each:**
+  - Cost by stage and accepted findings by round: from `diagnostics.json`.
+  - Refused calls: toolkit replies with `ok: false` in the host transcript.
+  - `help` lookups: toolkit `help` commands in the host transcript, because `help` runs without a session and leaves no record.
+  - Late defects: changes made after delivery that repair the delivered work.
+- **Recording:** The five compared runs need diagnostics on, or reports rendered later with it on, because a render with it off writes nothing.
+- **Revert rule:** Compare the next five `implement` runs per run and per stage. Fewer accepted findings or more late defects reverts the change responsible; a lower total cost alone does not prove the change.
 
 ## Consequences
 

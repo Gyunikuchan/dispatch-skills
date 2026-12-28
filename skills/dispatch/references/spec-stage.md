@@ -14,7 +14,7 @@ Confirm new-spec intent first ([spec authoring](spec-authoring.md#resolve-and-au
 - Writers wait until review settles.
 - Approval covers the shown version plus later non-intent edits: their edit records carry it to the new hash, so append no new tuple. Report accepted review fixes as [ruling reports](decision-frame.md#ruling-report) without waiting. Any other edit needs fresh approval.
 - Record a design-only approval, never inside a plan's tuple, before seeding any increment session, so that increment plans start from an approved design.
-- The user approves each plan, unless they opt into `approval.data.allIncrements: true` with a quote at design approval, for plan approvals only. The orchestrator then records each child plan's tuple as `by: "orchestrator"` with `delegatedFrom` and that quote, once the plan lints clean, no escalation is open and plan review settles (`help approval` defines both fields).
+- The user approves each plan, unless they opt into `approval.data.allIncrements: true` with a quote at design approval, for plan approvals only. The orchestrator then records each child plan's tuple as `by: "orchestrator"` with `delegatedFrom` and that quote, once the plan lints clean, no escalation is open and plan review settles.
 
 ## Run level
 
@@ -24,7 +24,7 @@ Raise the ledger level, up to `high`, when the work shows more complexity. Never
 
 ## Artifact lifecycle
 
-Use for a design or plan. Run `lint run` on it and fix errors, then append its `bind` record and weigh `lintWarnings`. Set the [run level](#run-level), then run `review run` against the governing spec; adjudicate findings under [adjudication](review-rules.md#adjudicate), fix accepted ones, and revise under the [revision protocol](#revision-protocol) until the review settles. End with the reviewed artifact and unresolved concerns, presenting any approval through the [approval frame](decision-frame.md#plan-or-design-approval).
+Use for a design or plan. Run `lint run` on it and fix errors, then append its `bind` record and weigh `lintWarnings`. Set the [run level](#run-level), then run `review run <artifact>` against the governing spec; adjudicate findings under [adjudication](review-rules.md#adjudicate), fix accepted ones, and revise under the [revision protocol](#revision-protocol) until the review settles. End with the reviewed artifact and unresolved concerns, presenting any approval through the [approval frame](decision-frame.md#plan-or-design-approval).
 
 ## Readers and document layers
 
@@ -36,10 +36,10 @@ Authors and reviewers read the whole governing spec; writers read what their bri
 
 ## Revision protocol
 
-An intent edit is a [user gate](decision-frame.md#user-gate-boundaries): record the user's quote in the spec, a new `confirm` and, where applicable, a new approval tuple. For a revision before the first bind, or a refused edit, see `help edit`.
+An intent edit is a [user gate](decision-frame.md#user-gate-boundaries): record the user's quote in the spec, a new `confirm` and, where applicable, a new approval tuple. For a revision before the first bind, see `help edit`.
 
 - A revision of a reviewed plan or design, a user-requested one included, gets the [edit checks](review-rules.md#fix) first.
 - Bind the spec or design before you record design revisions; when a plan exists, bind the complete spec, plan and design set.
-- Edit canonical artifacts in place. Record each revision of a bound artifact with `lint run <artifact> --edit <fields.json>`: `class` (`non-intent`, `intent`, `dependency` or `discard`), `affects` (task IDs), `rationale` (names each accepted finding that it fixes) and `diffRef`. Dropped scope is `intent`; `discard` throws away accepted work.
+- Edit canonical artifacts in place. Record each revision of a bound artifact with `lint run <artifact> --edit <fields.json>`: `class` (`non-intent`, `intent`, `dependency` or `discard`), `affects` (task IDs), `rationale` (names each accepted finding that it fixes) and `diffRef` (text that locates the change). Dropped scope is `intent`; `discard` throws away accepted work.
 - A confirmed standalone spec revision that no bound edit chain can record uses the fallback of `help note`, which grants no edit or approval authority.
 - Preserve candidates, live handles, evidence and review history, and update dependent intent references and verification obligations before next use.

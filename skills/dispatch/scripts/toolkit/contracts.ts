@@ -37,6 +37,7 @@ import {
   lintRunHint,
   reportCompleteHint,
   reviewRunHint,
+  verifierBriefHint,
   worktreeCreateHint,
   worktreeDeliverHint,
   worktreeDropHint,
@@ -261,6 +262,7 @@ export const ACTION_CONTRACTS = {
   "brief verifier": {
     onHost: true,
     handler: renderVerifierBrief,
+    hint: verifierBriefHint,
   },
   "ledger append": {
     handler: ledgerAppend,
@@ -349,8 +351,12 @@ export const TOOL_NAMES: readonly string[] = [
   ...new Set(ALL_ACTIONS.map((name) => name.split(" ", 1)[0] ?? "")),
 ];
 
-/** The refusal for an unknown action or help heading: one suggestion that is not run, else the names of its group, else the tools (and record kinds for a heading). */
-export const unknownName = (noun: "action" | "help heading", given: string) => {
+/** The refusal for an unknown action or help heading: one suggestion that is not run, else the `headings` that hold every given word, else the names of its group, else the tools (and record kinds for a heading). */
+export const unknownName = (
+  noun: "action" | "help heading",
+  given: string,
+  headings: readonly string[] = []
+) => {
   const clipped = clipBytes(given, 64);
   const isHeading = noun === "help heading";
   const shown = isHeading ? `"${clipped}"` : clipped;
@@ -364,6 +370,23 @@ export const unknownName = (noun: "action" | "help heading", given: string) => {
 
   if (match !== undefined) {
     return `${head}; did you mean ${match}?`;
+  }
+
+  const words = given.toLowerCase().split(/\s+/u).filter(Boolean);
+
+  const holding =
+    words.length === 0
+      ? []
+      : headings
+          .filter((heading) => {
+            const held = new Set(heading.toLowerCase().split(/\s+/u));
+
+            return words.every((word) => held.has(word));
+          })
+          .slice(0, 3);
+
+  if (holding.length > 0) {
+    return `${head}; did you mean ${alternatives(holding, "or")}?`;
   }
 
   const [tool = ""] = given.split(" ", 1);

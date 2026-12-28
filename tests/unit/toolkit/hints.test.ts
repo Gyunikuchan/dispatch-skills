@@ -4,16 +4,13 @@ import path from "node:path";
 import { describe, test } from "node:test";
 
 import { readConfig } from "../../../skills/dispatch/scripts/lib/config.ts";
+import { isRecord } from "../../../skills/dispatch/scripts/lib/json.ts";
 import type { JsonObject } from "../../../skills/dispatch/scripts/lib/json.ts";
 import { writeDb } from "../../../skills/dispatch/scripts/lib/session-db.ts";
 import { readManifest } from "../../../skills/dispatch/scripts/lib/session.ts";
 import type { Manifest } from "../../../skills/dispatch/scripts/lib/session.ts";
 import { artifactHash } from "../../../skills/dispatch/scripts/toolkit/artifacts.ts";
 import { actionContract } from "../../../skills/dispatch/scripts/toolkit/contracts.ts";
-import {
-  OPTIONS,
-  USAGE,
-} from "../../../skills/dispatch/scripts/toolkit/domain/tool-actions.ts";
 import {
   HINT_MAX_BYTES,
   sessionInitHint,
@@ -31,7 +28,10 @@ import {
   taskSection,
   loadPlan,
 } from "../../../skills/dispatch/scripts/toolkit/plan-view.ts";
-import { binding } from "../../../skills/dispatch/scripts/toolkit/records.ts";
+import {
+  binding,
+  validateRecord,
+} from "../../../skills/dispatch/scripts/toolkit/records.ts";
 import type {
   Hashes,
   LedgerRecord,
@@ -43,8 +43,10 @@ import {
   planOf,
   traceability,
 } from "../../helpers/artifacts.ts";
+import { flagFaults } from "../../helpers/command-forms.ts";
 import { defined } from "../../helpers/guards.ts";
 import {
+  INTEGRATION_PATH,
   openedIntegration,
   recordLevel,
   launchedWriter,
@@ -127,29 +129,9 @@ const NO_MANIFEST: Manifest = {
   createdAt: "2026-01-01T00:00:00.000Z",
 };
 
-const COMMAND_PARTS = new RegExp(
-  `${Object.keys(USAGE).join("|")}|--[a-z][a-z-]*`,
-  "gu"
-);
-
-const ACCEPTED = new Set(
-  OPTIONS.map(({ action, flag }) => `${action} --${flag}`)
-);
-
 /** An agent sends a hint's command as it stands, so the grammar must accept each flag. */
 const assertAcceptedFlags = (hint = "") => {
-  let action = "";
-
-  for (const [part] of hint.matchAll(COMMAND_PARTS)) {
-    if (part.startsWith("--")) {
-      assert.ok(
-        ACCEPTED.has(`${action} ${part}`),
-        `"${action}" does not accept ${part}: ${hint}`
-      );
-    } else {
-      action = part;
-    }
-  }
+  assert.deepEqual(flagFaults(hint), [], hint);
 };
 
 /** The hint text of a reply that may also carry a record. */
@@ -257,7 +239,7 @@ describe("stepHint review run rows", () => {
         stepBackDue: true,
         rulingsFile: RULINGS_FILE,
       }),
-      `Record step-back — help ruling — fill every ruling (${FIX_VALUES}) and the step-back ruling, then ledger append ${RULINGS_FILE} --session <session>`
+      `Record step-back — fill every ruling (${FIX_VALUES}) and the step-back ruling, then ledger append ${RULINGS_FILE} --session <session>`
     );
     assert.equal(
       reviewHint(planBind, {
@@ -265,14 +247,14 @@ describe("stepHint review run rows", () => {
         stepBackDue: true,
         rulingsFile: RULINGS_FILE,
       }),
-      `Record step-back — help ruling — fill every ruling (${FIX_VALUES}) and the step-back ruling, then ledger append ${RULINGS_FILE} --session <session>`
+      `Record step-back — fill every ruling (${FIX_VALUES}) and the step-back ruling, then ledger append ${RULINGS_FILE} --session <session>`
     );
     assert.equal(
       reviewHint(designBind, {
         findingsCount: 3,
         rulingsFile: RULINGS_FILE,
       }),
-      `Adjudicate findings — help ruling — fill every ruling (${FIX_VALUES}), then ledger append ${RULINGS_FILE} --session <session>`
+      `Adjudicate findings — fill every ruling (${FIX_VALUES}), then ledger append ${RULINGS_FILE} --session <session>`
     );
   });
 
@@ -315,7 +297,7 @@ describe("stepHint review run rows", () => {
 
       assert.equal(
         hint,
-        `Fix-review-lite owed — help brief fix-review-lite — skip a text-only round: brief fix-review-lite --skip --reason "<reason>" --session <session>; owed ${review} round 12`
+        `Fix-review-lite owed — skip a text-only round: brief fix-review-lite --skip --reason "<reason>" --session <session>; owed ${review} round 12`
       );
       assert.ok(isBounded(hint));
     }
@@ -332,34 +314,36 @@ describe("stepHint review run rows", () => {
           findingsCount: 2,
           rulingsFile: "rulings.json",
         }),
-        `Adjudicate findings — help ruling — fill every ruling (${FIX_VALUES}), then ledger append rulings.json --session <session>${OWED_NOTE}${shown} round 1`
+        `Adjudicate findings — fill every ruling (${FIX_VALUES}), then ledger append rulings.json --session <session>${OWED_NOTE}${shown} round 1`
       );
     }
   });
 
+  const LONG_RULINGS = `.state/reviews/${"x".repeat(60)}/round-1/rulings.json`;
+
   for (const [name, value, review, file] of [
     [
       "a long rulings path gives way before the owed round",
-      { findingsCount: 2, rulingsFile: RULINGS_FILE },
+      { findingsCount: 2, rulingsFile: LONG_RULINGS },
       "plan-work.plan",
       "<rulingsFile>",
     ],
     [
       "a long review name is clipped after its first letters",
-      { findingsCount: 2, rulingsFile: RULINGS_FILE },
+      { findingsCount: 2, rulingsFile: LONG_RULINGS },
       "plan-".padEnd(300, "x"),
       "<rulingsFile>",
     ],
     [
       "the longer step-back text clips the review name too",
-      { stepBackDue: true, rulingsFile: RULINGS_FILE },
+      { stepBackDue: true, rulingsFile: LONG_RULINGS },
       "plan-".padEnd(300, "x"),
       "<rulingsFile>",
     ],
     [
       "a short rulings path stays and the review name is clipped",
       { findingsCount: 2, rulingsFile: "rulings.json" },
-      "plan-".padEnd(41, "x"),
+      "plan-".padEnd(80, "x"),
       "rulings.json",
     ],
   ] as const) {
@@ -427,7 +411,7 @@ describe("stepHint review run rows", () => {
   });
 
   test("a rulings path that overflows the hint bound or holds unsafe characters falls back to the placeholder", () => {
-    const expected = `Adjudicate findings — help ruling — fill every ruling (${FIX_VALUES}), then ledger append <rulingsFile> --session <session>`;
+    const expected = `Adjudicate findings — fill every ruling (${FIX_VALUES}), then ledger append <rulingsFile> --session <session>`;
 
     for (const rulingsFile of [
       `.state/reviews/${"x".repeat(240)}/round-1/rulings.json`,
@@ -1072,7 +1056,7 @@ describe("stepHint state machine and router hint envelope", () => {
 
 describe("stepHint intake, approval, worktree and delivery rows", () => {
   const SCOPE_ROUND =
-    'Scope Round map — wait for it, update it if the reply changed the spec; launch only if none started — help brief explorer — brief explorer --objective "<objective>" --questions "<questions>" --output-path <path> --session <session>';
+    'Scope Round map — wait for it, update it if the reply changed the spec; launch only if none started — brief explorer --objective "<objective>" --questions "<questions>" --output-path <path> --session <session>';
 
   const confirm = rec(
     1,
@@ -1353,7 +1337,7 @@ describe("sessionInitHint", () => {
   test("a new session hints at grounding and a reused one at resume", () => {
     assert.equal(
       sessionInitHint(false),
-      'Ground — help brief explorer — brief explorer --objective "<objective>" --questions "<questions>" --output-path <path> --session <session>'
+      'Ground — brief explorer --objective "<objective>" --questions "<questions>" --output-path <path> --session <session>'
     );
     assert.equal(
       sessionInitHint(true),
@@ -1538,6 +1522,32 @@ describe("records on the plan route", () => {
       "d",
     ]);
     await route.send({ ...approval, quote: "Approved" });
+  });
+
+  test("a plan with warnings gets the bind record and is told to weigh them; one with errors gets none", async () => {
+    const route = await planRoute();
+    await route.confirm();
+
+    const linted = (errors: string[], warnings: string[]) =>
+      replyOf({
+        phases: {},
+        fold: foldLedger(route.session),
+        current: route.hashes(),
+        action: "lint run",
+        args: [route.plan],
+        session: route.session,
+        manifest: readManifest(route.session),
+        result: okResult({ kind: "plan", errors, warnings }),
+      });
+
+    const warned = linted([], ["L1 code: message"]);
+
+    assert.ok(typeof warned === "object");
+    assert.equal(warned.record.kind, "bind");
+    assert.match(warned.hint, /weigh the warnings/u);
+    assert.ok(isBounded(warned.hint), warned.hint);
+    assert.doesNotMatch(textOf(linted([], [])) ?? "", /warnings/u);
+    assert.equal(linted(["L1 code: message"], []), undefined);
   });
 
   test("a design gets a bind record; an unconfirmed spec and a bound plan get none", async () => {
@@ -1781,5 +1791,158 @@ describe("level-change coding hint", () => {
       await append("high"),
       "Coding tier at high — launch: model w3, effort high, else w4"
     );
+  });
+});
+
+/** A session with a spec, and the verifier brief of one checkout with the record that its reply hands over. */
+const verifierRoute = () => {
+  const f = sessionFixture({ memory: true });
+  f.artifact("work.spec.md", cleanSpec());
+
+  const write = (relative: string, text: string) => {
+    const file = path.join(f.session, relative);
+
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, text);
+  };
+
+  const render = async (checkoutPath: string, ...flags: string[]) => {
+    const { output } = await expectCall(f, 0, [
+      "brief",
+      "verifier",
+      "--checkout-path",
+      checkoutPath,
+      "--base",
+      COMMIT_A,
+      "--spec-path",
+      path.join(f.root, "work.spec.md"),
+      "--host",
+      "codex",
+      ...flags,
+    ]);
+
+    const { value } = output;
+
+    assert.ok(isRecord(value) && isRecord(value["record"]));
+
+    const { record } = value;
+    const { data } = record;
+    const hint = defined(output.hint);
+
+    assert.ok(isBounded(hint), hint);
+    assertAcceptedFlags(hint);
+
+    assert.ok(isRecord(data));
+
+    return { ...record, data };
+  };
+
+  return { ...f, write, render };
+};
+
+const filled = <Data extends object>(data: Data) => ({
+  ...data,
+  head: COMMIT_A,
+  reason: "Verified",
+  open: [],
+});
+
+describe("the verification record of a verifier brief", () => {
+  test("is refused as handed over, and accepted once its empty fields are filled", async () => {
+    const route = verifierRoute();
+    const record = await route.render(route.root, "--cycle", "1");
+
+    assert.equal("key" in record, false);
+    assert.deepEqual(record.data, {
+      phase: "verification",
+      cycle: 1,
+      head: "",
+      reason: "",
+      open: [""],
+      report: "verification/1/report.txt",
+      claims: ["verification/1/claims.json"],
+      spec: "work.spec.md",
+      target: "other",
+    });
+    assert.throws(() => validateRecord(record), { reason: "invalid-record" });
+
+    const data = filled(record.data);
+
+    // The issues stay to be ruled although every other field is filled.
+    assert.throws(
+      () => validateRecord({ ...record, data: { ...data, open: [""] } }),
+      {
+        reason: "invalid-record",
+      }
+    );
+    route.write("verification/1/report.txt", "Report");
+    route.write("verification/1/claims.json", JSON.stringify({ rows: [] }));
+    await expectCall(route, 0, [
+      "ledger",
+      "append",
+      "--json",
+      JSON.stringify({ ...record, data }),
+    ]);
+  });
+
+  test("after a lost lead, names the earlier unrecorded claims file before the assigned one", async () => {
+    const route = verifierRoute();
+    await route.render(route.root, "--cycle", "1");
+    route.write("verification/1/claims.json", JSON.stringify({ rows: [] }));
+
+    const { data } = await route.render(route.root, "--cycle", "1");
+
+    assert.deepEqual(data["claims"], [
+      "verification/1/claims.json",
+      "verification/1/claims-2.json",
+    ]);
+    assert.equal(data["report"], "verification/1/report-2.txt");
+  });
+
+  test("of a re-check gives the late fixes, and names another checkout than the open integration's as other", async () => {
+    const route = verifierRoute();
+    const checkout = path.join(route.session, INTEGRATION_PATH);
+
+    fs.mkdirSync(checkout, { recursive: true });
+
+    for (const [by, data] of [
+      ["tool", openedIntegration(route.root, COMMIT_A)],
+      [
+        "orchestrator",
+        {
+          phase: "verification",
+          cycle: 1,
+          outcome: "no-op",
+          head: COMMIT_A,
+          reason: "Nothing to run",
+          open: [],
+        },
+      ],
+      ["tool", { phase: "fix", commit: COMMIT_B, reason: "Repair" }],
+      [
+        "orchestrator",
+        {
+          phase: "verification-recheck",
+          cycle: 1,
+          head: COMMIT_B,
+          reason: "Late fix",
+        },
+      ],
+    ] as const) {
+      await appendRecords(
+        route.session,
+        { kind: "integrate", by, data },
+        route.deps
+      );
+    }
+
+    const { data: own } = await route.render(checkout);
+
+    assert.deepEqual(own["covers"], [COMMIT_B]);
+    assert.equal(own["target"], undefined);
+
+    const { data: other } = await route.render(route.root);
+
+    assert.equal(other["target"], "other");
   });
 });

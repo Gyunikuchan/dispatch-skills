@@ -8,9 +8,9 @@ Resolve the [governing spec](../spec-stage.md#readers-and-document-layers) and p
 
 1. **Ground and approve**, so that writers build a plan that rests on verified repo facts and that the user accepts.
    - Ground each plan or design that this invocation authors under [phases](../grounding.md#phases).
-   - Bind spec, plan and optional design in the ledger. Binding lints the plan: fix its errors, bind again and weigh `lintWarnings`.
-   - Record the [run level](../spec-stage.md#run-level) of a plan you authored before its first review, because the level sets the roster and cap.
-   - Run plan review when no completed round covers the current spec and plan hashes, or when the user asks. So that the waits overlap, start step 2 in the same turn and, unless [approval](../spec-stage.md#approval) puts review first, ask for approval.
+   - Bind spec, plan and optional design in the ledger: fix `lint run <plan>` errors, `ledger append <file>` the `bind` record it returns and weigh `lintWarnings`.
+   - Record the [run level](../spec-stage.md#run-level) of a plan you authored before its first review (each append returns the next record), because the level sets the roster and cap.
+   - Run plan review (`review run <plan>`) when no completed round covers the current spec and plan hashes, or when the user asks. So that the waits overlap, start step 2 in the same turn and, unless [approval](../spec-stage.md#approval) puts review first, ask for approval.
    - Resolve plan findings and escalations, while the user decides if asked, then append the approval tuple. When a plan-review slot failed, follow [failed-slot coverage](../review-coverage.md#failed-slot-coverage). When no later round reads a fix batch, run a lite review under [check the fix](../review-rules.md#check-the-fix).
 2. **Baseline**, so that a failure that was there before is not blamed on the build.
    - Run `check run`, in the background where the host can. It records the failures: treat them as known, apart from later regressions. If the plan's `Constraints` names a setup command, first run `check run --open` and execute the command in the returned checkout, so that checks test the right dependencies.

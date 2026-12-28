@@ -38,7 +38,8 @@ A recommendation, a run level or a spec that comes before the problem is underst
 [Spec authoring](../../skills/dispatch/references/spec-authoring.md#resolve-and-author) owns the critique, the approach options, `grilling` and the confirmation exchange.
 
 - **Critique after grounding:** It uses verified facts, so premise flaws surface before intent confirmation, not at plan or design review.
-- **Options:** Real options with their costs give the user ideas and sharpen the solution. An alternative appears only when it is materially better, so the critique adds no padding.
+- **Options:** Two or three grounded approaches, simplest viable first, with their costs give the user ideas and sharpen the solution. Two triggers bring them: an ambiguous request (several readings fit) and a real trade-off. Trade-offs alone were the trigger before, and a vague request then reached a spec on one untested approach, so ambiguity was added back. A clear request with one viable approach states that approach and why, with no invented alternative, so the critique adds no padding.
+- **Grilling before options:** When a decision is open, `grilling` is the first action of the critique, before any option is shown or a spec is written, because none of 11 measured runs invoked it while the rule named it last. Options shown first do not count as it.
 - **Few rounds:** Only decisions that grounding cannot answer go to the user. The other calls are stated assumptions, and the closing confirmation adds no separate round trip.
 - **Rejected: the `brainstorming` skill as a whole.** It repeats grounding, writes a foreign spec and hands off to another planning flow. Dispatch adopts its upstream elements as spec-stage rules: approach options with a recommendation, text sketches, question admission, the open why question, the short path, grounded playback and the self-check. `grilling` adds clarification while Dispatch keeps canonical artifact ownership.
 

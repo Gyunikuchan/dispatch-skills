@@ -4,8 +4,8 @@ On-demand guide for re-entry into `implement` or `implement-finish` after interr
 
 ## Re-entry
 
-1. Run `session reactivate`, then `status show --resume` before taking any build or finish step.
-2. Open the governing documents named in `governing` and any session-relative evidence named in that output, then read the changes in each retained worktree, then execute its `action` at the matching workflow stage.
+1. Run `session reactivate --session-dir <session> --host <platform>`, then `status show --resume` before taking any build or finish step.
+2. Read the documents named in `governing` as the [resume rules](../SKILL.md#invocation) set, and any session-relative evidence named in that output, then read the changes in each retained worktree, then execute its `action` at the matching workflow stage.
 
 ## Single-word actions
 

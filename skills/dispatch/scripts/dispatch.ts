@@ -13,7 +13,11 @@ import {
   TOOL_NAMES,
   unknownName,
 } from "./toolkit/contracts.ts";
-import { helpSection } from "./toolkit/domain/markdown-structure.ts";
+import {
+  helpSection,
+  outline,
+  structuralLines,
+} from "./toolkit/domain/markdown-structure.ts";
 import { isToolAction } from "./toolkit/domain/tool-actions.ts";
 import type { ActionRef, CliDeps } from "./toolkit/handler.ts";
 import { nodeDeps } from "./toolkit/node-deps.ts";
@@ -49,7 +53,13 @@ const printHelp = (heading: string, deps: CliDeps) => {
   const section = helpSection(text, key);
 
   if (section === null && !TOOL_NAMES.includes(key)) {
-    return fail(new ToolError("usage", unknownName("help heading", heading)));
+    const headings = outline(structuralLines(text), [2, 3]).map(
+      ({ title }) => title
+    );
+
+    return fail(
+      new ToolError("usage", unknownName("help heading", heading, headings))
+    );
   }
 
   deps.stdout(

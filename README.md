@@ -122,7 +122,7 @@ Then copy `config.sample.jsonc` in the installed `dispatch` folder to `config.lo
 
 Optional extras:
 
-- **[`grilling`](https://github.com/mattpocock/skills)** (recommended): when a plan, design or implementation request leaves decisions open, Dispatch uses this skill to question you, with a recommended answer each time, before it writes the spec. Without it, Dispatch asks once, when you confirm the spec.
+- **[`grilling`](https://github.com/mattpocock/skills)** (recommended): when a plan, design or implementation request leaves decisions open, Dispatch uses this skill to question you, with a recommended answer each time, before it shows options or writes the spec. Without it, Dispatch asks once, when you confirm the spec.
 
   ```bash
   npx skills add mattpocock/skills -s grilling

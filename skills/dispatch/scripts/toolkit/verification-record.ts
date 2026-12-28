@@ -288,6 +288,7 @@ export const unrecordedClaims = (
   );
 
   const documents: ClaimDocument[] = [];
+  const files: string[] = [];
   const warnings: string[] = [];
 
   for (const name of cycleFiles(path.join(session, folder), "claims")) {
@@ -306,13 +307,14 @@ export const unrecordedClaims = (
             warnings
           )
         );
+        files.push(relative);
       } catch (error) {
         warnings.push(`${relative} not carried: ${errorMessage(error)}`);
       }
     }
   }
 
-  return { documents, warnings };
+  return { documents, files, warnings };
 };
 
 const recordReports = (session: string, data: VerificationInput["data"]) => {

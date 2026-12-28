@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 
-import { errorMessage, toPosixPath } from "../lib/fs-ext.ts";
+import { errorMessage, strictlyWithin, toPosixPath } from "../lib/fs-ext.ts";
 import { isPositiveInteger } from "../lib/json.ts";
 import { ToolError } from "../lib/tool-error.ts";
 import {
@@ -18,7 +18,7 @@ import {
 } from "./brief-shared.ts";
 import { readBriefValues, TEXT } from "./brief-values.ts";
 import { assembleTable } from "./claim-table.ts";
-import { containedSessionPath } from "./contained-path.ts";
+import { canonical, containedSessionPath } from "./contained-path.ts";
 import {
   currentTree,
   eligibleEvidence,
@@ -32,6 +32,7 @@ import { writeConcurrency } from "./host-config.ts";
 import {
   currentBase,
   integrationCheckout,
+  integrationClosed,
   integrationRecord,
   openingFixes,
 } from "./integration-state.ts";
@@ -236,6 +237,27 @@ const verifierValues = (
     specPath: take("specPath"),
     cycle: take("cycle", CYCLE),
   };
+};
+
+// SECTION: Verification record
+
+/** The form that the record's `spec` field accepts; a path outside the repository stays as given. */
+const recordedSpec = (repositoryRoot: string, specPath: string) => {
+  const root = canonical(repositoryRoot);
+  const file = canonical(path.resolve(root, specPath));
+
+  return strictlyWithin(root, file)
+    ? toPosixPath(path.relative(root, file))
+    : specPath;
+};
+
+/** A record of any checkout but the open integration's proves nothing about the integration. */
+const isOtherCheckout = (session: string, fold: Fold, checkoutPath: string) => {
+  const open = integrationClosed(fold)
+    ? null
+    : integrationCheckout(session, fold);
+
+  return open === null || canonical(checkoutPath) !== canonical(open);
 };
 
 /** No write may follow a symlink out of the session. */
@@ -449,5 +471,30 @@ export const renderVerifierBrief = async (ctx: HandlerContext) => {
     ctx.deps
   );
 
-  return published;
+  return {
+    ...published,
+    value: {
+      ...published.value,
+      /** It has no `key`, so the ledger derives one and a second append with other data stands. */
+      record: {
+        kind: "integrate",
+        by: "orchestrator",
+        data: {
+          phase: "verification",
+          cycle,
+          report: `${cycleRel}/${reportName(run)}`,
+          claims: [...unrecorded.files, `${cycleRel}/${claimsName(run)}`],
+          spec: recordedSpec(ctx.manifest.repositoryRoot, values.specPath),
+          ...(covered.length > 0 && { covers: covered }),
+          ...(isOtherCheckout(ctx.session, fold, values.checkoutPath) && {
+            target: "other",
+          }),
+          head: "",
+          reason: "",
+          // An empty issue ID is refused, so no proof is recorded before the issues are ruled.
+          open: [""],
+        },
+      },
+    },
+  };
 };
