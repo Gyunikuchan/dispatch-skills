@@ -5,13 +5,13 @@ import { boundedKeyOf, boundModels, foldRows, OTHER_KEY } from "./bands.ts";
 import { ACTIVITY_KEYS, usageKey } from "./counters.ts";
 import type { Activity, DiagnosticModelUsage } from "./counters.ts";
 import {
+  actorIdOf,
   foldResponses,
   labelActors,
   mergeEvidence,
   MAX_RESPONSE_AGENTS,
   activitySum,
 } from "./folds.ts";
-import { MAX_ACTUAL_MODELS } from "./launch-usage.ts";
 import type {
   DelegateResponse,
   DelegateQuery,
@@ -34,7 +34,7 @@ const actorUsages = (
   const aliases = labelActors(rows, MAX_RESPONSE_AGENTS, () => {
     serial += 1;
 
-    return `actor-${serial}`;
+    return actorIdOf(serial);
   });
 
   const groups = new Map<string, ModelCall[]>();
@@ -318,9 +318,7 @@ export const readDelegateSession = (query: DelegateQuery): SessionRead => {
       ...activity,
       ...(surchargedCalls !== undefined && { surchargedCalls }),
       models,
-      ...(actualModels.length > 0 && {
-        actualModels: actualModels.slice(0, MAX_ACTUAL_MODELS),
-      }),
+      ...(actualModels.length > 0 && { actualModels }),
       actualEffort,
       ...(evidence && { evidence, actors: actorUsages(rows, models) }),
     },

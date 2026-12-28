@@ -1,5 +1,5 @@
 import { reasoningApart } from "../../lib/platform-registry.ts";
-import { addCounters, tokenTotal } from "../../lib/usage/counters.ts";
+import { sumCounters, tokenTotal } from "../../lib/usage/counters.ts";
 import type {
   Counters,
   DiagnosticModelUsage,
@@ -43,17 +43,13 @@ export interface UsageSample {
   platform: string | null | undefined;
 }
 
-const totalsOf = (samples: readonly UsageSample[]) => {
-  const acc: DiagnosticModelUsage = { input: 0, output: 0 };
-  let all = 0;
-
-  for (const s of samples) {
-    addCounters(acc, s.usage);
-    all += billedTokens(s.usage, s.platform);
-  }
-
-  return { ...acc, all };
-};
-
 export const totals = (samples: readonly UsageSample[]) =>
-  samples.length > 0 ? totalsOf(samples) : undefined;
+  samples.length > 0
+    ? {
+        ...sumCounters(samples.map(({ usage }) => usage)),
+        all: samples.reduce(
+          (all, { usage, platform }) => all + billedTokens(usage, platform),
+          0
+        ),
+      }
+    : undefined;

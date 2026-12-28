@@ -1802,7 +1802,7 @@ test("covers moves an earlier late-fix ruling to unmatched and a later append re
   });
 });
 
-test("late-fix ruling warns for an unknown commit or a value other than unaffected and moves no proof", async () => {
+test("late-fix ruling warns for an unknown commit, refuses a value other than unaffected and moves no proof", async () => {
   await withFixture(async (f) => {
     await appendOpened(f);
     await appendCycle(f, 1, "proved");
@@ -1821,9 +1821,10 @@ test("late-fix ruling warns for an unknown commit or a value other than unaffect
       await rulingWarnings(f, `late-fix:${FIX_B}`, "unaffected"),
       [`late-fix subject late-fix:${FIX_B} matches no late fix`]
     );
-    assert.deepEqual(await rulingWarnings(f, `late-fix:${FIX_A}`, "rejected"), [
-      `late-fix ruling rejected on late-fix:${FIX_A} is not unaffected`,
-    ]);
+    await assert.rejects(appendRuling(f, `late-fix:${FIX_A}`, "rejected"), {
+      reason: "invalid-record",
+      message: /data\.ruling/u,
+    });
     assert.equal(proof(), before);
   });
 });

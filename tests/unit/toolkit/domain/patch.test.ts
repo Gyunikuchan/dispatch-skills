@@ -32,13 +32,15 @@ const patch = [
   "@@ -0,0 +1 @@",
   "+plain",
   "\\ No newline at end of file",
+  "diff --git a/tab.png b/tab.png",
+  "Binary files a/tab.png and b/tab.png differ",
   "",
 ].join("\n");
 
 test("each file of a patch keeps its hunks, a type change both sections, and each row its line numbers", () => {
   const files = patchFiles(patch);
 
-  assert.equal(files.length, 2);
+  assert.equal(files.length, 3);
   assert.deepEqual(
     files.map((hunks) => hunks.flatMap(numberedRows)),
     [
@@ -54,6 +56,7 @@ test("each file of a patch keeps its hunks, a type change both sections, and eac
         { mark: "+", new: 1, text: "plain" },
         { mark: " ", text: "\\ No newline at end of file" },
       ],
+      [],
     ]
   );
 });
@@ -70,5 +73,12 @@ test("each numstat row takes the hunks of its position in the patch, and a binar
       [{ path: "link", added: 1, removed: 1 }, 2],
       [{ path: "with\ttab.png", added: null, removed: null }, 0],
     ]
+  );
+});
+
+test("a patch of other files than the numstat rows faults instead of showing the hunks of another file", () => {
+  assert.throws(
+    () => withHunks(numstatRows("2\t1\ta.txt\0"), patch),
+    /holds 3 files and the list 1/u
   );
 });

@@ -2,10 +2,7 @@ import assert from "node:assert/strict";
 import path from "node:path";
 import { test } from "node:test";
 
-import {
-  decodeAgyGenMetadata,
-  normalizeAgyModelEffort,
-} from "../../../../skills/dispatch/scripts/lib/usage/agy.ts";
+import { normalizeAgyModelEffort } from "../../../../skills/dispatch/scripts/lib/usage/agy.ts";
 import { MAX_FILE_BYTES } from "../../../../skills/dispatch/scripts/lib/usage/read.ts";
 import { launchDigest } from "../../../../skills/dispatch/scripts/toolkit/domain/dispatch-role.ts";
 import { billedTokens } from "../../../../skills/dispatch/scripts/toolkit/domain/usage-math.ts";
@@ -73,48 +70,6 @@ test("agy model names normalize to one id with the effort of the display name, t
       JSON.stringify(args)
     );
   }
-});
-
-test("agy generation metadata decodes the vendor record and survives a truncated or malformed one", () => {
-  const blob = buildGenMetadataBlob({
-    input: 1200,
-    output: 80,
-    cacheRead: 300,
-    reasoning: 50,
-    modelSlug: "gemini-4-argon-trial",
-    displayName: "Gemini 4 Argon (Medium)",
-    lastStepIndex: 42,
-    unknownField: true,
-  });
-
-  const decoded = decodeAgyGenMetadata(blob);
-  assert.deepEqual(decoded, {
-    model: "gemini-4-argon",
-    effort: "medium",
-    hasDisplayName: true,
-    lastStepIndex: 42,
-    input: 1200,
-    output: 80,
-    cacheRead: 300,
-    reasoning: 50,
-  });
-
-  assert.doesNotThrow(() => decodeAgyGenMetadata(blob.subarray(0, 15)));
-  assert.doesNotThrow(() =>
-    decodeAgyGenMetadata(new Uint8Array([0xff, 0xff, 0xff]))
-  );
-  assert.deepEqual(decodeAgyGenMetadata(new Uint8Array(0)), {
-    model: null,
-    effort: null,
-  });
-  // varint negative/overflow does not hang
-  assert.deepEqual(
-    decodeAgyGenMetadata(new Uint8Array([0x0a, 0xfa, 0xff, 0xff, 0xff, 0x0f])),
-    {
-      model: null,
-      effort: null,
-    }
-  );
 });
 
 test("turns: agy collects host and recursive subagent usage row fields with gen_metadata model effort and reasoning", () => {
@@ -199,6 +154,7 @@ test("turns: agy collects host and recursive subagent usage row fields with gen_
     modelSlug: "gemini-4-argon-trial",
     displayName: "Gemini 4 Argon (Medium)",
     lastStepIndex: 1,
+    unknownField: true,
   });
 
   const hostBlob1 = buildGenMetadataBlob({
@@ -611,6 +567,49 @@ test("a busy agy database notes an unreadable file and keeps the transcript rows
   assert.equal(resDbError.rows.length, 1);
   assert.equal(resDbError.rows[0]?.model, "unknown");
   assert.ok(!JSON.stringify(resDbError).includes("busy sentinel"));
+});
+
+test("a truncated or malformed agy generation costs only its own record", () => {
+  const generation = buildGenMetadataBlob({
+    input: 50,
+    output: 5,
+    modelSlug: "gemini-4-argon",
+    displayName: "Gemini 4 Argon (Medium)",
+    lastStepIndex: 1,
+  });
+
+  const damaged = {
+    truncated: generation.subarray(0, 15),
+    "unterminated varint": new Uint8Array([0xff, 0xff, 0xff]),
+    "length beyond the record": new Uint8Array([
+      0x0a, 0xfa, 0xff, 0xff, 0xff, 0x0f,
+    ]),
+    empty: new Uint8Array(0),
+  };
+
+  for (const [name, blob] of Object.entries(damaged)) {
+    const result = readStore(
+      "agy",
+      { ...query, sessionId: hostId },
+      createAgyFs(
+        { [hostTranscript]: lines(singleStep), [hostDb]: Buffer.alloc(10) },
+        {},
+        { [hostDb]: [blob, generation] }
+      )
+    );
+
+    assert.deepEqual(
+      result.rows.map(({ model, effort, input, output }) => ({
+        model,
+        effort,
+        input,
+        output,
+      })),
+      [{ model: "gemini-4-argon", effort: "medium", input: 50, output: 5 }],
+      name
+    );
+    assert.equal(result.notes?.host, undefined, name);
+  }
 });
 
 test("an extra trailing agy generation notes one unparsed line and keeps the steps enriched", () => {
@@ -1307,9 +1306,6 @@ test("thinking tokens are part of output for host and subagent rows", () => {
 });
 
 test("agy ignores consecutive tokenless gen_metadata rows and still flags tokenless-only DB with steps", () => {
-  const tokenless = decodeAgyGenMetadata(new Uint8Array(0));
-  assert.equal(tokenless.input, undefined);
-
   const emptyBlob = new Uint8Array(0);
   const blob0 = genBlob(0, 10, 1, "gemini-4-argon", "High", 1);
   const blob1 = genBlob(2, 20, 2, "gemini-3.8-flash", "Low", 2);

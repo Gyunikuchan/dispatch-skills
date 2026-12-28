@@ -1,5 +1,5 @@
-// Publishes one breaker or quota record into a session database from its own process: `node publish-records.ts <session> <job-json>`.
-// Exit 0 when the record landed; exit 1 when the last attempt still failed or the first failure was not a refused write.
+// Publishes one breaker or quota failure into a session database from its own process: `node publish-records.ts <session> <job-json>`.
+// Exit 0 when it landed; exit 1 when the last attempt still failed or the first failure was not a refused write.
 import { parseJson } from "../../../skills/dispatch/scripts/lib/json.ts";
 import { quotaStore } from "../../../skills/dispatch/scripts/lib/quota-store.ts";
 import { ToolError } from "../../../skills/dispatch/scripts/lib/tool-error.ts";
@@ -22,39 +22,26 @@ const store = quotaStore(process.argv[2] ?? "");
 const publish = () => {
   switch (job.kind) {
     case "dead-cli": {
-      store.appendDeadCli(
+      store.settleDeadCli(
         { platform: job.platform, slot: job.name },
-        {
-          kind: "round-failure",
-          review: `review-${job.at}`,
-          round: 1,
-          cls: "timeout",
-        },
-        job.at
+        { review: `review-${job.at}`, round: 1, cls: "timeout" }
       );
-
-      return true;
+      break;
     }
 
     case "empty-output": {
-      store.appendEmptyOutput(
+      store.settleEmptyOutput(
         { platform: job.platform, model: job.name },
-        "empty-output-failure",
-        job.at
+        true
       );
-
-      return true;
+      break;
     }
 
     case "quota": {
-      return store.observe(
-        store.generation({
-          platform: job.platform,
-          model: job.name,
-          mode: "cli",
-        }),
-        job.at
-      );
+      const key = { platform: job.platform, model: job.name, mode: "cli" };
+
+      store.quotaFailed(key, store.quota(key).generation, job.at);
+      break;
     }
 
     default: {
@@ -67,7 +54,9 @@ const publish = () => {
 const withRetries = () => {
   for (let tries = 1; ; tries += 1) {
     try {
-      return publish();
+      publish();
+
+      return;
     } catch (error) {
       if (
         !(error instanceof ToolError && error.reason === "lock-held") ||
@@ -80,7 +69,7 @@ const withRetries = () => {
 };
 
 try {
-  process.stdout.write(`${JSON.stringify({ published: withRetries() })}\n`);
+  withRetries();
 } catch (error) {
   process.stderr.write(
     `${error instanceof Error ? error.message : String(error)}\n`

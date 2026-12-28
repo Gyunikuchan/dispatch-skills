@@ -19,9 +19,9 @@ import type { Capture } from "./review-capture.ts";
 import { carryCheckoutBaseline } from "./review-checkout.ts";
 import { plannedNewPaths, reviewerLookups } from "./review-lookups.ts";
 import { diffPacket } from "./review-packet.ts";
+import { noReviewer } from "./review-round-admit.ts";
 import {
   captureTarget,
-  noReviewer,
   rulingRows,
   rulingSnapshot,
 } from "./review-round-view.ts";
@@ -30,6 +30,7 @@ import {
   headOf,
   label,
   isWholeTargetRound,
+  latestReview,
   readRound,
   reviewGenerationDirectory,
   reviewPacketFile,
@@ -39,9 +40,9 @@ import {
   sameReviewCapture,
   targetSnapshotFile,
 } from "./review-state.ts";
-import type { FinishedRound, Round, RoundMode } from "./review-state.ts";
+import type { Round, RoundMode } from "./review-state.ts";
 
-interface RoundPlan {
+export interface RoundPlan {
   round: Round;
   warnings: string[];
   /** The open coverage slots that this call left out as dead. */
@@ -71,39 +72,30 @@ const savedSlot = (view: RoundView, round: Round | null, name: string) =>
     ...(round?.roster ?? []),
   ].find((slot) => slot.slot === name);
 
-const latestSubstantive = ({ earlier }: RoundView) =>
-  earlier.findLast(({ metadata }) => metadata.mode !== "confirmation");
+const acceptedSeverities = (view: RoundView) =>
+  acceptedFindings(
+    rulingRows(view.env),
+    view.env.review,
+    latestReview(view.earlier)?.findings ?? []
+  ).map(({ finding, history }) => effectiveSeverity(finding, history));
 
-const acceptedSeverities = (
-  view: RoundView,
-  value: FinishedRound | undefined
-) => {
-  const { review } = view.env;
-  const rulings = rulingRows(view.env);
-
-  return acceptedFindings(rulings, review, value?.findings.findings ?? []).map(
-    ({ finding, history }) => effectiveSeverity(finding, history)
-  );
-};
-
-const decisiveRound = (view: RoundView, value: FinishedRound | undefined) => {
-  if (!value) {
-    return false;
-  }
-
-  const accepted = acceptedSeverities(view, value);
+/** Whether the latest review accepted a finding that needs the full roster again. */
+const isDecisive = (view: RoundView) => {
+  const accepted = acceptedSeverities(view);
+  const reviewed = latestReview(view.earlier)?.metadata.round ?? 0;
 
   return (
     accepted.includes("MUST") ||
-    (accepted.includes("SHOULD") && value.metadata.round < view.cap1)
+    (accepted.includes("SHOULD") && reviewed < view.cap1)
   );
 };
 
 /** A rerun decision repeats every logical slot of the round that it names, once. */
 const rerunSlots = (view: RoundView) => {
   const logical =
-    latestSubstantive(view)?.metadata.roster.filter((slot) => !slot.reserve) ??
-    [];
+    latestReview(view.earlier)?.metadata.roster.filter(
+      (slot) => !slot.reserve
+    ) ?? [];
 
   if (logical.length) {
     return logical;
@@ -162,7 +154,7 @@ const staffing = (
     return { targets: roster.targets, mode };
   }
 
-  const previous = latestSubstantive(view);
+  const previous = latestReview(view.earlier);
   const repeated = rerun ? rerunSlots(view) : [];
 
   if (repeated.length) {
@@ -176,7 +168,7 @@ const staffing = (
     (slot) => !slot.reserve && !skipped.includes(slot.slot)
   );
 
-  const narrowed = decisiveRound(view, previous) ? undefined : target;
+  const narrowed = isDecisive(view) ? undefined : target;
 
   if (open.length && n > 1) {
     return {
@@ -201,7 +193,7 @@ const staffing = (
 // SECTION: Change since the last review
 
 const acceptedSinceReview = (view: RoundView) => {
-  const window = latestSubstantive(view)?.metadata.startSeq;
+  const window = latestReview(view.earlier)?.metadata.startSeq;
 
   if (window === undefined) {
     return [];
@@ -275,7 +267,6 @@ const saveDiffPacket = async (
   {
     env: {
       ctx: { deps, manifest, session },
-      artifact,
     },
     previous,
     dir,
@@ -291,8 +282,8 @@ const saveDiffPacket = async (
     root: canonical(manifest.repositoryRoot),
     session,
     source:
-      typeof captured.target === "string"
-        ? { artifact: captured.artifactPath ?? artifact, patch }
+      captured.kind === "document"
+        ? { artifact: captured.artifactPath, patch }
         : {
             cwd: captured.cwd,
             ...captured.target,
@@ -319,23 +310,22 @@ const REREVIEW_LABELS = {
 } as const satisfies Record<Exclude<RoundMode, "full">, string>;
 
 const changedSincePrevious = (
-  { env: { kind, directory }, n }: RoundView,
+  { env: { directory }, n }: RoundView,
   captured: Capture,
   codePaths: readonly string[]
 ) => {
-  if (kind === "code") {
+  if (captured.kind === "code") {
     return `changed paths: ${codePaths.join(", ")}`;
   }
 
   const snapshot = targetSnapshotFile(reviewRoundDirectory(directory, n - 1));
 
-  const headings =
-    captured.source !== undefined && fs.existsSync(snapshot)
-      ? changedHeadings(
-          governedText(fs.readFileSync(snapshot, "utf-8")),
-          governedText(captured.source)
-        )
-      : [];
+  const headings = fs.existsSync(snapshot)
+    ? changedHeadings(
+        governedText(fs.readFileSync(snapshot, "utf-8")),
+        governedText(captured.source)
+      )
+    : [];
 
   return headings.length ? `changed: ${headings.join(", ")}` : "";
 };
@@ -366,7 +356,11 @@ const scopeText = async (
   let comparison: string;
 
   if (isWholeTargetRound({ mode })) {
-    changed = changedSincePrevious(view, captured, captured.changed);
+    changed = changedSincePrevious(
+      view,
+      captured,
+      captured.kind === "code" ? captured.changed : []
+    );
     comparison =
       typeof target === "string" ? target : `${target.base}..${target.head}`;
   } else {
@@ -424,7 +418,7 @@ const planGeneration = async (
   const confirmsOnly =
     !isWholeTargetRound(staffed) &&
     requests.length > 0 &&
-    !acceptedSeverities(view, latestSubstantive(view)).includes("MUST") &&
+    !acceptedSeverities(view).includes("MUST") &&
     previous !== undefined &&
     sameReviewCapture(previous.metadata, captured);
 
@@ -466,7 +460,7 @@ const planGeneration = async (
 
     if (overrides.model !== undefined) {
       if (slot.platform === modelPlatform) {
-        granted.model = overrides.model;
+        granted.models = [overrides.model];
       } else {
         warnings.push(
           `--model not applied to ${slot.slot}: it is not on ${String(modelPlatform)}`
@@ -486,14 +480,12 @@ const planGeneration = async (
       ? contextMapFile
       : undefined;
 
-  const pinsFlag: unknown = ctx.values["pins"];
-
   const round: Round = {
     round: n,
     generation: (saved?.generation ?? 0) + 1,
     cap: cap1,
     level,
-    pins: typeof pinsFlag === "string" ? pinsFlag : null,
+    pins: ctx.values.pins ?? null,
     roster: slots,
     requests,
     rulingSnapshot: rulingSnapshot(view),
@@ -503,10 +495,9 @@ const planGeneration = async (
     spec: captured.spec,
     target: captured.target,
     ...(contextMapPath !== undefined && { contextMapPath }),
-    ...(captured.artifactPath !== undefined && {
-      artifactPath: captured.artifactPath,
-    }),
-    ...(captured.artifacts && { artifacts: captured.artifacts }),
+    ...(captured.kind === "document"
+      ? { artifactPath: captured.artifactPath }
+      : captured.artifacts && { artifacts: captured.artifacts }),
     ...(roster.underfill && { underfill: roster.underfill }),
     ...(coverage && { coverage }),
     ...(admitted.coverage?.state === "readable" &&
@@ -530,8 +521,9 @@ const writeGeneration = async (
   const value = { ...planned };
 
   // The reviewer input is governed text only; artifactHash and review identity keep the original artifact.
-  if (isArtifactReviewKind(kind) && captured.source !== undefined) {
+  if (captured.kind === "document") {
     writeReviewerInput(directory, n, captured.source);
+    writeRoundSnapshots(dir, captured);
   }
 
   let patch: string | undefined;
@@ -547,7 +539,7 @@ const writeGeneration = async (
       ...(mode !== "confirmation" &&
         (await reviewerLookups({
           ...(kind === "plan" &&
-            captured.source !== undefined && {
+            captured.kind === "document" && {
               planned: plannedNewPaths(captured.source),
             }),
           deps,
@@ -564,7 +556,6 @@ const writeGeneration = async (
   fs.mkdirSync(reviewGenerationDirectory(dir, generation), {
     recursive: true,
   });
-  writeRoundSnapshots(dir, kind, captured);
 
   if (mode !== "confirmation") {
     await saveDiffPacket(view, generation, captured, patch);

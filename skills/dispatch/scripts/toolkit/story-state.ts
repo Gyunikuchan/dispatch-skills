@@ -13,17 +13,16 @@ import type { CurrentTree } from "./evidence.ts";
 import { diffPaths, gitPaths, headCommit, refCommit } from "./git.ts";
 import type { GitDeps } from "./git.ts";
 import type { HandlerContext } from "./handler.ts";
-import { preservedInspections } from "./inspection-sync.ts";
+import { criteriaOn } from "./inspection-sync.ts";
 import {
   currentBase,
-  generatedPaths,
   integrationRecord,
   landedDelivery,
   openingFixes,
   workHistory,
 } from "./integration-state.ts";
 import { present } from "./narrow.ts";
-import { checks, loadPlan } from "./plan-view.ts";
+import { checks, generatedPaths, loadPlan } from "./plan-view.ts";
 import { proofView } from "./proof-view.ts";
 import type { ProofView } from "./proof-view.ts";
 import { binding } from "./records.ts";
@@ -47,6 +46,32 @@ interface StoryState {
 }
 
 type Context = Pick<HandlerContext, "session" | "manifest" | "deps">;
+
+// SECTION: refusal
+
+/** `report render` returns all problems. */
+const PROBLEMS_SHOWN = 3;
+
+type Judged = Pick<StoryState, "path" | "state" | "problems">;
+
+export const storyCause = ({ state, problems }: Judged) => {
+  const rest = problems.length - PROBLEMS_SHOWN;
+
+  return state === "missing"
+    ? "the file is missing"
+    : `${problems
+        .slice(0, PROBLEMS_SHOWN)
+        .map(({ part, message }) => `${part}: ${message}`)
+        .join("; ")}${rest > 0 ? `; and ${rest} more` : ""}`;
+};
+
+export const storyRefusal = (story: Judged) =>
+  story.state === "valid"
+    ? null
+    : new ToolError(
+        "story-required",
+        `No valid story at ${story.path}: ${storyCause(story)}; write it by the walkthrough template and check it with report render`
+      );
 
 // SECTION: content of the work
 
@@ -98,24 +123,10 @@ export const workState = async (
   const planPath = present(binding(fold)?.plan, "the bound plan path");
   const planChecks = checks(plan);
   const content = await contentOf(ctx, fold, checkout);
-  const trees = content?.trees ?? null;
 
-  const preserved =
-    content &&
-    (await preservedInspections(
-      ctx.deps,
-      content.cwd,
-      fold,
-      planChecks,
-      content.trees
-    ));
-
-  const statuses = criterionStatuses(
-    fold,
-    planChecks,
-    trees,
-    preserved ?? undefined
-  );
+  const statuses = content
+    ? await criteriaOn(ctx.deps, content.cwd, fold, planChecks, content.trees)
+    : criterionStatuses(fold, planChecks, null);
 
   return {
     fold,

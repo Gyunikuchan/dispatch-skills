@@ -39,7 +39,7 @@ export interface DelegateResponse extends ResponseCounts {
   actor?: string;
 }
 
-/** The most models one launch names; a stored capture that names more reads as ambiguous. */
+/** The most models one captured launch names; a stored capture that names more reads as ambiguous. */
 export const MAX_ACTUAL_MODELS = 8;
 
 export type MeasuredUsage = Counters &

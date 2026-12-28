@@ -5,7 +5,11 @@ import { resolvePricing } from "../../../skills/dispatch/scripts/lib/pricing.ts"
 import type { RunFacts } from "../../../skills/dispatch/scripts/toolkit/domain/diagnostics-facts.ts";
 import { renderDiagnostics } from "../../../skills/dispatch/scripts/toolkit/domain/diagnostics-render.ts";
 import type { Usage } from "../../../skills/dispatch/scripts/toolkit/domain/diagnostics-usage.ts";
-import { EMPTY_RUN, unpricedFindings } from "../../helpers/run-facts.ts";
+import {
+  assertStructure,
+  EMPTY_RUN,
+  unpricedFindings,
+} from "../../helpers/run-facts.ts";
 
 const hostWithCacheWrite = (cacheWrite: number) =>
   unpricedFindings({
@@ -68,9 +72,12 @@ test("H4 and H10 agree on the shared cache-read share of input and cache tokens 
     ],
   });
 
-  const h4 = findings.find((f) => f.source === "H4");
+  const h4 = assertStructure(
+    findings.find((f) => f.source === "H4"),
+    "token-economy"
+  );
+
   const h10 = findings.find((f) => f.source === "H10");
-  assert.ok(h4, "expected H4");
   assert.ok(h10, "expected H10");
   assert.match(
     h4.evidence,
@@ -124,7 +131,6 @@ test("H4 skips a platform whose invocations are all priced at zero cost", () => 
     };
 
     const { model: report } = renderDiagnostics([run], pricer);
-    assert.ok(!report.truncated);
 
     return report.findings.some((finding) =>
       new RegExp(`${platform}: cache read [0-9]+% of input`, "u").test(

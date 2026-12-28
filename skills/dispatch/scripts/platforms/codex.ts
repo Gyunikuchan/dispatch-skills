@@ -1,15 +1,14 @@
 import { hasText, isRecord } from "../lib/json.ts";
 import type { JsonObject } from "../lib/json.ts";
 import type { OsEnv } from "../lib/platform.ts";
-import { CODEX_FIELDS, uncachedInput } from "../lib/usage/codex.ts";
+import { CODEX_FIELDS } from "../lib/usage/codex.ts";
 import { addCounters } from "../lib/usage/counters.ts";
 import type { Counters } from "../lib/usage/counters.ts";
 import { mapCounters, transcriptRows } from "../lib/usage/read.ts";
 import type { FieldMap } from "../lib/usage/read.ts";
 import { flag } from "./flags.ts";
 import { inEditorExtensions, osJoin } from "./os-path.ts";
-import { classifyFailure, exitDetail, failOutcome } from "./response.ts";
-import type { ProcessResult, RunOutcome, SpecOf } from "./types.ts";
+import type { ProcessResult, SpecOf } from "./types.ts";
 
 const SANDBOX_INACTIVE =
   /sandbox[^\n]*(?:unavailable|unsupported|initialization failed|not supported)|(?:failed to initialize|failed to create)[^\n]*sandbox/iu;
@@ -119,10 +118,7 @@ const parseCodexEvents = (raw: string) => {
 
       // The first completion counts; a later turn counts only when its own `turn.started` arrived after the prior one.
       if (turn && (!counters || started)) {
-        counters = addCounters(
-          counters ?? { input: 0, output: 0 },
-          uncachedInput(turn)
-        );
+        counters = addCounters(counters ?? { input: 0, output: 0 }, turn);
       }
 
       started = false;
@@ -139,33 +135,6 @@ const parseCodexEvents = (raw: string) => {
     error,
     counters: measurable ? counters : undefined,
   };
-};
-
-const codexOutcome = (
-  out: ProcessResult,
-  events: ReturnType<typeof parseCodexEvents>
-): RunOutcome => {
-  // Classify only CLI diagnostics; the answer may legitimately quote an error.
-  const diagnostics = `${out.stderrTail}\n${events.error ?? ""}`;
-
-  if (REJECTED.some((pattern) => pattern.test(diagnostics))) {
-    return failOutcome(
-      "sandbox-unsupported",
-      `codex rejected its sandbox: ${diagnostics.trim().slice(0, 300)}`
-    );
-  }
-
-  if (out.exit === 0 && events.answer.trim() !== "" && events.error === null) {
-    return {
-      status: "ok",
-      text: events.answer.trim(),
-    };
-  }
-
-  return failOutcome(
-    classifyFailure(diagnostics) ?? "empty-output",
-    exitDetail("codex", out.exit, diagnostics)
-  );
 };
 
 export const codex: SpecOf<"codex"> = {
@@ -234,6 +203,10 @@ export const codex: SpecOf<"codex"> = {
   report(stdout) {
     const events = parseCodexEvents(stdout);
 
+    // Only CLI diagnostics; the answer may legitimately quote an error.
+    const diagnostics = ({ stderrTail }: ProcessResult) =>
+      `${stderrTail}\n${events.error ?? ""}`;
+
     return {
       usage: events.counters && {
         counters: events.counters,
@@ -241,7 +214,13 @@ export const codex: SpecOf<"codex"> = {
         observed: true,
       },
       session: () => events.threadId,
-      outcome: (out) => codexOutcome(out, events),
+      answer: events.error === null ? events.answer.trim() : "",
+      diagnostics,
+      shown: diagnostics,
+      fault: (out) =>
+        REJECTED.some((pattern) => pattern.test(diagnostics(out)))
+          ? { cls: "sandbox-unsupported" }
+          : null,
     };
   },
 };

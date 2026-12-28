@@ -9,7 +9,6 @@ import type {
   PhaseName,
   PhasePolicy,
   ReasoningEntry,
-  TargetEntry,
   UtilityEntry,
   WrapUpEntry,
 } from "./config-types.ts";
@@ -79,7 +78,7 @@ export const TABLES = Object.values({
 // SECTION: JSONC
 
 /** Strips `//` and block comments and trailing commas outside strings. */
-export const stripJsonc = (text: string) => {
+const stripJsonc = (text: string) => {
   let out = "";
   let quote = "";
 
@@ -148,24 +147,12 @@ const isModel = (value: unknown): value is string | string[] =>
   goodName(value) ||
   (Array.isArray(value) && value.length > 0 && value.every(goodName));
 
-const parseTarget = (
+const unknownKeys = (
   where: string,
-  value: unknown,
-  problems: string[],
-  utility = false
-): TargetEntry => {
-  if (!isRecord(value)) {
-    problems.push(
-      `${where} must be an object with ${utility ? "model, context-limit and optional effort" : "model and optional effort"} (${HINT}).`
-    );
-
-    return {};
-  }
-
-  const valid = utility
-    ? ["model", "effort", "context-limit"]
-    : ["model", "effort"];
-
+  value: JsonObject,
+  valid: readonly string[],
+  problems: string[]
+) => {
   for (const key of Object.keys(value)) {
     if (!valid.includes(key)) {
       problems.push(
@@ -173,53 +160,60 @@ const parseTarget = (
       );
     }
   }
+};
+
+const parseTarget = (
+  where: string,
+  value: unknown,
+  problems: string[],
+  utility = false
+): LaunchEntry | null => {
+  if (!isRecord(value)) {
+    problems.push(
+      `${where} must be an object with ${utility ? "model, context-limit and optional effort" : "model and optional effort"} (${HINT}).`
+    );
+
+    return null;
+  }
+
+  unknownKeys(
+    where,
+    value,
+    utility ? ["model", "effort", "context-limit"] : ["model", "effort"],
+    problems
+  );
 
   const { model, effort } = value;
-  const target: TargetEntry = {};
+  const models = isModel(model) ? [model].flat() : [];
+  const dup = models.find((item, index) => models.indexOf(item) !== index);
 
   if (model === undefined) {
     problems.push(`${where}.model is required (${HINT}).`);
-  } else if (isModel(model)) {
-    target.model = model;
-
-    const dup = Array.isArray(model)
-      ? model.find((item, index) => model.indexOf(item) !== index)
-      : undefined;
-
-    if (dup !== undefined) {
-      problems.push(`${where}.model has duplicate alias "${dup}" (${HINT}).`);
-    }
-  } else {
+  } else if (!models.length) {
     problems.push(
       `${where}.model must be a nonblank string or non-empty array of nonblank strings (${HINT}).`
     );
+  } else if (dup !== undefined) {
+    problems.push(`${where}.model has duplicate alias "${dup}" (${HINT}).`);
   }
 
-  if (goodName(effort)) {
-    target.effort = effort;
-  } else if ("effort" in value) {
+  if ("effort" in value && !goodName(effort)) {
     problems.push(
       `${where}.effort must be a string and not blank; omit it for the platform default (${HINT}).`
     );
   }
 
-  return target;
+  return models.length
+    ? { models, effort: goodName(effort) ? effort : null }
+    : null;
 };
-
-const launchEntry = ({ model, effort }: TargetEntry): LaunchEntry | null =>
-  model === undefined
-    ? null
-    : {
-        models: typeof model === "string" ? [model] : model,
-        effort: effort ?? null,
-      };
 
 const parseUtility = (
   where: string,
   value: unknown,
   problems: string[]
 ): UtilityEntry | null => {
-  const launch = launchEntry(parseTarget(where, value, problems, true));
+  const launch = parseTarget(where, value, problems, true);
 
   if (!isRecord(value)) {
     return null;
@@ -238,13 +232,8 @@ const parseUtility = (
   return launch && { ...launch, contextLimit };
 };
 
-const parseLevels = <T>(
-  where: string,
-  value: unknown,
-  problems: string[],
-  one: (target: TargetEntry) => T | null
-) => {
-  const levels: LevelMap<T> = {};
+const parseLevels = (where: string, value: unknown, problems: string[]) => {
+  const levels: LevelMap<LaunchEntry> = {};
 
   if (!isRecord(value)) {
     problems.push(`${where} must be an object keyed by level (${HINT}).`);
@@ -256,50 +245,24 @@ const parseLevels = <T>(
     problems.push(`${where} must define at least one level (${HINT}).`);
   }
 
+  unknownKeys(where, value, LEVELS, problems);
+
   for (const [key, entry] of Object.entries(value)) {
     if (isLevel(key)) {
-      const parsed = one(parseTarget(`${where}.${key}`, entry, problems));
+      const parsed = parseTarget(`${where}.${key}`, entry, problems);
 
       if (parsed !== null) {
         levels[key] = parsed;
       }
-    } else {
-      problems.push(
-        `${where} has unrecognized key "${key}". Valid keys: ${LEVELS.join(", ")} (${HINT}).`
-      );
     }
   }
 
   return levels;
 };
 
-const checkReasoningKeys = (
-  where: string,
-  value: JsonObject,
-  platform: PlatformId,
-  valid: string,
-  problems: string[]
-) => {
-  const sandboxed = SANDBOX_PLATFORMS.has(platform);
-
-  for (const [key, field] of Object.entries(value)) {
-    if (key === "targets") {
-      continue;
-    }
-
-    if (key === "nativeSubagentsOnly" || (key === "sandbox" && sandboxed)) {
-      if (typeof field !== "boolean") {
-        problems.push(`${where}.${key} must be a boolean (${HINT}).`);
-      }
-    } else if (key === "sandbox") {
-      problems.push(
-        `${where}.sandbox is not supported for ${platform}; remove it (${HINT}).`
-      );
-    } else {
-      problems.push(
-        `${where} has unrecognized key "${key}". Valid keys: ${valid} (${HINT}).`
-      );
-    }
+const checkFlag = (where: string, value: unknown, problems: string[]) => {
+  if (value !== undefined && typeof value !== "boolean") {
+    problems.push(`${where} must be a boolean (${HINT}).`);
   }
 };
 
@@ -321,7 +284,7 @@ const parseTargets = (
 
   return value.map((raw: unknown, index) => {
     const at = `${where}[${index}]`;
-    const target = parseLevels(at, raw, problems, (entry) => entry);
+    const target = parseLevels(at, raw, problems);
 
     if (!isRecord(raw)) {
       return target;
@@ -363,28 +326,47 @@ const parseReasoning = (
 ): ReasoningEntry | null => {
   const sandboxed = SANDBOX_PLATFORMS.has(platform);
 
-  const valid = sandboxed
-    ? "sandbox, nativeSubagentsOnly, targets"
-    : "nativeSubagentsOnly, targets";
+  const valid = [
+    ...(sandboxed ? ["sandbox"] : []),
+    "nativeSubagentsOnly",
+    "targets",
+  ];
 
   if (!isRecord(value)) {
-    problems.push(`${where} must be an object with keys ${valid} (${HINT}).`);
+    problems.push(
+      `${where} must be an object with keys ${valid.join(", ")} (${HINT}).`
+    );
 
     return null;
   }
 
-  checkReasoningKeys(where, value, platform, valid, problems);
-  const nativeSubagentsOnly = value["nativeSubagentsOnly"] === true;
+  const { sandbox, ...rest } = value;
+  unknownKeys(where, rest, valid, problems);
+  checkFlag(
+    `${where}.nativeSubagentsOnly`,
+    rest["nativeSubagentsOnly"],
+    problems
+  );
+
+  if (sandboxed) {
+    checkFlag(`${where}.sandbox`, sandbox, problems);
+  } else if (sandbox !== undefined) {
+    problems.push(
+      `${where}.sandbox is not supported for ${platform}; remove it (${HINT}).`
+    );
+  }
+
+  const nativeSubagentsOnly = rest["nativeSubagentsOnly"] === true;
 
   return {
     targets: parseTargets(
       `${where}.targets`,
-      value["targets"],
+      rest["targets"],
       nativeSubagentsOnly,
       problems
     ),
     nativeSubagentsOnly,
-    ...(sandboxed && { sandbox: value["sandbox"] !== false }),
+    ...(sandboxed && { sandbox: sandbox !== false }),
   };
 };
 
@@ -564,14 +546,7 @@ const parsePhase = (
   reasoning: readonly PlatformId[],
   problems: string[]
 ) => {
-  for (const key of Object.keys(policy)) {
-    if (!PHASE_KEYS.includes(key)) {
-      problems.push(
-        `${where} has unrecognized key "${key}". Valid keys: ${PHASE_KEYS.join(", ")} (${HINT}).`
-      );
-    }
-  }
-
+  unknownKeys(where, policy, PHASE_KEYS, problems);
   const { targets, rounds, only, wrapUp, order } = policy;
   const parsed: PhasePolicy = {};
 
@@ -677,9 +652,7 @@ export const parseConfig = (source: JsonObject) => {
   const utility = source["utility"] ?? {};
   const phases = source["phases"] ?? {};
 
-  if (diagnostics !== undefined && typeof diagnostics !== "boolean") {
-    problems.push(`diagnostics must be a boolean (${HINT}).`);
-  }
+  checkFlag("diagnostics", diagnostics, problems);
 
   if (writeConcurrency !== undefined && !isPositiveInteger(writeConcurrency)) {
     problems.push(`write-concurrency must be a positive integer (${HINT}).`);
@@ -715,7 +688,7 @@ export const parseConfig = (source: JsonObject) => {
       : DEFAULT_WRITE_CONCURRENCY,
     reasoning: voices.entries,
     coding: parsePlatformTable("coding", coding, problems, (where, entry) =>
-      parseLevels(where, entry, problems, launchEntry)
+      parseLevels(where, entry, problems)
     ).entries,
     utility: parsePlatformTable("utility", utility, problems, (where, entry) =>
       parseUtility(where, entry, problems)

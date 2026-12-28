@@ -11,7 +11,6 @@ import {
 import { sanitizeFacts } from "../../../skills/dispatch/scripts/toolkit/domain/diagnostics-facts.ts";
 import { launchDigest } from "../../../skills/dispatch/scripts/toolkit/domain/dispatch-role.ts";
 import type { Handler } from "../../../skills/dispatch/scripts/toolkit/handler.ts";
-import { recoveryTargetHash } from "../../../skills/dispatch/scripts/toolkit/review-state.ts";
 import { observe } from "../../helpers/call-context.ts";
 import { defined } from "../../helpers/guards.ts";
 import { reportingDelegate } from "../../helpers/reporting-delegate.ts";
@@ -186,7 +185,7 @@ test("a saved native slot overrides the captured settings and takes the state an
     slot: primary.slot,
     state: "native",
     platform: "copilot",
-    model: "reserve",
+    models: ["reserve"],
   };
 
   const doneBy = (model: string, settings: { effort?: string } = {}) => ({
@@ -595,62 +594,6 @@ test("a native slot replaced after an interruption stays failed with its saved s
   assert.deepEqual(
     [row.model, row.effort, row.nativeState, row.outcome],
     ["saved-model", "high", "failed", "native-failed"]
-  );
-});
-
-test("recovery offers a stored capture only up to 128 KiB of UTF-8 bytes", () => {
-  const f = diagnosedSession();
-
-  const target = { base: "a".repeat(40), head: "b".repeat(40) };
-
-  const actual = {
-    review: "code-integration" as const,
-    target,
-    round: 2,
-    generation: 1,
-  };
-
-  const ref = defined(
-    defined(observe(f, "status show")).finish({
-      ok: true,
-      summary: "ok",
-      value: { next: "review", reason: "round-pending" },
-      recoverySelection: {
-        review: actual.review,
-        targetHash: recoveryTargetHash(target),
-        round: 2,
-        generation: 1,
-      },
-    })
-  );
-
-  const stored = onlyCapture(f.session);
-
-  const review = defined(observe(f, "review run", "code"));
-
-  // The pad field rides along unread; only the stored body size decides.
-  const offered = (pad: string) => {
-    writeCapture(f.session, `${ref}.json`, { ...stored, pad });
-
-    return review.observer.recovery(ref, actual, f.session) !== undefined;
-  };
-
-  const limit = 128 * 1024;
-
-  const room =
-    limit - Buffer.byteLength(JSON.stringify({ ...stored, pad: "" }));
-
-  assert.equal(offered("a".repeat(room)), true, "exactly at the bound");
-  assert.equal(offered("a".repeat(room + 1)), false, "one byte over");
-  assert.equal(
-    offered("é".repeat(Math.floor(room / 2))),
-    true,
-    "multi-byte body within the byte bound"
-  );
-  assert.equal(
-    offered("é".repeat(room - 1)),
-    false,
-    "fewer characters than the bound, more bytes"
   );
 });
 

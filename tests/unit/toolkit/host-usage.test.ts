@@ -371,45 +371,6 @@ test("index usage row fields project to the persisted HostUsageRow shape", () =>
   ]);
 });
 
-test("a host read folds the rows of a repeated phase together and leaves earlier rows without one", () => {
-  const rows = [500, 1500, 2500, 3500].map((atMs, index) => ({
-    role: "host" as const,
-    model: "m",
-    effort: "high",
-    input: (index + 1) * 10,
-    output: 1,
-    atMs,
-    depth: 0,
-  }));
-
-  const result = readHostUsage(
-    "codex",
-    {
-      ...input,
-      env: () => "host",
-      stages: [{ stage: "plan", atMs: 0 }],
-      phases: [
-        { phase: "phase-a", atMs: 1000 },
-        { phase: "phase-b", atMs: 2000 },
-        { phase: "phase-a", atMs: 3000 },
-      ],
-    },
-    usageFs({}),
-    {
-      codex: { read: () => ({ calls: rows }) },
-    }
-  );
-
-  assert.deepEqual(
-    result.rows.map((row) => [row.phase, row.input]),
-    [
-      [undefined, 10],
-      ["phase-a", 60],
-      ["phase-b", 30],
-    ]
-  );
-});
-
 test("a time before the first stage milestone belongs to that stage", () => {
   assert.equal(
     stageAt(
@@ -1270,11 +1231,12 @@ test("usage rows and response records give one agent the same label", () => {
   );
 });
 
-test("a host read folds its host rows by round phase, and only when given the phases", () => {
+test("a host read folds the host rows of each round phase, also when a phase repeats", () => {
   const rows = [
     namedRow("host", "h", 1000, 10),
     namedRow("host", "h", 1500, 20),
     namedRow("host", "h", 3000, 40),
+    namedRow("host", "h", 3700, 80),
     namedRow("subagent", "s", 1200, 99),
   ];
 
@@ -1285,9 +1247,11 @@ test("a host read folds its host rows by round phase, and only when given the ph
     {
       ...input,
       env: () => "env",
+      stages: [{ stage: "code review", atMs: 0 }],
       roundPhases: [
         { phase: "round-a", atMs: 0 },
         { phase: "round-b", atMs: 2000 },
+        { phase: "round-a", atMs: 3500 },
       ],
     },
     usageFs({}),
@@ -1295,21 +1259,15 @@ test("a host read folds its host rows by round phase, and only when given the ph
   );
 
   assert.deepEqual(
-    result.roundRows?.map((row) => [row.phase, row.role, row.input, row.turns]),
+    [...result.roundRows].map(([phase, rows]) => [
+      phase,
+      rows.map((row) => [row.role, row.input, row.turns]),
+    ]),
     [
-      ["round-a", "host", 30, 2],
-      ["round-b", "host", 40, 1],
+      ["round-a", [["host", 110, 3]]],
+      ["round-b", [["host", 40, 1]]],
     ]
   );
-
-  const plain = readHostUsage(
-    "claude",
-    { ...input, env: () => "env" },
-    usageFs({}),
-    adapters
-  );
-
-  assert.equal(plain.roundRows, undefined);
 });
 
 test("readHostUsage reports a missing named session as unavailable without throwing", () => {

@@ -1,12 +1,12 @@
 import { defined } from "./defined.ts";
 import type { RunFacts } from "./diagnostics-facts.ts";
-import type { UnmeasuredReason } from "./diagnostics-types.ts";
 
 export type RoundTiming = NonNullable<RunFacts["roundTiming"]>[number];
 
+/** Why a slot has no wall time. */
 const unmeasuredReasonOf = (
   attempts: RoundTiming["slots"][number]["attempts"]
-): UnmeasuredReason => {
+) => {
   if (attempts.some((a) => a.surface === "native")) {
     return "native without timing";
   }
@@ -51,7 +51,6 @@ export const timingSlotsOf = (round: RoundTiming) => {
         slot.responder === undefined
           ? slot.slot
           : `${slot.slot} → ${slot.responder}`,
-      name: slot.slot,
       model: slot.model,
       startOffsetMs: span && span.start - first,
       wallMs: span && span.end - span.start,
@@ -68,7 +67,6 @@ export const roundSpanOf = (round: RoundTiming) => {
   const critical = slots.find((slot) => slot.critical);
 
   return {
-    critical,
     wallMs:
       critical && defined(critical.startOffsetMs) + defined(critical.wallMs),
     lowerBound: slots.some((slot) => slot.unmeasured !== undefined),

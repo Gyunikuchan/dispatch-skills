@@ -169,8 +169,8 @@ const { settled } = startOwned(
   { process: nodeProcess, clock: nodeClock, os: process.platform },
   { io: { capBytes: ${capBytes} }, timeoutMs: ${timeoutMs}, graceMs: ${GRACE_MS}, confirmTeardown: ${String(confirmTeardown)} }
 );
-const { stop } = await settled;
-const report = { stop: stop?.by ?? "none", startedAt, settledMs: Date.now() - startedAt };
+const { stop, result } = await settled;
+const report = { stop: stop?.by ?? (result.truncated ? "truncated" : "none"), startedAt, settledMs: Date.now() - startedAt };
 ${after}
 process.stdout.write(JSON.stringify(report));
 `;
@@ -289,7 +289,7 @@ const hungCases: readonly {
   capBytes?: number;
   /** Ends by itself after it wrote; else it stays alive. */
   endsItself?: true;
-  stop: "deadline" | "none";
+  stop: "deadline" | "truncated";
   settlesWithinMs: number;
 }[] = [
   ...[false, true].map((confirmTeardown) => ({
@@ -301,13 +301,13 @@ const hungCases: readonly {
     settlesWithinMs: TIMEOUT_MS + 2 * KILL_ESCALATION_MS + MARGIN_MS,
   })),
   {
-    name: "settles an output-cap stop once it lets go of the tree kill",
+    name: "settles an output-cap stop on time",
     blockMs: HUNG_MS,
     // Far above the hold, so that no deadline stop can settle this launch.
     timeoutMs: 6 * TREE_KILL_HOLD_MS,
     capBytes: 10,
-    stop: "none",
-    settlesWithinMs: TREE_KILL_HOLD_MS + MARGIN_MS,
+    stop: "truncated",
+    settlesWithinMs: 2 * KILL_ESCALATION_MS + MARGIN_MS,
   },
   {
     name: "settles at once when the program that exceeded the output cap ends by itself",
@@ -315,7 +315,7 @@ const hungCases: readonly {
     timeoutMs: 6 * TREE_KILL_HOLD_MS,
     capBytes: 10,
     endsItself: true,
-    stop: "none",
+    stop: "truncated",
     settlesWithinMs: MARGIN_MS,
   },
 ];

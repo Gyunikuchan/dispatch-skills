@@ -30,8 +30,7 @@ export interface HostUsageResult {
   }[];
   /** When the user wrote or answered a question; absent as `userTurns` is. In memory only. */
   userMessageTimes?: number[];
-  /** When the host model or a subagent ran; in memory only. */
-  /** `agent` marks the time of a subagent. */
+  /** When the host model or a subagent ran, which `agent` marks; in memory only. */
   activity?: { start: number; end: number; agent?: true }[];
   response?: ResponseSource;
   /** What filled the context of the root session; absent where its store does not tell. */

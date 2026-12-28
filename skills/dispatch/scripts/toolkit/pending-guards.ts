@@ -8,43 +8,74 @@ import type { IntegrateRow } from "./integration-state.ts";
 import { refuse } from "./output.ts";
 import type { Fold } from "./records.ts";
 
-export const refuseIntegrationPending = (fold: Fold, task?: string) => {
-  const active = pendingIntegration(fold)?.data.task;
+/** A state in which the integration waits for one action: `move` and `landed` stop every task, `sync` and `pick` stop a new commit. */
+type Hold =
+  | {
+      state: "move";
+      action: IntegrateRow<"move-started">["data"]["action"];
+    }
+  | { state: "landed" }
+  | { state: "sync"; started: IntegrateRow<"sync-started"> }
+  | { state: "pick"; task: string };
 
-  if (active !== undefined && active !== task) {
-    refuse("integration-pending", active);
+/** The first hold on the open integration. */
+export const integrationHold = (fold: Fold): Hold | undefined => {
+  const move = pendingMove(fold);
+
+  if (move) {
+    return { state: "move", action: move.data.action };
   }
-};
 
-export const refuseSyncPending = (fold: Fold) => {
-  if (pendingSync(fold)) {
-    refuse(
-      "sync-pending",
-      "A caller sync is pending in the integration worktree; run worktree deliver to complete it"
-    );
-  }
-};
-
-/** Another action would change the branch or the records under a move that stopped halfway; `own` is the action that finishes it. */
-export const refuseMovePending = (
-  fold: Fold,
-  own?: IntegrateRow<"move-started">["data"]["action"]
-) => {
-  const action = pendingMove(fold)?.data.action;
-
-  if (action !== undefined && action !== own) {
-    refuse(
-      "move-pending",
-      `worktree ${action} stopped before it finished; rerun worktree ${action} first`
-    );
-  }
-};
-
-export const refuseLanded = (fold: Fold) => {
   if (landedDelivery(fold)) {
-    refuse(
+    return { state: "landed" };
+  }
+
+  const started = pendingSync(fold);
+
+  if (started) {
+    return { state: "sync", started };
+  }
+
+  const pick = pendingIntegration(fold);
+
+  return pick && { state: "pick", task: pick.data.task };
+};
+
+const refusalOf = (hold: Hold): Parameters<typeof refuse> => {
+  if (hold.state === "move") {
+    return [
+      "move-pending",
+      `worktree ${hold.action} stopped before it finished; rerun worktree ${hold.action} first`,
+    ];
+  }
+
+  if (hold.state === "landed") {
+    return [
       "reopen-required",
-      "The delivery has landed, so the integration takes no more work; run worktree reopen, then make the change in its checkout"
-    );
+      "The delivery has landed, so the integration takes no more work; run worktree reopen, then make the change in its checkout",
+    ];
+  }
+
+  return hold.state === "sync"
+    ? [
+        "sync-pending",
+        "A caller sync is pending in the integration worktree; run worktree deliver to complete it",
+      ]
+    : ["integration-pending", hold.task];
+};
+
+/** `stops` picks the holds that matter to the caller; an action that ends a hold leaves its own out. */
+export const refuseHeld = (
+  fold: Fold,
+  stops: (hold: Hold) => boolean = () => true
+) => {
+  const hold = integrationHold(fold);
+
+  if (hold && stops(hold)) {
+    refuse(...refusalOf(hold));
   }
 };
+
+/** No writer starts and no checkout returns on a branch that moves or that was delivered. */
+export const stopsEveryTask = ({ state }: Hold) =>
+  state === "move" || state === "landed";

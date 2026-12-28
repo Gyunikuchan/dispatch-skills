@@ -287,7 +287,7 @@ test("probes OpenCode standalone readiness and Linux bwrapArgv", async () => {
   }
 });
 
-test("enforces platform budgets across queued and active timeouts", async () => {
+test("each platform gets one budget for all of its probe commands", async () => {
   const platforms: PlatformId[] = [
     "agy",
     "claude",
@@ -296,41 +296,31 @@ test("enforces platform budgets across queued and active timeouts", async () => 
     "opencode",
   ];
 
-  for (const start of [15_100, 6000]) {
-    let now = 100;
-    const calls: number[] = [];
+  const calls: number[] = [];
 
-    const options = deps(
-      async (_bin, _args, launch) => {
-        calls.push(launch.timeoutMs);
+  const timedOut = deps(
+    async (_bin, _args, launch) => {
+      calls.push(launch.timeoutMs);
 
-        if (calls.length <= 4) {
-          await Promise.resolve();
-          now = start;
-        }
+      return await Promise.resolve({ ...result(), timedOut: true });
+    },
+    makeOsEnv("linux", true)
+  );
 
-        return { ...result(), timedOut: true };
-      },
-      makeOsEnv("linux", true)
-    );
+  const { probes } = await probePlatforms(
+    platforms.map((name) => target(name)),
+    timedOut
+  );
 
-    const { probes } = await probePlatforms(
-      platforms.map((name) => target(name)),
-      { ...options, now: () => now }
-    );
-
-    assert.deepEqual(
-      calls,
-      start === 15_100
-        ? [10_000, 10_000, 10_000, 10_000]
-        : [10_000, 10_000, 10_000, 10_000, 9100]
-    );
-    assert.deepEqual(
-      probes.map((row) => [row.failureCategory, row.binaryFound, row.version]),
-      platforms.map(() => ["timeout", false, null])
-    );
-    assert.equal(defined(probes[4]).sandbox, "unverified");
-  }
+  assert.deepEqual(
+    calls,
+    platforms.map(() => 10_000)
+  );
+  assert.deepEqual(
+    probes.map((row) => [row.failureCategory, row.binaryFound, row.version]),
+    platforms.map(() => ["timeout", false, null])
+  );
+  assert.equal(defined(probes[4]).sandbox, "unverified");
 
   let now = 0;
 

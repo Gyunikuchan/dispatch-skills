@@ -24,6 +24,7 @@ import { INTEGRATION_REVIEW } from "./domain/ids.ts";
 import { literalSpec } from "./domain/pathspec.ts";
 import { safeRelativePath } from "./domain/relative-path.ts";
 import {
+  commitOf,
   diffPaths,
   git,
   gitDetail,
@@ -31,7 +32,6 @@ import {
   headCommit,
   headState,
   isAncestor,
-  readOnlyEnv,
   refCommit,
   treeOf,
 } from "./git.ts";
@@ -53,7 +53,7 @@ import { refuseMove, resumeMove } from "./move.ts";
 import type { MoveAction } from "./move.ts";
 import { present } from "./narrow.ts";
 import { capSummary, refuse, result } from "./output.ts";
-import { refuseSyncPending } from "./pending-guards.ts";
+import { refuseHeld } from "./pending-guards.ts";
 import { loadPlan } from "./plan-view.ts";
 import { binding } from "./records.ts";
 import type { Fold } from "./records.ts";
@@ -151,13 +151,7 @@ const moveIntegration = async (
   const { cwd, branch } = integration;
 
   if (!fs.existsSync(cwd)) {
-    const kept = await branchHead(deps, integration);
-
-    await restoreCheckout(
-      ctx,
-      cwd,
-      kept === undefined ? { branch, commit: to } : { branch }
-    );
+    await restoreCheckout(ctx, cwd, { branch, commit: to });
   }
 
   if ((await headCommit(deps, cwd)) === to) {
@@ -248,8 +242,7 @@ const filesUnder = (root: string, folder: string) => {
     : [];
 };
 
-/** The files that a follow-up rewrites. */
-const artifacts = (ctx: HandlerContext, fold: Fold) => {
+const rewrittenArtifacts = (ctx: HandlerContext, fold: Fold) => {
   const { session, manifest } = ctx;
   const bound = present(binding(fold), "the bind record");
   const plan = present(bound.plan, "the bound plan path");
@@ -266,7 +259,7 @@ const artifacts = (ctx: HandlerContext, fold: Fold) => {
 const saveFiles = (ctx: HandlerContext, fold: Fold, n: number) => {
   const folder = followUpFolder(ctx.session, n);
 
-  const files = artifacts(ctx, fold).map((file) => {
+  const files = rewrittenArtifacts(ctx, fold).map((file) => {
     const saved = savedPath(ctx, file);
     const content = readTextIfPresent(file);
 
@@ -387,21 +380,16 @@ const commitsSince = async (
   head: string,
   paths: readonly string[] = []
 ) => {
-  const log = await gitOk(
-    deps,
-    root,
-    [
-      "log",
-      "--no-show-signature",
-      "--topo-order",
-      "--reverse",
-      "--format=%H%x1f%P%x1f%s",
-      `${since}..${head}`,
-      "--",
-      ...paths.map(literalSpec),
-    ],
-    readOnlyEnv()
-  );
+  const log = await gitOk(deps, root, [
+    "log",
+    "--no-show-signature",
+    "--topo-order",
+    "--reverse",
+    "--format=%H%x1f%P%x1f%s",
+    `${since}..${head}`,
+    "--",
+    ...paths.map(literalSpec),
+  ]);
 
   return log
     .split(/\r?\n/u)
@@ -421,7 +409,7 @@ const commitsSince = async (
 const requestedCommits = async (ctx: HandlerContext, root: string) => {
   const { include } = ctx.values;
 
-  if (typeof include !== "string") {
+  if (include === undefined) {
     return null;
   }
 
@@ -430,7 +418,7 @@ const requestedCommits = async (ctx: HandlerContext, root: string) => {
   for (const name of include.split(",").map((part) => part.trim())) {
     commits.add(
       // oxlint-disable-next-line eslint/no-await-in-loop -- one Git process at a time.
-      (await refCommit(ctx.deps, root, `${name}^{commit}`)) ??
+      (await commitOf(ctx.deps, root, name)) ??
         invalid(`--include names no commit: ${name || "(blank)"}`)
     );
   }
@@ -513,13 +501,10 @@ const requireReopenable = async (
   const { source } = landed.record.data;
   const caller = await headState(deps, dest.path);
 
-  const off = offBranch(caller, dest.branch);
+  const off = offBranch(caller, dest.branch, "a follow-up continues", "reopen");
 
   if (off !== null) {
-    refuse(
-      "caller-moved",
-      `${off}; a follow-up continues on branch ${dest.branch}; ask the user to run git switch ${dest.branch}, then rerun worktree reopen`
-    );
+    refuse("caller-moved", off);
   }
 
   if (!(await isAncestor(deps, dest.path, landed.commit, caller.head))) {
@@ -694,13 +679,16 @@ const unlandedDelivery = async (
 
   const caller = await headState(deps, dest.path);
   const { head } = caller;
-  const off = offBranch(caller, dest.branch);
+
+  const off = offBranch(
+    caller,
+    dest.branch,
+    "an unfinished delivery wrote files",
+    "drop"
+  );
 
   if (off !== null) {
-    refuse(
-      "caller-moved",
-      `${off}, but an unfinished delivery wrote files on branch ${dest.branch}; ask the user to run git switch ${dest.branch}, then rerun worktree drop`
-    );
+    refuse("caller-moved", off);
   }
 
   const base = {
@@ -739,9 +727,9 @@ const startDrop = async (
 ): Promise<Dropped> => {
   const { deps, manifest } = ctx;
   const { cwd, branch, dest } = integration;
-  const reason = String(ctx.values["reason"]);
+  const reason = present(ctx.values.reason, "--reason");
 
-  refuseSyncPending(tx.fold);
+  refuseHeld(tx.fold, ({ state }) => state === "sync");
 
   if (!fs.existsSync(cwd)) {
     await restoreCheckout(ctx, cwd, { branch });

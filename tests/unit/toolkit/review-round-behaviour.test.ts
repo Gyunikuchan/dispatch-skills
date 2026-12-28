@@ -9,6 +9,7 @@ import { appendRecords } from "../../../skills/dispatch/scripts/toolkit/ledger-a
 import { foldLedger } from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
 import { SUMMARY_MAX_BYTES } from "../../../skills/dispatch/scripts/toolkit/output.ts";
 import { planOf, withHeader } from "../../helpers/artifacts.ts";
+import { gitId } from "../../helpers/git-id.ts";
 import {
   anything,
   defined,
@@ -558,44 +559,6 @@ const underfilled = {
   excluded: ["copilot"],
 };
 
-test("review rounds drop the deadline sentence from a native-only reviewer prompt and keep it on a CLI reviewer", async () => {
-  const f = await fixture();
-
-  reviewConfig(f, {
-    platforms: {
-      codex: { native: ["native"] },
-      agy: ["fake"],
-    },
-  });
-  f.caller.host = "codex";
-
-  const pending = await f.call();
-  assert.equal(pending.output.reason, "native-pending");
-  assert.equal(
-    narrow(pending.value, withFields({ cliWave: text })).cliWave,
-    "pending"
-  );
-  assert.equal(f.launches.length, 0, "no CLI before the host launches");
-
-  const deadline = /Platform delegates get a `\[DEADLINE\]` line/u;
-
-  const [native] = narrow(
-    pending.value,
-    withFields({ pending: listOf(withFields({ promptPath: text })) })
-  ).pending;
-
-  assert.ok(native, "the native reviewer is pending");
-
-  const nativePrompt = fs.readFileSync(native.promptPath, "utf-8");
-
-  assert.doesNotMatch(nativePrompt, deadline);
-
-  await f.call();
-  const cli = f.launches.find((launch) => launch.platform === "agy");
-  assert.ok(cli, "the CLI reviewer launched on the next call");
-  assert.match(fs.readFileSync(cli.request.promptPath, "utf-8"), deadline);
-});
-
 test("review native-pending and resumed final results report and retain underfill for excluded native-only platforms", async () => {
   const f = await underfillFixture();
 
@@ -907,8 +870,9 @@ test("code review without a bound plan names no literal undefined plan path", as
     const stdout =
       {
         diff: "src.ts\0",
-        "write-tree": "tree-id",
-        "commit-tree": "snapshot-id",
+        "rev-parse": gitId("head-id"),
+        "write-tree": gitId("tree-id"),
+        "commit-tree": gitId("snapshot-id"),
       }[command ?? ""] ?? "";
 
     return Promise.resolve({
@@ -1430,6 +1394,26 @@ const addUnruled = (f: ReviewFixture) => {
     })
   );
 };
+
+test("a new round is refused while a finding of an older round has no ruling", async () => {
+  const f = await fixture();
+
+  scriptDelegate(f, () => report("§ Work", "Note", "CONSIDER"));
+  const first = await f.call();
+  assert.equal(first.exit, 0);
+  await ruleFirstRound(f, "R1-F001");
+  fs.appendFileSync(f.plan, "\n## Fix\nChanged.\n");
+  scriptDelegate(f, () => CLEAN);
+  const second = await f.call();
+  assert.equal(second.exit, 0);
+  addUnruled(f);
+  fs.appendFileSync(f.plan, "\nChanged again.\n");
+  const refused = await f.call();
+
+  assert.equal(refused.output.reason, "findings-pending");
+  assert.match(refused.output.summary, /R1-F009.*round-1\/rulings\.json/u);
+  assert.equal(fs.existsSync(path.join(f.directory, "round-3")), false);
+});
 
 test("an interrupted round still runs while a finding of the round before has no ruling", async () => {
   const f = await fixture();

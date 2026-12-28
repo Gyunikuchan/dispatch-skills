@@ -230,7 +230,7 @@ const ROSTER = [
   {
     slot: SLOT,
     platform: "codex",
-    model: null,
+    models: [],
     reserve: false,
     native: false,
   },
@@ -247,7 +247,6 @@ interface RoundSeed {
   mode?: "confirmation";
   base?: string;
   requests?: object[];
-  confirmations?: object[];
   slotText?: string;
   responder?: JsonObject;
 }
@@ -355,9 +354,6 @@ const build = async (plan = PLAN) => {
       ...(failed && { attempts: [failedAttempt(SLOT, 2)] }),
       ...(!failed &&
         seed.unfinalized !== true && { findings: seed.findings ?? [] }),
-      ...(seed.confirmations && {
-        result: { confirmations: seed.confirmations },
-      }),
     });
   };
 
@@ -1087,15 +1083,6 @@ test("a MUST rejection blocks until the reviewer confirms it, and a confirmed on
       head: REVIEWED,
       mode: "confirmation",
       requests: [request],
-      confirmations: [
-        {
-          ...request,
-          sourceSlot: SLOT,
-          responder,
-          decision: "agree",
-          replyRationale: "Bound holds",
-        },
-      ],
       slotText: JSON.stringify({
         status: "CLEAN",
         findings: [],
@@ -1186,6 +1173,12 @@ test("a finalized round with an unreadable stored file throws review-corrupt, on
       },
     ],
     [
+      "a round file whose slot has no model list",
+      (s) => {
+        editRound(s, { roster: [{ slot: SLOT, model: "gpt" }] });
+      },
+    ],
+    [
       "a malformed findings file",
       (s) => {
         s.put(path.join(s.roundDir(1), "findings.json"), "{");
@@ -1203,6 +1196,16 @@ test("a finalized round with an unreadable stored file throws review-corrupt, on
       "a malformed slot file",
       (s) => {
         s.put(path.join(s.roundDir(1), `gen-1/slots/${SLOT}.json`), "{");
+      },
+    ],
+    [
+      "a native slot file without a model list",
+      (s) => {
+        s.put(path.join(s.roundDir(1), `gen-1/slots/${SLOT}.json`), {
+          slot: SLOT,
+          state: "native",
+          model: "gpt",
+        });
       },
     ],
     [
@@ -1295,7 +1298,7 @@ const slotsRound = (
     roster: slots.roster.map((slot) => ({
       slot,
       platform: "codex",
-      model: null,
+      models: [],
       reserve: false,
       native: false,
     })),
@@ -1369,13 +1372,7 @@ test("an open failed slot, a user decision, unreadable coverage state or an inco
       for (const slot of [SLOT_A, SLOT_B]) {
         cliHealth(quotaStore(s.session)).settleDeadCli(
           { platform: "codex", slot },
-          {
-            kind: "round-failure",
-            review: "code-integration",
-            round,
-            cls: "empty-output",
-          },
-          round
+          { review: "code-integration", round, cls: "empty-output" }
         );
       }
     }
@@ -1458,19 +1455,6 @@ test("a synced opening without evidence blocks checks-required, then an owed rev
       (owed?.message ?? "").endsWith("; owed for resolved src/file.ts")
     );
     assert.match(owed?.message ?? "", /brief fix-review-lite/u);
-    assert.doesNotMatch(owed?.message ?? "", /brief explorer|raised <n>/u);
-
-    for (const text of ["", "kind sync; raised <n>"]) {
-      await assert.rejects(
-        s.append("note", `sync-review:${MERGE}:1`, { text }, "orchestrator"),
-        { reason: "invalid-record" },
-        text
-      );
-    }
-
-    const unfilled = await s.readiness();
-
-    assert.equal(unfilled?.reason, "sync-review-required");
 
     await s.append(
       "note",

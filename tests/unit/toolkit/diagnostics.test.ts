@@ -5,7 +5,7 @@ import test from "node:test";
 
 import type { JsonObject } from "../../../skills/dispatch/scripts/lib/json.ts";
 import { readManifest } from "../../../skills/dispatch/scripts/lib/session.ts";
-import { writeDiagnosticsPair } from "../../../skills/dispatch/scripts/toolkit/diagnostics.ts";
+import { writeMeasured } from "../../../skills/dispatch/scripts/toolkit/diagnostics.ts";
 import { sanitizeFacts } from "../../../skills/dispatch/scripts/toolkit/domain/diagnostics-facts.ts";
 import { renderDiagnostics } from "../../../skills/dispatch/scripts/toolkit/domain/diagnostics-render.ts";
 import { uncached } from "../../../skills/dispatch/scripts/toolkit/domain/usage-math.ts";
@@ -34,12 +34,13 @@ test("diagnostics distinguish healthy observed captures from absent and damaged 
   const fold = { records: [], lastSeq: 0 };
 
   const report = () => {
-    const written = writeDiagnosticsPair(f.session, [
-      sessionFacts(f.session, fold, "complete"),
-    ]);
+    const written = writeMeasured(f.session, {
+      runs: [sessionFacts(f.session, fold, "complete")],
+      pricer: undefined,
+    });
 
     return {
-      text: fs.readFileSync(written.path, "utf-8"),
+      text: fs.readFileSync(defined(written.path), "utf-8"),
       health: renderDiagnostics([sessionFacts(f.session, fold, "complete")])
         .model.provenance.collection.state,
     };
@@ -494,7 +495,7 @@ const partialAfter = (recordAtMs: number) => {
         createdAt: new Date(1000).toISOString(),
       },
       host: null,
-      deps: { env: {}, clock: () => 0, hostUsageFs: usageFs({}) },
+      deps: { ...f.deps, env: {}, clock: () => 0, hostUsageFs: usageFs({}) },
     }
   ).collection.partial;
 };

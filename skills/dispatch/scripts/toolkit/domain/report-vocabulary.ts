@@ -1,7 +1,7 @@
 import { keysOf } from "./defined.ts";
 import type { DispatchRole } from "./dispatch-role.ts";
 import { DASH } from "./format.ts";
-import { REVIEW_KINDS, reviewStageOf } from "./ids.ts";
+import { REVIEW_STAGES } from "./stages.ts";
 
 export const ROLE_LABELS = {
   host: "Host",
@@ -27,9 +27,7 @@ export type DispatchTier = keyof typeof TIER_LABELS;
 
 export const TIERS = keysOf(TIER_LABELS);
 
-const TIER_REASONING_STAGES: ReadonlySet<string> = new Set(
-  REVIEW_KINDS.map(reviewStageOf)
-);
+const TIER_REASONING_STAGES: ReadonlySet<string> = new Set(REVIEW_STAGES);
 
 const TIER_BY_DISPATCH_ROLE: Readonly<
   Record<DispatchRole, DispatchTier | undefined>

@@ -1,13 +1,10 @@
 // The parts that every measured section of the walkthrough page shares.
-import type { CostValue, CountValue } from "./domain/diagnostics-types.ts";
 import { el } from "./domain/html.ts";
 import type { HtmlNode } from "./domain/html.ts";
 import { costValueText } from "./domain/report-values.ts";
+import type { CostValue, CountValue } from "./domain/report-values.ts";
 
 export const UNMEASURED = "not measured";
-
-export const numberOf = (count: CountValue) =>
-  "value" in count ? count.value : undefined;
 
 export const countText = (
   count: CountValue,

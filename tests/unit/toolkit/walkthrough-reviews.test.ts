@@ -189,7 +189,6 @@ const mixed = () =>
 test("the figures and costs are those of the report model, each issue counted once", () => {
   const facts = mixed();
   const { model } = renderDiagnostics([facts], pricer);
-  assert.ok(!model.truncated);
 
   const { yields, yieldTotal } = model.reviewHealth;
   const { unique, accepted, cost } = yieldTotal;

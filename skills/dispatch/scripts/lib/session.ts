@@ -1,13 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 
-import {
-  isEexist,
-  nodeErrorCode,
-  samePath,
-  toPosixPath,
-  strictlyWithin,
-} from "./fs-ext.ts";
+import { isEexist, samePath, toPosixPath, strictlyWithin } from "./fs-ext.ts";
 import { sha256 } from "./hash.ts";
 import { isRecord, parseJson } from "./json.ts";
 import {
@@ -31,7 +25,7 @@ const LEDGER_FILE = "ledger.jsonl";
 const CLAIM_WAIT_MS = 5000;
 const SLUG_MAX = 40;
 
-export const FOLDER_NAME = /^\d{8}T\d{4}Z-[a-z0-9]+(?:-[a-z0-9]+)*$/u;
+const FOLDER_NAME = /^\d{8}T\d{4}Z-[a-z0-9]+(?:-[a-z0-9]+)*$/u;
 const SAFE_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,11}$/u;
 
 const WIN = process.platform === "win32";
@@ -99,7 +93,7 @@ const safeTitle = (value: string) => {
   return title || "session";
 };
 
-export const folderName = (now: Date, title: string) =>
+const folderName = (now: Date, title: string) =>
   `${now.toISOString().slice(0, 16).replaceAll(/[-:]/gu, "")}Z-${safeTitle(title)}`;
 
 // SECTION: Roots and manifest
@@ -144,13 +138,7 @@ const isOwnManifest = (value: unknown, name: string): value is Manifest =>
   value["safeSessionId"] === safePathId(value["sessionId"]) &&
   typeof value["repositoryRoot"] === "string";
 
-const MANIFEST_INVALID = "EMANIFEST";
-
-const manifestError = (message: string) =>
-  Object.assign(new Error(message), { code: MANIFEST_INVALID });
-
-export const isManifestError = (error: unknown): error is Error =>
-  error instanceof Error && nodeErrorCode(error) === MANIFEST_INVALID;
+const manifestError = (message: string) => new ToolError("usage", message);
 
 const legacyError = (dir: string) =>
   new ToolError(
@@ -444,23 +432,6 @@ export const initSession = ({
   }
 };
 
-export const sessionOwnershipFault = (
-  sessionDir: string,
-  repositoryRoot: string,
-  manifest: Manifest
-) => {
-  if (manifest.repositoryRoot !== canonicalRepositoryRoot(repositoryRoot)) {
-    return "different-repository";
-  }
-
-  return samePath(
-    sessionDir,
-    path.join(sessionRootPath(repositoryRoot), manifest.folderName)
-  )
-    ? undefined
-    : "outside-root";
-};
-
 /** A worktree that the session owns counts as the repository folder that owns the session. */
 export const owningRepository = (
   sessionDir: string,
@@ -479,17 +450,23 @@ export const reactivateSession = (
   repositoryRoot: string
 ) => {
   const manifest = readManifest(sessionDir);
-  const fault = sessionOwnershipFault(sessionDir, repositoryRoot, manifest);
 
   // A worktree of the same repository has another root, so the message names the folder that owns the session.
-  if (fault === "different-repository") {
-    throw new Error(
+  if (manifest.repositoryRoot !== canonicalRepositoryRoot(repositoryRoot)) {
+    throw new ToolError(
+      "usage",
       `Session belongs to a different repository folder: ${sessionDir}; run the command from ${manifest.repositoryRoot}`
     );
   }
 
-  if (fault === "outside-root") {
-    throw new Error(
+  if (
+    !samePath(
+      sessionDir,
+      path.join(sessionRootPath(repositoryRoot), manifest.folderName)
+    )
+  ) {
+    throw new ToolError(
+      "usage",
       `Session directory is outside the workspace session root: ${sessionDir}`
     );
   }

@@ -6,7 +6,7 @@ import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 
-import { BLOCKED_LAUNCHERS, SPAWN_RULE } from "../helpers/block-spawn.ts";
+import { SPAWN_RULE } from "../helpers/block-spawn.ts";
 import { TEMP_ROOT_MARKER } from "../helpers/isolated-temp.ts";
 
 const require = createRequire(import.meta.url);
@@ -21,7 +21,15 @@ test("every child_process launcher throws a rule-naming error outside tests/e2e/
   assert.ok(typeof shared === "object" && shared !== null);
   const launchers = new Map<string, unknown>(Object.entries(shared));
 
-  for (const name of BLOCKED_LAUNCHERS) {
+  for (const name of [
+    "spawn",
+    "spawnSync",
+    "exec",
+    "execSync",
+    "execFile",
+    "execFileSync",
+    "fork",
+  ]) {
     const launcher = launchers.get(name);
     assert.ok(isLauncher(launcher), name);
     assert.throws(

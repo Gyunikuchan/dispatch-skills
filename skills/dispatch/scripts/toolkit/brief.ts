@@ -1,9 +1,10 @@
 import fs from "node:fs";
 import path from "node:path";
 
+import { readRegularFile } from "../lib/node-fs-ext.ts";
 import { statePath } from "../lib/session-paths.ts";
 import { ToolError } from "../lib/tool-error.ts";
-import { artifactKind, contextMapOf } from "./artifacts.ts";
+import { artifactKind, sessionMapOf } from "./artifacts.ts";
 import {
   briefQuality,
   frictionRequest,
@@ -23,28 +24,26 @@ import {
   sectionText,
   structuralLines,
 } from "./domain/markdown-structure.ts";
-import { planPathKey } from "./domain/plan-paths.ts";
+import { atOrBelow, planPathKey } from "./domain/plan-paths.ts";
 import { taskParts, writerPlanContext } from "./domain/plan-views.ts";
 import { safeRelativePath } from "./domain/relative-path.ts";
 import { safeText } from "./domain/sanitize.ts";
 import { SPEC_HEADINGS } from "./domain/spec.ts";
 import type { ParsedPlan, PlanTask } from "./domain/types.ts";
+import { firstLaunchBlock } from "./first-launch.ts";
 import { gate, recordedLevel, requireGate } from "./gates.ts";
 import type { HandlerContext } from "./handler.ts";
 import { phasesOf } from "./host-config.ts";
-import { integrationCheckout } from "./integration-state.ts";
 import { withLedger } from "./ledger-append.ts";
 import { currentSnapshot } from "./ledger.ts";
 import { lintClean, lintSource } from "./lint.ts";
 import { present, textValue } from "./narrow.ts";
 import { capSummary, refuse } from "./output.ts";
 import { plannedBrief, requirePlan } from "./plan-view.ts";
-import { binding, rowsOf } from "./records.ts";
+import { binding } from "./records.ts";
 import type { Fold } from "./records.ts";
 import { sensitiveScan } from "./review-lookups.ts";
-import { openArtifactReview } from "./review-resume.ts";
 import { sessionScope } from "./session-scope.ts";
-import { baselineIncomplete } from "./status.ts";
 import {
   effectiveTier,
   openLaunch,
@@ -108,7 +107,7 @@ const scopeMapEntries = (
 ) => {
   const map =
     artifactKind(planFile) === "plan"
-      ? readRepositoryFile(root, contextMapOf(planFile))
+      ? readRegularFile(sessionMapOf(session, planFile))
       : null;
 
   if (map === null) {
@@ -128,7 +127,7 @@ const scopeMapEntries = (
     entry.refs.some(
       (ref) =>
         (ref.plainUnlessExists && names.has(planPathKey(ref.path))) ||
-        owned.some((file) => `${planPathKey(ref.path)}/`.startsWith(`${file}/`))
+        owned.some((file) => atOrBelow(planPathKey(ref.path), file))
     )
   );
 
@@ -348,31 +347,24 @@ export const renderBrief = async (ctx: HandlerContext) =>
 
 export const createWorktree = async (ctx: HandlerContext) => {
   const created = await create(ctx, async (fold, task) => {
-    const firstLaunch = rowsOf(fold, "writer", "launched").length === 0;
+    // Only `--brief` needs an approval, and its own gates below refuse a missing one.
+    const block = await firstLaunchBlock(ctx, fold, { approval: false });
 
-    // Only the first launch waits, so a plan edit during implementation never traps a relaunch or a later task.
-    const review = firstLaunch ? openArtifactReview(ctx, fold, "plan") : null;
-
-    if (review) {
+    if (block?.state === "review") {
       refuse(
         "plan-review-open",
-        `Plan review is open (${review.reason}); settle the step that status show --resume names, then rerun worktree create ${task}.`
+        `Plan review is open (${block.step.reason}); settle the step that status show --resume names, then rerun worktree create ${task}.`
       );
     }
 
     const brief =
-      ctx.values["brief"] === true ? writerBriefGates(fold, ctx, task) : null;
+      ctx.values.brief === true ? writerBriefGates(fold, ctx, task) : null;
 
-    if (firstLaunch) {
-      const opened = integrationCheckout(ctx.session, fold);
-      const cwd = opened !== null && fs.existsSync(opened) ? opened : null;
-
-      if (await baselineIncomplete(ctx, fold, cwd)) {
-        refuse(
-          "baseline-pending",
-          `Baseline check is pending or stale; run check run, then rerun worktree create ${task}.`
-        );
-      }
+    if (block?.state === "baseline") {
+      refuse(
+        "baseline-pending",
+        `Baseline check is pending or stale; run check run, then rerun worktree create ${task}.`
+      );
     }
 
     if (!brief) {
@@ -383,14 +375,11 @@ export const createWorktree = async (ctx: HandlerContext) => {
     resolveWriterHost(
       ctx,
       task,
-      textValue(
-        ctx.values["tier"] ??
-          effectiveTier(fold, task, brief.selected.task.tier)
-      )
+      ctx.values.tier ?? effectiveTier(fold, task, brief.selected.task.tier)
     );
   });
 
-  if (ctx.values["brief"] !== true) {
+  if (ctx.values.brief !== true) {
     return created;
   }
 

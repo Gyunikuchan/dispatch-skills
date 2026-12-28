@@ -4,9 +4,6 @@ import test from "node:test";
 
 import { readManifest } from "../../../skills/dispatch/scripts/lib/session.ts";
 import { hostThreadOf } from "../../../skills/dispatch/scripts/toolkit/capture-store.ts";
-import { rowsInSeveralRuns } from "../../../skills/dispatch/scripts/toolkit/diagnostics-hosts.ts";
-import type { HostReadLog } from "../../../skills/dispatch/scripts/toolkit/diagnostics-hosts.ts";
-import { reconcileChecks } from "../../../skills/dispatch/scripts/toolkit/domain/diagnostics-model.ts";
 import { launchDigest } from "../../../skills/dispatch/scripts/toolkit/domain/dispatch-role.ts";
 import type { Fold } from "../../../skills/dispatch/scripts/toolkit/records.ts";
 import { defined } from "../../helpers/guards.ts";
@@ -427,38 +424,6 @@ test("a render outside any host adds no row for host-less captures beside host-n
 
   assert.deepEqual(inputs, [10]);
   assert.equal(roundTokens, undefined);
-});
-
-const readLogOf = (...times: number[]): HostReadLog => [
-  {
-    window: { platform: "claude", hostId: "host", startMs: 0, endMs: 9 },
-    rows: times.map((atMs) => ({
-      role: "host",
-      model: "opus",
-      effort: null,
-      atMs,
-      input: 1,
-      output: 1,
-    })),
-  },
-];
-
-const countedOnce = (...logs: HostReadLog[]) =>
-  reconcileChecks({
-    usageCountedOnce: rowsInSeveralRuns(logs).reduce((n, c) => n + c, 0),
-    driverCents: [0, 0],
-    yieldIssues: [0, 0],
-    yieldUnresolved: 0,
-    roundsWithoutCritical: 0,
-    stagesSplitWrong: 0,
-    runsTimedWrong: 0,
-  }).filter((c) => !c.passed);
-
-test("reconcile: a usage row found in two runs' sets fails usage-counted-once and a disjoint pair passes", () => {
-  assert.deepEqual(countedOnce(readLogOf(1, 2), readLogOf(2, 3)), [
-    { check: "usage-counted-once", passed: false, values: [2, 0] },
-  ]);
-  assert.deepEqual(countedOnce(readLogOf(1, 2), readLogOf(3)), []);
 });
 
 const agentPrompt = (file: string) =>

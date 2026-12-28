@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
@@ -8,7 +9,9 @@ import {
   nodeErrorCode,
 } from "../lib/fs-ext.ts";
 import { hostOsOf } from "../lib/platform.ts";
+import { statePath } from "../lib/session-paths.ts";
 import { ToolError } from "../lib/tool-error.ts";
+import { present } from "./narrow.ts";
 
 export interface GitResult {
   exit: number;
@@ -182,7 +185,9 @@ export const git = async (
   stdin?: string
 ) => {
   const windows = hostOsOf(deps) === "win32";
-  const read = windows && isIdempotentRead(args, env);
+  const read = isIdempotentRead(args, env);
+  // Without optional locks, a read never contends with another process's index lock.
+  const childEnv = read ? { GIT_OPTIONAL_LOCKS: "0", ...env } : env;
   const wait = deps.sleep ?? delay;
 
   for (let retried = 0; ; retried += 1) {
@@ -194,7 +199,7 @@ export const git = async (
       // oxlint-disable-next-line eslint/no-await-in-loop -- each retry follows the previous failure.
       result = await deps.run(["git", ...args], {
         cwd,
-        ...(env && { env }),
+        ...(childEnv && { env: childEnv }),
         ...(stdin !== undefined && { stdin }),
       });
     } catch (error) {
@@ -248,19 +253,13 @@ export const gitOk = async (
   return raw.trim();
 };
 
-/** Without optional locks, a read never contends with another process's index lock. */
-export const readOnlyEnv = (env?: NodeJS.ProcessEnv) => ({
-  GIT_OPTIONAL_LOCKS: "0",
-  ...env,
-});
-
 // NOTE: a killed Git also reports exit 1, so only an exit without a signal is an answer.
 const answersNo = (out: GitResult) =>
   out.exit === 1 && out.signal === undefined;
 
 /** The answer to a Git question that exits 1 for no, which reads as undefined; any other failure is a fault. */
 const gitAnswer = async (deps: GitDeps, cwd: string, args: string[]) => {
-  const out = await git(deps, cwd, args, readOnlyEnv());
+  const out = await git(deps, cwd, args);
 
   if (out.exit !== 0 && !answersNo(out)) {
     throw gitFault(args, cwd, out);
@@ -268,6 +267,14 @@ const gitAnswer = async (deps: GitDeps, cwd: string, args: string[]) => {
 
   return out.exit === 0 ? out.stdout.trim() : undefined;
 };
+
+/** Undefined when the commits share no history. */
+export const mergeBase = async (
+  deps: GitDeps,
+  cwd: string,
+  a: string,
+  b: string
+) => await gitAnswer(deps, cwd, ["merge-base", a, b]);
 
 /** Null for a detached HEAD. */
 export const headBranch = async (deps: GitDeps, root: string) =>
@@ -280,12 +287,12 @@ export const headBranch = async (deps: GitDeps, root: string) =>
 
 /** HEAD and the `headBranch` name in one Git call; `--abbrev-ref=loose` shortens as `symbolic-ref --short` does and prints `HEAD` only for a detached HEAD. */
 export const headState = async (deps: GitDeps, root: string) => {
-  const out = await gitOk(
-    deps,
-    root,
-    ["rev-parse", "HEAD", "--abbrev-ref=loose", "HEAD"],
-    readOnlyEnv()
-  );
+  const out = await gitOk(deps, root, [
+    "rev-parse",
+    "HEAD",
+    "--abbrev-ref=loose",
+    "HEAD",
+  ]);
 
   const [head = "", abbrev] = out.split(/\r?\n/u);
 
@@ -348,8 +355,15 @@ export const withTempIndex = async <T>(
   }
 };
 
+/** A temporary index inside the session folder, for one call of `fn`. */
+export const withSessionIndex = async <T>(
+  session: string,
+  fn: (env: { GIT_INDEX_FILE: string }) => Promise<T>
+) =>
+  await withTempIndex(statePath(session, "tmp", `${randomUUID()}.index`), fn);
+
 // SECTION: Named reads
-// Each takes no optional lock, reports a rename as its two paths, and reads raw NUL-separated paths, so no caller has to know those rules.
+// Each reports a rename as its two paths, and reads raw NUL-separated paths, so no caller has to know those rules.
 
 export const splitPaths = (text: string) => text.split("\0").filter(Boolean);
 
@@ -358,7 +372,7 @@ export const gitPaths = async (
   cwd: string,
   args: string[],
   env?: NodeJS.ProcessEnv
-) => splitPaths(await gitRaw(deps, cwd, args, readOnlyEnv(env)));
+) => splitPaths(await gitRaw(deps, cwd, args, env));
 
 /** Oldest first. */
 export const listCommits = async (
@@ -368,17 +382,48 @@ export const listCommits = async (
   ...options: string[]
 ) => {
   const args = ["rev-list", "--reverse", ...options, range];
-  const listed = await gitOk(deps, cwd, args, readOnlyEnv());
+  const listed = await gitOk(deps, cwd, args);
 
   return listed.split(/\r?\n/u).filter(Boolean);
 };
 
 export const headCommit = async (deps: GitDeps, cwd: string) =>
-  await gitOk(deps, cwd, ["rev-parse", "HEAD"], readOnlyEnv());
+  await gitOk(deps, cwd, ["rev-parse", "HEAD"]);
 
 /** Undefined for a missing ref. */
 export const refCommit = async (deps: GitDeps, cwd: string, ref: string) =>
-  await gitAnswer(deps, cwd, ["rev-parse", "--verify", "--quiet", ref]);
+  await gitAnswer(deps, cwd, [
+    "rev-parse",
+    "--verify",
+    "--quiet",
+    "--end-of-options",
+    ref,
+  ]);
+
+/** The commit that a name typed by a person means; undefined when it means none. */
+export const commitOf = async (deps: GitDeps, cwd: string, name: string) => {
+  const args = [
+    "rev-parse",
+    "--verify",
+    "--quiet",
+    "--end-of-options",
+    `${name}^{commit}`,
+  ];
+
+  const out = await git(deps, cwd, args);
+
+  // NOTE: with `--quiet`, Git exits 128 without a word for a reflog entry that does not exist.
+  const unknown = answersNo(out) || (out.exit === 128 && gitDetail(out) === "");
+
+  if (out.exit !== 0 && !unknown) {
+    throw gitFault(args, cwd, out);
+  }
+
+  const commit = out.stdout.trim();
+
+  // NOTE: Git also takes `^<name>`, and prints `^<id>` for it.
+  return unknown || commit.startsWith("^") ? undefined : commit;
+};
 
 export const isIgnored = async (deps: GitDeps, root: string, file: string) =>
   (await gitAnswer(deps, root, ["check-ignore", "-q", "--", file])) !==
@@ -392,7 +437,7 @@ export const isAncestor = async (
   descendant: string
 ) => {
   const args = ["merge-base", "--is-ancestor", ancestor, descendant];
-  const out = await git(deps, root, args, readOnlyEnv());
+  const out = await git(deps, root, args);
 
   if (out.exit === 0 || answersNo(out)) {
     return out.exit === 0;
@@ -402,7 +447,7 @@ export const isAncestor = async (
   if (out.exit === 128) {
     const commits = await Promise.all(
       [ancestor, descendant].map(
-        async (commit) => await refCommit(deps, root, `${commit}^{commit}`)
+        async (commit) => await commitOf(deps, root, commit)
       )
     );
 
@@ -419,23 +464,19 @@ export const isSparseCheckout = async (deps: GitDeps, cwd: string) =>
   "true";
 
 export const treeOf = async (deps: GitDeps, cwd: string, revision = "HEAD") =>
-  await gitOk(deps, cwd, ["rev-parse", `${revision}^{tree}`], readOnlyEnv());
+  await gitOk(deps, cwd, ["rev-parse", `${revision}^{tree}`]);
 
 export const headMessage = async (deps: GitDeps, cwd: string) =>
-  await gitOk(
-    deps,
-    cwd,
-    ["log", "--no-show-signature", "-1", "--format=%B"],
-    readOnlyEnv()
-  );
+  await gitOk(deps, cwd, ["log", "--no-show-signature", "-1", "--format=%B"]);
 
 export const parentsOf = async (deps: GitDeps, cwd: string, commit: string) => {
-  const line = await gitOk(
-    deps,
-    cwd,
-    ["rev-list", "--parents", "-n", "1", commit],
-    readOnlyEnv()
-  );
+  const line = await gitOk(deps, cwd, [
+    "rev-list",
+    "--parents",
+    "-n",
+    "1",
+    commit,
+  ]);
 
   return line.split(" ").slice(1);
 };
@@ -450,6 +491,51 @@ export const commitPaths = async (deps: GitDeps, cwd: string, commit: string) =>
     "-z",
     commit,
   ]);
+
+/** One path that differs between two trees: a blob, symlink or gitlink on each side, or absent. */
+export interface TreeEntry {
+  path: string;
+  modes: [string, string];
+  /** The object in the second tree; all zeros when the path is absent there. */
+  oid: string;
+}
+
+export const entriesBetween = async (
+  deps: GitDeps,
+  root: string,
+  from: string,
+  to: string
+) => {
+  const tokens = await gitPaths(deps, root, [
+    "diff",
+    "--raw",
+    "-z",
+    "--no-renames",
+    "--no-abbrev",
+    from,
+    to,
+    "--",
+  ]);
+
+  const rows: TreeEntry[] = [];
+
+  for (let i = 0; i + 1 < tokens.length; i += 2) {
+    const [oldMode, newMode, , oid] = present(tokens[i], "raw diff metadata")
+      .slice(1)
+      .split(" ");
+
+    rows.push({
+      path: present(tokens[i + 1], "raw diff path"),
+      modes: [
+        present(oldMode, "raw diff old mode"),
+        present(newMode, "raw diff new mode"),
+      ],
+      oid: present(oid, "raw diff object id"),
+    });
+  }
+
+  return rows;
+};
 
 interface DiffRange {
   /** Absent: the index, or HEAD with `cached`. */
@@ -483,12 +569,11 @@ export const unmergedPaths = async (deps: GitDeps, cwd: string) =>
   await diffPaths(deps, cwd, { filter: "U" });
 
 export const isClean = async (deps: GitDeps, cwd: string) => {
-  const status = await gitOk(
-    deps,
-    cwd,
-    ["status", "--porcelain", "--untracked-files=all"],
-    readOnlyEnv()
-  );
+  const status = await gitOk(deps, cwd, [
+    "status",
+    "--porcelain",
+    "--untracked-files=all",
+  ]);
 
   return status === "";
 };
@@ -511,12 +596,30 @@ export const changedPaths = async (
 };
 
 /** The flags of a diff whose content a reviewer reads: they keep the user's Git config out of the text. */
-export const CONTENT_DIFF_FLAGS = [
+const CONTENT_DIFF_FLAGS = [
   "--no-color",
   "--no-ext-diff",
   "--no-textconv",
   "--no-renames",
 ] as const;
+
+/** The diff of two commits as a reviewer reads it; `format` takes Git's output options. */
+export const contentDiff = async (
+  deps: GitDeps,
+  cwd: string,
+  { from, to }: { from: string; to: string },
+  pathspecs: readonly string[],
+  format: readonly string[] = []
+) =>
+  await gitRaw(deps, cwd, [
+    "diff",
+    ...format,
+    ...CONTENT_DIFF_FLAGS,
+    from,
+    to,
+    "--",
+    ...pathspecs,
+  ]);
 
 export const inputDiff = async (
   deps: GitDeps,

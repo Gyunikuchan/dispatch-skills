@@ -2,10 +2,8 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import { ToolError } from "../../../skills/dispatch/scripts/lib/tool-error.ts";
-import {
-  parseSessionCommand,
-  SESSION_CONTRACTS,
-} from "../../../skills/dispatch/scripts/toolkit/contracts.ts";
+import { parseSessionCommand } from "../../../skills/dispatch/scripts/toolkit/contracts.ts";
+import { USAGE } from "../../../skills/dispatch/scripts/toolkit/domain/tool-actions.ts";
 import type { SessionCommand } from "../../../skills/dispatch/scripts/toolkit/session-commands.ts";
 
 const isUsage = (error: unknown) =>
@@ -58,7 +56,7 @@ test("each session action requires every flag it lists, with a value", () => {
         host: undefined,
         platform: undefined,
         limit: undefined,
-        flags: Object.fromEntries(
+        values: Object.fromEntries(
           pairs.map(([flag = "", value]) => [flag.slice(2), value])
         ),
         ...TYPED.get(action),
@@ -107,14 +105,11 @@ test("a session action refuses a flag of another action, a repeated flag and a s
 
 test("optional session flags reach the command", () => {
   assert.equal(
-    parse("quota-reprobe", "--model", "../literal alias").flags["model"],
+    parse("quota-reprobe", "--model", "../literal alias").values.model,
     "../literal alias"
   );
-  assert.equal(parse("list", "--limit", "5").flags["limit"], "5");
-  assert.equal(
-    parse("controller-capture", "--ref", "v1.2").flags["ref"],
-    "v1.2"
-  );
+  assert.equal(parse("list", "--limit", "5").values.limit, "5");
+  assert.equal(parse("controller-capture", "--ref", "v1.2").values.ref, "v1.2");
 });
 
 test("a session flag refuses a value outside its form", () => {
@@ -137,7 +132,7 @@ test("a session flag refuses a value outside its form", () => {
       {
         exit: 1,
         reason: "usage",
-        message: `${message}\nUsage: ${SESSION_CONTRACTS["quota-reprobe"].arguments}`,
+        message: `${message}\nUsage: ${USAGE["session quota-reprobe"]}`,
       }
     );
   }
@@ -159,7 +154,7 @@ test("a session flag refuses a value outside its form", () => {
 });
 
 test("seed-increment reads --brief as a flag without a value", () => {
-  const { flags } = parseSessionCommand([
+  const { values } = parseSessionCommand([
     "session",
     "seed-increment",
     "--brief",
@@ -168,11 +163,11 @@ test("seed-increment reads --brief as a flag without a value", () => {
     "gpt-5, high",
   ]);
 
-  assert.deepEqual(flags, {
+  assert.deepEqual(values, {
     "design-session": "chat",
     increment: "I03",
     host: "claude",
-    brief: "true",
+    brief: true,
     "parent-model-effort": "gpt-5, high",
   });
 });
@@ -187,7 +182,7 @@ test("--session names the session folder for each action that takes --session-di
     const args = ["session", action, ...others.flat(), "--session", "chat"];
 
     assert.equal(
-      parseSessionCommand(args).flags["session-dir"],
+      parseSessionCommand(args).values["session-dir"],
       "chat",
       action
     );
@@ -213,7 +208,7 @@ test("one refusal names every fault of a session command in their order, with on
       ]),
     {
       reason: "usage",
-      message: `Unknown option --incremnt, did you mean --increment; --mode is only for session quota-reprobe; --increment must be an increment ID such as I01; --host is required\nUsage: ${SESSION_CONTRACTS["seed-increment"].arguments}`,
+      message: `Unknown option --incremnt, did you mean --increment; --mode is only for session quota-reprobe; --increment must be an increment ID such as I01; --host is required\nUsage: ${USAGE["session seed-increment"]}`,
     }
   );
 });
@@ -234,8 +229,8 @@ test("a session flag reads the --name=value form, and a bare -- drops the rest o
 
   for (const action of ["init", "reactivate"] as const) {
     assert.deepEqual(
-      parse(action, "--", "--bogus", "text").flags,
-      parse(action).flags,
+      parse(action, "--", "--bogus", "text").values,
+      parse(action).values,
       action
     );
   }

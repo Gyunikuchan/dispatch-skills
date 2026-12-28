@@ -287,6 +287,9 @@ const seedSession = (layout: Layout, kit: Toolkit) => {
     cap: 1,
     roster: [],
     mode: "full",
+    level: "medium",
+    startSeq: 0,
+    target: hashes.plan,
     artifactPath: planPath,
     spec: { path: specPath, hash: hashes.spec },
   });
@@ -416,11 +419,11 @@ export interface BriefFixture {
   brief: BriefRunner;
 }
 
-export const reviewRender = (
+const reviewRender = (
   { layout, kit }: BriefFixture,
   kind: "code" | "plan" | "design",
   artifact: string,
-  extra: { planPath?: string; taskSummary?: string; native?: boolean } = {}
+  extra: { planPath?: string; taskSummary?: string } = {}
 ): BriefRender => ({
   name: `review-${kind}`,
   worktree: layout.integration,
@@ -523,7 +526,7 @@ export const briefRenders = (fixture: BriefFixture): BriefRender[] => {
       kit.coldRead.coldReadBrief(skillRoot, FIXTURE.coldReadPage)
     ),
     onIntegration("delegate", () =>
-      kit.prompt.delegatePrompt(FIXTURE.delegate, false)
+      kit.prompt.delegatePrompt(FIXTURE.delegate)
     ),
     reviewRender(fixture, "code", "integration", {
       planPath: layout.planPath,

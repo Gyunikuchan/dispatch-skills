@@ -100,7 +100,7 @@ States: a measured value is `{"state":"exact","value":12}` or `{"state":"lowerBo
 
 | Question | Key |
 | --- | --- |
-| Run totals, clock, working-time split, delivery size, comparison | `summary` (`comparison.stages`, `workingTime`, `delivered`, `cacheRebuilds`, `largestCost`, `largestContext`: largest by new tokens) |
+| Run totals, clock, working-time split, delivery size, comparison | `summary` (`comparison.stages`, `workingTime`, `delivered`, `cacheRebuilds`) |
 | Which version, hosts, OS, rate table, rates used | `provenance`: `version`, `build`, `hosts`, `os`, `startedAt`, `rateBasis` |
 | Which models, effort, reviewers and round limits | `provenance`: `settings` (last snapshot, resolved at the run's level: the recorded one, else that of its last review round, else `medium`), `config` (each distinct snapshot) |
 | Is the collection or note list complete | `provenance`: `collection`, `retroState`, `retro` (accepted and rejected notes, `rejectedBy` reason) |
@@ -108,7 +108,6 @@ States: a measured value is `{"state":"exact","value":12}` or `{"state":"lowerBo
 | Findings and their cited rows | `findings` (one per cause; `sources` cites reviews, attempts and agents) |
 | Cost by stage, role, tier | `stages`, `roles`, `tiers` (`Host`, `Utility`, `Coding`, `Reasoning`, `Orchestrator`, `Unknown`) |
 | Cost by agent, token class, model, rebuilds | `costDrivers` (`parts`, `groups`, `rebuilds`) |
-| Rows that `drivers-sum` folds into a remainder | `omitted`: `costDrivers`, `costDriversUnpriced`, `remainderByTier`; `costDrivers` itself holds every row |
 | Turns, new context per turn, tool calls by agent | `agents`: `responseRows` (per stage), `rows`, `noLabel`; `contextEfficiency` (per stage and role) |
 | What filled the main agent's context | `contextSources` (`rows` with `rereadTokens` and `cost`, `costByClass`) |
 | Tokens by platform, stage and model | `tokensByPlatform`, `tokensByStage` |

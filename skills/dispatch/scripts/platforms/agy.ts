@@ -2,26 +2,22 @@ import type { JsonObject } from "../lib/json.ts";
 import { hasText, isRecord, row } from "../lib/json.ts";
 import { configEnv } from "../lib/platform-registry.ts";
 import type { OsEnv } from "../lib/platform.ts";
-import { agyProfileRoot, normalizeAgyModelEffort } from "../lib/usage/agy.ts";
 import {
-  addCounters,
+  AGY_FIELDS,
+  agyProfileRoot,
+  normalizeAgyModelEffort,
+} from "../lib/usage/agy.ts";
+import {
+  addToModel,
   emptyModelMap,
   pickCounters,
 } from "../lib/usage/counters.ts";
 import type { DiagnosticModelUsage } from "../lib/usage/counters.ts";
-import { MAX_ACTUAL_MODELS } from "../lib/usage/launch-usage.ts";
 import { mapCounters } from "../lib/usage/read.ts";
 import type { FieldMap } from "../lib/usage/read.ts";
 import { flag } from "./flags.ts";
 import { osDirname, osJoin } from "./os-path.ts";
-import { classifyFailure, exitDetail, failOutcome } from "./response.ts";
-import type {
-  ModeId,
-  ProcessResult,
-  RunOutcome,
-  SpecOf,
-  StdoutUsage,
-} from "./types.ts";
+import type { ModeId, ProcessResult, SpecOf, StdoutUsage } from "./types.ts";
 
 const profileOf = (mode: ModeId) =>
   mode === "desktop" ? "antigravity" : "antigravity-cli";
@@ -55,11 +51,8 @@ const desktopCandidates = (env: OsEnv) => {
   return ["/usr/share/antigravity/bin/agy"];
 };
 
-/** agy reports cache reads beside input_tokens, so input is uncached; agy has no cache-write counter. */
-const AGY_FIELDS: FieldMap = {
-  input: "input_tokens",
-  output: "output_tokens",
-  cacheRead: "cache_read_tokens",
+const ENVELOPE_FIELDS: FieldMap = {
+  ...AGY_FIELDS,
   reasoning: "thinking_tokens",
 };
 
@@ -72,14 +65,11 @@ const envelopeModels = (value: unknown) => {
   const efforts = new Set<string>();
 
   for (const [name, part] of Object.entries(row(value) ?? {})) {
-    const counters = mapCounters(part, AGY_FIELDS);
+    const counters = mapCounters(part, ENVELOPE_FIELDS);
 
     if (counters) {
       const { model, effort } = normalizeAgyModelEffort(name);
-      addCounters(
-        (models[model ?? name.toLowerCase()] ??= { input: 0, output: 0 }),
-        counters
-      );
+      addToModel(models, model ?? name.toLowerCase(), counters);
 
       if (effort !== null) {
         efforts.add(effort);
@@ -94,7 +84,7 @@ const envelopeModels = (value: unknown) => {
 
 const envelopeUsage = (envelope: JsonObject): StdoutUsage | undefined => {
   const reported = row(envelope["usage"]);
-  const usage = mapCounters(reported, AGY_FIELDS);
+  const usage = mapCounters(reported, ENVELOPE_FIELDS);
 
   if (!usage) {
     return undefined;
@@ -123,7 +113,7 @@ const envelopeUsage = (envelope: JsonObject): StdoutUsage | undefined => {
       attributed: true,
       counters: {
         ...usage,
-        actualModels: names.slice(0, MAX_ACTUAL_MODELS),
+        actualModels: names,
         models,
         ...((effort !== null ||
           modelsEffort !== undefined ||
@@ -189,38 +179,6 @@ const parseEnvelope = (stdout: string) => {
   };
 };
 
-const agyOutcome = (
-  out: ProcessResult,
-  envelope: ReturnType<typeof parseEnvelope>
-): RunOutcome => {
-  // A parsed envelope with no answer text is an empty exit, not a raw-JSON answer; plain-text stdout stays valid.
-  const text = envelope ? (envelope.text ?? "").trim() : out.stdout.trim();
-
-  if (out.exit === 0 && text) {
-    return {
-      status: "ok",
-      text,
-    };
-  }
-
-  const both = `${out.stderrTail}\n${out.stdout}`;
-  const detail = exitDetail("agy", out.exit, out.stderrTail);
-
-  let cls = classifyFailure(both);
-
-  if (cls === null) {
-    if (TOKEN_OR_SUBSCRIPTION.test(both)) {
-      cls = "auth";
-    } else if (out.exit === 0) {
-      cls = "empty-output";
-    } else {
-      cls = "not-found";
-    }
-  }
-
-  return failOutcome(cls, detail);
-};
-
 export const agy: SpecOf<"agy"> = {
   id: "agy",
   invocationAttribution: {
@@ -246,7 +204,6 @@ export const agy: SpecOf<"agy"> = {
   // token/subscription → quota or auth; execution → not-found (mode unreachable or crashed).
   modeCascadeOn: ["quota", "auth", "not-found"],
 
-  // `--output-format json` prints one envelope at exit.
   silentUntilExit: true,
   stopHidesSession: true,
   storeDir: (osEnv, mode) => agyProfileRoot(osEnv.home, profileOf(mode)),
@@ -275,10 +232,22 @@ export const agy: SpecOf<"agy"> = {
   report(stdout) {
     const envelope = parseEnvelope(stdout);
 
+    const diagnostics = ({ stderrTail }: ProcessResult) =>
+      `${stderrTail}\n${stdout}`;
+
     return {
       usage: envelope?.usage,
       session: () => envelope?.conversationId ?? null,
-      outcome: (out) => agyOutcome(out, envelope),
+      // A parsed envelope with no answer text is an empty exit, not a raw-JSON answer; plain-text stdout stays valid.
+      answer: (envelope ? (envelope.text ?? "") : stdout).trim(),
+      diagnostics,
+      unnamed: (out) => {
+        if (TOKEN_OR_SUBSCRIPTION.test(diagnostics(out))) {
+          return { cls: "auth" };
+        }
+
+        return out.exit === 0 ? null : { cls: "not-found" };
+      },
     };
   },
 };

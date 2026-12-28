@@ -4,7 +4,7 @@ import { pendingMove } from "./integration-state.ts";
 import type { IntegrateRow } from "./integration-state.ts";
 import type { LedgerTransaction } from "./ledger-append.ts";
 import { refuse } from "./output.ts";
-import { refuseMovePending } from "./pending-guards.ts";
+import { refuseHeld } from "./pending-guards.ts";
 
 type Move = IntegrateRow<"move-started">["data"];
 
@@ -39,7 +39,10 @@ export const resumeMove = async <A extends MoveAction>(
   action: A,
   reached: (target: string) => Promise<boolean>
 ): Promise<MoveOf<A> | null> => {
-  refuseMovePending(tx.fold, action);
+  refuseHeld(
+    tx.fold,
+    (hold) => hold.state === "move" && hold.action !== action
+  );
 
   const move = pendingMove(tx.fold)?.data;
 

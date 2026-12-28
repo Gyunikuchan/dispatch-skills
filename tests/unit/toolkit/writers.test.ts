@@ -13,11 +13,9 @@ import type {
   Fold,
   LedgerRecord,
 } from "../../../skills/dispatch/scripts/toolkit/records.ts";
-import { integrationTerminal } from "../../../skills/dispatch/scripts/toolkit/worktree-cleanup.ts";
 import {
   isStale,
   launches,
-  writerLaunches,
   writerStates,
 } from "../../../skills/dispatch/scripts/toolkit/writer-state.ts";
 import { minimalSpec, planOf } from "../../helpers/artifacts.ts";
@@ -213,60 +211,6 @@ describe("writer records", () => {
       writerStates(relaunched, ["T1"], observe).map((status) => status.state),
       ["integration-abandoned", "integrated"]
     );
-  });
-
-  it("an integration is terminal after its close, or after its delivery when no launch still needs it", () => {
-    const opened = row(1, "integrate", {
-      phase: "opened",
-      path: "integration",
-    });
-
-    const delivered = row(5, "integrate", {
-      phase: "delivered",
-      from: "head",
-      source: "head",
-      noop: true,
-    });
-
-    const finished = row(3, "writer", finishedWriter("T1", "commit"));
-
-    const terminal = (...rows: LedgerRecord[]) => {
-      const all = fold(opened, ...rows);
-
-      return integrationTerminal(all, writerLaunches(all));
-    };
-
-    const abandonedCandidate = (candidate: string) =>
-      row(4, "integrate", {
-        phase: "abandoned",
-        task: "T1",
-        candidate,
-        reason: "drop",
-      });
-
-    assert.equal(terminal(row(2, "integrate", { phase: "closed" })), "closed");
-    assert.equal(terminal(launch, delivered), undefined, "open launch");
-    assert.equal(
-      terminal(launch, finished, delivered),
-      undefined,
-      "submitted launch"
-    );
-    assert.equal(
-      terminal(launch, finished, abandonedCandidate("older"), delivered),
-      undefined,
-      "only an older candidate abandoned"
-    );
-
-    for (const settling of [
-      [row(3, "writer", { phase: "abandoned", task: "T1", launch: 1 })],
-      [
-        finished,
-        row(4, "integrate", { phase: "done", task: "T1", commit: "picked" }),
-      ],
-      [finished, abandonedCandidate("commit")],
-    ]) {
-      assert.equal(terminal(launch, ...settling, delivered), "delivered");
-    }
   });
 });
 

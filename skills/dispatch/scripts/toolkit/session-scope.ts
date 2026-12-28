@@ -3,6 +3,7 @@ import path from "node:path";
 import { strictlyWithin, toPosixPath } from "../lib/fs-ext.ts";
 import { STATE_DIR } from "../lib/session-paths.ts";
 import { canonical } from "./contained-path.ts";
+import { atOrBelow } from "./domain/plan-paths.ts";
 
 /** Which repository-relative paths belong to sessions; none do when the sessions root is outside `root`. */
 export const sessionScope = (root: string, session: string) => {
@@ -18,12 +19,10 @@ export const sessionScope = (root: string, session: string) => {
     /** The paths that keep every session out of a search. */
     excludes: inside ? [rootRel] : [],
     /** Covers every session, so a sibling session's files count too. */
-    inSessions: (rel: string) =>
-      inside && (rel === rootRel || rel.startsWith(`${rootRel}/`)),
+    inSessions: (rel: string) => inside && atOrBelow(rel, rootRel),
     ownSession: (rel: string) =>
       rel.startsWith(`${sessionRel}/`) &&
-      rel !== `${sessionRel}/${STATE_DIR}` &&
-      !rel.startsWith(`${sessionRel}/${STATE_DIR}/`),
+      !atOrBelow(rel, `${sessionRel}/${STATE_DIR}`),
   };
 };
 

@@ -1,15 +1,17 @@
 import {
   SPEC_PIN_VALUE,
+  GLANCE_HEADING,
   hasBehaviour,
   labelledValues,
   linter,
   lintDocumentShell,
   parentPin,
+  requirementCoverage,
   RESOLUTION_HEADING,
 } from "./document-lint.ts";
 import type { LintDefect } from "./document-lint.ts";
-import { GLANCE_HEADING } from "./glance.ts";
 import {
+  DESIGN_DECISION_ID_SOURCE,
   INCREMENT_ID_SOURCE,
   isIncrementId,
   namesIncrement,
@@ -88,7 +90,11 @@ const CONTRACT_KEYS = new Set<string>(
   CONTRACT_FIELDS.map((field) => field.toLowerCase())
 );
 
-const AD_HEADING = /^###\s+AD-\d+\b/u;
+const AD_HEADING = new RegExp(
+  String.raw`^###\s+${DESIGN_DECISION_ID_SOURCE}\b`,
+  "u"
+);
+
 const AD_VISIBLE_BULLET = /^[-*+]\s+(?:\*\*)?(?:Decision|Rationale)\b/iu;
 
 const sectionBody = (lines: readonly StructuralLine[], heading: string) =>
@@ -660,31 +666,25 @@ export const validateApproachRequirements = (
   design: ParsedDesign,
   reqIds: readonly string[]
 ) => {
-  const known = new Set(reqIds);
-  const cited = new Set(design.approachRequirements);
+  const { unknown, uncited } = requirementCoverage(
+    reqIds,
+    design.approachRequirements
+  );
 
   return [
-    ...[...cited].flatMap((id) =>
-      known.has(id)
-        ? []
-        : [
-            lint(
-              "unknown-requirement",
-              null,
-              `Approach cites unknown requirement ${id}.`
-            ),
-          ]
+    ...unknown.map((id) =>
+      lint(
+        "unknown-requirement",
+        null,
+        `Approach cites unknown requirement ${id}.`
+      )
     ),
-    ...[...known].flatMap((id) =>
-      cited.has(id)
-        ? []
-        : [
-            lint(
-              "unsatisfied-requirement",
-              null,
-              `Requirement ${id} is not cited by ## Approach.`
-            ),
-          ]
+    ...uncited.map((id) =>
+      lint(
+        "unsatisfied-requirement",
+        null,
+        `Requirement ${id} is not cited by ## Approach.`
+      )
     ),
   ];
 };

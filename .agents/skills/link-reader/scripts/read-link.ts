@@ -3,7 +3,14 @@ import { once } from "node:events";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { pathToFileURL } from "node:url";
+
+import {
+  errorMessage,
+  nodeErrorCode,
+} from "../../../../skills/dispatch/scripts/lib/fs-ext.ts";
+import { isRecord } from "../../../../skills/dispatch/scripts/lib/json.ts";
+import type { JsonObject } from "../../../../skills/dispatch/scripts/lib/json.ts";
+import { isEntry } from "../../../../skills/dispatch/scripts/lib/node-fs-ext.ts";
 
 type Link = { site: "x"; id: string } | { site: "youtube"; id: string };
 
@@ -57,34 +64,25 @@ const SPACES_RE = /\s+/gu;
 const LEAD_SURROGATE_RE = /[\uD800-\uDBFF]$/u;
 const YT_LANG_RE = /\.(?<lang>[^.]+)\.json3$/iu;
 
-type JsonValue = string | number | boolean | null | JsonValue[] | JsonRecord;
-
-interface JsonRecord {
-  [key: string]: JsonValue | undefined;
-}
-
-const isJsonRecord = (value: unknown): value is JsonRecord =>
-  Object.prototype.toString.call(value) === "[object Object]";
-
 const isStringValue = (value: unknown): value is string =>
   Object.prototype.toString.call(value) === "[object String]";
 
 const isFiniteNumber = (value: unknown): value is number =>
   Number.isFinite(value);
 
-const recField = (record: JsonRecord, key: string) => {
+const recField = (record: JsonObject, key: string) => {
   const value: unknown = record[key];
 
-  return isJsonRecord(value) ? value : null;
+  return isRecord(value) ? value : null;
 };
 
-const strField = (record: JsonRecord, key: string) => {
+const strField = (record: JsonObject, key: string) => {
   const value: unknown = record[key];
 
   return isStringValue(value) ? value : null;
 };
 
-const numField = (record: JsonRecord, key: string) => {
+const numField = (record: JsonObject, key: string) => {
   const value: unknown = record[key];
 
   if (isFiniteNumber(value)) {
@@ -210,7 +208,7 @@ const formatTimestamp = (ms: number) => {
 };
 
 const addMediaItems = (
-  media: JsonRecord,
+  media: JsonObject,
   key: string,
   seen: Set<string>,
   urls: string[]
@@ -222,7 +220,7 @@ const addMediaItems = (
   }
 
   for (const item of items) {
-    if (!isJsonRecord(item)) {
+    if (!isRecord(item)) {
       continue;
     }
 
@@ -235,7 +233,7 @@ const addMediaItems = (
   }
 };
 
-const collectMediaUrls = (status: JsonRecord) => {
+const collectMediaUrls = (status: JsonObject) => {
   const media = recField(status, "media");
 
   if (media === null) {
@@ -252,7 +250,7 @@ const collectMediaUrls = (status: JsonRecord) => {
   return urls;
 };
 
-const quoteLines = (status: JsonRecord) => {
+const quoteLines = (status: JsonObject) => {
   const quote = recField(status, "quote");
 
   if (quote === null) {
@@ -270,7 +268,7 @@ const quoteLines = (status: JsonRecord) => {
   return [`> Quoted @${quoteHandle}: ${quoteText.replaceAll("\n", "\n> ")}`];
 };
 
-const threadLines = (payload: JsonRecord | null, screenName: string) => {
+const threadLines = (payload: JsonObject | null, screenName: string) => {
   const thread = payload === null ? null : payload["thread"];
 
   if (!Array.isArray(thread)) {
@@ -280,7 +278,7 @@ const threadLines = (payload: JsonRecord | null, screenName: string) => {
   const sameAuthorPosts: string[] = [];
 
   for (const entry of thread) {
-    if (!isJsonRecord(entry)) {
+    if (!isRecord(entry)) {
       continue;
     }
 
@@ -326,19 +324,19 @@ const fetchXStatus = async (id: string, deps: Deps) => {
       signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
     });
   } catch (error) {
-    const detail = error instanceof Error ? error.message : String(error);
+    const detail = errorMessage(error);
 
     deps.stderr(`cannot read X post ${id}: ${detail}\n`);
 
     return null;
   }
 
-  let payload: JsonRecord | null = null;
+  let payload: JsonObject | null = null;
 
   try {
     const body: unknown = await response.json();
 
-    payload = isJsonRecord(body) ? body : null;
+    payload = isRecord(body) ? body : null;
   } catch {
     payload = null;
   }
@@ -349,7 +347,7 @@ const fetchXStatus = async (id: string, deps: Deps) => {
 const renderXPost = (
   id: string,
   response: Response,
-  payload: JsonRecord | null,
+  payload: JsonObject | null,
   deps: Deps
 ) => {
   const status = payload === null ? null : recField(payload, "status");
@@ -417,7 +415,7 @@ interface CaptionTrack {
   isAsr: boolean;
 }
 
-const selectCaptionTrack = (player: JsonRecord) => {
+const selectCaptionTrack = (player: JsonObject) => {
   const captions = recField(player, "captions");
 
   const renderer =
@@ -434,7 +432,7 @@ const selectCaptionTrack = (player: JsonRecord) => {
   const tracks: CaptionTrack[] = [];
 
   for (const entry of rawTracks) {
-    if (!isJsonRecord(entry)) {
+    if (!isRecord(entry)) {
       continue;
     }
 
@@ -472,12 +470,12 @@ const selectCaptionTrack = (player: JsonRecord) => {
 };
 
 const parseJson3Transcript = (jsonText: string) => {
-  let parsed: JsonRecord | null = null;
+  let parsed: JsonObject | null = null;
 
   try {
     const body: unknown = JSON.parse(jsonText);
 
-    parsed = isJsonRecord(body) ? body : null;
+    parsed = isRecord(body) ? body : null;
   } catch {
     parsed = null;
   }
@@ -493,7 +491,7 @@ const parseJson3Transcript = (jsonText: string) => {
   let currentWords: string[] = [];
 
   for (const item of events) {
-    if (!isJsonRecord(item)) {
+    if (!isRecord(item)) {
       continue;
     }
 
@@ -506,14 +504,13 @@ const parseJson3Transcript = (jsonText: string) => {
     const pieces: string[] = [];
 
     for (const seg of segs) {
-      if (!isJsonRecord(seg)) {
+      if (!isRecord(seg)) {
         continue;
       }
 
-      // eslint-disable-next-line unicorn/text-encoding-identifier-case -- JSON segment key, not a text-encoding identifier.
-      const utf8 = strField(seg, "utf8") ?? strField(seg, "utf-8");
+      const { utf8 } = seg;
 
-      if (utf8 !== null && utf8 !== "") {
+      if (isStringValue(utf8) && utf8 !== "") {
         pieces.push(utf8);
       }
     }
@@ -599,7 +596,7 @@ const fetchCaptionJson3 = async (track: CaptionTrack, deps: Deps) => {
 
     body = await response.text();
   } catch (error) {
-    const detail = error instanceof Error ? error.message : String(error);
+    const detail = errorMessage(error);
 
     return { paragraphs: [], reason: detail };
   }
@@ -632,7 +629,7 @@ const fetchPlayer = async (id: string, deps: Deps) => {
       signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
     });
   } catch (error) {
-    const detail = error instanceof Error ? error.message : String(error);
+    const detail = errorMessage(error);
 
     deps.stderr(`cannot read YouTube video ${id}: ${detail}\n`);
 
@@ -647,12 +644,12 @@ const fetchPlayer = async (id: string, deps: Deps) => {
     return null;
   }
 
-  let player: JsonRecord | null = null;
+  let player: JsonObject | null = null;
 
   try {
     const body: unknown = await response.json();
 
-    player = isJsonRecord(body) ? body : null;
+    player = isRecord(body) ? body : null;
   } catch {
     player = null;
   }
@@ -660,7 +657,7 @@ const fetchPlayer = async (id: string, deps: Deps) => {
   return player;
 };
 
-const videoHeader = (id: string, player: JsonRecord) => {
+const videoHeader = (id: string, player: JsonObject) => {
   const videoDetails = recField(player, "videoDetails");
 
   if (videoDetails === null) {
@@ -866,13 +863,7 @@ const runYtDlpPass = async (
 
     exitCode = typeof code === "number" ? code : null;
   } catch (error) {
-    const code: unknown =
-      error instanceof Error && "code" in error ? error.code : undefined;
-
-    return {
-      file: null,
-      missingBinary: isStringValue(code) && code === "ENOENT",
-    };
+    return { file: null, missingBinary: nodeErrorCode(error) === "ENOENT" };
   }
 
   // A failed or killed run can leave partial output.
@@ -961,22 +952,11 @@ export const main = async (argv: string[], deps?: Partial<Deps>) => {
   return await handleYouTube(link.id, resolved);
 };
 
-// NOTE: Node resolves symlinks for import.meta.url but not argv[1]; compare real paths so `.claude/skills` symlinks run.
-export const isEntry = (
-  argvPath: string | undefined,
-  realpath: (file: string) => string = fs.realpathSync,
-  moduleUrl = import.meta.url
-) =>
-  argvPath !== undefined &&
-  pathToFileURL(realpath(path.resolve(argvPath))).href === moduleUrl;
-
-if (isEntry(process.argv[1])) {
+if (isEntry(import.meta.url)) {
   try {
     process.exitCode = await main(process.argv.slice(2));
   } catch (error) {
-    process.stderr.write(
-      `${error instanceof Error ? error.message : String(error)}\n`
-    );
+    process.stderr.write(`${errorMessage(error)}\n`);
     process.exitCode = 1;
   }
 }

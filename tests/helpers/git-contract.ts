@@ -402,6 +402,16 @@ export const scenarios: readonly Scenario[] = [
           "--verify",
           "--quiet",
           "--end-of-options",
+          "-nope^{commit}",
+        ],
+        no()
+      ),
+      git(
+        [
+          "rev-parse",
+          "--verify",
+          "--quiet",
+          "--end-of-options",
           "<t1>^{commit}",
         ],
         { exit: 1, stdout: "", stderr: "text" }
@@ -422,19 +432,18 @@ export const scenarios: readonly Scenario[] = [
       git(["symbolic-ref", "--quiet", "--short", "HEAD"], {
         stdout: "main\n",
       }),
-      git(["branch", "--show-current"], { stdout: "main\n" }),
       git(["write-tree"], { stdout: `${EMPTY_TREE}\n` }),
       git(["status", "--porcelain", "--untracked-files=all"], {
         stdout: "?? a.txt\n",
       }),
-      git(["show-ref"], no()),
+      git(["rev-parse", "--verify", "--quiet", "refs/heads/main"], no()),
       git(["worktree", "list", "--porcelain"], {
         stdout: `worktree <@main>\nHEAD ${ZERO}\nbranch refs/heads/main\n\n`,
       }),
     ],
   },
   {
-    name: "tree listings and object kinds",
+    name: "tree listings",
     steps: [
       write("top.txt", "hello\n"),
       write("d/g.txt", "gee\n"),
@@ -462,13 +471,6 @@ export const scenarios: readonly Scenario[] = [
       git(["ls-tree", "nope"], fails(128, "")),
       git(["write-tree"], { stdout: "<t1>\n" }),
       git(["rev-parse", "HEAD^{tree}"], { stdout: "<t1>\n" }),
-      git(["cat-file", "-t", "HEAD"], { stdout: "commit\n" }),
-      git(["cat-file", "-t", "HEAD^{tree}"], { stdout: "tree\n" }),
-      git(["cat-file", "-t", "<bf>"], { stdout: "blob\n" }),
-      git(["cat-file", "-e", "HEAD"], { stdout: "" }),
-      git(["cat-file", "-e", ABSENT], no()),
-      git(["cat-file", "-e", "nope"], fails(128, "")),
-      git(["cat-file", "-t", ABSENT], fails(128, "")),
     ],
   },
   {
@@ -581,7 +583,7 @@ export const scenarios: readonly Scenario[] = [
       }),
       git(["rev-parse", "<m>^3"], fails(128, "<m>^3\n")),
       git(["merge-base", "--is-ancestor", "<c2>", "<m>"], no(0)),
-      git(["cat-file", "-t", "<s>"], { stdout: "commit\n" }),
+      git(["rev-parse", "--verify", "<s>^{commit}"], { stdout: "<s>\n" }),
       git(["commit-tree", "<t1>", "-p", "nope", "-m", "x"], fails(128, "")),
       git(["commit-tree", "<c1>", "-m", "x"], fails(128, "")),
       git(["commit-tree", ABSENT, "-m", "x"], fails(128, "")),
@@ -593,8 +595,8 @@ export const scenarios: readonly Scenario[] = [
       ...threeCommits,
       git(["rev-parse", "<c1>^{tree}"], { stdout: "<t1>\n" }),
       git(["update-ref", "refs/heads/x", "<c2>", ZERO]),
-      git(["show-ref", "--verify", "refs/heads/x"], {
-        stdout: "<c2> refs/heads/x\n",
+      git(["rev-parse", "--verify", "--quiet", "refs/heads/x"], {
+        stdout: "<c2>\n",
       }),
       git(["update-ref", "refs/heads/x", "<c1>", ZERO], fails(128)),
       git(["update-ref", "refs/heads/x", "<c1>", "<c3>"], fails(128)),
@@ -608,7 +610,7 @@ export const scenarios: readonly Scenario[] = [
       git(["update-ref", "-d", "refs/heads/x", "<c2>"], fails(1)),
       git(["rev-parse", "x"], { stdout: "<c1>\n" }),
       git(["update-ref", "-d", "refs/heads/x", "<c1>"]),
-      git(["show-ref", "--verify", "--quiet", "refs/heads/x"], no()),
+      git(["rev-parse", "--verify", "--quiet", "refs/heads/x"], no()),
       git(["update-ref", "-d", "refs/heads/gone"]),
       git(["update-ref", "HEAD", "<c1>"]),
       git(["rev-parse", "main", "HEAD"], { stdout: "<c1>\n<c1>\n" }),
@@ -633,8 +635,8 @@ export const scenarios: readonly Scenario[] = [
         ["update-ref", "refs/dispatch/launch/one", "<c1>", "<c1>"],
         fails(128)
       ),
-      git(["show-ref", "refs/dispatch/launch/one"], {
-        stdout: "<c2> refs/dispatch/launch/one\n",
+      git(["rev-parse", "--verify", "--quiet", "refs/dispatch/launch/one"], {
+        stdout: "<c2>\n",
       }),
       git(["update-ref", "-d", "refs/dispatch/launch/one"]),
       git(
@@ -642,39 +644,6 @@ export const scenarios: readonly Scenario[] = [
         no()
       ),
       git(["update-ref", "-d", "refs/dispatch/launch/one"]),
-    ],
-  },
-  {
-    name: "show-ref lists refs by name",
-    steps: [
-      ...twoCommits,
-      git(["update-ref", "refs/heads/x", "<c1>"]),
-      git(["update-ref", "refs/tags/t1", "<c1>"]),
-      git(["show-ref"], {
-        stdout: "<c2> refs/heads/main\n<c1> refs/heads/x\n<c1> refs/tags/t1\n",
-      }),
-      git(["show-ref", "--heads"], {
-        stdout: "<c2> refs/heads/main\n<c1> refs/heads/x\n",
-      }),
-      git(["show-ref", "--tags"], { stdout: "<c1> refs/tags/t1\n" }),
-      git(["show-ref", "x", "main"], {
-        stdout: "<c2> refs/heads/main\n<c1> refs/heads/x\n",
-      }),
-      git(["show-ref", "heads/x"], { stdout: "<c1> refs/heads/x\n" }),
-      git(["show-ref", "nope"], no()),
-      git(["show-ref", "--quiet", "main"], { stdout: "", stderr: "empty" }),
-      git(["show-ref", "--verify", "refs/heads/main"], {
-        stdout: "<c2> refs/heads/main\n",
-      }),
-      git(["show-ref", "--verify", "refs/heads/main", "refs/tags/t1"], {
-        stdout: "<c2> refs/heads/main\n<c1> refs/tags/t1\n",
-      }),
-      git(["show-ref", "--verify", "main"], fails(128, "")),
-      git(["show-ref", "--verify", "--quiet", "refs/heads/nope"], no()),
-      git(["show-ref", "--hash", "refs/heads/main"], { stdout: "<c2>\n" }),
-      git(["show-ref", "-s", "--verify", "refs/heads/main"], {
-        stdout: "<c2>\n",
-      }),
     ],
   },
   {
@@ -686,7 +655,6 @@ export const scenarios: readonly Scenario[] = [
         stdout: "main\n",
       }),
       git(["symbolic-ref", "HEAD"], { stdout: "refs/heads/main\n" }),
-      git(["branch", "--show-current"], { stdout: "main\n" }),
       git(["branch", "y", "<c1>"]),
       git(["branch", "y", "<c2>"], fails(128, "")),
       git(["branch", "-f", "y", "<c2>"]),
@@ -714,7 +682,9 @@ export const scenarios: readonly Scenario[] = [
       }),
       git(["symbolic-ref", "HEAD", "refs/heads/other"]),
       git(["symbolic-ref", "HEAD"], { stdout: "refs/heads/other\n" }),
-      git(["branch", "--show-current"], { stdout: "other\n" }),
+      git(["symbolic-ref", "--quiet", "--short", "HEAD"], {
+        stdout: "other\n",
+      }),
       git(["rev-parse", "HEAD"], fails(128, "HEAD\n")),
       git(["symbolic-ref", "HEAD", "refs/heads/main"]),
       git(["symbolic-ref", "HEAD", "other"], fails(128, "")),
@@ -727,7 +697,6 @@ export const scenarios: readonly Scenario[] = [
         ...no(),
       }),
       git(["symbolic-ref", "HEAD"], { cwd: "wd", ...fails(128, "") }),
-      git(["branch", "--show-current"], { cwd: "wd", stdout: "" }),
       git(["rev-parse", "--abbrev-ref", "HEAD"], {
         cwd: "wd",
         stdout: "HEAD\n",
@@ -907,7 +876,6 @@ export const scenarios: readonly Scenario[] = [
       write("u/2.txt", "u2\n"),
       git(
         [
-          "--no-optional-locks",
           "status",
           "--porcelain=v2",
           "-z",
@@ -1442,13 +1410,14 @@ export const scenarios: readonly Scenario[] = [
       git(["log", "-1", "--format=%B"], {
         stdout: "subject\n\nbody one\nbody two\n\nT: 1\n\n",
       }),
-      git(["log", "-1", "--format=%s"], { stdout: "subject\n" }),
       // The commit took the index, so the later edits stay unstaged.
       git(["status", "--porcelain"], { stdout: " M a.txt\n D d/x.txt\n" }),
       git(["add", "a.txt"]),
       git(["commit", "-q", "--amend", "--no-edit"], { stdout: "" }),
       git(["rev-parse", "HEAD^"], { stdout: "<c1>\n" }),
-      git(["log", "-1", "--format=%s"], { stdout: "subject\n" }),
+      git(["log", "-1", "--format=%B"], {
+        stdout: "subject\n\nbody one\nbody two\n\nT: 1\n\n",
+      }),
       git(["show", "HEAD:a.txt"], { stdout: "three\n" }),
       git(["commit", "--amend", "-m", "other"]),
       git(["log", "--no-show-signature", "-1", "--format=%B"], {

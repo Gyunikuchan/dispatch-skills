@@ -148,11 +148,6 @@ export interface PlanTask extends TaskSection {
   row: { line: number; source: string };
 }
 
-export interface Glance {
-  what: string;
-  visuals: string;
-}
-
 /** The governing file that a `Parent:` label pins: a spec by hash, or a design by increment. */
 export type GoverningPin =
   | { kind: "spec"; path: string; hash: string }
@@ -176,7 +171,6 @@ export interface ParsedPlan {
   title: string | null;
   parent: GoverningPin | null;
   risk: Risk;
-  glance: Glance | null;
   criteria: readonly PlanCriterion[];
   tasks: readonly PlanTask[];
   changes: readonly PlanChange[];

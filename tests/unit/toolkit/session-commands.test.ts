@@ -9,7 +9,6 @@ import type { IncrementRow } from "../../../scripts/fixtures/brief-golden-inputs
 import { readConfig } from "../../../skills/dispatch/scripts/lib/config.ts";
 import { writeDb } from "../../../skills/dispatch/scripts/lib/session-db.ts";
 import {
-  canonicalRepositoryRoot,
   initSession,
   readManifest,
 } from "../../../skills/dispatch/scripts/lib/session.ts";
@@ -38,8 +37,10 @@ import {
 import { cleanSpec } from "../../helpers/artifacts.ts";
 import {
   defined,
+  flag,
   listOf,
   narrow,
+  numeric,
   optional,
   text,
   toolFailure,
@@ -254,7 +255,7 @@ test("seeding creates the increment session with verbatim bind, level and confir
     ...readManifest(seeded.path),
     folderName: folder,
     sessionId: "design-1-I01",
-    repositoryRoot: canonicalRepositoryRoot(r.root),
+    repositoryRoot: readManifest(r.design).repositoryRoot,
     host: HOST,
     increment: "I01",
     objective: "Design increment I01 of work.design.md",
@@ -536,22 +537,36 @@ test("seeding needs no design approval at a level whose plan review has no targe
   assert.equal(seeded.reused, false);
 });
 
+const seedReply = withFields({
+  ok: flag,
+  summary: text,
+  path: text,
+  reused: flag,
+  increment: text,
+  briefPath: optional(text),
+  bytes: optional(numeric),
+  briefRefusal: optional(withFields({ reason: text, message: text })),
+});
+
 const seedWith = async (r: SeedRepo, host: string, ...flags: string[]) =>
-  await seedCommand({
-    command: parseSessionCommand([
-      "session",
-      "seed-increment",
-      "--design-session",
-      r.design,
-      "--increment",
-      "I01",
-      "--host",
-      host,
-      ...flags,
-    ]),
-    repo: r.root,
-    deps: r.f.deps,
-  });
+  narrow(
+    await seedCommand({
+      command: parseSessionCommand([
+        "session",
+        "seed-increment",
+        "--design-session",
+        r.design,
+        "--increment",
+        "I01",
+        "--host",
+        host,
+        ...flags,
+      ]),
+      repo: r.root,
+      deps: r.f.deps,
+    }),
+    seedReply
+  );
 
 const designBriefs = (r: SeedRepo) => path.join(r.design, ".state", "briefs");
 

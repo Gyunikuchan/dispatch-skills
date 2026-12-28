@@ -3,11 +3,6 @@ import fs from "node:fs";
 import path from "node:path";
 import { describe, test } from "node:test";
 
-import { sha256 } from "../../skills/dispatch/scripts/lib/hash.ts";
-import {
-  keyTuple,
-  quotaKeyTuple,
-} from "../../skills/dispatch/scripts/lib/quota-record.ts";
 import {
   readDb,
   SESSION_DB,
@@ -16,7 +11,6 @@ import { foldLedger } from "../../skills/dispatch/scripts/toolkit/ledger.ts";
 import {
   anything,
   defined,
-  flag,
   listOf,
   narrow,
   numeric,
@@ -56,16 +50,6 @@ const viewRows = (session: string, view: string) =>
       body: parseJson(String(row["body"]), anything),
     }))
     .toSorted((a, b) => a.key.localeCompare(b.key));
-
-/** The rows under `prefix` named `<seq>.json`, with `seq` parsed as a number: `10.json` sorts before `9.json` as text. */
-const sequenceRows = (session: string, view: string, prefix: string) =>
-  viewRows(session, view)
-    .filter(({ key }) => key.startsWith(prefix))
-    .map(({ key, body }) => ({
-      seq: Number(key.slice(prefix.length).replace(/\.json$/u, "")),
-      body,
-    }))
-    .toSorted((a, b) => a.seq - b.seq);
 
 const writeJson = (file: string, value: unknown) => {
   fs.writeFileSync(file, JSON.stringify(value));
@@ -155,7 +139,7 @@ describe("session store across processes", () => {
     );
 
     // Publishers write through the stores' own API in their own processes; a refused write retries up to 3 times.
-    const bucketWidth = 3_600_000;
+    const failedAt = 360_000_007;
     const platform = "codex";
     const slot = "codex[0]";
     const model = "model-a";
@@ -175,13 +159,12 @@ describe("session store across processes", () => {
         name: model,
         at: n,
       })),
-      // Two processes publish each quota key in one bucket, so one of them finds the failure already stored.
       ...quotaModels.flatMap((name) =>
         [0, 1].map(() => ({
           kind: "quota",
           platform,
           name,
-          at: 100 * bucketWidth + 7,
+          at: failedAt,
         }))
       ),
     ];
@@ -283,64 +266,28 @@ describe("session store across processes", () => {
       }
     }
 
-    const deadCli = sequenceRows(
-      session,
-      "dead_cli",
-      `.state/quota/dead-cli/${sha256(keyTuple(platform, slot))}/`
+    const failures = narrow(
+      defined(viewRows(session, "dead_cli")[0]).body,
+      listOf(withFields({ review: text }))
     );
 
     assert.deepEqual(
-      deadCli.map((row) => row.seq),
-      publishes.map((_, i) => i + 1)
-    );
-    assert.deepEqual(
-      deadCli
-        .map(({ body }) => narrow(body, withFields({ review: text })).review)
-        .toSorted(),
+      failures.map(({ review }) => review).toSorted(),
       publishes.map((n) => `review-${n}`)
     );
-
-    const emptyOutput = sequenceRows(
-      session,
-      "empty_output",
-      `.state/quota/empty-output-${sha256(keyTuple(platform, model))}/`
-    );
-
+    assert.deepEqual(viewRows(session, "empty_output"), [
+      {
+        key: JSON.stringify([platform, model]),
+        body: { streak: publishes.length },
+      },
+    ]);
     assert.deepEqual(
-      emptyOutput.map((row) => row.seq),
-      publishes.map((_, i) => i + 1)
+      viewRows(session, "quota"),
+      quotaModels.map((name) => ({
+        key: JSON.stringify([platform, name, "cli"]),
+        body: { generation: 0, failedAt },
+      }))
     );
-    assert.deepEqual(
-      emptyOutput
-        .map(
-          ({ body }) =>
-            narrow(body, withFields({ observedAt: numeric })).observedAt
-        )
-        .toSorted((a, b) => a - b),
-      publishes
-    );
-
-    const quotaRows = viewRows(session, "quota");
-
-    assert.equal(quotaRows.length, quotaModels.length * 2);
-
-    for (const name of quotaModels) {
-      const base = `.state/quota/${sha256(quotaKeyTuple({ platform, model: name, mode: "cli" }))}/`;
-      const rows = quotaRows.filter(({ key }) => key.startsWith(base));
-
-      assert.equal(rows.length, 2, name);
-      assert.ok(rows.some(({ key }) => key === `${base}generation.json`));
-
-      const stored = publishResults
-        .filter((_, i) => publisherJobs[i]?.name === name)
-        .map(
-          ({ stdout }) =>
-            parseJson(stdout, withFields({ published: flag })).published
-        );
-
-      assert.deepEqual(stored.filter(Boolean).length, 1, name);
-      assert.equal(stored.length, 2, name);
-    }
 
     // Capture persistence is fail-open, so a lost capture is allowed and an extra or invalid one is not.
     const finalCaptures = captures();

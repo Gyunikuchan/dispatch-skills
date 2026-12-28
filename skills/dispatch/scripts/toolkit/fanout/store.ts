@@ -2,7 +2,7 @@ import crypto from "node:crypto";
 import path from "node:path";
 
 import type { FailureClass } from "../../lib/failure-class.ts";
-import { isRecord } from "../../lib/json.ts";
+import { isRecord, isStringList } from "../../lib/json.ts";
 import { writeJsonAtomic } from "../../lib/node-fs-ext.ts";
 import { isPlatformId } from "../../lib/platform-registry.ts";
 import type { DelegateRequest } from "../../platforms/types.ts";
@@ -10,7 +10,7 @@ import type { WrapUpPolicy, RosterSlot } from "../../policy/roster.ts";
 import type { DiagnosticEvent } from "../domain/diagnostic-events.ts";
 import { isSlotLabel, SLOT_LABEL_SOURCE } from "../domain/ids.ts";
 import type { NativeFailure } from "../handler.ts";
-import { launchLine, summaryLaunch } from "../host-config.ts";
+import { summaryLaunch } from "../host-config.ts";
 import { entriesOrEmpty, readStoredAs, valueOrRefuse } from "../stored-file.ts";
 
 export type SoftWrapUp = NonNullable<DelegateRequest["softWrapUp"]>;
@@ -68,7 +68,7 @@ export type SlotOutcome = { slot: string; blocked?: BlockedAttempt[] } & (
       platform: string;
       attempt: string;
       cwd: string;
-      model?: string | readonly string[];
+      models: readonly string[];
       effort?: string;
       launchAs: string;
       /** Why the last reply was rejected; the attempt stays open. */
@@ -83,40 +83,20 @@ export type NativeOutcome = Extract<SlotOutcome, { state: "native" }>;
 
 export type FailedOutcome = Extract<SlotOutcome, { state: "failed" }>;
 
-/** Null leaves the choice to the platform. */
-export const firstModelOf = ({
-  model,
-}: {
-  model?: string | readonly string[] | undefined;
-}) => (typeof model === "string" ? model : (model?.[0] ?? null));
-
-const nativeModels = (model: string | readonly string[] | undefined) => {
-  if (model === undefined) {
-    return [];
-  }
-
-  return typeof model === "string" ? [model] : [...model];
-};
-
-export const nativeLaunchAs = (
-  model: string | readonly string[] | undefined,
-  effort: string | undefined
-) => launchLine(nativeModels(model), effort ?? null);
-
 export const nativeSummaryItems = (outcomes: readonly NativeOutcome[]) => [
   ...new Set(
     outcomes.map((outcome) =>
-      summaryLaunch(nativeModels(outcome.model), outcome.effort ?? null)
+      summaryLaunch(outcome.models, outcome.effort ?? null)
     )
   ),
 ];
 
-// Only fan-out writes slot and state files; these guards prove the tag and the table, not every field.
+// Only fan-out writes slot and state files; these guards prove the tag, the table and the model list, not every field.
 const isSlotOutcome = (value: unknown): value is SlotOutcome =>
   isRecord(value) &&
   typeof value["slot"] === "string" &&
   (value["state"] === "done" ||
-    value["state"] === "native" ||
+    (value["state"] === "native" && isStringList(value["models"])) ||
     value["state"] === "failed");
 
 const isFanoutState = (value: unknown): value is FanoutState =>
@@ -295,7 +275,7 @@ const answeringVoice = (dir: string, slot: string) => {
   const saved = savedOutcome(dir, slot);
 
   if (saved?.state === "native") {
-    return { platform: saved.platform, model: firstModelOf(saved) };
+    return { platform: saved.platform, model: saved.models[0] ?? null };
   }
 
   return saved?.state === "done"
@@ -366,8 +346,13 @@ export const savedOrphans = (dir: string, targets: readonly RosterSlot[]) => {
 
     const { value: saved } = read;
 
-    const { platform, model, effort } =
+    const { platform, effort } =
       saved.state === "native" ? saved : saved.responder;
+
+    const models =
+      saved.state === "native"
+        ? saved.models
+        : [saved.responder.model ?? []].flat();
 
     if (!isPlatformId(platform)) {
       return [];
@@ -378,7 +363,7 @@ export const savedOrphans = (dir: string, targets: readonly RosterSlot[]) => {
       platform,
       native: false,
       reserve: false,
-      ...(model !== undefined && model !== null && { model }),
+      models,
       ...(effort !== undefined && { effort }),
     };
 
@@ -395,7 +380,7 @@ export type Emit = (
   slot: {
     slot: string;
     platform: string;
-    model?: string | readonly string[] | undefined;
+    models: readonly string[];
     effort?: string;
   },
   event: EventDetail<DiagnosticEvent>

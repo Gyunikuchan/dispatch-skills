@@ -6,7 +6,7 @@ import test from "node:test";
 import { resolvePricing } from "../../../skills/dispatch/scripts/lib/pricing.ts";
 import type { Pricer } from "../../../skills/dispatch/scripts/lib/pricing.ts";
 import { claude } from "../../../skills/dispatch/scripts/platforms/claude.ts";
-import { writeDiagnosticsPair } from "../../../skills/dispatch/scripts/toolkit/diagnostics.ts";
+import { writeMeasured } from "../../../skills/dispatch/scripts/toolkit/diagnostics.ts";
 import type {
   InvocationFacts,
   RunFacts,
@@ -90,13 +90,10 @@ const rowLabels = (facts: RunFacts) =>
 
 /** The review values of the `diagnostics.json` that the toolkit writes for the run. */
 const reportOf = (session: string, facts: RunFacts) => {
-  const written = writeDiagnosticsPair(session, [facts]);
+  writeMeasured(session, { runs: [facts], pricer: undefined });
 
   const stored = parseDiagnostics(
-    fs.readFileSync(
-      path.join(path.dirname(written.path), "diagnostics.json"),
-      "utf-8"
-    )
+    fs.readFileSync(path.join(session, "diagnostics.json"), "utf-8")
   );
 
   assert.ok("report" in stored);
@@ -104,12 +101,8 @@ const reportOf = (session: string, facts: RunFacts) => {
   return defined(stored.report.reviewHealth);
 };
 
-const modelOf = (runs: RunFacts[], pricer?: Pricer) => {
-  const { model } = renderDiagnostics(runs, pricer);
-  assert.ok(!model.truncated);
-
-  return model;
-};
+const modelOf = (runs: RunFacts[], pricer?: Pricer) =>
+  renderDiagnostics(runs, pricer).model;
 
 const yieldOf = <T extends { platform?: string; effort?: string }>(
   rows: readonly T[] | undefined,
@@ -981,7 +974,7 @@ test("Claude total and per model reasoning survive the observer capture", async 
   });
 });
 
-test("review yield prices an observed route and keeps redacted mixed usage in the partial subtotal", () => {
+test("review yield prices an observed route, else the configured one, and keeps redacted mixed usage in the partial subtotal", () => {
   const f = sessionFixture({ memory: true });
 
   const review = "plan-observed-model";
@@ -1053,7 +1046,8 @@ test("review yield prices an observed route and keeps redacted mixed usage in th
   );
 
   const model = modelOf([facts], pricer);
-  const usd = { low: 3, high: 3 };
+  // 3 for the observed route and 9 for the launch that reported none.
+  const usd = { low: 12, high: 12 };
 
   const delegates = defined(model.roles.find((row) => row.role === "delegate"));
 

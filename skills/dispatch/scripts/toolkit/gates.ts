@@ -91,9 +91,18 @@ export const approvalChain = (
   return failure ?? { allowed: false, reason: "unrecorded-change" };
 };
 
+interface GateRefusal {
+  allowed: false;
+  reason: RefusalReason;
+  artifact?: string;
+}
+
 type GateResult =
   | { allowed: true; reason?: never; artifact?: never }
-  | { allowed: false; reason: RefusalReason; artifact?: string };
+  | GateRefusal;
+
+export const gateEvidence = ({ reason, artifact }: GateRefusal) =>
+  artifact === undefined ? reason : `${reason}: ${artifact}`;
 
 export const recordedLevel = (fold: Fold): Level =>
   latest(fold, "level")?.data.level ?? DEFAULT_LEVEL;
@@ -101,7 +110,7 @@ export const recordedLevel = (fold: Fold): Level =>
 /** Undefined for an explicit value that names no level, which each caller refuses in its own terms. */
 export const selectedLevel = (
   fold: Fold,
-  explicit?: unknown
+  explicit?: string
 ): Level | undefined => {
   const level = explicit ?? recordedLevel(fold);
 

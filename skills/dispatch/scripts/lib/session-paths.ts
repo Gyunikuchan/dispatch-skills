@@ -8,8 +8,6 @@ export const STATE_DIR = ".state";
 type StateEntry =
   | "briefs"
   | "delegates"
-  | "deliver-check-index"
-  | "deliver-index"
   | "evidence"
   | "follow-ups"
   | "results"

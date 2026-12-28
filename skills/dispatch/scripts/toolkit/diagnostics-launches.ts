@@ -78,11 +78,14 @@ const recordedNative = (
 
   const descriptor = outcome.state === "native" ? outcome : undefined;
 
-  const actor = descriptor ??
+  const actor = (descriptor && {
+    ...descriptor,
+    model: descriptor.models[0],
+  }) ??
     record.responder ??
     captured ?? {
       platform: record.target?.platform ?? UNRECORDED_NAME,
-      model: record.target?.model,
+      model: record.target?.models[0],
       effort: undefined,
     };
 

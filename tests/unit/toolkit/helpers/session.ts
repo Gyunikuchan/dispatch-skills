@@ -5,8 +5,8 @@ import type { TestContext } from "node:test";
 import type { Phases } from "../../../../skills/dispatch/scripts/lib/config-types.ts";
 import type { JsonObject } from "../../../../skills/dispatch/scripts/lib/json.ts";
 import type { PlatformId } from "../../../../skills/dispatch/scripts/lib/platform-registry.ts";
-import type { QuotaKey } from "../../../../skills/dispatch/scripts/lib/quota-record.ts";
 import { quotaStore } from "../../../../skills/dispatch/scripts/lib/quota-store.ts";
+import type { QuotaKey } from "../../../../skills/dispatch/scripts/lib/quota-store.ts";
 import {
   listDocs,
   putDoc,
@@ -45,7 +45,7 @@ export const slot = (
 ) => ({
   slot: `${platform}[0]`,
   platform,
-  model,
+  models: [model].flat(),
   reserve,
   native,
 });

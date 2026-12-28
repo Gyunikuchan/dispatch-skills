@@ -15,15 +15,12 @@ import {
   DIAGNOSTICS_FILE,
   SESSION_ROOT,
 } from "../../../../skills/dispatch/scripts/lib/session-paths.ts";
-import { parseDiagnostics } from "../../../../skills/dispatch/scripts/toolkit/domain/diagnostics-json.ts";
-import type {
-  Stored,
-  StoredReport,
+import {
+  parseDiagnostics,
+  storedCost,
+  storedText,
 } from "../../../../skills/dispatch/scripts/toolkit/domain/diagnostics-json.ts";
-import type {
-  CostValue,
-  TextValue,
-} from "../../../../skills/dispatch/scripts/toolkit/domain/diagnostics-types.ts";
+import type { StoredReport } from "../../../../skills/dispatch/scripts/toolkit/domain/diagnostics-json.ts";
 import {
   DASH,
   formatDuration,
@@ -33,7 +30,6 @@ import {
   TIERS,
 } from "../../../../skills/dispatch/scripts/toolkit/domain/report-vocabulary.ts";
 import type { DispatchTier } from "../../../../skills/dispatch/scripts/toolkit/domain/report-vocabulary.ts";
-import { hasPartialCoverage } from "../../../../skills/dispatch/scripts/toolkit/domain/report-warnings.ts";
 import { loadRetro, renderRetro } from "./retro-view.ts";
 import {
   cell,
@@ -128,7 +124,7 @@ interface RunRow {
 const EVIDENCE_PER_GROUP = 3;
 const SESSIONS_SHOWN = 3;
 
-/** Section keys whose name differs from the stored key; any other key names the top-level `reportData` key of the same name. */
+/** Sections that no single stored key holds; any other key names the top-level key of `diagnostics.json` with the same name. */
 const SECTION_MAP = new Map<string, (report: StoredReport) => unknown>([
   [
     "yield",
@@ -138,9 +134,6 @@ const SECTION_MAP = new Map<string, (report: StoredReport) => unknown>([
         yieldTotal: reviewHealth.yieldTotal ?? null,
       },
   ],
-  ["drivers", ({ costDrivers }) => costDrivers],
-  ["timing", ({ roundTiming }) => roundTiming],
-  ["context", ({ contextSources }) => contextSources],
   [
     "stage-split",
     ({ stages }) =>
@@ -286,19 +279,8 @@ const renderReconcile = (entries: ReportEntry[]) => {
     : `${lines.join("\n")}\n`;
 };
 
-const textOf = (text: Stored<TextValue> | undefined) =>
-  text?.state === "value" ? (text.value ?? null) : null;
-
-const costOf = (cost: Stored<CostValue> | undefined): CostRange | null =>
-  cost !== undefined &&
-  "low" in cost &&
-  cost.low !== undefined &&
-  cost.high !== undefined
-    ? { low: cost.low, high: cost.high }
-    : null;
-
 const rebuildCostOf = ({ cost, count }: StoredRebuilds) =>
-  costOf(cost) ??
+  storedCost(cost) ??
   (count?.state === "exact" && count.value === 0 ? { low: 0, high: 0 } : null);
 
 const elapsedOf = (summary: StoredSummary) => {
@@ -313,7 +295,7 @@ const runRowOf = (
   folder: string,
   startMs: number | null,
   summary: StoredSummary,
-  { tiers = [], reviewHealth, warnings = [] }: StoredReport
+  { tiers = [], reviewHealth }: StoredReport
 ): RunRow => {
   const { cacheRebuilds = {} } = summary;
 
@@ -321,13 +303,13 @@ const runRowOf = (
     date: startMs === null ? null : new Date(startMs).toISOString(),
     session: folder,
     runs: summary.runs ?? null,
-    verb: textOf(summary.verb),
-    level: textOf(summary.level),
-    cost: costOf(summary.cost),
+    verb: storedText(summary.verb) ?? null,
+    level: storedText(summary.level) ?? null,
+    cost: storedCost(summary.cost) ?? null,
     tiers: Object.fromEntries(
       TIERS.map((tier) => [
         tier,
-        costOf(tiers.find((entry) => entry.tier === tier)?.cost),
+        storedCost(tiers.find((entry) => entry.tier === tier)?.cost) ?? null,
       ])
     ),
     cacheRebuilds: rebuildCostOf(cacheRebuilds),
@@ -335,7 +317,7 @@ const runRowOf = (
     elapsed: elapsedOf(summary),
     reviewRounds: reviewHealth?.rounds ?? null,
     accepted: reviewHealth?.yieldTotal?.accepted ?? null,
-    coverage: hasPartialCoverage(warnings) ? "partial" : "complete",
+    coverage: (summary.gaps?.length ?? 0) > 0 ? "partial" : "complete",
   };
 };
 

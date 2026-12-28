@@ -1,17 +1,14 @@
-import { statePath } from "../lib/session-paths.ts";
-import { ToolError } from "../lib/tool-error.ts";
+import { atOrBelow } from "./domain/plan-paths.ts";
 import {
   diffPaths,
   git,
-  gitDetail,
+  gitFault,
   gitPaths,
   gitRaw,
-  readOnlyEnv,
-  splitPaths,
-  withTempIndex,
+  withSessionIndex,
 } from "./git.ts";
+import type { TreeEntry } from "./git.ts";
 import type { CliDeps } from "./handler.ts";
-import { present } from "./narrow.ts";
 import { refuse } from "./output.ts";
 
 /** The checkout a session delivers into; Git judges its content through temporary indexes in `session`. */
@@ -21,50 +18,7 @@ export interface CallerTree {
   root: string;
 }
 
-/** One path that differs between two trees: a blob, symlink or gitlink on each side, or absent. */
-export interface TreeEntry {
-  path: string;
-  modes: [string, string];
-  /** The object in the second tree; all zeros when the path is absent there. */
-  oid: string;
-}
-
 // SECTION: reads
-
-export const entriesBetween = async (
-  deps: CliDeps,
-  root: string,
-  from: string,
-  to: string
-) => {
-  const tokens = splitPaths(
-    await gitRaw(
-      deps,
-      root,
-      ["diff", "--raw", "-z", "--no-renames", "--no-abbrev", from, to, "--"],
-      readOnlyEnv()
-    )
-  );
-
-  const rows: TreeEntry[] = [];
-
-  for (let i = 0; i + 1 < tokens.length; i += 2) {
-    const [oldMode, newMode, , oid] = present(tokens[i], "raw diff metadata")
-      .slice(1)
-      .split(" ");
-
-    rows.push({
-      path: present(tokens[i + 1], "raw diff path"),
-      modes: [
-        present(oldMode, "raw diff old mode"),
-        present(newMode, "raw diff new mode"),
-      ],
-      oid: present(oid, "raw diff object id"),
-    });
-  }
-
-  return rows;
-};
 
 export const pathsEqualTo = async (
   { deps, session, root }: CallerTree,
@@ -75,34 +29,27 @@ export const pathsEqualTo = async (
     return new Set<string>();
   }
 
-  return await withTempIndex(
-    statePath(session, "deliver-check-index"),
-    async (index) => {
-      const env = readOnlyEnv(index);
+  return await withSessionIndex(session, async (env) => {
+    await gitRaw(deps, root, ["read-tree", tree], env);
+    await gitRaw(deps, root, ["update-index", "-q", "--refresh"], env);
 
-      await gitRaw(deps, root, ["read-tree", tree], env);
-      await gitRaw(deps, root, ["update-index", "-q", "--refresh"], env);
+    const differing = new Set(
+      await gitPaths(deps, root, ["diff-files", "--name-only", "-z"], env)
+    );
 
-      const differing = new Set(
-        await gitPaths(deps, root, ["diff-files", "--name-only", "-z"], env)
-      );
+    const others = await gitPaths(
+      deps,
+      root,
+      ["ls-files", "--others", "-z"],
+      env
+    );
 
-      const others = await gitPaths(
-        deps,
-        root,
-        ["ls-files", "--others", "-z"],
-        env
-      );
-
-      return new Set(
-        subset.filter(
-          (p) =>
-            !differing.has(p) &&
-            !others.some((o) => o === p || o.startsWith(`${p}/`))
-        )
-      );
-    }
-  );
+    return new Set(
+      subset.filter(
+        (p) => !differing.has(p) && !others.some((o) => atOrBelow(o, p))
+      )
+    );
+  });
 };
 
 export const dirtyPaths = async ({ deps, root }: CallerTree) => [
@@ -155,9 +102,7 @@ export const moveTree = async (
   target: string,
   held: readonly TreeEntry[]
 ) => {
-  await withTempIndex(statePath(session, "deliver-index"), async (index) => {
-    const env = readOnlyEnv(index);
-
+  await withSessionIndex(session, async (env) => {
     const write = async (args: string[], stdin?: string) =>
       await gitRaw(deps, root, args, env, stdin);
 
@@ -179,20 +124,16 @@ export const moveTree = async (
 
     await write(["update-index", "-q", "--refresh"]);
 
-    const merged = await git(
-      deps,
-      root,
-      ["read-tree", "-m", "-u", mergeBase, target],
-      // The refusal below matches Git's English text.
-      { ...env, LC_ALL: "C" }
-    );
+    const args = ["read-tree", "-m", "-u", mergeBase, target];
+    // The refusal below matches Git's English text.
+    const merged = await git(deps, root, args, { ...env, LC_ALL: "C" });
 
     if (merged.exit) {
       if (/overwritten|not uptodate|untracked|Entry '/iu.test(merged.stderr)) {
         refuse("caller-dirty");
       }
 
-      throw new ToolError("fault", gitDetail(merged) || "Git read-tree failed");
+      throw gitFault(args, root, merged);
     }
   });
 };

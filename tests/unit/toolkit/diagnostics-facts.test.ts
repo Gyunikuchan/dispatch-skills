@@ -182,7 +182,7 @@ test("the allowlist keeps fix-induced counts and review rounds only as positive 
     ...EMPTY_RUN,
     reviews: [2, 0, -1].map((fixInduced, index) =>
       reviewRow({
-        phase: "review",
+        phase: "review-1234567890abcdef",
         round: index + 1,
         accepted: 0,
         rejected: 0,

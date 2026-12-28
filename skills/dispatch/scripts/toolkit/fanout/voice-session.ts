@@ -5,6 +5,7 @@ import { nodeErrorCode } from "../../lib/fs-ext.ts";
 import { isCount, isRecord, parseJson } from "../../lib/json.ts";
 import { writeJsonAtomic } from "../../lib/node-fs-ext.ts";
 import type { PlatformId } from "../../lib/platform-registry.ts";
+import type { QuotaKey } from "../../lib/quota-store.ts";
 import { validSessionId } from "../../lib/session-id.ts";
 import { SPECS } from "../../platforms/index.ts";
 import { savedBaseline } from "../../platforms/measure.ts";
@@ -52,11 +53,8 @@ export const freshSession = (): VoiceSession => ({
 
 // SECTION: State file
 
-interface SavedPlace {
+interface SavedPlace extends QuotaKey {
   physicalSlot: string;
-  platform: string;
-  model: string | null;
-  mode: string;
 }
 
 type SavedSession = Omit<VoiceSession, "baseline"> & {
@@ -68,8 +66,8 @@ const isSavedPlace = (value: unknown): value is SavedPlace =>
   isRecord(value) &&
   typeof value["physicalSlot"] === "string" &&
   typeof value["platform"] === "string" &&
-  (value["model"] === null || typeof value["model"] === "string") &&
-  typeof value["mode"] === "string";
+  typeof value["mode"] === "string" &&
+  (value["model"] === null || typeof value["model"] === "string");
 
 const isSavedSession = (value: unknown): value is SavedSession =>
   isRecord(value) &&
@@ -158,7 +156,6 @@ export const openVoiceSession = (
     try {
       fs.rmSync(statePath, { force: true });
     } catch {
-      void 0;
       // State writes stay off until the next launch.
     }
   };

@@ -14,22 +14,17 @@ export const platformEntries = <T>(map: PlatformMap<T>) =>
     isPlatformId(entry[0])
   );
 
-/** Only an invalid config omits `model`. */
-export interface TargetEntry {
-  model?: string | readonly string[];
-  effort?: string;
+export interface LaunchEntry {
+  /** Never empty; each model after the first is a fallback. */
+  models: readonly string[];
+  effort: string | null;
 }
 
 export interface ReasoningEntry {
-  targets: readonly LevelMap<TargetEntry>[];
+  targets: readonly LevelMap<LaunchEntry>[];
   nativeSubagentsOnly: boolean;
   /** Set exactly for a platform whose runner accepts the setting. */
   sandbox?: boolean;
-}
-
-export interface LaunchEntry {
-  models: readonly string[];
-  effort: string | null;
 }
 
 export interface UtilityEntry extends LaunchEntry {

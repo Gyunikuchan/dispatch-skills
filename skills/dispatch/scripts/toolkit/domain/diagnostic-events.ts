@@ -1,7 +1,6 @@
 import type { FailureClass } from "../../lib/failure-class.ts";
 import { sha256 } from "../../lib/hash.ts";
 import { REFUSALS } from "../../lib/tool-error.ts";
-import { MAX_RESPONSE_AGENTS } from "../../lib/usage/folds.ts";
 
 export const SUBJECT_ID = /^[a-f0-9]{16}$/u;
 
@@ -23,10 +22,6 @@ export const yieldIssueKeyOf = (
   issue: string
 ) => `${review}/${round}/g${generation}/${issue}`;
 
-export const DELEGATE_AGENT = /^delegate-(?:child-)?[a-f0-9]{16}$/u;
-export const DELEGATE_PREFIX = "delegate-";
-export const DELEGATE_CHILD_PREFIX = `${DELEGATE_PREFIX}child-`;
-
 const REVIEW_PREFIX = "review-";
 
 export const reviewKey = (subject: string) => `${REVIEW_PREFIX}${subject}`;
@@ -34,15 +29,6 @@ export const reviewKey = (subject: string) => `${REVIEW_PREFIX}${subject}`;
 export const reviewSubjectOf = (key: string) => key.slice(REVIEW_PREFIX.length);
 
 export const UNRECORDED_NAME = "unavailable";
-
-export const delegateAgentId = (child: boolean, hash: string) =>
-  `${child ? DELEGATE_CHILD_PREFIX : DELEGATE_PREFIX}${hash}`;
-
-export const isActorAgent = (value: string) => {
-  const serial = /^actor-(?<n>[1-9]\d*)$/u.exec(value)?.groups?.["n"];
-
-  return serial !== undefined && Number(serial) <= MAX_RESPONSE_AGENTS;
-};
 
 export const ROUTING_STATES = [
   "next-model",

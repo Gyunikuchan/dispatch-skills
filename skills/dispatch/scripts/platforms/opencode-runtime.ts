@@ -5,7 +5,6 @@ import os from "node:os";
 import path from "node:path";
 import { types } from "node:util";
 
-import { nodeErrorCode } from "../lib/fs-ext.ts";
 import { hasText, isNonBlank, isRecord, parseJson, row } from "../lib/json.ts";
 import type { JsonObject, JsonValue } from "../lib/json.ts";
 import {
@@ -48,25 +47,19 @@ const merge = (a: JsonObject, b: JsonObject) => {
   return out;
 };
 
-const LAUNCH_CLASSES = ["config", "timeout"] as const;
+/** Why a launch could not be prepared. */
+export class LaunchError extends Error {
+  override readonly name = "LaunchError";
+  readonly cls: "config" | "timeout";
 
-type LaunchClass = (typeof LAUNCH_CLASSES)[number];
-
-const launchCode = (cls: LaunchClass) => `EOPENCODE_${cls.toUpperCase()}`;
-
-const launchError = (cls: LaunchClass, detail: string) =>
-  Object.assign(
-    new Error(
+  constructor(cls: "config" | "timeout", detail: string) {
+    super(
       `effective-config-unverified: ${cls === "timeout" ? "opencode-lifecycle-timeout: " : ""}${detail}`
-    ),
-    { code: launchCode(cls) }
-  );
+    );
 
-export const launchErrorClass = (error: unknown) => {
-  const code = nodeErrorCode(error);
-
-  return LAUNCH_CLASSES.find((cls) => launchCode(cls) === code);
-};
+    this.cls = cls;
+  }
+}
 
 /** Null when the configuration sets no base URL for the provider. */
 const endpointOf = (config: JsonObject, providerId: string | undefined) => {
@@ -90,7 +83,7 @@ const endpointOf = (config: JsonObject, providerId: string | undefined) => {
     url.username ||
     url.password
   ) {
-    throw launchError("config", "unsupported endpoint");
+    throw new LaunchError("config", "unsupported endpoint");
   }
 
   return endpoint;
@@ -102,7 +95,7 @@ export const effectiveOpencodeSettings = (
   sources: JsonValue
 ) => {
   if (!Array.isArray(sources)) {
-    throw launchError("config", "native config sources unavailable");
+    throw new LaunchError("config", "native config sources unavailable");
   }
 
   let config: JsonObject = {};
@@ -112,14 +105,14 @@ export const effectiveOpencodeSettings = (
       !isRecord(source) ||
       (source["type"] !== "document" && source["type"] !== "directory")
     ) {
-      throw launchError("config", "unsupported native source");
+      throw new LaunchError("config", "unsupported native source");
     }
 
     if (source["type"] === "document") {
       const { info } = source;
 
       if (!isRecord(info)) {
-        throw launchError("config", "source has no resolved settings");
+        throw new LaunchError("config", "source has no resolved settings");
       }
 
       config = merge(config, info);
@@ -142,7 +135,7 @@ export const readNativeOpencodeConfig = async (
   const inlineConfig = ports.env["OPENCODE_CONFIG_CONTENT"];
 
   if (hasText(inlineConfig)) {
-    throw launchError(
+    throw new LaunchError(
       "config",
       "inline config propagation requires an explicit user choice"
     );
@@ -151,7 +144,7 @@ export const readNativeOpencodeConfig = async (
   const remaining = Math.min(10_000, budgetMs);
 
   if (remaining <= 0) {
-    throw launchError("timeout", "preparation deadline expired");
+    throw new LaunchError("timeout", "preparation deadline expired");
   }
 
   const started = ports.clock.now();
@@ -177,12 +170,12 @@ export const readNativeOpencodeConfig = async (
 
     if (teardown?.unconfirmed !== undefined) {
       outcome = "unconfirmed";
-      throw launchError("timeout", teardown.unconfirmed);
+      throw new LaunchError("timeout", teardown.unconfirmed);
     }
 
     if (stop) {
       outcome = "timeout";
-      throw launchError(
+      throw new LaunchError(
         "timeout",
         "native introspection exceeded its command deadline"
       );
@@ -191,11 +184,11 @@ export const readNativeOpencodeConfig = async (
     if (
       unsupportedStandaloneDiagnostic(`${result.stderrTail}\n${result.stdout}`)
     ) {
-      throw launchError("config", STANDALONE_UPGRADE);
+      throw new LaunchError("config", STANDALONE_UPGRADE);
     }
 
     if (result.exit !== 0 || result.truncated) {
-      throw launchError("config", "native introspection failed");
+      throw new LaunchError("config", "native introspection failed");
     }
 
     try {
@@ -205,7 +198,10 @@ export const readNativeOpencodeConfig = async (
 
       return sources;
     } catch {
-      throw launchError("config", "native introspection returned invalid JSON");
+      throw new LaunchError(
+        "config",
+        "native introspection returned invalid JSON"
+      );
     }
   } finally {
     // Covers the command and its own process-tree settlement; the response teardown is measured by the runner.

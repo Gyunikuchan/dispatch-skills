@@ -6,8 +6,6 @@ import { writeAtomic } from "../lib/node-fs-ext.ts";
 import type { Manifest } from "../lib/session.ts";
 import { loadRejections } from "./confirmations.ts";
 import type { RejectionState } from "./confirmations.ts";
-import { keyOf as reviewKeyOf } from "./diagnostics-rounds.ts";
-import { yieldIssueKeyOf } from "./domain/diagnostic-events.ts";
 import { RESOLUTION_HEADING } from "./domain/document-lint.ts";
 import {
   parseReviewSubject,
@@ -17,6 +15,7 @@ import {
 } from "./domain/ids.ts";
 import {
   foldDetails,
+  sectionLines,
   sectionsNamed,
   structuralLines,
 } from "./domain/markdown-structure.ts";
@@ -34,7 +33,6 @@ import {
 import type { FindingRuling, Severity } from "./domain/severity.ts";
 import type { Finding, FindingOrigin, StepBack } from "./domain/types.ts";
 import { foldLedger } from "./ledger.ts";
-import { present } from "./narrow.ts";
 import type { Fold } from "./records.ts";
 import { binding, rowsOf } from "./records.ts";
 import { admission, renderBudget } from "./review-admission.ts";
@@ -48,20 +46,20 @@ import {
 } from "./review-state.ts";
 import type { ReviewRound } from "./review-state.ts";
 
-export interface ReviewRow {
+interface ReviewRow {
   review: string;
   id: string;
   round: number;
-  /** The key under which the measurement holds this finding. */
-  issueKey: string;
+  generation: number;
   severity: string;
   /** The reviewer's severity when a ruling correction lowered it. */
   downgradedFrom?: Severity;
   /** `model/effort` of each source slot, or the slot id when the roster lacks it. */
   sources: readonly string[];
   ruling: FindingRuling | null;
+  /** Present for the rejection of a `MUST` finding. */
+  confirmation?: RejectionState["state"];
   rationale: string;
-  /** The finding's defect text. */
   summary: string;
   recurrence?: string;
   unresolved?: string;
@@ -69,7 +67,6 @@ export interface ReviewRow {
 }
 
 interface RoundLink {
-  review: string;
   round: number;
   findings: number;
   path: string;
@@ -137,7 +134,6 @@ export const reviewRows = (
     }
 
     rounds.push({
-      review: round.review,
       round: round.round,
       findings: findings.length,
       path: reviewFindingsFile(
@@ -166,12 +162,7 @@ export const reviewRows = (
         review: round.review,
         id: finding.id,
         round: round.round,
-        issueKey: yieldIssueKeyOf(
-          reviewKeyOf(session, round.review),
-          round.round,
-          round.generation,
-          finding.id
-        ),
+        generation: round.generation,
         severity,
         ...(isSeverity(stored) &&
           isSeverity(severity) &&
@@ -184,6 +175,7 @@ export const reviewRows = (
           (confirmation && confirmation.state !== "confirmed"
             ? `[${confirmation.state} reviewer confirmation] `
             : "") + (ruling?.data.rationale ?? ""),
+        ...(confirmation && { confirmation: confirmation.state }),
         summary: finding.defect ?? "",
         ...(typeof finding.recurrence?.of === "string" && {
           recurrence: finding.recurrence.of,
@@ -245,8 +237,7 @@ const tally = (values: readonly string[], order: readonly string[]) => {
 const roundSummary = (
   round: RoundLink,
   rows: readonly ReviewRow[],
-  link: string,
-  multiReview: boolean
+  link: string
 ) => {
   const breakdown = rows.length
     ? ` (${[
@@ -261,7 +252,7 @@ const roundSummary = (
       ].join(" · ")})`
     : "";
 
-  return `- **Round ${round.round}**${multiReview ? ` (\`${line(round.review)}\`)` : ""}: ${plural(round.findings, "finding")}${breakdown} — [full findings](${link})`;
+  return `- **Round ${round.round}**: ${plural(round.findings, "finding")}${breakdown} — [full findings](${link})`;
 };
 
 export const renderFindingsSection = (
@@ -273,8 +264,6 @@ export const renderFindingsSection = (
   if (!rounds.length) {
     return "*No reviews conducted yet.*";
   }
-
-  const multiReview = new Set(rounds.map(({ review }) => review)).size > 1;
 
   const out = [
     `${plural(rows.length, "finding")} across ${plural(rounds.length, "round")} (${rows.filter((row) => row.ruling === null).length} open)${budget !== undefined && budget !== "" ? ` · ${budget}` : ""}`,
@@ -290,11 +279,9 @@ export const renderFindingsSection = (
       .replaceAll("(", "%28")
       .replaceAll(")", "%29");
 
-    const roundRows = rows.filter(
-      (row) => row.review === round.review && row.round === round.round
-    );
+    const roundRows = rows.filter((row) => row.round === round.round);
 
-    out.push(roundSummary(round, roundRows, link, multiReview));
+    out.push(roundSummary(round, roundRows, link));
 
     if (roundRows.length) {
       const fold = foldDetails(
@@ -383,31 +370,10 @@ export const rulingsTemplate = (
     : []),
 ];
 
-const lineStarts = (
-  source: string,
-  lines: ReturnType<typeof structuralLines>
-) => {
-  let offset = 0;
-
-  return lines.map(({ original }) => {
-    const start = offset;
-    offset += original.length;
-
-    if (source.startsWith("\r\n", offset)) {
-      offset += 2;
-    } else if (source[offset] === "\n") {
-      offset += 1;
-    }
-
-    return start;
-  });
-};
-
 const replaceFindingsSection = (source: string, body: string) => {
   const eol = /\r\n|\n/u.exec(source)?.[0] ?? "\n";
   const rendered = body.replaceAll(/\r\n?/gu, "\n").split("\n").join(eol);
-  const lines = structuralLines(source);
-  const [section] = sectionsNamed(lines, RESOLUTION_HEADING);
+  const [section] = sectionsNamed(structuralLines(source), RESOLUTION_HEADING);
 
   if (!section) {
     let separator = "";
@@ -420,35 +386,10 @@ const replaceFindingsSection = (source: string, body: string) => {
     return `${source}${separator}${RESOLUTION_HEADING}${eol}${eol}${rendered}${eol}`;
   }
 
-  const starts = lineStarts(source, lines);
+  const { before, text, after } = sectionLines(source, section);
+  const gap = (/\r\n|\n/u.exec(text)?.[0] ?? eol).repeat(2);
 
-  const { heading } = section;
-
-  const headerStart = present(
-    starts[heading.line - 1],
-    "the findings heading offset"
-  );
-
-  const headerEnd = headerStart + heading.original.length;
-
-  let headerEol = "";
-
-  if (source.startsWith("\r\n", headerEnd)) {
-    headerEol = "\r\n";
-  } else if (source[headerEnd] === "\n") {
-    headerEol = "\n";
-  }
-
-  const bodyStart = headerEnd + headerEol.length;
-
-  const end = starts[heading.line + section.body.length] ?? source.length;
-
-  const separator = headerEol || eol;
-
-  return `${source.slice(
-    0,
-    bodyStart
-  )}${separator}${rendered}${separator}${separator}${source.slice(end)}`;
+  return `${before}${section.heading.original}${gap}${rendered}${gap}${after}`;
 };
 
 const skippedSection = (reason: string) => ({

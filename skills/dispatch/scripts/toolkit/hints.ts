@@ -19,9 +19,6 @@ import {
   completionRecorded,
   integrationClosed,
   integrationRecord,
-  landedDelivery,
-  pendingIntegration,
-  pendingSync,
 } from "./integration-state.ts";
 import type { land } from "./land.ts";
 import type { ledgerAppend } from "./ledger-command.ts";
@@ -30,6 +27,7 @@ import type { lintRun } from "./lint-command.ts";
 import type { OwedRound } from "./lite-debt.ts";
 import { present } from "./narrow.ts";
 import { clipBytes } from "./output.ts";
+import { integrationHold } from "./pending-guards.ts";
 import { loadPlan, taskSection } from "./plan-view.ts";
 import {
   binding,
@@ -50,7 +48,7 @@ import { candidate, isStale } from "./writer-state.ts";
 export const HINT_MAX_BYTES = 240;
 
 /** What `H` returns when a hint can follow it. */
-type ReplyValue<H extends Handler> = Exclude<
+export type ReplyValue<H extends Handler> = Exclude<
   Awaited<ReturnType<H>>,
   { ok: false }
 >["value"];
@@ -68,7 +66,7 @@ export interface HintView<Value = unknown> {
 }
 
 /** A reply's hint, alone or with a ledger record to send, whose empty strings the agent must fill in. */
-export type Hint = string | ReturnType<typeof offer>;
+type Hint = string | ReturnType<typeof offer>;
 
 export type HintRule<H extends Handler = Handler> = {
   // oxlint-disable-next-line typescript/method-signature-style -- a method compares its parameter loosely, so one contract table can hold the rules of different handlers.
@@ -198,13 +196,14 @@ const approvedBinding = (view: HintView) => {
     : undefined;
 };
 
+/** A landed delivery still counts, because its report and cleanup follow. */
 const runningIntegration = (view: HintView) => {
   const { fold } = view;
+  const hold = integrationHold(fold);
 
   return approvedBinding(view)?.plan === undefined ||
     integrationClosed(fold) ||
-    pendingIntegration(fold) ||
-    pendingSync(fold)
+    (hold && hold.state !== "landed")
     ? undefined
     : integrationRecord(fold);
 };
@@ -306,18 +305,11 @@ const withApproval = (
 const landable = (fold: Fold, plan: ReturnType<typeof loadPlan>) => {
   const tasks = new Set(rowsOf(fold, "writer").map(({ data }) => data.task));
 
-  const planEditedSince = (seq: number) =>
-    rowsOf(fold, "edit").some(
-      ({ seq: at, data }) => at > seq && data.artifact === "plan"
-    );
-
   return [...tasks]
     .flatMap((task) => {
       const launch = candidate(fold, task);
 
-      return launch &&
-        !isStale(fold, launch.record, taskSection(plan, task)) &&
-        !planEditedSince(launch.record.data.base.seq)
+      return launch && !isStale(fold, launch.record, taskSection(plan, task))
         ? [{ task, finished: launch.finished.seq }]
         : [];
     })
@@ -362,8 +354,11 @@ const landedTreeProven = (fold: Fold, checks: readonly string[]) => {
 
 const landHint = (view: HintView) => {
   const { fold, manifest } = view;
-  const integration = runningIntegration(view);
-  const plan = integration && loadPlan(fold, manifest);
+
+  const plan =
+    runningIntegration(view) && !integrationHold(fold)
+      ? loadPlan(fold, manifest)
+      : undefined;
 
   const next =
     plan && landedTreeProven(fold, plan.checks)
@@ -515,7 +510,10 @@ export const worktreeSquashHint: HintRule<typeof squash> = () =>
   COMPLETE_REPORT;
 
 export const reportCompleteHint: HintRule<typeof reportComplete> = (view) => {
-  if (!landedDelivery(view.fold) || !runningIntegration(view)) {
+  if (
+    integrationHold(view.fold)?.state !== "landed" ||
+    !runningIntegration(view)
+  ) {
     return landHint(view);
   }
 

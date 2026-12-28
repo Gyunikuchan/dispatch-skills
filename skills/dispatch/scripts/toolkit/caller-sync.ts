@@ -4,11 +4,11 @@ import {
   gitDetail,
   gitFault,
   gitOk,
+  gitRaw,
   headCommit,
   isAncestor,
   listCommits,
   parentsOf,
-  readOnlyEnv,
   refCommit,
   unmergedPaths,
 } from "./git.ts";
@@ -47,14 +47,8 @@ const observe = async (deps: SyncDeps, cwd: string) => {
 };
 
 const requireSupportedGit = async (deps: SyncDeps, cwd: string) => {
-  const args = ["--version"];
-  const out = await git(deps, cwd, args);
-
-  if (out.exit) {
-    throw gitFault(args, cwd, out);
-  }
-
-  const found = /(?<major>\d+)\.(?<minor>\d+)/u.exec(out.stdout)?.groups;
+  const version = await gitRaw(deps, cwd, ["--version"]);
+  const found = /(?<major>\d+)\.(?<minor>\d+)/u.exec(version)?.groups;
   const major = Number(found?.["major"]);
   const minor = Number(found?.["minor"]);
 
@@ -64,7 +58,7 @@ const requireSupportedGit = async (deps: SyncDeps, cwd: string) => {
     (major === MINIMUM_GIT[0] && minor < MINIMUM_GIT[1])
   ) {
     blocked(
-      `Git reports "${out.stdout.trim()}"; Dispatch needs Git ${MINIMUM_GIT.join(".")} or later`,
+      `Git reports "${version.trim()}"; Dispatch needs Git ${MINIMUM_GIT.join(".")} or later`,
       `update Git to ${MINIMUM_GIT.join(".")} or later, then ${RERUN}`
     );
   }
@@ -113,7 +107,7 @@ const resolvedPaths = async (
     .flatMap((row) => row.data.paths);
 
   const mergeArgs = ["merge-tree", "--write-tree", started.head, started.to];
-  const automatic = await git(deps, cwd, mergeArgs, readOnlyEnv());
+  const automatic = await git(deps, cwd, mergeArgs);
 
   if (automatic.exit > 1) {
     throw gitFault(mergeArgs, cwd, automatic);

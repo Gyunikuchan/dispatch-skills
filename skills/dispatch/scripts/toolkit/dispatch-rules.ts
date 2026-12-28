@@ -5,7 +5,7 @@ import { errorMessage } from "../lib/fs-ext.ts";
 import type { PlatformId } from "../lib/platform-registry.ts";
 import { ToolError } from "../lib/tool-error.ts";
 import type { LaunchRole } from "./domain/dispatch-role.ts";
-import { isRelativeLinkTarget, renderTemplate } from "./template-blocks.ts";
+import { isRelativeLinkTarget } from "./template-blocks.ts";
 
 export const DISPATCH_RULES_ROLES = [
   "host",
@@ -109,16 +109,12 @@ export const renderDispatchRules = (input: DispatchRulesInput) => {
     role
   ).body;
 
-  const dispatchRules = renderTemplate(
-    "dispatch-rules",
-    absoluteLinks(template, templates),
-    {
-      slots: {
-        utilityLaunch: utility
-          ? `Utility tier for this host — ${utility.launchAs}.`
-          : UNCONFIGURED,
-      },
-    }
+  const dispatchRules = absoluteLinks(template, templates).replace(
+    "{{utilityLaunch}}",
+    () =>
+      utility
+        ? `Utility tier for this host — ${utility.launchAs}.`
+        : UNCONFIGURED
   );
 
   return [

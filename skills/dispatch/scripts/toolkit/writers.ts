@@ -20,12 +20,13 @@ import type { LedgerTransaction } from "./ledger-append.ts";
 import { foldLedger } from "./ledger.ts";
 import { present } from "./narrow.ts";
 import { result, refuse } from "./output.ts";
+import { refuseHeld, stopsEveryTask } from "./pending-guards.ts";
 import { loadPlan, ownedPaths, taskSection } from "./plan-view.ts";
 import { rowsOf } from "./records.ts";
 import type { Fold } from "./records.ts";
 import { abandonedRef, candidateRef } from "./refs.ts";
 import { isRegistered, registeredPaths } from "./session-checkout.ts";
-import { restoreCheckout } from "./worktree-control.ts";
+import { addWorktree, restoreCheckout } from "./worktree-control.ts";
 import {
   effectiveTier,
   launches,
@@ -204,13 +205,9 @@ const launchFresh = async (
   } else {
     base = await headCommit(ctx.deps, integrationPath);
 
-    await gitOk(ctx.deps, ctx.manifest.repositoryRoot, [
-      "worktree",
-      "add",
-      "--detach",
-      cwd,
-      base,
-    ]);
+    await addWorktree(ctx.deps, ctx.manifest.repositoryRoot, cwd, {
+      commit: base,
+    });
 
     await ctx.deps.hook?.("create:after-add");
   }
@@ -233,8 +230,8 @@ export const create = async (
 ) => {
   const id = present(ctx.args[0], "the task ID argument");
   const { section, prerequisites, tier: planTier } = plannedTask(ctx, id);
-  const withBrief = ctx.values["brief"] === true;
-  const flag = ctx.values["tier"];
+  const withBrief = ctx.values.brief === true;
+  const flag = ctx.values.tier;
 
   if (flag !== undefined && flag !== "coding") {
     throw new ToolError("invalid-input", "--tier takes only coding");
@@ -244,6 +241,7 @@ export const create = async (
     ctx.session,
     ctx.deps,
     async (tx) => {
+      refuseHeld(tx.fold, stopsEveryTask);
       await preflight?.(tx.fold, id);
 
       const rows = launches(tx.fold, id);
@@ -261,7 +259,7 @@ export const create = async (
           flag !== undefined && flag !== effectiveTier(tx.fold, id, planTier),
       };
 
-      const wantsRelaunch = ctx.values["relaunch"] === true;
+      const wantsRelaunch = ctx.values.relaunch === true;
 
       const open = previous?.state === "open" ? previous : undefined;
 
@@ -395,7 +393,7 @@ export const submit = async (ctx: HandlerContext, id: string) => {
 export const abandon = async (ctx: HandlerContext) => {
   const id = present(ctx.args[0], "the task ID argument");
   plannedTask(ctx, id);
-  const reason = String(ctx.values["reason"]);
+  const reason = present(ctx.values.reason, "--reason");
 
   return await withPostFold(ctx.session, ctx.deps, async (tx) => {
     const launch = openLaunch(tx.fold, id);

@@ -36,8 +36,56 @@ export const normalizePlanPath = (raw: string) => {
     : { path: null, reason: "empty" };
 };
 
+/** Only a closed pair of backticks hides a comma, so a missing one costs no other path. */
+const listItems = (text: string) =>
+  text
+    .replaceAll(/`[^`]*`|,/gu, (part) => (part === "," ? "\0" : part))
+    .split("\0");
+
+/** Every path list of a plan: comma-separated, with a path that holds a space or a comma in backticks. `unread` is the text after a path. */
+export const planPathList = (text: string) => {
+  const items = listItems(text).map((item) => {
+    const [path = ""] = /^(?:`[^`]+`|[^\s`]*)/u.exec(item.trim()) ?? [];
+
+    return { path, after: item.trim().slice(path.length).trim() };
+  });
+
+  return {
+    listed: items.map(({ path }) => normalizePlanPath(path)),
+    unread: items.flatMap(({ after }) => after || []).join(", "),
+  };
+};
+
+/** The paths of a bullet field. `report` gets each fault of the list; an `unsafe` path was refused, any other fault is only text that no path was read from. */
+export const fieldPaths = (
+  text: string,
+  report: (fault: string, unsafe: boolean) => void
+) => {
+  const { listed, unread } = planPathList(text);
+
+  if (unread !== "") {
+    report(
+      `text after a path is not read: "${unread}"; separate paths with commas and backtick a path that holds a space or a comma`,
+      false
+    );
+  }
+
+  return listed.flatMap(({ path, reason }) => {
+    if (path !== null) {
+      return [path];
+    }
+
+    report(reason, reason !== "empty");
+
+    return [];
+  });
+};
+
 // NOTE: case-insensitive filesystems make case variants one file, so path ownership and overlap checks compare this key.
 export const planPathKey = (planPath: string) => planPath.toLowerCase();
+
+export const atOrBelow = (file: string, folder: string) =>
+  file === folder || file.startsWith(`${folder}/`);
 
 // A hint from the naming style, not a list of languages; plan `Test paths:` cover the rest. Camel-case "Spec" and bare "test.*" or "spec.*" files do not count, because `PodSpec`, `spec.md` and a CI `test.yml` are not tests.
 const TEST_PATH =

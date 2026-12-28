@@ -3,12 +3,13 @@ import { test } from "node:test";
 
 import { BANDS } from "../../skills/dispatch/scripts/lib/usage/counters.ts";
 import { COMPONENTS } from "../../skills/dispatch/scripts/toolkit/domain/components.ts";
+import { FIELD_BYTES } from "../../skills/dispatch/scripts/toolkit/domain/diagnostics-gates.ts";
 import { serializeDiagnostics } from "../../skills/dispatch/scripts/toolkit/domain/diagnostics-json.ts";
 import { renderDiagnostics } from "../../skills/dispatch/scripts/toolkit/domain/diagnostics-render.ts";
 import {
   CATEGORIES,
-  DIAGNOSTIC_LIMITS,
-} from "../../skills/dispatch/scripts/toolkit/domain/diagnostics-types.ts";
+  MAX_OBSERVATIONS,
+} from "../../skills/dispatch/scripts/toolkit/domain/retro-notes.ts";
 import { EMPTY_RUN } from "../helpers/run-facts.ts";
 import { readOverlay } from "./scan.ts";
 
@@ -31,10 +32,7 @@ test("retro instruction matches the toolkit's field, id, category and size contr
     assert.ok(instruction.includes(`\`${key}\``), key);
   }
 
-  for (const limit of [
-    DIAGNOSTIC_LIMITS.fieldBytes,
-    DIAGNOSTIC_LIMITS.observations,
-  ]) {
+  for (const limit of [FIELD_BYTES, MAX_OBSERVATIONS]) {
     assert.match(
       instruction,
       new RegExp(String.raw`\b${String(limit)}\b`, "u")

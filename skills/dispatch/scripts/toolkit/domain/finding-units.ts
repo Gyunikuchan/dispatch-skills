@@ -11,7 +11,11 @@ import {
   documentIds,
   REQ_ID_SOURCE,
 } from "./ids.ts";
-import { outline, structuralLines } from "./markdown-structure.ts";
+import {
+  outline,
+  sectionLines,
+  structuralLines,
+} from "./markdown-structure.ts";
 import type { ReviewKind } from "./types.ts";
 
 /** Where the findings of a round cluster: a plan or design section, a code declaration or file, a spec row. */
@@ -50,11 +54,9 @@ interface UnitRound {
 const normalizeHeading = (s: string) =>
   s.toLowerCase().replaceAll(/[–—]/gu, "-").replaceAll(/\s+/gu, " ").trim();
 
-const markdownSections = (text: string) => {
-  const lines = text.split(/(?<=\n)/u);
-
-  return outline(structuralLines(text), [2, 3]).map((section) => {
-    const { level, heading, body } = section;
+const markdownSections = (text: string) =>
+  outline(structuralLines(text), [2, 3]).map((section) => {
+    const { level } = section;
     const title = section.title.replace(/\s*#*$/u, "");
     const [first] = level === 3 ? documentIds(title) : [];
     const id = first?.index === 0 ? first : undefined;
@@ -63,12 +65,9 @@ const markdownSections = (text: string) => {
       title,
       id,
       unit: id?.text ?? `§ ${title}`,
-      bytes: Buffer.byteLength(
-        lines.slice(heading.line - 1, heading.line + body.length).join("")
-      ),
+      bytes: Buffer.byteLength(sectionLines(text, section).text),
     };
   });
-};
 
 export const findingUnits = (input: {
   kind: ReviewKind;

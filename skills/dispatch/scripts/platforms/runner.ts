@@ -22,7 +22,7 @@ import { nextLaunch, WRAP_UP_LEAD_MS } from "./next-launch.ts";
 import { startOwned } from "./owned-process.ts";
 import type { Settled, Stop } from "./owned-process.ts";
 import { KILL_ESCALATION_MS, sanitizeEnv } from "./process-policy.ts";
-import { failOutcome, reportedSession } from "./response.ts";
+import { failOutcome, launchOutcome, reportedSession } from "./response.ts";
 import { launchMarksOf, NEW_SESSION, stalledLogOf } from "./types.ts";
 import type {
   Clock,
@@ -177,7 +177,7 @@ const sessionOf = (
 ) =>
   reportedSession(report, {
     stderrTail,
-    stoppedEarly: stop !== undefined && stop.by !== "deadline",
+    stoppedEarly: stop?.by === "idle" || stop?.by === "wrap-up",
     resume,
     sessionPreset,
   });
@@ -270,7 +270,7 @@ const clockBehind = ({ ports: { clock }, deadline, previousEndMs }: Run) => {
     clock.elapsed() - waitStart < 5 &&
     clock.now() < deadline
   ) {
-    // Spin until the clock advances or the 5 ms / deadline cap is reached.
+    // Spin.
   }
 
   return clock.now() <= previousEndMs;
@@ -762,7 +762,7 @@ const settle = (
     );
   }
 
-  return report.outcome(result, req);
+  return launchOutcome(spec.id, report, result, req);
 };
 
 const DEFAULT_OUTPUT_CAP_BYTES = 10 * 1024 * 1024;

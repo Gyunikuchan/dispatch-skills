@@ -11,7 +11,7 @@ import {
 import { renameRetrying } from "../lib/node-fs-ext.ts";
 import { hostOsOf } from "../lib/platform.ts";
 import { SESSION_WORKTREES } from "../lib/session-paths.ts";
-import { git, gitCommonDir, gitOk, headCommit } from "./git.ts";
+import { git, gitCommonDir, gitOk, headCommit, refCommit } from "./git.ts";
 import type { GitDeps } from "./git.ts";
 import type { HandlerContext } from "./handler.ts";
 import { isRegistered, registeredPaths } from "./session-checkout.ts";
@@ -158,14 +158,19 @@ export const strandedSibling = (cwd: string) => {
   }
 };
 
+interface RecoverySite {
+  deps: GitDeps;
+  root: string;
+  boundary: string;
+  /** The worktree paths that Git registers. */
+  registered: readonly string[];
+}
+
 export const verifyRecovery = async (
-  deps: GitDeps,
-  root: string,
-  boundary: string,
-  registered: readonly string[],
-  cwd: string,
-  recovery: string
+  { deps, root, boundary, registered }: RecoverySite,
+  cwd: string
 ) => {
+  const recovery = recoverySibling(cwd);
   const stat = fs.lstatSync(recovery);
 
   if (!stat.isDirectory() || stat.isSymbolicLink()) {
@@ -203,14 +208,7 @@ export const verifyRecovery = async (
   await headCommit(deps, recovery);
 };
 
-export const restoreStranded = async (
-  deps: GitDeps,
-  root: string,
-  boundary: string,
-  registered: readonly string[],
-  cwd: string,
-  recovery: string
-) => {
+export const restoreStranded = async (site: RecoverySite, cwd: string) => {
   if (hasPathEntry(cwd)) {
     throw cleanupFault(
       "WORKTREE_RECOVERY_PATH_CONFLICT",
@@ -218,11 +216,37 @@ export const restoreStranded = async (
     );
   }
 
-  await verifyRecovery(deps, root, boundary, registered, cwd, recovery);
-  renameRetrying(recovery, cwd, { os: hostOsOf(deps) });
+  await verifyRecovery(site, cwd);
+  renameRetrying(recoverySibling(cwd), cwd, { os: hostOsOf(site.deps) });
 };
 
-/** A `branch` with a `commit` is created there. */
+// SECTION: checkouts
+/** With a `commit`, a missing `branch` is created there; without a `branch`, HEAD is detached. */
+type CheckoutTarget = { branch: string; commit?: string } | { commit: string };
+
+export const addWorktree = async (
+  deps: GitDeps,
+  root: string,
+  cwd: string,
+  target: CheckoutTarget
+) => {
+  let checkout: string[];
+
+  if (!("branch" in target)) {
+    checkout = ["--detach", cwd, target.commit];
+  } else if (
+    // NOTE: Git keeps the branch of a `worktree add -b` whose checkout failed, and `-b` refuses an existing branch.
+    target.commit === undefined ||
+    (await refCommit(deps, root, `refs/heads/${target.branch}`)) !== undefined
+  ) {
+    checkout = [cwd, target.branch];
+  } else {
+    checkout = ["-b", target.branch, cwd, target.commit];
+  }
+
+  await gitOk(deps, root, ["worktree", "add", ...checkout]);
+};
+
 export const restoreCheckout = async (
   {
     deps,
@@ -230,22 +254,17 @@ export const restoreCheckout = async (
     manifest,
   }: Pick<HandlerContext, "deps" | "session" | "manifest">,
   cwd: string,
-  target: { branch: string; commit?: string } | { commit: string }
+  target: CheckoutTarget
 ) => {
   const root = manifest.repositoryRoot;
-  const recovery = strandedSibling(cwd);
 
-  if (recovery !== undefined) {
+  if (strandedSibling(cwd) !== undefined) {
     const registered = await registeredPaths(deps, root);
 
     if (isRegistered(registered, cwd)) {
       await restoreStranded(
-        deps,
-        root,
-        worktreeBoundary(session),
-        registered,
-        cwd,
-        recovery
+        { deps, root, boundary: worktreeBoundary(session), registered },
+        cwd
       );
 
       return;
@@ -255,17 +274,7 @@ export const restoreCheckout = async (
   // NOTE: `worktree prune` would also end the registration of another worktree's recovery sibling; a refusal means that Git registers nothing here.
   await git(deps, root, ["worktree", "remove", "--force", cwd]);
 
-  let checkout: string[];
-
-  if (!("branch" in target)) {
-    checkout = ["--detach", cwd, target.commit];
-  } else if (target.commit === undefined) {
-    checkout = [cwd, target.branch];
-  } else {
-    checkout = ["-b", target.branch, cwd, target.commit];
-  }
-
-  await gitOk(deps, root, ["worktree", "add", ...checkout]);
+  await addWorktree(deps, root, cwd, target);
 };
 
 /** Moves the worktree to its recovery sibling and back: Windows refuses the move while a process holds a path in it. */

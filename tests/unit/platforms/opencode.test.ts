@@ -13,8 +13,8 @@ import {
 import {
   opencode,
   prepareOpencode,
-  PROXY_TRAP,
 } from "../../../skills/dispatch/scripts/platforms/opencode.ts";
+import { launchOutcome } from "../../../skills/dispatch/scripts/platforms/response.ts";
 import { launchDelegate } from "../../../skills/dispatch/scripts/platforms/runner.ts";
 import type {
   DelegateRequest,
@@ -107,7 +107,7 @@ const jsonError = (message: string) =>
   });
 
 const parseLaunch = (out: ProcessResult) =>
-  opencode.report(out.stdout).outcome(out, launchReq());
+  launchOutcome(opencode.id, opencode.report(out.stdout), out, launchReq());
 
 test("`Variant unavailable` retries once without effort", async () => {
   const outcome = parseLaunch(
@@ -192,8 +192,8 @@ test("local endpoint: /models preflight, GPU lock held for the launch, WAN proxy
     "release",
   ]);
   const env = p.launches[0]?.env ?? {};
-  assert.equal(env["HTTPS_PROXY"], PROXY_TRAP);
-  assert.equal(env["HTTP_PROXY"], PROXY_TRAP);
+  assert.equal(env["HTTPS_PROXY"], "http://127.0.0.1:0");
+  assert.equal(env["HTTP_PROXY"], "http://127.0.0.1:0");
   assert.match(env["NO_PROXY"] ?? "", /127\.0\.0\.1/u);
   assert.equal(env["OPENAI_API_KEY"], undefined);
 });

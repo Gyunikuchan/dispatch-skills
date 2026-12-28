@@ -1,28 +1,37 @@
 import type { Pricer } from "../../lib/pricing.ts";
 import type { CostCoverage } from "./cost-coverage.ts";
 import type { RunFacts } from "./diagnostics-facts.ts";
-import type {
-  CollectionHealthValues,
-  ProvenanceValues,
-  ReconcileValues,
-  SummaryValues,
-} from "./diagnostics-types.ts";
 import { DASH, num } from "./format.ts";
-import { plainText } from "./report-values.ts";
+import { numberOf, plainText } from "./report-values.ts";
+import type { CountValue, TextValue } from "./report-values.ts";
 import { plural } from "./sanitize.ts";
 
-const PARTIAL_COVERAGE = "- Coverage warning: partial";
-
-const collectionCountsText = (collection: CollectionHealthValues) =>
+const collectionCountsText = (
+  collection: WarningFacts["provenance"]["collection"]
+) =>
   `corrupt ${num(collection.corrupt)} · unreadable ${num(collection.unreadable)} · incomplete ${num(collection.incomplete)} · storage-failed ${num(collection.storageFailed)}`;
 
 interface WarningFacts {
   runs: readonly RunFacts[];
   pricer: Pricer | undefined;
   cover: CostCoverage;
-  reconcile: readonly ReconcileValues[];
-  provenance: ProvenanceValues;
-  summaryValues: Pick<SummaryValues, "surchargedCalls">;
+  reconcile: readonly {
+    check: string;
+    passed: boolean;
+    values: readonly [number, number];
+  }[];
+  provenance: {
+    hosts: readonly string[];
+    retroState: TextValue;
+    collection: {
+      state: string;
+      corrupt: number;
+      unreadable: number;
+      incomplete: number;
+      storageFailed: number;
+    };
+  };
+  summaryValues: { surchargedCalls: CountValue };
 }
 
 interface Warning {
@@ -34,14 +43,17 @@ interface Warning {
 /** A lower bound where some usage does not tell. */
 const surchargeLines = ({
   surchargedCalls: calls,
-}: WarningFacts["summaryValues"]): Warning[] =>
-  (calls.state === "exact" || calls.state === "lowerBound") && calls.value > 0
+}: WarningFacts["summaryValues"]): Warning[] => {
+  const count = numberOf(calls) ?? 0;
+
+  return count > 0
     ? [
         {
-          line: `- Cost warning: the cost is too low, ${calls.state === "lowerBound" ? "at least " : ""}${plural(calls.value, "call")} priced at the standard rate (fast mode, US-only inference or paid web search)`,
+          line: `- Cost warning: the cost is too low, ${calls.state === "lowerBound" ? "at least " : ""}${plural(count, "call")} priced at the standard rate (fast mode, US-only inference or paid web search)`,
         },
       ]
     : [];
+};
 
 export const warningsOf = ({
   runs,
@@ -54,7 +66,14 @@ export const warningsOf = ({
   const overrides = rateBasis.originCounts.override;
 
   return [
-    ...(pricer ? [] : [{ line: "- Rate warning: rate table unavailable" }]),
+    ...(pricer
+      ? []
+      : [
+          {
+            line: "- Rate warning: rate table unavailable",
+            detail: true as const,
+          },
+        ]),
     ...(overrides > 0
       ? [
           {
@@ -66,7 +85,7 @@ export const warningsOf = ({
     ...(coverage.partial
       ? [
           {
-            line: `${PARTIAL_COVERAGE} (${coverage.reasons.join(", ")})`,
+            line: `- Coverage warning: partial (${coverage.reasons.join(", ")})`,
             detail: true as const,
           },
         ]
@@ -104,7 +123,3 @@ export const warningsOf = ({
       : []),
   ];
 };
-
-/** Whether the warning lines of a stored report name a measured gap; its JSON holds that fact only there. */
-export const hasPartialCoverage = (lines: readonly string[]) =>
-  lines.some((line) => line.startsWith(PARTIAL_COVERAGE));

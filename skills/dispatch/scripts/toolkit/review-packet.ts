@@ -7,7 +7,7 @@ import { numstatRows, patchFiles, withHunks } from "./domain/patch.ts";
 import type { PatchHunk } from "./domain/patch.ts";
 import { excludeSpec } from "./domain/pathspec.ts";
 import { safeText } from "./domain/sanitize.ts";
-import { CONTENT_DIFF_FLAGS, diffPaths, git, readOnlyEnv } from "./git.ts";
+import { contentDiff, diffPaths, gitRaw } from "./git.ts";
 import type { GitDeps } from "./git.ts";
 import { clipBytes } from "./output.ts";
 import { sensitiveScan } from "./review-lookups.ts";
@@ -150,18 +150,16 @@ const codePacket = async (
   session: string,
   { cwd, base, head, since }: Extract<PacketSource, { base: string }>
 ) => {
-  const read = async (args: string[]) => {
-    const result = await git(deps, cwd, ["diff", ...args], readOnlyEnv());
-
-    if (result.exit !== 0) {
-      throw new Error(result.stderr || `git diff exited ${result.exit}`);
-    }
-
-    return result.stdout;
-  };
-
   // NOTE: `-l0` lifts the rename limit, past which Git would list a renamed sensitive file as an unrelated addition.
-  const listed = await read(["--name-status", "-z", "-M", "-l0", base, head]);
+  const listed = await gitRaw(deps, cwd, [
+    "diff",
+    "--name-status",
+    "-z",
+    "-M",
+    "-l0",
+    base,
+    head,
+  ]);
 
   const status = listed.split("\0");
 
@@ -187,18 +185,10 @@ const codePacket = async (
       .filter((name) => !scope.inSessions(name))
   );
 
-  const specs = [...scope.excludes, ...omitted].map(excludeSpec);
+  const specs = [".", ...[...scope.excludes, ...omitted].map(excludeSpec)];
 
   const content = async (format: string[]) =>
-    await read([
-      ...format,
-      ...CONTENT_DIFF_FLAGS,
-      base,
-      head,
-      "--",
-      ".",
-      ...specs,
-    ]);
+    await contentDiff(deps, cwd, { from: base, to: head }, specs, format);
 
   const rows = numstatRows(await content(["--numstat", "-z"]));
   const patched = withHunks(rows, await content(["--submodule=short"]));

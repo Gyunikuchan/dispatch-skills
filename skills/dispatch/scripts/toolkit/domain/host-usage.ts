@@ -34,6 +34,7 @@ import type {
   HostResponseBasis,
   CallEvidence,
 } from "../../lib/usage/store.ts";
+import { agentIdOf } from "./agent-ids.ts";
 import { opt } from "./defined.ts";
 import { sharedRole } from "./dispatch-role.ts";
 import type { DispatchRole } from "./dispatch-role.ts";
@@ -59,7 +60,6 @@ export interface HostResponseAggregate extends ResponseCounts {
 export type HostUsageRow = DiagnosticModelUsage &
   Surcharges & {
     stage: HostStage;
-    phase?: string;
     /** The ordinal of the follow-up after delivery that its calls fall in; absent before the first. */
     followUp?: number;
     role: HostRole;
@@ -116,7 +116,7 @@ const aliasesOf = (rows: readonly UsageRow[], start: AliasSerials) => {
     ({ role }) => {
       serial[role] += 1;
 
-      return `${role}-${serial[role]}`;
+      return agentIdOf(role, serial[role]);
     }
   );
 
@@ -151,10 +151,9 @@ const sumRebuilds = (
   return total;
 };
 
-// oxlint-disable-next-line eslint/complexity -- host row folding mirrors every role/phase/coverage combination; refactor deferred.
+// oxlint-disable-next-line eslint/complexity -- host row folding mirrors every role/stage/coverage combination; refactor deferred.
 const foldHostRows = (
   rows: HostUsageResult["rows"],
-  phases: readonly PhaseMilestone[],
   hostComplete: boolean,
   subagentComplete: boolean,
   aliases: ReadonlyMap<string, string>
@@ -163,7 +162,6 @@ const foldHostRows = (
     string,
     {
       stage: HostStage;
-      phase: string | undefined;
       followUp: number | undefined;
       role: HostRole;
       rows: UsageRow[];
@@ -173,16 +171,14 @@ const foldHostRows = (
   >();
 
   for (const r of rows) {
-    const phase = phaseAt(phases, r.atMs);
     const { role, stage, followUp } = r;
     const agent = aliases.get(r.responseActor ?? "");
     // Agents of different Dispatch roles stay apart, so the row keeps the role that its tier needs.
     const advisor = r.advisor === true;
-    const gKey = `${stage}\0${phase ?? ""}\0${role}\0${agent ?? ""}\0${r.dispatchRole ?? ""}\0${advisor}\0${followUp ?? ""}`;
+    const gKey = `${stage}\0${role}\0${agent ?? ""}\0${r.dispatchRole ?? ""}\0${advisor}\0${followUp ?? ""}`;
 
     const group = groups.get(gKey) ?? {
       stage,
-      phase,
       followUp,
       role,
       rows: [],
@@ -282,7 +278,6 @@ const foldHostRows = (
         ...(group.advisor && { advisor: true as const }),
         ...(parent !== undefined && group.agent !== undefined && { parent }),
         ...(evidence && { evidence }),
-        ...(!(group.phase === undefined) && { phase: group.phase }),
         ...(group.followUp !== undefined && { followUp: group.followUp }),
         role: group.role,
         ...(group.role === "subagent" && {
@@ -301,7 +296,6 @@ const foldHostRows = (
   return out.toSorted(
     (a, b) =>
       STAGE_ORDER.indexOf(a.stage) - STAGE_ORDER.indexOf(b.stage) ||
-      (a.phase ?? "").localeCompare(b.phase ?? "") ||
       HOST_ROLES.indexOf(a.role) - HOST_ROLES.indexOf(b.role) ||
       usageKey(a.model, a.effort).localeCompare(usageKey(b.model, b.effort))
   );
@@ -389,17 +383,17 @@ const foldHostResponses = (
 
 interface HostFoldInput {
   stages: readonly Milestone[];
-  phases?: readonly PhaseMilestone[];
   /** This read numbers its labels after those of earlier host sessions. */
   aliasStart?: AliasSerials;
-  /** Also fold the host rows by these phases, from the same read, into `roundRows`. */
+  /** Also fold the host rows of each of these phases, from the same read, into `roundRows`. */
   roundPhases?: readonly PhaseMilestone[];
 }
 
 type HostSessionRead = HostUsageFacts & {
   /** The next session's `aliasStart`. */
   aliasNext: AliasSerials;
-  roundRows?: HostUsageRow[];
+  /** The host rows per round phase. */
+  roundRows: ReadonlyMap<string, HostUsageRow[]>;
   subagentSpans?: SubagentSpan[];
 };
 
@@ -419,7 +413,7 @@ export const foldHostUsage = (
   input: HostFoldInput,
   res: HostUsageResult
 ): HostSessionRead => {
-  const { aliasStart = { host: 0, subagent: 0 }, roundPhases } = input;
+  const { aliasStart = { host: 0, subagent: 0 }, roundPhases = [] } = input;
 
   const { unavailable, notes } = res;
 
@@ -455,31 +449,27 @@ export const foldHostUsage = (
   const { aliases, serial: aliasNext } = aliasesOf(res.rows, aliasStart);
   const responseFold = foldHostResponses(res, input.stages, aliases);
 
-  const rows = foldHostRows(
-    res.rows,
-    input.phases ?? [],
-    hostComplete,
-    subagentComplete,
-    aliases
-  );
+  const fold = (rows: HostUsageResult["rows"]) =>
+    foldHostRows(rows, hostComplete, subagentComplete, aliases);
 
-  const roundRows = roundPhases
-    ? foldHostRows(
-        res.rows.filter((r) => r.role === "host"),
-        roundPhases,
-        hostComplete,
-        subagentComplete,
-        aliases
-      )
-    : undefined;
+  const roundRows = new Map(
+    [...new Set(roundPhases.map(({ phase }) => phase))].map((phase) => [
+      phase,
+      fold(
+        res.rows.filter(
+          (r) => r.role === "host" && phaseAt(roundPhases, r.atMs) === phase
+        )
+      ),
+    ])
+  );
 
   const subagentSpans = labelledSpans(res, aliases);
 
   return {
     platform,
-    rows,
+    rows: fold(res.rows),
     ...(subagentSpans.length > 0 && { subagentSpans }),
-    ...(roundRows !== undefined && { roundRows }),
+    roundRows,
     aliasNext,
     ...(res.userTurns !== undefined && { userTurns: res.userTurns }),
     ...(res.userTurnsByStage && { userTurnsByStage: res.userTurnsByStage }),

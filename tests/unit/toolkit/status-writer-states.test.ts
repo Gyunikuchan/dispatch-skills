@@ -191,21 +191,7 @@ test("status reports a missing writer worktree, a pending conflict with its task
   assert.equal(await closed(s), true);
 });
 
-test("worktree create restores a writer checkout that was removed from disk", async () => {
-  const s = await resumeSession();
-
-  await s.open();
-  const writer = await s.launch("T1");
-
-  fs.rmSync(writer, { recursive: true, force: true });
-  assert.equal(writerOf(await status(s)), "missing-worktree");
-
-  await expectCall(s.f, 0, ["worktree", "create", "T1"]);
-  assert.ok(fs.existsSync(path.join(writer, "src/file.ts")));
-  assert.equal(writerOf(await status(s)), "no-progress");
-});
-
-test("check run restores a delivered integration checkout that was removed and records evidence for every criterion", async () => {
+test("check run restores an integration checkout that was removed and records evidence for every criterion", async () => {
   const s = await resumeSession();
 
   await s.open();

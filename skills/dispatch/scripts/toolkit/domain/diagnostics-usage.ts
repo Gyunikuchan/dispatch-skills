@@ -1,15 +1,12 @@
 import { isRecord } from "../../lib/json.ts";
 import type { JsonObject } from "../../lib/json.ts";
-import { boundModels } from "../../lib/usage/bands.ts";
+import { boundModels, mergeModelUsage } from "../../lib/usage/bands.ts";
 import {
-  ACTIVITY_KEYS,
-  addCounters,
+  addsUpTo,
   BANDS,
-  BASE_COUNTER_KEYS,
   COUNTER_KEYS,
-  sameCounters,
   splitUsageKey,
-  withoutActivity,
+  sumCounters,
 } from "../../lib/usage/counters.ts";
 import type {
   Activity,
@@ -31,16 +28,15 @@ import {
   RESPONSE_COVERAGES,
 } from "../../lib/usage/store.ts";
 import type { CallEvidence } from "../../lib/usage/store.ts";
+import { hostRoleOf, isDelegateChild } from "./agent-ids.ts";
 import { COMPONENTS } from "./components.ts";
 import { opt } from "./defined.ts";
-import { DELEGATE_CHILD_PREFIX } from "./diagnostic-events.ts";
 import {
   actorAgent,
   count,
   delegateAgent,
   millis,
   modelName,
-  phaseKey,
   positive,
   responseAgent,
   factor,
@@ -61,7 +57,7 @@ import {
   someOf,
 } from "./gate.ts";
 import type { FieldsOf, Gate, Infer } from "./gate.ts";
-import { TOOL_LABEL_NAMES } from "./host-context.ts";
+import { CONTEXT_GROUPS, TOOL_LABEL_NAMES } from "./host-context.ts";
 import type { ContextRow, ContextSources } from "./host-context.ts";
 import type {
   HostResponseAggregate,
@@ -75,46 +71,6 @@ import { isToolAction } from "./tool-actions.ts";
 
 const isBand = (key: string): key is keyof Bands =>
   BANDS.some((band) => band === key);
-
-export const mergeModelUsage = (
-  a: DiagnosticModelUsage,
-  b: DiagnosticModelUsage
-) => {
-  const merged: DiagnosticModelUsage = addCounters(withoutActivity(a), b);
-
-  for (const key of ACTIVITY_KEYS) {
-    const aValue = a[key];
-    const bValue = b[key];
-
-    if (
-      aValue !== undefined &&
-      bValue !== undefined &&
-      Number.isSafeInteger(aValue + bValue)
-    ) {
-      merged[key] = aValue + bValue;
-    }
-  }
-
-  if (a.bands && b.bands) {
-    const bands: Bands = { ...a.bands };
-
-    const added = Object.entries(b.bands).filter(
-      (entry): entry is [keyof Bands, Counters] => isBand(entry[0])
-    );
-
-    for (const [band, bv] of added) {
-      bands[band] = bands[band]
-        ? addCounters({ ...bands[band] }, bv)
-        : { ...bv };
-    }
-
-    merged.bands = bands;
-  } else {
-    delete merged.bands;
-  }
-
-  return merged;
-};
 
 /** All bands or none, so one bad band never skews a sum. */
 const bandMap: Gate<Bands> = (raw) => {
@@ -136,11 +92,7 @@ const bandMap: Gate<Bands> = (raw) => {
 
 const bandsOf = (raw: unknown, expected: Counters) => {
   const bands = bandMap(raw);
-  const summed: Counters = { input: 0, output: 0 };
-
-  for (const part of Object.values(bands ?? {})) {
-    addCounters(summed, part);
-  }
+  const summed = sumCounters(Object.values(bands ?? {}));
 
   return bands !== undefined &&
     Object.keys(bands).length > 0 &&
@@ -251,17 +203,6 @@ const actorUsage: Gate<ActorUsage> = refine(
   }
 );
 
-/** Actors that miss a part of the row they split would understate it. */
-const addUpTo = (actors: readonly ActorUsage[], base: Counters) => {
-  const total: Counters = { input: 0, output: 0 };
-
-  for (const actor of actors) {
-    addCounters(total, actor);
-  }
-
-  return actors.length > 0 && sameCounters(total, base, BASE_COUNTER_KEYS);
-};
-
 // SECTION: Usage
 
 /** Saved usage whose counters validate; `input` excludes cache reads on every platform; `models` holds per-model counters, with `<model>#<effort>` keys when effort varies. */
@@ -279,9 +220,10 @@ export const normalizeUsage = refine(
       base && {
         ...base,
         ...details,
+        // Actors that miss a part of the row they split would understate it.
         ...opt(
           "actors",
-          details.evidence && actors && addUpTo(actors, base)
+          details.evidence && actors && addsUpTo(actors, base)
             ? actors
             : undefined
         ),
@@ -402,12 +344,12 @@ const responsesOf =
 
 export const delegateResponsesOf = responsesOf(
   delegateResponse,
-  (agent, role) =>
-    agent.startsWith(DELEGATE_CHILD_PREFIX) === (role === "subagent")
+  (agent, role) => isDelegateChild(agent) === (role === "subagent")
 );
 
-const hostResponsesOf = responsesOf(hostResponse, (agent, role) =>
-  agent.startsWith(`${role}-`)
+const hostResponsesOf = responsesOf(
+  hostResponse,
+  (agent, role) => hostRoleOf(agent) === role
 );
 
 // SECTION: Host usage
@@ -422,7 +364,6 @@ const cacheRebuilds: Gate<CacheRebuilds> = object({
 const hostRow: Gate<HostUsageRow> = refine(
   object({
     stage: oneOf(STAGE_ORDER),
-    phase: optional(phaseKey),
     followUp: optional(positive),
     role: oneOf(HOST_ROLES),
     model: orElse(modelName, DASH),
@@ -450,16 +391,6 @@ const hostRow: Gate<HostUsageRow> = refine(
     );
   }
 );
-
-const CONTEXT_GROUPS = [
-  "dispatch-rules",
-  "toolkit-results",
-  "other-tool-results",
-  "agent-replies",
-  "user-messages",
-  "own-output",
-  "mixed-or-unknown",
-] as const;
 
 /** Only a toolkit action, a shipped rule path or a tool label can be a name, so no other text reaches the report. */
 const contextName: Gate<string> = (raw) =>

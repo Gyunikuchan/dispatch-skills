@@ -4,26 +4,29 @@ import { readManifest } from "../lib/session.ts";
 import { ToolError } from "../lib/tool-error.ts";
 import { artifactHash } from "./artifacts.ts";
 import { governedText } from "./domain/document-lint.ts";
-import { nextNoteOrdinal, parseLiteNote } from "./domain/fix-review-lite.ts";
+import {
+  nextNoteOrdinal,
+  parseCommitNote,
+  parseLiteNote,
+} from "./domain/fix-review-lite.ts";
 import {
   INTEGRATION_REVIEW,
   liteNoteKey,
   liteNoteKeyPrefix,
+  parseLiteNoteKey,
+  SYNC_REVIEW_KEY,
 } from "./domain/ids.ts";
 import type { ArtifactReviewKind } from "./domain/ids.ts";
 import { acceptedFindings } from "./domain/severity.ts";
 import {
+  baseMoves,
   integrationClosed,
   integrationRecord,
-  isSyncRepair,
-  liteCoveredCommits,
-  generatedPaths,
   openingFixes,
   openingRows,
-  owedSyncReview,
 } from "./integration-state.ts";
-import type { OpeningFix, OwedSyncReview } from "./integration-state.ts";
-import { boundPlan } from "./plan-view.ts";
+import type { OpeningFix } from "./integration-state.ts";
+import { boundPlan, generatedPaths } from "./plan-view.ts";
 import { binding, rowsOf } from "./records.ts";
 import type { Fold } from "./records.ts";
 import { admission } from "./review-admission.ts";
@@ -31,12 +34,14 @@ import { boundReviews, roundApplies } from "./review-binding.ts";
 import type { BoundReview } from "./review-binding.ts";
 import {
   completedReviewRounds,
-  latestArtifactRound,
+  isSubstantive,
+  latestArtifactReview,
   reviewDirectory,
   reviewedRound,
   reviewerInputPath,
   savedRounds,
 } from "./review-state.ts";
+import type { CompletedRound, Round } from "./review-state.ts";
 
 export const NO_CHANGE = "No change since the reviewed round input";
 
@@ -52,20 +57,13 @@ export const boundDocument = (session: string, fold: Fold) =>
   boundReviews(binding(fold), readManifest(session).repositoryRoot).at(0);
 
 export const briefSources = (
-  round: NonNullable<ReturnType<typeof latestArtifactRound>>,
+  { spec }: Pick<Round, "spec">,
   artifact: string
 ) => {
-  const specPath = round.spec?.path;
-  const specHash = round.spec?.hash;
-
-  if (typeof specPath !== "string" || typeof specHash !== "string") {
-    throw new ToolError("invalid-input", "Round records no spec path and hash");
-  }
-
-  const specText = readTextIfPresent(specPath);
+  const specText = readTextIfPresent(spec.path);
 
   if (specText === null) {
-    throw new ToolError("invalid-input", `Cannot read spec ${specPath}`);
+    throw new ToolError("invalid-input", `Cannot read spec ${spec.path}`);
   }
 
   const source = readTextIfPresent(artifact);
@@ -74,7 +72,7 @@ export const briefSources = (
     throw new ToolError("invalid-input", `Cannot read artifact ${artifact}`);
   }
 
-  return { specPath, specHash, specText, source };
+  return { specText, source };
 };
 
 export interface OwedRound {
@@ -98,8 +96,8 @@ interface OwedLiteResult {
   owed?: OwedLite;
   /** Absent for a code review. */
   artifact?: string;
-  /** Where the owed code round started; fixes after it are unreviewed. */
-  reviewedSeq?: number;
+  /** The round of an owed code review. */
+  reviewed?: CompletedRound;
   warning?: string;
 }
 
@@ -134,34 +132,34 @@ const liteNoteClears = (
   );
 };
 
-/** Only the newest completed round counts, since the brief and `--note` address no other; a round the brief cannot render is not owed and comes back as a warning. */
+/** Only the latest review counts, since the brief and `--note` address no other; a round the brief cannot render is not owed and comes back as a warning. */
 const owedArtifactRound = (
   session: string,
   fold: Fold,
   { kind, artifact, review }: BoundReview
 ): OwedRoundResult => {
   const reviewDir = reviewDirectory(session, review);
-  const round = latestArtifactRound(reviewDir, artifact);
+  const reviewed = latestArtifactReview(reviewDir, artifact);
 
   if (
-    !round ||
-    acceptedFindings(rowsOf(fold, "ruling"), review, round.findings).length ===
-      0
+    !reviewed ||
+    acceptedFindings(rowsOf(fold, "ruling"), review, reviewed.findings)
+      .length === 0
   ) {
     return {};
   }
 
-  try {
-    const { source } = briefSources(round, artifact);
+  const { round } = reviewed.metadata;
 
-    if (
-      liteNoteClears(fold, review, round.number, artifactHash(kind, source))
-    ) {
+  try {
+    const { source } = briefSources(reviewed.metadata, artifact);
+
+    if (liteNoteClears(fold, review, round, artifactHash(kind, source))) {
       return {};
     }
 
     // The brief refuses a round whose governed text still equals its input, so such a round is no owed check.
-    const input = readTextIfPresent(reviewerInputPath(reviewDir, round.number));
+    const input = readTextIfPresent(reviewerInputPath(reviewDir, round));
 
     if (input === governedText(source)) {
       throw new ToolError("nothing-to-review", NO_CHANGE);
@@ -169,14 +167,14 @@ const owedArtifactRound = (
   } catch (error) {
     if (error instanceof ToolError) {
       return {
-        warning: `fix-review-lite round ${round.number} of ${review} is not owed: ${error.message}`,
+        warning: `fix-review-lite round ${round} of ${review} is not owed: ${error.message}`,
       };
     }
 
     throw error;
   }
 
-  const debt = { review, round: round.number };
+  const debt = { review, round };
 
   return reviewedByNextRound(session, fold, review)
     ? { followup: debt }
@@ -189,7 +187,75 @@ export const owedLiteRound = (session: string, fold: Fold): OwedRoundResult => {
   return bound ? owedArtifactRound(session, fold, bound) : {};
 };
 
-// SECTION: code lite debt
+// SECTION: sync and code lite debt
+
+export interface OwedSyncReview {
+  merge: string;
+  /** Hand-resolved paths of the sync: a `resolved` path that the plan does not mark `[GENERATED]`. */
+  paths: string[];
+  /** Owed repair commits made after the sync and before the next one. */
+  repairs: string[];
+}
+
+/** A fix commit without review-fix metadata whose last base move is a sync: it repairs the merged content. */
+const isSyncRepair = (fold: Fold, fix: OpeningFix) =>
+  !fix.included &&
+  fix.reviewFix === undefined &&
+  baseMoves(fold).findLast((row) => row.seq < fix.seq)?.data.phase === "synced";
+
+const integrationNoteKind = (key: string) => {
+  if (parseLiteNoteKey(key)?.review === INTEGRATION_REVIEW) {
+    return "code";
+  }
+
+  return SYNC_REVIEW_KEY.parse(key) === null ? undefined : "sync";
+};
+
+export const liteCoveredCommits = (fold: Fold) =>
+  new Set(
+    rowsOf(fold, "note").flatMap((row) => {
+      const note = parseCommitNote(row.data.text);
+
+      return note && note.kind === integrationNoteKind(row.key)
+        ? note.commits
+        : [];
+    })
+  );
+
+/** A later sync never clears an owed review; `reviewedSeq` is the last full round, which reads earlier repairs. */
+export const owedSyncReview = (
+  fold: Fold,
+  generated: ReadonlySet<string>,
+  reviewedSeq: number
+): OwedSyncReview | undefined => {
+  const synced = openingRows(fold, "synced");
+  const covered = liteCoveredCommits(fold);
+
+  for (const [index, sync] of synced.entries()) {
+    const end = synced[index + 1]?.seq ?? Number.POSITIVE_INFINITY;
+    const { merge, resolved = [] } = sync.data;
+
+    const paths = covered.has(merge)
+      ? []
+      : resolved.filter((file) => !generated.has(file));
+
+    const repairs = openingFixes(fold)
+      .filter(
+        (fix) =>
+          fix.seq > Math.max(sync.seq, reviewedSeq) &&
+          fix.seq < end &&
+          isSyncRepair(fold, fix)
+      )
+      .map(({ commit }) => commit)
+      .filter((commit) => !covered.has(commit));
+
+    if (paths.length > 0 || repairs.length > 0) {
+      return { merge, paths, repairs };
+    }
+  }
+
+  return undefined;
+};
 
 export const fixOf = ({
   commit,
@@ -212,6 +278,15 @@ export const codeFixes = (fold: Fold, reviewedSeq: number) =>
         (fix.included || fix.seq > reviewedSeq) && !isSyncRepair(fold, fix)
     )
     .map((fix) => fixOf(fix));
+
+/** The code fixes that no lite review note covers. */
+export const owedCodeFixes = (fold: Fold, reviewedSeq: number) => {
+  const covered = liteCoveredCommits(fold);
+
+  return codeFixes(fold, reviewedSeq).filter(
+    ({ commit }) => !covered.has(commit)
+  );
+};
 
 export const reviewedRoundOf = (session: string, fold: Fold, review: string) =>
   reviewedRound(
@@ -237,9 +312,7 @@ const hasUnfinishedFullRound = (reviewDir: string, round: number) =>
     (saved) =>
       saved.number > round &&
       saved.round.state !== "missing" &&
-      !(
-        saved.round.state === "ok" && saved.round.value.mode === "confirmation"
-      ) &&
+      !(saved.round.state === "ok" && !isSubstantive(saved.round.value)) &&
       !saved.complete
   );
 
@@ -256,11 +329,9 @@ const owedCodeRound = (session: string, fold: Fold): OwedLiteResult => {
       return {};
     }
 
-    const covered = liteCoveredCommits(fold);
-
-    const commits = codeFixes(fold, reviewed.startSeq)
-      .map(({ commit }) => commit)
-      .filter((commit) => !covered.has(commit));
+    const commits = owedCodeFixes(fold, reviewed.startSeq).map(
+      ({ commit }) => commit
+    );
 
     if (
       commits.length === 0 ||
@@ -279,7 +350,7 @@ const owedCodeRound = (session: string, fold: Fold): OwedLiteResult => {
         round: reviewed.round,
         commits,
       },
-      reviewedSeq: reviewed.startSeq,
+      reviewed,
     };
   } catch (error) {
     return {

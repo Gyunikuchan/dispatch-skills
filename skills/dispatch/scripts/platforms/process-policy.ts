@@ -203,7 +203,7 @@ export const signalGroup = (pid: number, signal: NodeJS.Signals): boolean => {
 /** Returns the Windows killer so the caller can bound it. */
 export const killChildTree = (
   child: ChildProcess,
-  env?: EnvVars
+  env: EnvVars
 ): ChildProcess | null => {
   const { pid } = child;
 
@@ -215,7 +215,7 @@ export const killChildTree = (
     const [command = "taskkill", ...args] = killArgv(pid);
 
     const killer = spawn(command, args, {
-      ...(env !== undefined && { env }),
+      env,
       stdio: "ignore",
       windowsHide: true,
     });

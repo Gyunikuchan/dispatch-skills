@@ -3,8 +3,8 @@ import fs from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 
-import type { QuotaKey } from "../../../skills/dispatch/scripts/lib/quota-record.ts";
 import { quotaStore } from "../../../skills/dispatch/scripts/lib/quota-store.ts";
+import type { QuotaKey } from "../../../skills/dispatch/scripts/lib/quota-store.ts";
 import {
   createSessionDb,
   insertLedgerRows,
@@ -84,7 +84,10 @@ test("quota-reprobe refuses a session of another repository or outside the sessi
   fs.mkdirSync(moved, { recursive: true });
   createSessionDb(moved, { manifest: sessionManifest(f.root) });
 
-  for (const session of [foreign, moved]) {
+  for (const [session, refusal] of [
+    [foreign, /different repository folder/u],
+    [moved, /outside the workspace session root/u],
+  ] as const) {
     const health = () => cliHealth(quotaStore(session));
 
     health().quotaFailed(key, 1);
@@ -92,7 +95,7 @@ test("quota-reprobe refuses a session of another repository or outside the sessi
     const refused = await expectEntry(deps, 1, reprobeArgs(session));
 
     assert.equal(refused.reason, "usage");
-    assert.match(refused.summary, /Quota session ownership mismatch/u);
+    assert.match(refused.summary, refusal);
     assert.equal(health().quotaCooling(key, 2), true);
   }
 });
@@ -663,7 +666,6 @@ test("every help form prints its one section, or the call table, without writing
     const section = await entryLine(deps, 0, [...args]);
 
     assert.equal(section.split("\n")[0], heading, args.join(" "));
-    assert.doesNotMatch(section, /<!-- (?:END )?GENERATED:/u);
   }
 
   assert.deepEqual(state(), before);
@@ -732,8 +734,8 @@ test("a session refusal names its reason and the section to read, and its reply 
     [["init", `--${long}`, "x"], 1, "usage", "session init"],
     [
       ["reactivate", "--session-dir", path.join(f.root, long)],
-      2,
-      "fault",
+      1,
+      "usage",
       "session reactivate",
     ],
     [
@@ -833,9 +835,11 @@ test("reactivate and quota-reprobe run from a worktree that the session owns and
     ),
   ]) {
     const from = { ...deps, cwd: () => other };
-    const refused = await expectEntry(from, 2, reactivate);
 
-    assert.match(refused.summary, /run the command from/u);
-    await expectEntry(from, 1, reprobeArgs(f.session));
+    for (const command of [reactivate, reprobeArgs(f.session)]) {
+      const refused = await expectEntry(from, 1, command);
+
+      assert.match(refused.summary, /run the command from/u);
+    }
   }
 });

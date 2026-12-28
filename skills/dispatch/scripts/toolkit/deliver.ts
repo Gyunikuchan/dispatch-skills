@@ -2,16 +2,11 @@ import fs from "node:fs";
 import path from "node:path";
 
 import { syncCaller } from "./caller-sync.ts";
-import {
-  entriesBetween,
-  moveTree,
-  pathsEqualTo,
-  strayStaged,
-} from "./caller-tree.ts";
+import { moveTree, pathsEqualTo, strayStaged } from "./caller-tree.ts";
 import type { CallerTree } from "./caller-tree.ts";
 import {
   blockedRecovery,
-  callerPlace,
+  offBranch,
   requireCallerFree,
   retainedAt,
   staleWrite,
@@ -23,6 +18,7 @@ import { boundRejections } from "./confirmations.ts";
 import { deliveryReadiness, rejectionBlock } from "./delivery-gates.ts";
 import {
   diffPaths,
+  entriesBetween,
   git,
   gitDetail,
   gitOk,
@@ -43,12 +39,9 @@ import {
 } from "./integration-state.ts";
 import { withPostFold } from "./ledger-append.ts";
 import type { LedgerTransaction } from "./ledger-append.ts";
+import { present } from "./narrow.ts";
 import { capSummary, result, refuse } from "./output.ts";
-import {
-  refuseIntegrationPending,
-  refuseLanded,
-  refuseMovePending,
-} from "./pending-guards.ts";
+import { refuseHeld } from "./pending-guards.ts";
 import { deliveredSourceRef } from "./refs.ts";
 import { requireClean, uncommittedMessage } from "./session-checkout.ts";
 
@@ -99,31 +92,26 @@ const commitToSync = async (
   dest: CallerBase["dest"]
 ) => {
   const from = currentBase(fold);
-  const { branch, head } = await headState(deps, dest.path);
+  const caller = await headState(deps, dest.path);
+  const { head } = caller;
+  const off = offBranch(caller, dest.branch, "the delivery lands", "deliver");
+
+  if (off !== null) {
+    refuse("caller-moved", off);
+  }
 
   // A pending sync completes against its recorded target, so only the branch is judged then.
   const pending = pendingSync(fold);
-  const strayed = branch !== dest.branch;
-
-  if (
-    strayed ||
-    (!pending &&
-      head !== from &&
-      !(await isAncestor(deps, dest.path, from, head)))
-  ) {
-    // Switching back is safe to name only when the branch moved; unrelated history needs a user decision.
-    refuse(
-      "caller-moved",
-      `${callerPlace(branch)} at ${head}; delivery needs branch ${dest.branch} at or after ${from}; ${
-        strayed
-          ? `ask the user to run git switch ${dest.branch}, then rerun worktree deliver`
-          : "ask the user how to continue"
-      }`
-    );
-  }
 
   if (pending) {
     return pending.data.to;
+  }
+
+  if (head !== from && !(await isAncestor(deps, dest.path, from, head))) {
+    refuse(
+      "caller-moved",
+      `Branch ${dest.branch} is at ${head}; delivery needs it at or after ${from}; ask the user how to continue`
+    );
   }
 
   return head === from ? undefined : head;
@@ -402,8 +390,7 @@ const deliverOnce = async (
 ) => {
   const { deps } = ctx;
 
-  refuseMovePending(tx.fold);
-  refuseIntegrationPending(tx.fold);
+  refuseHeld(tx.fold, ({ state }) => state === "move" || state === "pick");
 
   const opened = integrationRecord(tx.fold) ?? refuse("no-integration");
   const cwd = path.resolve(ctx.session, opened.data.path);
@@ -416,7 +403,7 @@ const deliverOnce = async (
 
   if (landed) {
     if (source !== undefined && landed.record.data.source !== source) {
-      refuseLanded(tx.fold);
+      refuseHeld(tx.fold);
     }
 
     return await landedResult(deps, landed, dest, ref);
@@ -498,7 +485,7 @@ export const deliver = async (ctx: HandlerContext) => {
 };
 
 export const close = async (ctx: HandlerContext) => {
-  const why = String(ctx.values["reason"]);
+  const why = present(ctx.values.reason, "--reason");
 
   return await withPostFold(ctx.session, ctx.deps, async (tx) => {
     // A `closed` record with no opening would hide the real next step from `status show`.

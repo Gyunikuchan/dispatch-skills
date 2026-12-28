@@ -22,10 +22,10 @@ import {
 } from "../../skills/dispatch/scripts/toolkit/contracts.ts";
 import { sectionBodies } from "../../skills/dispatch/scripts/toolkit/domain/markdown-structure.ts";
 import { PLAN_SEVERITIES } from "../../skills/dispatch/scripts/toolkit/domain/plan-schema.ts";
-import { qualitySections } from "../../skills/dispatch/scripts/toolkit/domain/prompt.ts";
+import { qualitySections } from "../../skills/dispatch/scripts/toolkit/domain/quality-bar.ts";
 import { GRADES } from "../../skills/dispatch/scripts/toolkit/domain/types.ts";
 import { KINDS } from "../../skills/dispatch/scripts/toolkit/records.ts";
-import { RESUME_GUIDES } from "../../skills/dispatch/scripts/toolkit/status.ts";
+import { RESUME_GUIDES } from "../../skills/dispatch/scripts/toolkit/resume.ts";
 import { defined } from "../helpers/guards.ts";
 import {
   markdownFiles as markdown,

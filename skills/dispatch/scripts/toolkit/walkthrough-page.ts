@@ -6,11 +6,13 @@ import type { Coverage } from "./coverage.ts";
 import { lineTotal, readingOrder } from "./delivered-diff.ts";
 import { el, styleElement } from "./domain/html.ts";
 import type { HtmlElement, HtmlNode } from "./domain/html.ts";
+import { CONTRACT_CRITERION } from "./domain/ids.ts";
 import type { DeliveredFile } from "./domain/patch.ts";
 import { includeSpec } from "./domain/pathspec.ts";
 import { HTTPS_LINK, imageType, isScreenshot } from "./domain/relative-path.ts";
 import { plural, stripControls } from "./domain/sanitize.ts";
-import type { FindingRuling } from "./domain/severity.ts";
+import { isSeverity } from "./domain/severity.ts";
+import type { FindingRuling, Severity } from "./domain/severity.ts";
 import {
   citedRecord,
   criterionName,
@@ -36,7 +38,7 @@ export const PAGE_IMAGE_BYTES = 8 * 1024 * 1024;
 export interface WalkthroughView {
   /** The plan title, or the plan stem; the title of a page without a story. */
   planTitle: string;
-  /** Absolute; `cleanText` makes paths below it relative. */
+  /** Absolute; `textCleaner` makes paths below it relative. */
   repositoryRoot: string;
   /** Absolute session folder, whose paths the page never shows. */
   session: string;
@@ -1146,7 +1148,7 @@ const proofCounts = (view: WalkthroughView) => {
     claims.length > 0
       ? claims.map((row) => CLAIM_LABELS[row.grade])
       : view.criteria
-          .filter((row) => row.criterion !== "contract")
+          .filter((row) => row.criterion !== CONTRACT_CRITERION)
           .map((row) => CRITERION_LABELS[row.state]);
 
   const counts = LABELS.toReversed().flatMap((label) => {
@@ -1306,14 +1308,14 @@ const criterionEntry = (row: Criterion) => {
   );
 };
 
-export const SEVERITY_WORDS = new Map([
-  ["MUST", "Serious"],
-  ["SHOULD", "Moderate"],
-  ["CONSIDER", "Minor"],
-]);
+const SEVERITY_WORDS: Readonly<Record<Severity, string>> = {
+  MUST: "Serious",
+  SHOULD: "Moderate",
+  CONSIDER: "Minor",
+};
 
-const severityWord = (severity: string) =>
-  SEVERITY_WORDS.get(severity) ?? severity;
+export const severityWord = (severity: string) =>
+  isSeverity(severity) ? SEVERITY_WORDS[severity] : severity;
 
 const findingEntry = (finding: WalkthroughView["findings"][number]) => {
   const ruling = finding.ruling ?? "open";

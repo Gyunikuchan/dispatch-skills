@@ -5,7 +5,7 @@ import {
   subsectionsNamed,
 } from "./markdown-structure.ts";
 import type { StructuralLine } from "./markdown-structure.ts";
-import { normalizePlanPath } from "./plan-paths.ts";
+import { fieldPaths } from "./plan-paths.ts";
 import { CHECKS_HEADING, lint, PLAN_HEADINGS } from "./plan-schema.ts";
 import type { ParsedPlan } from "./types.ts";
 
@@ -32,26 +32,6 @@ interface Checks extends Pick<
   /** A `Seams:` bullet names an entry point or says `none`. */
   seamsStated: boolean;
 }
-
-const listEntries = (value: string) =>
-  (value.match(/(?:`[^`]*`|[^,])+/gu) ?? [])
-    .map((item) => item.replaceAll("`", "").trim())
-    .filter(Boolean);
-
-const testPathEntries = (value: string, line: number, out: LintDefect[]) =>
-  listEntries(value).flatMap((item) => {
-    const { path, reason } = normalizePlanPath(item);
-
-    if (path === null) {
-      out.push(
-        lint("invalid-change-path", line, `Invalid test path: ${reason}.`)
-      );
-
-      return [];
-    }
-
-    return [path];
-  });
 
 export const parseVerification = (
   lines: readonly StructuralLine[],
@@ -137,8 +117,6 @@ export const parseVerification = (
   return listed;
 };
 
-const isNone = (value: string) => /^none$/iu.test(value);
-
 const parseChecks = (
   lines: readonly StructuralLine[],
   out: LintDefect[]
@@ -168,9 +146,22 @@ const parseChecks = (
     } else if (NONE_ENTRY.test(text)) {
       noneLine ??= line;
     } else if (field?.toLowerCase() === "test paths") {
-      testPaths.push(...testPathEntries(value, line, out));
+      const paths =
+        value === ""
+          ? []
+          : fieldPaths(value, (fault, unsafe) => {
+              out.push(
+                lint(
+                  unsafe ? "invalid-change-path" : "test-paths",
+                  line,
+                  `Invalid test path: ${fault}.`
+                )
+              );
+            });
+
+      testPaths.push(...paths);
     } else if (field !== undefined) {
-      seamsStated ||= isNone(value) || listEntries(value).length > 0;
+      seamsStated ||= /[^`,\s]/u.test(value);
     } else if (BULLET.test(text)) {
       // `check run` would never run a command that this section drops, so an unreadable bullet is a defect.
       out.push(

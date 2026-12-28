@@ -1,5 +1,4 @@
 import assert from "node:assert/strict";
-import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import test from "node:test";
@@ -343,25 +342,13 @@ test("a round file whose roster still stores a slot index reads with its slots",
   );
 });
 
-const reviewKey = (session: string, review: string) =>
-  `review-${crypto
-    .createHash("sha256")
-    .update(path.join(session, ".state", "reviews", review))
-    .digest("hex")
-    .slice(0, 16)}`;
-
-const sessionRows = (
-  session: string,
-  hostContext?: Parameters<typeof sessionFacts>[3]
-) =>
-  sessionFacts(session, { records: [], lastSeq: 0 }, "complete", hostContext)
-    .roundWorkload;
+const REVIEW_KEY = /^review-[0-9a-f]{16}$/u;
 
 test("round workload counts observed calls per round window by phase key", () => {
   const f = sessionFixture({ memory: true });
 
-  saveRound(f.session, "plan-a", 1);
-  saveRound(f.session, "plan-a", 2);
+  saveRound(f.session, "plan-a", 1, { findings: [] });
+  saveRound(f.session, "plan-a", 2, { findings: [] });
   workloadCapture(
     f.session,
     "r1",
@@ -384,26 +371,35 @@ test("round workload counts observed calls per round window by phase key", () =>
     { start: 6000, end: 6100 },
     "report-render"
   );
-  const key = reviewKey(f.session, "plan-a");
-  assert.deepEqual(sessionRows(f.session), [
+
+  const { reviews, roundWorkload } = sessionFacts(
+    f.session,
+    { records: [], lastSeq: 0 },
+    "complete"
+  );
+
+  const key = defined(reviews[0]).phase;
+
+  assert.match(key, REVIEW_KEY);
+  assert.deepEqual(
+    reviews.map(({ phase, round }) => [phase, round]),
+    [
+      [key, 1],
+      [key, 2],
+    ]
+  );
+  assert.deepEqual(roundWorkload, [
     {
       review: key,
       kind: "plan",
       round: 1,
-      calls: {
-        total: 3,
-        phases: [
-          { key: "ledger-append", count: 1 },
-          { key: "lint-run", count: 1 },
-          { key: "review-run-plan", count: 1 },
-        ],
-      },
+      calls: 3,
     },
     {
       review: key,
       kind: "plan",
       round: 2,
-      calls: { total: 1, phases: [{ key: "review-run-plan", count: 1 }] },
+      calls: 1,
     },
   ]);
 });
@@ -411,9 +407,13 @@ test("round workload counts observed calls per round window by phase key", () =>
 test("round workload attributes interleaved rounds of two reviews without double counting", () => {
   const f = sessionFixture({ memory: true });
 
-  for (const review of ["plan-a", "plan-b"]) {
+  // The finding of `plan-a` tells the review rows of the two reviews apart.
+  for (const [review, findings] of [
+    ["plan-a", [finding("F001")]],
+    ["plan-b", []],
+  ] as const) {
     for (const round of [1, 2]) {
-      saveRound(f.session, review, round);
+      saveRound(f.session, review, round, { findings: [...findings] });
     }
   }
 
@@ -446,13 +446,23 @@ test("round workload attributes interleaved rounds of two reviews without double
     "review-run-plan",
     [reviewRun(roundSubject(f.session, "plan-b", 2))]
   );
-  const rows = defined(sessionRows(f.session));
-  const keyA = reviewKey(f.session, "plan-a");
+
+  const { reviews, roundWorkload } = sessionFacts(
+    f.session,
+    { records: [], lastSeq: 0 },
+    "complete"
+  );
+
+  const names = new Map(
+    reviews.map(({ phase, open }) => [phase, open > 0 ? "a" : "b"])
+  );
+
+  assert.equal(names.size, 2);
   assert.deepEqual(
-    rows.map((row) => [
-      row.review === keyA ? "a" : "b",
+    defined(roundWorkload).map((row) => [
+      names.get(row.review),
       row.round,
-      row.calls?.total,
+      row.calls,
     ]),
     [
       ["a", 1, 1],
@@ -521,10 +531,7 @@ test("round turns count host responses through the fix-review-lite note", () => 
   });
 
   const row = facts.roundWorkload?.[0];
-  assert.deepEqual(
-    [row?.calls?.total, row?.hostTokens, row?.hostTurns],
-    [2, 6, 2]
-  );
+  assert.deepEqual([row?.calls, row?.hostTokens, row?.hostTurns], [2, 6, 2]);
 });
 
 test("in-window rulings and notes set the close of a round without counting gaps", () => {
@@ -620,7 +627,7 @@ test("in-window rulings and notes set the close of a round without counting gaps
 
   const workload = (
     row: NonNullable<ReturnType<typeof read>>[number] | undefined
-  ) => [row?.calls?.total, row?.hostTurns];
+  ) => [row?.calls, row?.hostTurns];
 
   assert.deepEqual(workload(read([unrelated])?.[1]), [1, 1]);
   assert.deepEqual(workload(read([ruling, unrelated])?.[1]), [2, 2]);
@@ -986,14 +993,14 @@ const hostTokensPerRound = (
   });
 
   return defined(
-    sessionRows(f.session, {
+    sessionFacts(f.session, { records: [], lastSeq: 0 }, "complete", {
       manifest: {
         ...readManifest(f.session),
         createdAt: new Date(100).toISOString(),
       },
       host: "claude",
       deps,
-    })
+    }).roundWorkload
   ).map((row) => [row.hostTokens, row.hostTurns]);
 };
 
@@ -1401,7 +1408,6 @@ test("a re-raise counts only when the earlier finding was rejected", () => {
   );
 
   assert.deepEqual(settled.reraised, ["F003"]);
-  assert.equal(settled.recurring, 3);
 
   assert.deepEqual(
     defined(

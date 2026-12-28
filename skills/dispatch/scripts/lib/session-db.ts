@@ -97,7 +97,7 @@ export const sessionDbExists = (session: string) => factory.exists(session);
 
 // SECTION: error mapping
 
-export const isBusy = (error: unknown) => {
+const isBusy = (error: unknown) => {
   if (!isRecord(error)) {
     return false;
   }
@@ -351,24 +351,6 @@ export const putDoc = (
   db.prepare(
     "INSERT INTO docs(store, key, body) VALUES (?, ?, ?) ON CONFLICT(store, key) DO UPDATE SET body = excluded.body"
   ).run(store, key, JSON.stringify(body));
-};
-
-/** Returns the stored body either way. */
-export const putDocOnce = (
-  db: DatabaseSync,
-  store: DocStore,
-  key: string,
-  body: unknown
-) => {
-  requireTransaction(db, "putDocOnce");
-
-  const { changes } = db
-    .prepare(
-      "INSERT INTO docs(store, key, body) VALUES (?, ?, ?) ON CONFLICT(store, key) DO NOTHING"
-    )
-    .run(store, key, JSON.stringify(body));
-
-  return { inserted: Number(changes) > 0, body: getDoc(db, store, key) };
 };
 
 export const listDocs = (db: DatabaseSync, store: DocStore, prefix: string) =>

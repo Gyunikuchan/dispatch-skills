@@ -43,7 +43,7 @@ const base: RosterInput = {
 };
 
 const slots = (roster: ReturnType<typeof resolveRoster>) =>
-  roster.targets.map((slot) => `${slot.slot}:${String(slot.model)}`);
+  roster.targets.map((slot) => `${slot.slot}:${slot.models.join(",")}`);
 
 // SECTION: Grammar and level resolution
 
@@ -151,7 +151,7 @@ const example: RosterInput = {
 };
 
 const models = (list: ReturnType<typeof resolveRoster>["targets"]) =>
-  list.map((slot) => slot.model);
+  list.flatMap((slot) => slot.models);
 
 const inOrder = (order: ReviewerOrder, targets: number | "all" = "all") => ({
   ...example,
@@ -178,7 +178,7 @@ test("reviewer-order: each value arranges the candidates, and config order is th
 test("reviewer-order: the count cut, count pins and all pins follow the order", () => {
   const two = resolveRoster(inOrder("diversity-broad", 2));
   assert.deepEqual(models(two.targets), ["O1", "X1"]);
-  assert.equal(two.reserves[0]?.model, "C1");
+  assert.deepEqual(two.reserves[0]?.models, ["C1"]);
 
   const counted = resolveRoster({
     ...inOrder("diversity-broad", 1),

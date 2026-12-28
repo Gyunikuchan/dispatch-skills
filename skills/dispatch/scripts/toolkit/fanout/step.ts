@@ -8,7 +8,7 @@ import {
   parseBlockedReply,
 } from "../domain/blocker.ts";
 import type { NativeFailure } from "../handler.ts";
-import { attemptSlot, firstModelOf } from "./store.ts";
+import { attemptSlot } from "./store.ts";
 import type {
   BlockedAttempt,
   FailedOutcome,
@@ -47,6 +47,10 @@ export type Step =
   /** A failure from an earlier call gets one more voice, once no native voice is open. */
   | { do: "retry"; failed: FailedOutcome };
 
+/** Whether the step only repeats what an earlier call saved, so that no voice launches, answers or ends. */
+export const isReplay = (step: Step) =>
+  step.do === "keep" || step.do === "retry";
+
 const reportEnd = (native: NativeOutcome, report: NativeFailure) => {
   // Only the exact marker is the protocol; any other casing is a refusal in the reporter's own words.
   if (!isBlockedReply(report.reason)) {
@@ -66,7 +70,7 @@ const reportEnd = (native: NativeOutcome, report: NativeFailure) => {
     evidence: [
       {
         platform: native.platform,
-        model: firstModelOf(native),
+        model: native.models[0] ?? null,
         reason,
         reasonHash: report.reasonHash,
       },
@@ -79,7 +83,13 @@ export const replyEvidence = (
   { blocked }: RejectedReply
 ): BlockedAttempt[] =>
   blocked
-    ? [{ platform: native.platform, model: firstModelOf(native), ...blocked }]
+    ? [
+        {
+          platform: native.platform,
+          model: native.models[0] ?? null,
+          ...blocked,
+        },
+      ]
     : [];
 
 const replyEnd = (reply: RejectedReply): VoiceEnd => ({

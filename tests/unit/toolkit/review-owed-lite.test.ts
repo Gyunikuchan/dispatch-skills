@@ -8,7 +8,13 @@ import { foldLedger } from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
 import { nextOwedLite } from "../../../skills/dispatch/scripts/toolkit/lite-debt.ts";
 import { SUMMARY_MAX_BYTES } from "../../../skills/dispatch/scripts/toolkit/output.ts";
 import { appendOne } from "../../helpers/append-one.ts";
-import { defined, narrow, text, withFields } from "../../helpers/guards.ts";
+import {
+  defined,
+  jsonObject,
+  narrow,
+  text,
+  withFields,
+} from "../../helpers/guards.ts";
 import { recordOpened } from "../../helpers/ledger-setup.ts";
 import { scriptDelegate } from "../../helpers/reporting-delegate.ts";
 import {
@@ -21,8 +27,10 @@ import {
 import type { ReviewFixture } from "../../helpers/review-fixture.ts";
 import { doneSlot, saveRound } from "../../helpers/review-round.ts";
 import { expectCall } from "../../helpers/session-call.ts";
+import { oneReviewer, readRound, replyOf } from "./helpers/review-rounds.ts";
 import {
   PLAN_REVIEW,
+  answerConfirmation,
   singlePlanTarget,
   seededFinding,
   seedCompletedRound,
@@ -200,7 +208,7 @@ test("review run on an earlier round the brief cannot render adds a warning and 
 
   const other = await acceptedRoundOne(f);
   rewriteRound(f, 1, (metadata) => {
-    delete metadata["spec"];
+    metadata["spec"] = { path: "moved.spec.md", hash: "sha256:moved" };
   });
 
   const result = await f.call("plan", other);
@@ -210,10 +218,7 @@ test("review run on an earlier round the brief cannot render adds a warning and 
   assert.equal(owedLite, undefined);
   assert.match(
     defined(warning),
-    new RegExp(
-      `round 1 of ${PLAN_REVIEW}.*Round records no spec path and hash`,
-      "u"
-    )
+    new RegExp(`round 1 of ${PLAN_REVIEW}.*Cannot read spec moved.spec.md`, "u")
   );
 });
 
@@ -236,6 +241,64 @@ test("review run reports no owed lite review for a batch that this run re-review
   const { owedLite, warning } = runValue(result);
   assert.equal(owedLite, undefined);
   assert.equal(warning, undefined);
+});
+
+// Round 1 reports a MUST, which is rejected, and a SHOULD, which is accepted; round 2 only confirms the rejection.
+const confirmedBesideAccepted = async (f: ReviewFixture) => {
+  scriptDelegate(
+    f,
+    oneReviewer(
+      replyOf(
+        ["§ Work", "Writes are lost", "MUST"],
+        ["§ At a Glance", "The summary names no owner", "SHOULD"]
+      )
+    )
+  );
+  const first = await f.call();
+  assert.equal(first.exit, 0, JSON.stringify(first));
+
+  for (const [id, data] of [
+    ["R1-F001", { ruling: "rejected" }],
+    ["R1-F002", { ruling: "accepted", fix: "proposed" }],
+  ] as const) {
+    await f.add("ruling", {
+      subject: `review:${PLAN_REVIEW}:${id}`,
+      ...data,
+      rationale: "Checked the captured evidence",
+    });
+  }
+
+  answerConfirmation(f);
+  const second = await f.call();
+  assert.equal(second.exit, 0, JSON.stringify(second));
+  assert.equal(readRound(f, 2).mode, "confirmation");
+};
+
+test("an accepted SHOULD stays the reviewed round's debt after a confirmation-only round", async () => {
+  const f = await fixture();
+
+  await confirmedBesideAccepted(f);
+
+  // The target has not moved, so the accepted finding still waits for its fix.
+  const { value } = await expectCall(f, 0, ["status", "show", "--resume"]);
+
+  assert.deepEqual(narrow(value, withFields({ reason: text })), {
+    ...narrow(value, jsonObject),
+    reason: "findings-pending",
+    evidence: `.state/reviews/${PLAN_REVIEW}/round-1/findings.json`,
+  });
+
+  fs.appendFileSync(f.plan, "\n## Fix\nThe summary names its owner.\n");
+  assert.equal(await resumeReason(f), "fix-review-lite-pending");
+
+  const noted = await runPlan(f, "low", [
+    "--note",
+    noteFile(f, `mode=reviewed; hash=${hashOfPlan(f)}; kind plan`),
+  ]);
+
+  // The zero-round level refuses the round after the note is stored.
+  assert.equal(noted.output.reason, "level-unapproved");
+  assert.equal(await resumeReason(f), "approval-pending");
 });
 
 // SECTION: Debt of an integration with syncs and a reopening
@@ -290,6 +353,7 @@ for (const [steps, expected] of DEBTS) {
       saveRound(f.session, "code-integration", rounds, {
         metadata: {
           startSeq: foldLedger(f.session).lastSeq,
+          spec: { path: f.spec, hash: "sha256:spec" },
           target: { base: BASE, head: REVIEWED },
         },
         slots: [doneSlot("reviewer")],

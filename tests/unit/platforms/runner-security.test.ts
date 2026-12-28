@@ -29,6 +29,7 @@ import {
   posix,
   req,
   windows,
+  rejectsEffort,
   withReport,
 } from "./helpers/runner-harness.ts";
 
@@ -119,7 +120,7 @@ test("delegates-sensitive-file-guardrail: guard, body, then the deadline", async
   assert.ok(prompt.startsWith(GUARDRAIL_HEADER));
   assert.match(
     prompt,
-    /\[DENIED FILE PATTERNS\]: \/[\s\S]+\[SESSION ARTIFACTS\][\s\S]+\n\nBODY\n\n\[DEADLINE\]: [^\n]+$/u
+    /\[DENIED FILE PATTERNS\]: \/[\s\S]+\[SESSION ARTIFACTS\][\s\S]+\n\nBODY\n\n[^\n]*`\[DEADLINE\]`[^\n]*\n\n\[DEADLINE\]: [^\n]+$/u
   );
 });
 
@@ -805,6 +806,26 @@ test("ComSpec resolves case-insensitively, survives env sanitizing, and falls ba
   assert.equal(resolveComSpec({}), "cmd.exe");
 });
 
+test("the output cap stops the process tree and ends the run as buffer without a resume", async () => {
+  for (const osEnv of [posix, windows]) {
+    const h = harness(osEnv);
+    const pending = launchDelegate(claude, req, "cli", h.ports);
+    await flush();
+    h.cap();
+    h.finish(ok({ exit: null, truncated: true }));
+    const { outcome } = await pending;
+    assert.match(
+      outcome.status === "fail" ? `${outcome.cls}: ${outcome.detail}` : "ok",
+      /^buffer: output exceeded \d+ bytes; partial output at/u
+    );
+    assert.deepEqual(h.signals, osEnv === posix ? ["-50:SIGTERM"] : []);
+    assert.deepEqual(
+      h.launches.slice(1).map(({ argv }) => argv[0]),
+      osEnv === posix ? [] : ["taskkill"]
+    );
+  }
+});
+
 test("parsed success retains process timeout and truncation failures", async () => {
   for (const expected of ["timeout", "buffer"] as const) {
     const h = harness(posix);
@@ -875,18 +896,7 @@ test("runner waits for asynchronous lease release before returning", async () =>
 test("launchDelegate records one invocation per launch attempt, including the effort retry", async () => {
   const h = harness(posix);
 
-  const spec = withReport(claude, {
-    outcome: (out: ProcessResult, launch) =>
-      // eslint-disable-next-line typescript/strict-boolean-expressions -- test predicate intentionally checks fixture value truthiness.
-      launch.effort
-        ? {
-            status: "fail" as const,
-            cls: "config" as const,
-            detail: "effort unsupported",
-            retryWithoutEffort: true,
-          }
-        : claude.report(out.stdout).outcome(out, launch),
-  });
+  const spec = withReport(claude, { fault: rejectsEffort });
 
   const run = launchDelegate(
     spec,

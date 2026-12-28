@@ -11,7 +11,6 @@ import {
   headState,
   isAncestor,
   listWorktrees,
-  refCommit,
 } from "./git.ts";
 import type { CliDeps, HandlerContext } from "./handler.ts";
 import {
@@ -20,13 +19,13 @@ import {
   openingRows,
 } from "./integration-state.ts";
 import type { LedgerTransaction } from "./ledger-append.ts";
-import { refuseLanded } from "./pending-guards.ts";
+import { refuseHeld, stopsEveryTask } from "./pending-guards.ts";
 import { requireBoundPlan } from "./plan-view.ts";
 import { rowsOf } from "./records.ts";
 import type { Fold } from "./records.ts";
 import { integrationBranch } from "./refs.ts";
 import { requireClean } from "./session-checkout.ts";
-import { restoreCheckout } from "./worktree-control.ts";
+import { addWorktree, restoreCheckout } from "./worktree-control.ts";
 
 const attached = (branch: string | null) => {
   if (branch === null) {
@@ -56,7 +55,7 @@ export const ensureIntegration = async (
 
   if (record) {
     if (!fs.existsSync(cwd)) {
-      refuseLanded(tx.fold);
+      refuseHeld(tx.fold, stopsEveryTask);
       await restoreCheckout(ctx, cwd, { branch });
     }
 
@@ -79,17 +78,11 @@ export const ensureIntegration = async (
   }
 
   if (!adopted) {
-    // NOTE: Git keeps the branch of a `worktree add -b` whose checkout failed, and `-b` refuses an existing branch.
-    const kept = await refCommit(deps, root, `refs/heads/${branch}`);
-
     fs.mkdirSync(path.dirname(cwd), { recursive: true });
-    await gitOk(deps, root, [
-      "worktree",
-      "add",
-      ...(kept === undefined
-        ? ["-b", branch, cwd, await headCommit(deps, root)]
-        : [cwd, branch]),
-    ]);
+    await addWorktree(deps, root, cwd, {
+      branch,
+      commit: await headCommit(deps, root),
+    });
   }
 
   const base = await headCommit(deps, cwd);

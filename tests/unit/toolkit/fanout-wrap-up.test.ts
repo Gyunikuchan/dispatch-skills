@@ -389,7 +389,7 @@ test("an attempt that fails after its early wrap-up is not counted by the round 
     await run;
 
     assert.equal(
-      h.store().deadClis({ platform: "codex", slot: "codex[0]" }).length,
+      h.store().deadCliFailures({ platform: "codex", slot: "codex[0]" }).length,
       early ? 0 : 1
     );
   }
@@ -420,7 +420,7 @@ test("a native slot's CLI fallback that fails after its early wrap-up is not cou
     await run;
 
     assert.equal(
-      h.store().emptyOutputs({ platform: "codex", model: "good" }).length,
+      h.store().emptyOutputStreak({ platform: "codex", model: "good" }),
       early ? 0 : 1
     );
   }

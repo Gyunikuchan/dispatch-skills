@@ -44,7 +44,6 @@ Tag each finding with one bold family from the quality criteria above, `standard
 
 ### Stop
 Stop when every governing target is judged and each finding is grounded.
-Platform delegates get a `[DEADLINE]` line: answer before it; if `wrap-up at` is listed, stop tool calls when prompted and answer from work so far.
 
 ### Severity
 Rate each finding on `impact` and `trigger`; never report `severity`, which the toolkit derives.

@@ -1,64 +1,19 @@
-import { QUOTA_COOLDOWN_MS } from "../lib/quota-record.ts";
-import type {
-  DeadCliFailure,
-  DeadCliRecord,
-  EmptyOutputRecord,
-  QuotaObservation,
-} from "../lib/quota-record.ts";
+const QUOTA_COOLDOWN_MS = 3_600_000;
 
 /** A failure in the future says nothing: the clock went back. */
-export const quotaCooling = (
-  observations: readonly Pick<QuotaObservation, "observedAt">[],
-  now: number
-) =>
-  observations.some(
-    ({ observedAt }) =>
-      observedAt <= now && now - observedAt < QUOTA_COOLDOWN_MS
-  );
+export const quotaCooling = (failedAt: number | null, now: number) =>
+  failedAt !== null && failedAt <= now && now - failedAt < QUOTA_COOLDOWN_MS;
 
 // SECTION: Breakers
 
-/** Newest first; a malformed row (`null`) hides the history, so none count. */
-const sinceReset = <T extends { kind: string }, F extends T>(
-  rows: readonly (T | null)[],
-  isFailure: (row: T) => row is F
-) => {
-  const failures: F[] = [];
-
-  for (const row of rows) {
-    if (row === null) {
-      return [];
-    }
-
-    if (!isFailure(row)) {
-      break;
-    }
-
-    failures.push(row);
-  }
-
-  return failures;
-};
-
 const EMPTY_OUTPUT_TRIP_STREAK = 2;
 
-export const emptyOutputBreakerOpen = (
-  rows: readonly (EmptyOutputRecord | null)[]
-) =>
-  sinceReset(
-    rows,
-    (row): row is EmptyOutputRecord => row.kind === "empty-output-failure"
-  ).length >= EMPTY_OUTPUT_TRIP_STREAK;
-
-export const deadCliFailures = (rows: readonly (DeadCliRecord | null)[]) =>
-  sinceReset(
-    rows,
-    (row): row is DeadCliRecord & DeadCliFailure => row.kind === "round-failure"
-  );
+export const emptyOutputBreakerOpen = (streak: number) =>
+  streak >= EMPTY_OUTPUT_TRIP_STREAK;
 
 /** Opens on failures in two consecutive rounds of one review; the current review counts only rounds before `current.round`, so its rounds 1 and 2 run the full cascade, while a trip in an earlier review holds from round 1. */
 export const deadCliBreakerOpen = (
-  failures: readonly Pick<DeadCliFailure, "review" | "round">[],
+  failures: readonly { review: string; round: number }[],
   current: { review: string; round: number }
 ) => {
   const earlier = failures.filter(

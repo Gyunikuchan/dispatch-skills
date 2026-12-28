@@ -2,10 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import type { OsEnv } from "../../../skills/dispatch/scripts/lib/platform.ts";
-import {
-  createDiscovery,
-  expandCandidate,
-} from "../../../skills/dispatch/scripts/platforms/discovery.ts";
+import { createDiscovery } from "../../../skills/dispatch/scripts/platforms/discovery.ts";
 import type { DiscoveryFs } from "../../../skills/dispatch/scripts/platforms/discovery.ts";
 
 const env: OsEnv = {
@@ -78,14 +75,16 @@ test("Claude and Codex resolve from the extension folder of every supported edit
   }
 });
 
-test("glob candidates sort newest versions first", () => {
-  const fs = table({ "/a/v1/x": "exec", "/a/v2/x": "exec" });
-  assert.deepEqual(expandCandidate("/a/v*/x", fs), ["/a/v2/x", "/a/v1/x"]);
-  const versions = table({ "/b/v1.9/x": "exec", "/b/v1.10/x": "exec" });
-  assert.deepEqual(expandCandidate("/b/v*/x", versions), [
-    "/b/v1.10/x",
-    "/b/v1.9/x",
-  ]);
+test("the newest of several launchable extension versions wins, in numeric order", () => {
+  const older =
+    "/h/.vscode/extensions/anthropic.claude-code-2.9.0/resources/native-binary/claude";
+
+  const newest =
+    "/h/.vscode/extensions/anthropic.claude-code-2.10.0/resources/native-binary/claude";
+
+  const fs = table({ [older]: "exec", [newest]: "exec" });
+
+  assert.equal(createDiscovery(env, fs).resolve("claude", "vscode"), newest);
 });
 
 test("Windows bare binary candidates use PATHEXT", () => {

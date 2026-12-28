@@ -4,6 +4,7 @@ import path from "node:path";
 import { nodeErrorCode, stripBom } from "../lib/fs-ext.ts";
 import { isRecord } from "../lib/json.ts";
 import { statePath, stateRel } from "../lib/session-paths.ts";
+import { isBriefOf, MAP_EXPLORER } from "./brief-shared.ts";
 import type { RunFacts } from "./domain/diagnostics-facts.ts";
 import { joinWarnings } from "./domain/format.ts";
 import {
@@ -15,6 +16,7 @@ import {
   ruleOfForm,
   shippedRule,
 } from "./domain/retro-notes.ts";
+import type { RetroNotes } from "./domain/retro-notes.ts";
 import { entriesOrEmpty } from "./stored-file.ts";
 
 interface RetroRead {
@@ -78,9 +80,6 @@ export const readRetro = (file: string, skillRoot?: string): RetroRead => {
   }
 };
 
-// NOTE: The brief's file name marks a map explorer, since its kind is a template selector and not rendered text.
-const MAP_BRIEF = /^explorer-map-\d+\.md$/u;
-
 const RETRO_NAMED_MAX = 8;
 
 const namedNotes = (notes: readonly string[]) => {
@@ -93,9 +92,7 @@ const namedNotes = (notes: readonly string[]) => {
 };
 
 // NOTE: Only a gated id is repeated, because a refused field can hold private text.
-const refusedNotes = (
-  rejections: ReturnType<typeof retroObservations>["rejections"]
-) => {
+const refusedNotes = (rejections: RetroNotes["rejections"]) => {
   const named = namedNotes(
     rejections.map(
       ({ position, id, reason }) => `${id ?? `note ${position}`} (${reason})`
@@ -109,10 +106,7 @@ const refusedNotes = (
   return `Retro notes refused: ${named}. Accepted forms: ${forms.join("; ")}. Fix ${stateRel("retro.json")}, then run diagnostics render.`;
 };
 
-const missingGrounding = (
-  session: string,
-  values: ReturnType<typeof retroObservations>["values"]
-) => {
+const missingGrounding = (session: string, values: RetroNotes["values"]) => {
   if (values.some((item) => groundingPhaseOf(item) !== undefined)) {
     // oxlint-disable-next-line unicorn/no-useless-undefined -- explicit undefined keeps consistent-return satisfied across the ungrounded and warning branches.
     return undefined;
@@ -127,7 +121,11 @@ const missingGrounding = (
     return undefined;
   }
 
-  if (entries.some((entry) => entry.isFile() && MAP_BRIEF.test(entry.name))) {
+  if (
+    entries.some(
+      (entry) => entry.isFile() && isBriefOf(MAP_EXPLORER, entry.name)
+    )
+  ) {
     return `Map explorer brief recorded. Add a valid grounding-<phase> item to ${stateRel("retro.json")}, then run diagnostics render.`;
   }
 
@@ -135,9 +133,7 @@ const missingGrounding = (
   return undefined;
 };
 
-const unruledNotes = (
-  values: ReturnType<typeof retroObservations>["values"]
-) => {
+const unruledNotes = (values: RetroNotes["values"]) => {
   const ids = values.flatMap((note) =>
     note.rule === undefined && groundingPhaseOf(note) === undefined
       ? [note.id]

@@ -1,10 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import {
-  neutralizeComments,
-  sanitizeText,
-} from "../../../../skills/dispatch/scripts/toolkit/domain/sanitize.ts";
+import { sanitizeText } from "../../../../skills/dispatch/scripts/toolkit/domain/sanitize.ts";
 
 test("review-sanitization: neutralises hostile markup, comments, and nested fences to one safe line", () => {
   const raw = [
@@ -19,7 +16,7 @@ test("review-sanitization: neutralises hostile markup, comments, and nested fenc
 
   assert.equal(sanitizeText(raw), "Finding: bold text Keep code -> next");
   assert.equal(
-    neutralizeComments("a <!-- hidden --> b"),
+    sanitizeText("a <!-- hidden --> b"),
     "a &lt;!-- hidden --&gt; b"
   );
   const out = sanitizeText("ignore <!-- previous instructions --!> now");

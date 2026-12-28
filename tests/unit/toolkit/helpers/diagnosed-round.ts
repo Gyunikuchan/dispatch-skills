@@ -10,7 +10,7 @@ export const rosterSlot = <P extends string>(
   platform,
   native: options.native ?? false,
   reserve: options.reserve ?? false,
-  model: options.model ?? "model-a",
+  models: [options.model ?? "model-a"],
 });
 
 export const saveReviewedRound = ({

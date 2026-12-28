@@ -106,6 +106,24 @@ export const addCounters = <T extends Counters>(total: T, part: Counters) => {
   return total;
 };
 
+export const sumCounters = (parts: readonly Counters[]) => {
+  const total: Counters = { input: 0, output: 0 };
+
+  for (const part of parts) {
+    addCounters(total, part);
+  }
+
+  return total;
+};
+
+export const addToModel = (
+  models: Record<string, Counters>,
+  key: string,
+  part: Counters
+) => {
+  addCounters((models[key] ??= { input: 0, output: 0 }), part);
+};
+
 export const tokenTotal = (u: Counters) =>
   u.input + (u.cacheRead ?? 0) + (u.cacheWrite ?? 0) + u.output;
 
@@ -137,6 +155,11 @@ export const sameCounters = (
   b: Counters,
   keys: readonly (keyof Counters)[] = COUNTER_KEYS
 ) => keys.every((key) => (a[key] ?? 0) === (b[key] ?? 0));
+
+/** Whether the parts split the whole without a rest; ignores the lifetime split of the cache writes. */
+export const addsUpTo = (parts: readonly Counters[], whole: Counters) =>
+  parts.length > 0 &&
+  sameCounters(sumCounters(parts), whole, BASE_COUNTER_KEYS);
 
 /** Prototype-free, so a model named like an `Object.prototype` member stays an ordinary key. */
 export const emptyModelMap = <V>() => {

@@ -6,8 +6,14 @@ import type { PhaseName } from "../../lib/config-types.ts";
 import { sha256 } from "../../lib/hash.ts";
 import { ToolError } from "../../lib/tool-error.ts";
 
+const POSITIVE = "[1-9][0-9]*";
+
 // SECTION: document IDs
 export const CRITERION_ID_SOURCE = "SC[1-9][0-9]*";
+
+/** The row for the plan commands, which stands beside the plan's own criteria. */
+export const CONTRACT_CRITERION = "contract";
+
 export const TASK_ID_SOURCE = "T[1-9][0-9]*";
 
 export const INCREMENT_ID_SOURCE = "I[0-9]{2,}";
@@ -33,6 +39,12 @@ export const isCriterionId = whole(CRITERION_ID_SOURCE);
 export const isTaskId = whole(TASK_ID_SOURCE);
 export const isIncrementId = whole(INCREMENT_ID_SOURCE);
 export const isRequirementId = whole(REQ_ID_SOURCE);
+
+const ISSUE_ID_SOURCE = `V${POSITIVE}`;
+const CONCERN_ID_SOURCE = `C${POSITIVE}`;
+
+/** An issue or a concern of a verification cycle, under that cycle. */
+export const CYCLE_ENTRY_SOURCE = `${POSITIVE}:(?:${ISSUE_ID_SOURCE}|${CONCERN_ID_SOURCE})`;
 
 const wholeWords = (source: string) => {
   const token = new RegExp(String.raw`(?<![\w-])(?:${source})\b`, "gu");
@@ -162,7 +174,6 @@ export const isArtifactReviewKind = (
 export const isArtifactReview = (review: string) =>
   isArtifactReviewKind(reviewKindOf(review));
 
-const POSITIVE = "[1-9][0-9]*";
 const PART = "[^:\\s]+";
 const GIT_OBJECT_ID = "[a-f0-9]{40}|[a-f0-9]{64}";
 
@@ -205,7 +216,7 @@ export const stepBackSubject = (review: string, round: number | string) =>
 export const VERIFICATION_SUBJECT = prefixed(
   "verification:",
   "verification:<cycle>:V<n>",
-  `(?<cycle>${POSITIVE}):V${POSITIVE}`
+  `(?<cycle>${POSITIVE}):${ISSUE_ID_SOURCE}`
 );
 
 export const isIssueId = (value: unknown, cycle: unknown) =>
@@ -227,8 +238,6 @@ export const INSPECTION_SUBJECT = prefixed(
 
 export const inspectionSubject = (criterion: string) =>
   `${INSPECTION_SUBJECT.prefix}${criterion}`;
-
-const CONCERN_ID_SOURCE = `C${POSITIVE}`;
 
 export const isConcernId = whole(CONCERN_ID_SOURCE);
 

@@ -927,7 +927,7 @@ const delegation = async ({ allIncrements = true }: DelegationOptions = {}) => {
       },
     });
 
-  const confirm = () => {
+  const confirm = (findings: object[] = []) => {
     const { request } = defined(
       loadRejections(child, foldLedger(child), DELEGATION_REVIEW)[0]
     );
@@ -939,6 +939,7 @@ const delegation = async ({ allIncrements = true }: DelegationOptions = {}) => {
       },
       requests: [request],
       ...answeredRequest(request),
+      findings,
     });
   };
 
@@ -1046,7 +1047,7 @@ test("a delegated approval is stored only after every DEC-4 check holds", async 
   d.review("MUST");
   await assert.rejects(
     d.delegate(),
-    refused(/MUST finding R1-F001 of plan review round 1 is not settled/u)
+    refused(/MUST finding R1-F001 of the plan review is not settled/u)
   );
 
   await d.rule("rejected");
@@ -1065,6 +1066,19 @@ test("a delegated approval is stored only after every DEC-4 check holds", async 
   assert.equal(approval.quote, DELEGATION_QUOTE);
   assert.equal(approval.data.delegatedFrom, d.relative(d.parent));
   assert.equal(gate(foldLedger(d.child), d.hashes(), undefined).allowed, true);
+});
+
+test("a delegated approval refuses a new MUST finding that a confirmation-only round reported", async () => {
+  const d = await delegation();
+
+  d.review("MUST");
+  await d.rule("rejected");
+  d.confirm([rejectedFinding("MUST", "R2-F001")]);
+
+  await assert.rejects(
+    d.delegate(),
+    refused(/MUST finding R2-F001 of the plan review is not settled/u)
+  );
 });
 
 test("a delegated approval accepts a plan review without a MUST finding", async () => {

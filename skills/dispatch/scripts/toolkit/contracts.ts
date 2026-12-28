@@ -1,4 +1,3 @@
-import { unnamedSource } from "../lib/escape-regexp.ts";
 import {
   isPlatformId,
   normalizePlatform,
@@ -18,12 +17,18 @@ import { close, deliver } from "./deliver.ts";
 import { diagnosticsRender } from "./diagnostics.ts";
 import { doctorRun } from "./doctor.ts";
 import { closestName } from "./domain/closest-match.ts";
-import { ARTIFACT_REVIEW_KINDS, isIncrementId } from "./domain/ids.ts";
-import { isToolAction } from "./domain/tool-actions.ts";
-import type { ToolAction } from "./domain/tool-actions.ts";
+import { isIncrementId } from "./domain/ids.ts";
+import { isToolAction, OPTIONS, USAGE } from "./domain/tool-actions.ts";
+import type {
+  ActionName,
+  OptionOf,
+  OptionValues,
+  SessionAction,
+  ToolAction,
+} from "./domain/tool-actions.ts";
 import { renderLiteReview } from "./fix-review-lite.ts";
 import { drop, reopen } from "./follow-up.ts";
-import type { Handler, HandlerContext, SessionAction } from "./handler.ts";
+import type { Handler, HandlerContext } from "./handler.ts";
 import {
   checkRunHint,
   HINT_MAX_BYTES,
@@ -38,7 +43,7 @@ import {
   worktreeReopenHint,
   worktreeSquashHint,
 } from "./hints.ts";
-import type { HintRule } from "./hints.ts";
+import type { HintRule, ReplyValue } from "./hints.ts";
 import { EDIT_FIELDS } from "./input.ts";
 import { abort, continueIntegration } from "./integrate.ts";
 import { land } from "./land.ts";
@@ -61,41 +66,41 @@ import {
   reactivateCommand,
   seedCommand,
 } from "./session-commands.ts";
-import type {
-  SessionCommand,
-  SessionInput,
-  SessionReply,
-} from "./session-commands.ts";
+import type { SessionCommand, SessionInput } from "./session-commands.ts";
 import { squash } from "./squash.ts";
 import { statusShow } from "./status.ts";
 import { cleanup } from "./worktree-cleanup.ts";
 import { abandon } from "./writers.ts";
 
-export const CALL_TABLE_MAX_BYTES = 12_288;
-
 type RefusalHelp = Readonly<Partial<Record<ReplyReason, string>>>;
 
 export interface ActionContract {
-  readonly arguments: string;
   readonly handler: Handler;
-  /** The call runs on the session host: always, or only with the named boolean flag. */
-  readonly onHost?: true | string;
+  /** The call runs on the session host: always, or only with the named switch. */
+  readonly onHost?: true | OptionOf<true>;
   /** The rule of the step hint, else the hint every action shares; standalone, terminal and review-adjudication actions omit it. */
   readonly hint?: false | HintRule;
   /** The action reports an invalid host config in its own reply, so it runs without one. */
   readonly config?: false;
-  readonly okReason?: string;
   /** The step whose refusal points `help` at this action. */
   readonly step?: StepName;
   /** The help heading of a refusal reason whose recovery text stands outside the action's own section. */
   readonly refusalHelp?: RefusalHelp;
-  /** The boolean flag under which the observation's resume reference joins the result. */
-  readonly resumeRef?: string;
   readonly observedKind?: (
-    values: HandlerContext["values"],
+    values: OptionValues,
     args: HandlerContext["args"]
   ) => string;
 }
+
+// Without the index signatures, which would admit every name.
+type FieldOf<T> = T extends unknown
+  ? keyof { [K in keyof T as string extends K ? never : K]: T[K] }
+  : never;
+
+/** A field that the result of some action holds. */
+type ReplyField = FieldOf<
+  ReplyValue<(typeof ACTION_CONTRACTS)[ToolAction]["handler"]>
+>;
 
 /** The next-action fields that a routine step reads from stdout when the result went to a file. */
 export const KEY_FIELDS: readonly string[] = [
@@ -104,7 +109,7 @@ export const KEY_FIELDS: readonly string[] = [
   "rulingsFile",
   "hash",
   "warning",
-];
+] satisfies readonly ReplyField[];
 
 const alternatives = (items: readonly string[], word: "and" | "or") =>
   items.length === 1
@@ -130,17 +135,12 @@ const helpAt = (
 export const ACTION_CONTRACTS = {
   "delegate run": {
     onHost: true,
-    arguments:
-      "delegate run [<question-file|->|--text <text>] --session <session> [--level <level>] [--pins <pins>] [--model <id>] [--effort <level>] [--native-failed '<attempt>=<reason>' ...]",
     handler: delegateRun,
     hint: false,
-    okReason: "complete",
   },
   "review run": {
     onHost: true,
-    arguments: `review run <target> --session <session> [--kind ${[...ARTIFACT_REVIEW_KINDS, "code"].join("|")}] [--spec <path>] [--level <level>] [--pins <pins>] [--model <id>] [--effort <level>] [--native-failed '<attempt>=<reason>' ...] [--resume-ref <ref>] [--note <file|->]`,
     handler: reviewRun,
-    okReason: "complete",
     step: "review",
     refusalHelp: helpAt("review run recovery", [
       "invalid-input",
@@ -161,55 +161,40 @@ export const ACTION_CONTRACTS = {
     observedKind: requestedReviewKind,
   },
   "report render": {
-    arguments: "report render --session <session>",
     handler: reportRender,
   },
   "report complete": {
-    arguments: "report complete --session <session>",
     handler: reportComplete,
     hint: reportCompleteHint,
   },
   "brief render": {
     onHost: true,
-    arguments: "brief render <task> --session <session>",
     handler: renderBrief,
   },
   "brief explorer": {
     onHost: true,
-    arguments:
-      "brief explorer [<values.json|->] [--json <json|->] [--objective <text> --questions <text> [--output-path <path>]] [--solo] --session <session>",
     handler: renderExplorerBrief,
     hint: false,
   },
   "brief fix-review-lite": {
     onHost: true,
-    arguments:
-      "brief fix-review-lite [<plan-or-design-path|code-review-id>] [--skip --reason <reason>] --session <session>",
     handler: renderLiteReview,
     step: "fix-review-lite",
   },
   "brief orchestrator": {
     onHost: true,
-    arguments:
-      "brief orchestrator --increment <id> [--parent-model-effort <text>] --session <session>",
     handler: renderOrchestratorBrief,
   },
   "worktree continue": {
-    arguments: "worktree continue <task> --session <session>",
     handler: continueIntegration,
   },
   "worktree commit": {
-    arguments:
-      "worktree commit --session <session> --reason <reason> [--review-fix <json-file|-> | --review-fix-json <json|->]",
     handler: commit,
   },
   "worktree abort": {
-    arguments: "worktree abort <task> --session <session> --reason <reason>",
     handler: abort,
   },
   "worktree deliver": {
-    arguments:
-      "worktree deliver --session <session> (--commit <message-file|-> | --message <text>)",
     handler: deliver,
     hint: worktreeDeliverHint,
     refusalHelp: {
@@ -236,97 +221,72 @@ export const ACTION_CONTRACTS = {
     },
   },
   "worktree reopen": {
-    arguments:
-      "worktree reopen --session <session> [--include <commit>[,<commit>...]]",
     handler: reopen,
     hint: worktreeReopenHint,
   },
   "worktree drop": {
-    arguments: "worktree drop --session <session> --reason <reason>",
     handler: drop,
     hint: worktreeDropHint,
   },
   "worktree squash": {
-    arguments:
-      "worktree squash --session <session> (--commit <message-file|-> | --message <text>)",
     handler: squash,
     hint: worktreeSquashHint,
   },
   "worktree close": {
-    arguments: "worktree close --session <session> --reason <reason>",
     handler: close,
   },
   "worktree cleanup": {
-    arguments: "worktree cleanup --session <session>",
     handler: cleanup,
     hint: false,
   },
   "worktree create": {
-    arguments:
-      "worktree create <task> --session <session> [--relaunch] [--tier coding] [--brief]",
     handler: createWorktree,
     hint: worktreeCreateHint,
     onHost: "brief",
     refusalHelp: { "baseline-pending": "check run" },
   },
   "worktree land": {
-    arguments:
-      "worktree land <task>[,<task>...] --session <session> [--no-check | --no-reuse] [--ack-stale <rationale>]",
     handler: land,
     hint: landRunHint,
     refusalHelp: { "integration-abandoned": "worktree create" },
   },
   "worktree abandon": {
-    arguments: "worktree abandon <task> --session <session> --reason <reason>",
     handler: abandon,
   },
   "check run": {
-    arguments: "check run --session <session> [--no-reuse | --open]",
     handler: checkAction,
     hint: checkRunHint,
     step: "check",
   },
   "brief verifier": {
     onHost: true,
-    arguments:
-      "brief verifier [<values.json|->] [--json <json|->] [--constraints <text>] [--cycle <n>] [--checkout-path <path>] [--base <ref>] [--spec-path <path>] --session <session>",
     handler: renderVerifierBrief,
   },
   "ledger append": {
-    arguments:
-      "ledger append [<record.json|->] [--json <json|->] --session <session>",
     handler: ledgerAppend,
     hint: ledgerAppendHint,
     step: "note",
   },
   "ledger query": {
-    arguments:
-      "ledger query --session <session> [--kind <kind>] [--key <key>] [--since <seq>]",
     handler: ledgerQuery,
     hint: false,
   },
   "doctor run": {
     onHost: true,
-    arguments: "doctor run --session <session> [--level <level>] [--probe]",
     handler: doctorRun,
     hint: false,
     config: false,
   },
   "status show": {
-    arguments: "status show --session <session> [--resume]",
     handler: statusShow,
-    resumeRef: "resume",
   },
   "lint run": {
     onHost: "fix-review-lite",
-    arguments:
-      "lint run <artifact> --session <session> [--edit <fields.json|-> | --json <json|-> | --class <class> --rationale <text> --affects <id[,id...]> --diff-ref <ref>] [--confirm <quote>] [--fix-review-lite] [--fix] [--cycle <n>]",
     handler: lintRun,
     hint: lintRunHint,
     step: "edit",
   },
   "diagnostics render": {
-    arguments: "diagnostics render --session <session>",
     handler: diagnosticsRender,
     hint: false,
   },
@@ -337,10 +297,7 @@ export const TOOL_ACTIONS = Object.keys(ACTION_CONTRACTS).filter(isToolAction);
 export const actionContract = (action: string): ActionContract | undefined =>
   isToolAction(action) ? ACTION_CONTRACTS[action] : undefined;
 
-export const runsOnHost = (
-  action: string,
-  values: HandlerContext["values"]
-) => {
+export const runsOnHost = (action: string, values: OptionValues) => {
   const onHost = actionContract(action)?.onHost;
 
   return onHost === true || (onHost !== undefined && values[onHost] === true);
@@ -354,38 +311,28 @@ export const toPlatform = (raw: string) => {
 
 // SECTION: Session commands
 interface SessionContract {
-  readonly arguments: string;
   /** Hosts still write a bare `--` before an objective, although `--objective` carries it; what follows is ignored. */
   readonly positional?: true;
-  readonly run: (input: SessionInput) => SessionReply | Promise<SessionReply>;
+  readonly run: (input: SessionInput) => object | Promise<object>;
 }
 
 export const SESSION_CONTRACTS = {
   init: {
-    arguments:
-      'session init --objective "<objective>" --host <platform> [--session-id <id>]',
     positional: true,
     run: initCommand,
   },
   reactivate: {
-    arguments: "session reactivate --session-dir <session> --host <platform>",
     positional: true,
     run: reactivateCommand,
   },
   "quota-reprobe": {
-    arguments:
-      "session quota-reprobe --session-dir <session> --platform <id> --mode <mode> [--model <alias>]",
     run: quotaReprobe,
   },
-  list: { arguments: "session list [--limit <n>]", run: listCommand },
+  list: { run: listCommand },
   "seed-increment": {
-    arguments:
-      "session seed-increment --design-session <dir> --increment <id> --host <platform> [--brief] [--parent-model-effort <text>]",
     run: seedCommand,
   },
   "controller-capture": {
-    arguments:
-      "session controller-capture --session-dir <session> --host <platform> [--ref <rev>]",
     run: captureCommand,
   },
 } as const satisfies Readonly<Record<SessionAction, SessionContract>>;
@@ -396,10 +343,7 @@ export const isSessionAction = (action: string): action is SessionAction =>
 export const SESSION_ACTIONS =
   Object.keys(SESSION_CONTRACTS).filter(isSessionAction);
 
-const ALL_ACTIONS: readonly string[] = [
-  ...TOOL_ACTIONS,
-  ...SESSION_ACTIONS.map((action) => `session ${action}`),
-];
+const ALL_ACTIONS: readonly string[] = Object.keys(USAGE);
 
 export const TOOL_NAMES: readonly string[] = [
   ...new Set(ALL_ACTIONS.map((name) => name.split(" ", 1)[0] ?? "")),
@@ -436,60 +380,30 @@ export const unknownName = (noun: "action" | "help heading", given: string) => {
 };
 
 // SECTION: Argument reader
-// The usage lines govern generated help and the reading of a call: a flag followed by a value token takes a string, a trailing `...` repeats it, any other flag is boolean, and one outside every `[…]` and `(…)` is required.
-const FLAG_VALUE = /^(?![\])|]|--|$)\S+/u;
-
-const grammarFlags = (usageLine: string) =>
-  Array.from(
-    usageLine.matchAll(/--(?<flag>[a-z][a-z-]*)\b(?=(?<rest>.*))/gu),
-    (match) => {
-      const before = usageLine.slice(0, match.index);
-      const rest = String(match.groups?.["rest"]).trimStart();
-      const value = FLAG_VALUE.exec(rest)?.[0];
-
-      return {
-        flag: String(match.groups?.["flag"]),
-        type: value === undefined ? ("boolean" as const) : ("string" as const),
-        multiple:
-          value !== undefined &&
-          rest.slice(value.length).trimStart().startsWith("..."),
-        optional: before.split(/[[(]/u).length > before.split(/[\])]/u).length,
-      };
-    }
-  );
-
-/** Each option of each usage line. */
-export const OPTIONS = [
-  ...Object.entries(ACTION_CONTRACTS),
-  ...SESSION_ACTIONS.map(
-    (name) => [`session ${name}`, SESSION_CONTRACTS[name]] as const
-  ),
-].flatMap(([action, { arguments: usageLine }]) =>
-  grammarFlags(usageLine).map((option) => ({ ...option, action }))
-);
-
 /** The faults of the option values with a fixed form; an option that the call lacks has none. */
-const valueFaults = (values: HandlerContext["values"]) => {
-  const { host, platform, mode, limit, increment } = values;
-
+const valueFaults = ({
+  host,
+  platform,
+  mode,
+  limit,
+  increment,
+}: OptionValues) => {
   const id =
-    typeof platform === "string" && isPlatformId(platform)
-      ? platform
-      : undefined;
+    platform !== undefined && isPlatformId(platform) ? platform : undefined;
 
   return [
-    typeof host === "string" &&
+    host !== undefined &&
       toPlatform(host) === undefined &&
       `Unknown --host; use ${PLATFORMS.join(", ")}`,
-    typeof platform === "string" && id === undefined && "Unknown --platform",
+    platform !== undefined && id === undefined && "Unknown --platform",
     id !== undefined &&
-      typeof mode === "string" &&
+      mode !== undefined &&
       !SPECS[id].modes.some((entry) => entry.id === mode) &&
       "Unknown --mode for platform",
-    typeof limit === "string" &&
+    limit !== undefined &&
       !/^[1-9]\d*$/u.test(limit) &&
       "--limit must be a positive integer",
-    typeof increment === "string" &&
+    increment !== undefined &&
       !isIncrementId(increment) &&
       "--increment must be an increment ID such as I01",
   ].filter((fault) => fault !== false);
@@ -498,25 +412,27 @@ const valueFaults = (values: HandlerContext["values"]) => {
 /** Reads a whole call against the usage line of its action and collects every fault: those of the arguments in their order, then those of the values, then the missing ones. A `<…>` right after the action name is its one positional, required without `[…]`. A session command takes `--session` for `--session-dir` and no option twice; a tool action also takes `--host`. */
 // oxlint-disable-next-line eslint/complexity -- one branch per kind of argument fault.
 export const readArguments = (
-  {
-    arguments: usageLine,
-    positional,
-  }: Pick<ActionContract, "arguments"> & Pick<SessionContract, "positional">,
-  argv: readonly string[]
+  action: ActionName,
+  argv: readonly string[],
+  { positional }: Pick<SessionContract, "positional"> = {}
 ) => {
-  const isSession = usageLine.startsWith("session ");
-  const own = grammarFlags(usageLine);
+  const isSession = action.startsWith("session ");
+  const own = OPTIONS.filter((option) => option.action === action);
   const accepted = own.map(({ flag }) => flag);
   accepted.push(...(isSession ? [] : ["host"]));
 
-  const slot = /^\S+ \S+ (?<open>\[?)<(?<name>[^>]*)>/u.exec(usageLine)?.groups;
+  const slot = /^\S+ \S+ (?<open>\[?)<(?<name>[^>]*)>/u.exec(
+    USAGE[action]
+  )?.groups;
 
   // A value-less `--edit` adds nothing to the edit field options, so it drops.
   const editFields = argv.some((arg) =>
     EDIT_FIELDS.some(({ flag }) => arg.split("=", 1)[0] === `--${flag}`)
   );
 
-  const values: HandlerContext["values"] = {};
+  const read: Record<string, string | true | readonly string[]> = {};
+  // A faulty option still counts as given, so it is not also reported as required.
+  const given = new Set<string>();
   const args: string[] = [];
   const faults: string[] = [];
   const queue = [...argv];
@@ -587,36 +503,42 @@ export const readArguments = (
     }
 
     if (!accepted.includes(name)) {
-      const owners = OPTIONS.flatMap(({ flag, action }) =>
-        flag === name ? [action] : []
+      const owners = OPTIONS.flatMap((other) =>
+        other.flag === name ? [other.action] : []
       );
 
       faults.push(`--${name} is only for ${alternatives(owners, "and")}`);
       continue;
     }
 
-    if (isSession && Object.hasOwn(values, name)) {
+    if (isSession && given.has(name)) {
       faults.push(`--${name} is repeated`);
     }
 
-    const blank = value?.trim() === "";
+    given.add(name);
 
     if (option.type === "boolean") {
       if (value !== undefined) {
         faults.push(`--${name} takes no value`);
       }
-    } else if (value === undefined || blank) {
-      faults.push(`--${name} requires a ${blank ? "nonempty " : ""}value`);
+
+      read[name] = true;
+    } else if (value === undefined) {
+      faults.push(`--${name} requires a value`);
+    } else if (value.trim() === "") {
+      faults.push(`--${name} requires a nonempty value`);
+    } else {
+      const earlier = read[name];
+
+      read[name] = option.multiple
+        ? [...(typeof earlier === "object" ? earlier : []), value]
+        : value;
     }
-
-    // A faulty option still counts as given, so it is not also reported as required.
-    const read = blank ? true : (value ?? true);
-
-    values[name] =
-      option.multiple && typeof read === "string"
-        ? [...[values[name] ?? []].flat(), read]
-        : read;
   }
+
+  // SAFETY: `OPTIONS` gives each value its form, and `OptionValues` reads the same usage lines.
+  // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- a name read at run time cannot narrow the record.
+  const values = read as OptionValues;
 
   faults.push(...valueFaults(values));
 
@@ -626,7 +548,7 @@ export const readArguments = (
 
   faults.push(
     ...own.flatMap(({ flag, optional }) =>
-      optional || Object.hasOwn(values, flag) ? [] : [`--${flag} is required`]
+      optional || given.has(flag) ? [] : [`--${flag} is required`]
     )
   );
 
@@ -649,25 +571,19 @@ export const parseSessionCommand = (
     );
   }
 
+  const name = `session ${action}` as const;
   const contract: SessionContract = SESSION_CONTRACTS[action];
-  const { values, faults } = readArguments(contract, rest);
+  const { values, faults } = readArguments(name, rest, contract);
 
   if (faults.length > 0) {
-    throw new ToolError(
-      "usage",
-      `${faults.join("; ")}\nUsage: ${contract.arguments}`
-    );
+    throw new ToolError("usage", `${faults.join("; ")}\nUsage: ${USAGE[name]}`);
   }
 
-  const flags = Object.fromEntries(
-    Object.entries(values).map(([name, value]) => [name, String(value)])
-  );
-
-  const { limit, host, platform = "" } = flags;
+  const { limit, host, platform = "" } = values;
 
   return {
     action,
-    flags,
+    values,
     limit: limit === undefined ? undefined : Number(limit),
     host: host === undefined ? undefined : toPlatform(host),
     platform: isPlatformId(platform) ? platform : undefined,
@@ -684,10 +600,12 @@ const recordRow = (
 
 // With a tool name, only the table head and the rows of that tool.
 export const renderCallTable = (tool?: string) => {
-  const usage = (type: string, heading: string, line: string) =>
-    tool === undefined || heading.startsWith(`${tool} `)
-      ? [`| ${type} | ${heading} | \`${escapePipes(line)}\` |`]
-      : [];
+  const usage = (type: string, headings: readonly ActionName[]) =>
+    headings.flatMap((name) =>
+      tool === undefined || name.startsWith(`${tool} `)
+        ? [`| ${type} | ${name} | \`${escapePipes(USAGE[name])}\` |`]
+        : []
+    );
 
   const records = recordSchemas().flatMap((schema) =>
     schema.phased
@@ -700,12 +618,11 @@ export const renderCallTable = (tool?: string) => {
   const table = [
     "| Type | Heading | Arguments |",
     "| --- | --- | --- |",
-    ...Object.entries(ACTION_CONTRACTS).flatMap(([heading, contract]) =>
-      usage("action", heading, contract.arguments)
-    ),
+    ...usage("action", TOOL_ACTIONS),
     ...(tool === undefined ? records : []),
-    ...Object.entries(SESSION_CONTRACTS).flatMap(([action, contract]) =>
-      usage("session", `session ${action}`, contract.arguments)
+    ...usage(
+      "session",
+      SESSION_ACTIONS.map((action) => `session ${action}` as const)
     ),
   ];
 
@@ -713,16 +630,3 @@ export const renderCallTable = (tool?: string) => {
 
   return `${[...(tool === undefined ? ["### call table", "", ...intro] : []), ...table].join("\n")}\n`;
 };
-
-export const GENERATED_MARKER =
-  /<!-- (?<cap1>END )?GENERATED: (?<cap2>[^\s<>]+) -->/gu;
-
-const MARKER_SOURCE = unnamedSource(GENERATED_MARKER);
-
-const HELP_MARKER = new RegExp(
-  `^${MARKER_SOURCE}(?:\\r?\\n|$)|${MARKER_SOURCE}`,
-  "gmu"
-);
-
-export const stripGeneratedMarkers = (markdown: string) =>
-  markdown.replaceAll(HELP_MARKER, "");

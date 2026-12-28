@@ -4,6 +4,7 @@ import { escapeRegExp } from "../../lib/escape-regexp.ts";
 import { toPosixPath } from "../../lib/fs-ext.ts";
 import { sha256 } from "../../lib/hash.ts";
 import { hasText } from "../../lib/json.ts";
+import { stateRel } from "../../lib/session-paths.ts";
 import type { HostStage } from "./stages.ts";
 
 export const LAUNCH_ROLES = [
@@ -20,6 +21,9 @@ export type LaunchRole = (typeof LAUNCH_ROLES)[number];
 
 /** `ad hoc` is a host subagent that got no Dispatch brief; `unknown` is a role that cannot be told. */
 export type DispatchRole = LaunchRole | "ad hoc" | "unknown";
+
+/** The Dispatch role cell of a group: a host group reads `host`, which no launch record names. */
+export type RoleLabel = DispatchRole | "host";
 
 export interface LaunchRecord {
   role: LaunchRole;
@@ -73,7 +77,7 @@ export const sharedRole = <R extends string>(
 
 // NOTE: Every Dispatch brief and review prompt is a Markdown file in one of these state folders.
 const BRIEF_PATH = new RegExp(
-  `\\.state/(?:briefs|reviews)/[^${TOKEN_END}]*\\.md`,
+  `(?:${[stateRel("briefs"), stateRel("reviews")].map(escapeRegExp).join("|")})/[^${TOKEN_END}]*\\.md`,
   "u"
 );
 

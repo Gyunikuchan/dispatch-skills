@@ -271,7 +271,7 @@ export const doctorRun = async ({
     session,
     skillRoot: deps.skillRoot,
     config,
-    level: values["level"],
+    level: values.level,
     host,
     liveness: deps.liveness,
     sandboxSupported: deps.sandboxSupported,
@@ -280,7 +280,7 @@ export const doctorRun = async ({
   const { fold } = read;
 
   const value =
-    values["probe"] === true ? await withProbe(read, deps.probe) : read.report;
+    values.probe === true ? await withProbe(read, deps.probe) : read.report;
 
   return {
     ...(value.reason === undefined

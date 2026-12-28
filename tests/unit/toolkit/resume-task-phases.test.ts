@@ -5,8 +5,10 @@ import { test } from "node:test";
 
 import { planOf } from "../../helpers/artifacts.ts";
 import { defined } from "../../helpers/guards.ts";
+import { callTool } from "../../helpers/session-call.ts";
 import { resumeSession } from "./helpers/resume-session.ts";
 import type { Session } from "./helpers/resume-session.ts";
+import { patchManifest } from "./helpers/session.ts";
 
 const view = (next: string, reason: string, action: string) => ({
   next,
@@ -149,6 +151,81 @@ for (const [name, setup, expected] of phaseRows) {
     assert.deepEqual(await s.resume(), expected);
   });
 }
+
+const refusal = async (s: Session, ...args: string[]) => {
+  const { exit, output } = await callTool(s.f, ["worktree", ...args]);
+
+  assert.equal(exit, 4, JSON.stringify(output));
+
+  return output.reason;
+};
+
+test("resume names the task whose landing stopped before its `done` record, and that landing finishes", async () => {
+  const s = await resumeSession();
+
+  await s.open();
+  await s.launch("T1");
+  await s.finish("T1");
+  await s.launch("T2");
+  await s.finish("T2");
+
+  const land = ["worktree", "land", "T2", "--no-check"];
+
+  const stopped = await callTool(s.f, land, {
+    hook: () => {
+      throw new Error("stopped");
+    },
+  });
+
+  assert.equal(stopped.exit, 2, JSON.stringify(stopped));
+
+  assert.deepEqual(
+    await s.resume(),
+    view("continue", "candidate-ready", "worktree land T2")
+  );
+  assert.equal(
+    await refusal(s, "land", "T1", "--no-check"),
+    "integration-pending"
+  );
+
+  const landed = await callTool(s.f, land);
+
+  assert.equal(landed.exit, 0, JSON.stringify(landed));
+  assert.deepEqual(
+    await s.resume(),
+    view("continue", "candidate-ready", "worktree land T1")
+  );
+});
+
+test("a spec edit after its confirmation resumes with the refusal of the writer brief, then of the landing", async () => {
+  const s = await resumeSession();
+  const spec = path.join(s.f.root, "work.spec.md");
+
+  const unconfirmed = {
+    ...view("inspect", "gate-blocked", "status show"),
+    evidence: "missing-confirmation",
+  };
+
+  patchManifest(s.f.session, { host: "claude" });
+  await s.open();
+  fs.writeFileSync(spec, "another mission");
+  assert.deepEqual(await s.resume(), unconfirmed);
+  assert.equal(await s.guide(), undefined);
+  assert.equal(
+    await refusal(s, "create", "T1", "--brief"),
+    unconfirmed.evidence
+  );
+
+  fs.writeFileSync(spec, "mission");
+  await s.launch("T1");
+  await s.finish("T1");
+  fs.writeFileSync(spec, "another mission");
+  assert.deepEqual(await s.resume(), unconfirmed);
+  assert.equal(
+    await refusal(s, "land", "T1", "--no-check"),
+    unconfirmed.evidence
+  );
+});
 
 test("resume offers the next task until every task has landed, then asks for check run", async () => {
   const s = await resumeSession();

@@ -10,6 +10,9 @@ import type { StructuralLine } from "./markdown-structure.ts";
 import { RISK_LEVELS } from "./types.ts";
 import type { GoverningPin, Risk } from "./types.ts";
 
+/** The summary section that the spec, the plan and the design templates share. */
+export const GLANCE_HEADING = "## At a Glance";
+
 export const RESOLUTION_HEADING = "## Review Findings & Resolutions";
 
 /** The lines of a plan or design outside its review history: what its hash and its citation lint cover. */
@@ -58,6 +61,15 @@ export const linter =
 export const partitionFindings = (found: readonly LintDefect[]) => ({
   defects: found.filter((item) => item.severity === "defect"),
   warnings: found.filter((item) => item.severity === "warning"),
+});
+
+/** The cited requirements that the governing document lacks, and those of its own that nothing cites. */
+export const requirementCoverage = (
+  known: readonly string[],
+  cited: readonly string[]
+) => ({
+  unknown: cited.filter((id) => !known.includes(id)),
+  uncited: known.filter((id) => !cited.includes(id)),
 });
 
 type ProseCode = "section-order";

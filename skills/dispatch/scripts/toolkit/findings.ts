@@ -1,4 +1,3 @@
-import { rejectionState } from "./confirmations.ts";
 import {
   collectFindings,
   identityKey,
@@ -7,7 +6,6 @@ import {
   splitOmitted,
 } from "./domain/finding-identity.ts";
 import { findingUnits } from "./domain/finding-units.ts";
-import { rejectionId } from "./domain/ids.ts";
 import { parseSlotReport } from "./domain/review-reply.ts";
 import {
   findingRulings,
@@ -16,22 +14,16 @@ import {
 } from "./domain/severity.ts";
 import type { ReviewKind, RoundCause, StepBack } from "./domain/types.ts";
 import type { SlotOutcome } from "./fanout/store.ts";
-import { present } from "./narrow.ts";
-import type { LedgerRecord, RecordInput } from "./records.ts";
+import type { LedgerRecord } from "./records.ts";
 import { headOf } from "./review-state.ts";
 import type {
   FindingsValue,
   FinishedRound,
-  RejectionReply,
   RepositoryReport,
   Round,
   RoundFinding,
   RoundMode,
 } from "./review-state.ts";
-
-export type Finalized = FindingsValue & {
-  escalations: RecordInput<"escalation">[];
-};
 
 // SECTION: Replies
 
@@ -41,7 +33,6 @@ export const collectReplies = (
   round: Pick<Round, "round" | "requests">,
   replies: readonly SlotOutcome[]
 ) => {
-  const confirmations: RejectionReply[] = [];
   const warnings: string[] = [];
 
   const drafts = replies.flatMap((reply) => {
@@ -64,29 +55,11 @@ export const collectReplies = (
       ...(parsed.warnings ?? []).map((warning) => `${reply.slot}: ${warning}`)
     );
 
-    for (const confirmation of parsed.confirmations ?? []) {
-      const request = present(
-        round.requests?.find(
-          (candidate) => candidate.requestId === confirmation.requestId
-        ),
-        "rejection request"
-      );
-
-      confirmations.push({
-        ...request,
-        sourceSlot: reply.slot,
-        responder: reply.responder,
-        decision: confirmation.decision,
-        replyRationale: confirmation.rationale,
-      });
-    }
-
     return parsed.findings;
   });
 
   return {
     ...splitOmitted(collectFindings(round.round, drafts)),
-    confirmations,
     warnings,
   };
 };
@@ -191,57 +164,6 @@ interface RoundHistory {
   rulings: readonly LedgerRecord<"ruling">[];
 }
 
-/** An escalation for each MUST rejection that this round leaves without an answer, or disputed again, twice in a row. */
-const rejectionEscalations = (
-  { review, round, earlier, rulings }: RoundHistory,
-  confirmations: RejectionReply[],
-  escalations: readonly LedgerRecord<"escalation">[]
-) =>
-  rejectionState(
-    review,
-    [
-      ...earlier,
-      { metadata: round, findings: { findings: [], confirmations } },
-    ],
-    rulings,
-    escalations
-  ).flatMap(
-    ({
-      state,
-      request: { finding },
-      noResponses,
-      disagreements,
-    }): RecordInput<"escalation">[] => {
-      const disputed =
-        disagreements >= 2 &&
-        confirmations.some(
-          (reply) => reply.finding === finding && reply.decision === "disagree"
-        );
-
-      if (state === "confirmed" || !(noResponses >= 2 || disputed)) {
-        return [];
-      }
-
-      const id = rejectionId(review, finding);
-
-      return [
-        {
-          kind: "escalation",
-          by: "tool",
-          key: `${id}:R${round.round}:g${round.generation}`,
-          data: {
-            id,
-            state: "open",
-            summary:
-              noResponses >= 2
-                ? `An assigned source did not reply to MUST rejection ${finding} in two consecutive past-cap rounds`
-                : `Reviewer disputed MUST rejection ${finding} ${disagreements} consecutive times`,
-          },
-        },
-      ];
-    }
-  );
-
 export interface IntegrationMoves {
   changedSince: Readonly<Record<number, readonly string[]>>;
   owned: readonly (readonly string[])[];
@@ -303,16 +225,15 @@ export const finalizeRound = (
     reported: Omit<ReturnType<typeof collectReplies>, "findings"> & {
       findings: readonly RoundFinding[];
     };
-    escalations: readonly LedgerRecord<"escalation">[];
     /** Set for an integration review, whose head also moves for changes unrelated to a finding. */
     moves: IntegrationMoves | undefined;
     inputs: readonly { startSeq: number; text?: string }[];
     report: RepositoryReport;
     wrapUps: NonNullable<FindingsValue["wrapUps"]>;
   }
-): Finalized => {
+): FindingsValue => {
   const { review, round, kind, earlier, rulings, replies, reported } = input;
-  const { omitted, confirmations, warnings } = reported;
+  const { omitted, warnings } = reported;
   const n = round.round;
 
   const findings = reported.findings.map((finding) =>
@@ -372,8 +293,6 @@ export const finalizeRound = (
     failed: replies.filter((reply) => reply.state === "failed"),
     ...(cause && { cause }),
     ...(stepBack && { stepBack }),
-    confirmations,
-    escalations: rejectionEscalations(input, confirmations, input.escalations),
     ...(Object.keys(input.wrapUps).length > 0 && { wrapUps: input.wrapUps }),
     ...(warnings.length > 0 && { warnings }),
     ...input.report,

@@ -16,6 +16,10 @@ import {
 } from "../../../../skills/dispatch/scripts/lib/fs-ext.ts";
 import { isRecord } from "../../../../skills/dispatch/scripts/lib/json.ts";
 import { isEntry } from "../../../../skills/dispatch/scripts/lib/node-fs-ext.ts";
+import {
+  extractImports,
+  resolveRelative,
+} from "../../../../tests/integration/scan.ts";
 
 const SLOW_TEST_MS = 100;
 const DENSE_FILE_TEST_THRESHOLD = 15;
@@ -219,29 +223,16 @@ export const findCandidates = (files: readonly FileEntry[]) => {
   };
 };
 
-const IMPORT_RE =
-  /(?:\bfrom\s*|\bimport\s*\(\s*|\bimport\s+)['"](?<specifier>[^'"]+)['"]/gu;
-
 const productionImports = (file: string, text: string) => {
-  const found = new Set<string>();
+  const found = extractImports(text).flatMap((specifier) => {
+    const resolved = resolveRelative(file, specifier);
 
-  for (const match of text.matchAll(IMPORT_RE)) {
-    const specifier = match.groups?.["specifier"] ?? "";
+    return resolved === null || /^(?:tests|\.\.)\//u.test(resolved)
+      ? []
+      : [resolved];
+  });
 
-    if (!specifier.startsWith(".")) {
-      continue;
-    }
-
-    const resolved = path.posix.normalize(
-      path.posix.join(path.posix.dirname(toPosixPath(file)), specifier)
-    );
-
-    if (!resolved.startsWith("tests/") && !resolved.startsWith("../")) {
-      found.add(resolved);
-    }
-  }
-
-  return [...found].toSorted();
+  return [...new Set(found)].toSorted();
 };
 
 interface MeasuredRun {

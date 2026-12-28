@@ -150,9 +150,9 @@ export const ledgerQuery = async ({ session, values }: HandlerContext) => {
   const fold = foldLedger(session);
 
   const value = queryLedger(fold, {
-    kind: values["kind"],
-    key: values["key"],
-    since: values["since"],
+    kind: values.kind,
+    key: values.key,
+    since: values.since,
   });
 
   return {

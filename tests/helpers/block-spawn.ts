@@ -5,7 +5,7 @@ import { createRequire, syncBuiltinESMExports } from "node:module";
 
 import { inHermeticWorker } from "../../scripts/test-tiers.ts";
 
-export const BLOCKED_LAUNCHERS = [
+const BLOCKED_LAUNCHERS = [
   "spawn",
   "spawnSync",
   "exec",

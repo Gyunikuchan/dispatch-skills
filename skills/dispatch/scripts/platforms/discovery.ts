@@ -22,7 +22,7 @@ const globMatch = (pattern: string, name: string) => {
 };
 
 /** Sorted descending so the newest version-suffixed dir wins. */
-export const expandCandidate = (candidate: string, fs: DiscoveryFs) => {
+const expandCandidate = (candidate: string, fs: DiscoveryFs) => {
   const parts = candidate.split(/[/\\]/u);
   const joiner = candidate.includes("\\") ? "\\" : "/";
   let prefixes = [parts[0] ?? ""];

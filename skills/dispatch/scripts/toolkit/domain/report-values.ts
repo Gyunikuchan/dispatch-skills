@@ -2,19 +2,37 @@ import { formatCost } from "../../lib/cost.ts";
 import type { Cost, CostRange } from "../../lib/cost.ts";
 import { hasText } from "../../lib/json.ts";
 import type { ResponseCoverage } from "../../lib/usage/store.ts";
-import type {
-  CostValue,
-  CountValue,
-  RatioValue,
-  TextValue,
-} from "./diagnostics-types.ts";
 import { DASH, NA } from "./format.ts";
+
+export type CountValue =
+  | { state: "exact"; value: number }
+  | { state: "lowerBound"; value: number; unmeasured: number }
+  | { state: "unavailable" }
+  | { state: "notApplicable" };
+
+/** A cache cell: a share of its total, `partial` when an unmeasured unit lies inside the total. */
+export type RatioValue =
+  | { state: "exact"; value: number; partial: boolean }
+  | { state: "unavailable" }
+  | { state: "notApplicable" };
+
+export type TextValue =
+  | { state: "value"; value: string }
+  | { state: "unavailable" }
+  | { state: "notApplicable" };
+
+export type CostValue = CostRange | { state: "unavailable" };
 
 export const listText = (values: readonly string[]) => values.join(", ") || NA;
 
 export const UNAVAILABLE_COUNT: CountValue = { state: "unavailable" };
 
 export const NOT_APPLICABLE_COUNT: CountValue = { state: "notApplicable" };
+
+export const countFrom = (value: number, unmeasured: number): CountValue =>
+  unmeasured === 0
+    ? { state: "exact", value }
+    : { state: "lowerBound", value, unmeasured };
 
 export const countOf = (
   unitValues: readonly (number | undefined)[],
@@ -33,9 +51,7 @@ export const countOf = (
   const unmeasured =
     unitValues.length - measuredValues.length + extraUnmeasured;
 
-  return unmeasured === 0
-    ? { state: "exact", value }
-    : { state: "lowerBound", value, unmeasured };
+  return countFrom(value, unmeasured);
 };
 
 /** Reviewer turns over rounds: each round's measured launches are one unit, and each unmeasured launch adds one. */
@@ -52,13 +68,17 @@ export const reviewerCountOf = (
     rounds.reduce((n, round) => n + (round.reviewerTurnsUnmeasured ?? 0), 0)
   );
 
+/** A lower bound counts as its value. */
+export const numberOf = (count: CountValue) =>
+  "value" in count ? count.value : undefined;
+
 // NOTE: Stored totals keep a number only from the exact state, so a lower bound never reaches a stored field.
 export const exactOf = (count: CountValue) =>
   count.state === "exact" ? count.value : undefined;
 
 export const UNAVAILABLE_RATIO: RatioValue = { state: "unavailable" };
 
-export const UNAVAILABLE_TEXT: TextValue = { state: "unavailable" };
+const UNAVAILABLE_TEXT: TextValue = { state: "unavailable" };
 
 export const NOT_APPLICABLE_TEXT: TextValue = { state: "notApplicable" };
 
@@ -84,6 +104,10 @@ export const costValueText = (cost: CostValue) =>
 
 export const midOrNone = (cost: Cost | CostValue | undefined) =>
   cost !== undefined && "low" in cost ? midOf(cost) : undefined;
+
+/** Highest first; one without a cost sorts last. */
+export const byCostValue = (a: { cost: CostValue }, b: { cost: CostValue }) =>
+  (midOrNone(b.cost) ?? -1) - (midOrNone(a.cost) ?? -1);
 
 export const sumCostValues = (values: readonly CostValue[]): CostValue => {
   const priced = values.filter((v) => "low" in v);

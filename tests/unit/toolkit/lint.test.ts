@@ -352,7 +352,7 @@ describe("governing traceability", () => {
 
     assert.deepEqual(result.errors, []);
     assert.deepEqual(
-      result.warnings.filter((item) => item.code === "outside-increment"),
+      result.warnings.filter((item) => item.code === "design-traceability"),
       []
     );
   });
@@ -450,7 +450,7 @@ describe("governing traceability", () => {
     );
 
     assert.deepEqual(
-      paths.warnings.filter((item) => item.code === "outside-increment"),
+      paths.warnings.filter((item) => item.code === "design-traceability"),
       []
     );
 
@@ -563,7 +563,7 @@ describe("governing traceability", () => {
     // Braced graph Paths keep their members in scope: only the stray path warns.
     assert.deepEqual(
       result.warnings
-        .filter((item) => item.code === "outside-increment")
+        .filter((item) => item.code === "design-traceability")
         .map((item) => item.message),
       ["Plan path docs/stray.md is outside increment I01 Paths."]
     );
@@ -647,7 +647,7 @@ describe("governing traceability", () => {
     for (const [parent, increment, code] of [
       ["broken.design.md", "I01", "design-traceability"],
       ["x.design.md", "I09", "design-traceability"],
-      ["gone.design.md", "I01", "outside-increment"],
+      ["gone.design.md", "I01", "governing-missing"],
     ] as const) {
       const result = lintArtifact(
         f.artifact(

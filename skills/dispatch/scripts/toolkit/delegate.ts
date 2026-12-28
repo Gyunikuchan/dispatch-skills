@@ -33,7 +33,7 @@ interface DelegateKeyInput extends Overrides {
 }
 
 /** State key: every input that changes the roster or prompt, so a rerun reuses answers only from the same roster. */
-export const delegateStateKey = (input: DelegateKeyInput) => {
+const delegateStateKey = (input: DelegateKeyInput) => {
   const pins =
     input.pins?.kind === "platforms"
       ? { kind: "platforms", keys: input.pins.keys.toSorted() }
@@ -62,7 +62,7 @@ export const delegateRun = async (ctx: HandlerContext) => {
   });
 
   const fold = foldLedger(session);
-  const explicitLevel = values["level"];
+  const explicitLevel = values.level;
 
   const selected = selectedLevel(fold, explicitLevel);
 
@@ -135,7 +135,7 @@ export const delegateRun = async (ctx: HandlerContext) => {
       {
         dir,
         slots: [...slots.targets, ...slots.reserves],
-        prompt: (slot) => delegatePrompt(question, slot.native),
+        prompt: () => delegatePrompt(question),
         cwd: manifest.repositoryRoot,
         sessionRoot: session,
         validate(raw) {

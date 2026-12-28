@@ -168,6 +168,38 @@ test("Copilot rejects corrupt receipts but retains measured partial tokens and b
   );
 });
 
+test("Copilot skips a sound conversation event, and notes a broken line, one without a type and an unknown usage event", () => {
+  const conversation = {
+    type: "assistant.message",
+    data: { content: 'private text of a "usage" report' },
+  };
+
+  const file = "/home/.copilot/session-state/host/events.jsonl";
+
+  const notesOf = (...raw: string[]) => {
+    const result = readStore(
+      "copilot",
+      query,
+      usageFs({ [file]: [lines(receipt(1)), ...raw].join("\n") })
+    );
+
+    assert.equal(result.rows.length, 1);
+    assert.doesNotMatch(JSON.stringify(result), /private/u);
+
+    return result.notes?.host;
+  };
+
+  assert.equal(notesOf(lines(conversation)), undefined);
+
+  for (const bad of [
+    lines(conversation).slice(0, -5),
+    lines({ data: { type: "assistant.message" } }),
+    lines({ type: "session.usage_checkpoint", data: {} }),
+  ]) {
+    assert.deepEqual(notesOf(bad), { "unparsed lines": 1 }, bad);
+  }
+});
+
 const start = (actor: string, task: string, parent: string) => ({
   type: "subagent.started",
   agentId: actor,

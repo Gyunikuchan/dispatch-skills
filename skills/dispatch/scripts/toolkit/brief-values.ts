@@ -66,20 +66,16 @@ const checkValues = <const Field extends BriefField>(
   return out as BriefValues<Field>;
 };
 
-const payloadSpec = (label: string, fields: readonly BriefField[]) => ({
-  positional: "values",
-  inlineFlag: "json",
-  direct: fields,
-  label,
-});
-
 export const readBriefValues = <const Field extends BriefField>(
   ctx: HandlerContext,
   label: string,
   fields: readonly Field[]
 ) => {
   const payload = readJsonPayload(ctx, {
-    ...payloadSpec(label, fields),
+    positional: "values",
+    inlineFlag: "json",
+    direct: fields,
+    label,
     optional: fields.every(({ optional }) => optional === true),
   });
 

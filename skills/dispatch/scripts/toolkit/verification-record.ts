@@ -307,7 +307,7 @@ const appendedFields = (
   };
 };
 
-export const verificationCarrySource = (
+const verificationCarrySource = (
   fold: Fold,
   { target, spec }: Pick<VerificationInput["data"], "target" | "spec">
 ) =>

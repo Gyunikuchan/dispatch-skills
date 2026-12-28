@@ -95,15 +95,9 @@ export const cliVoice = (
     const { platform } = physical;
     const modes = deps.modes(platform);
 
-    let models: readonly (string | null)[];
-
-    if (physical.model === undefined) {
-      models = [null];
-    } else if (typeof physical.model === "string") {
-      models = [physical.model];
-    } else {
-      models = physical.model;
-    }
+    const models: readonly (string | null)[] = physical.models.length
+      ? physical.models
+      : [null];
 
     // The first failure of a model keeps its place, so the record holds the cascade order.
     const noteFailure = (
@@ -154,21 +148,16 @@ export const cliVoice = (
 
       const failing = isSlotSkipClass(exhausted) && allDead === true;
 
-      // A reset goes only over a failure since the latest reset, so healthy slots write no files.
       if (
         round === undefined ||
-        (exhausted !== undefined && allDead === undefined) ||
-        (!failing && !deadRounds.length)
+        (exhausted !== undefined && allDead === undefined)
       ) {
         return;
       }
 
       health.settleDeadCli(
         deadKey,
-        failing
-          ? { kind: "round-failure", ...round, cls: exhausted }
-          : { kind: "round-reset", ...round, reason: "settled" },
-        deps.clock()
+        failing ? { ...round, cls: exhausted } : null
       );
     };
 
@@ -248,11 +237,7 @@ export const cliVoice = (
     // Each settled attempt group counts once: empty-output extends the streak, any other outcome resets it.
     const settleAttempt = (model: string | null, emptyOutput: boolean) => {
       if (round === undefined) {
-        health.settleEmptyOutput(
-          { platform, model },
-          emptyOutput,
-          deps.clock()
-        );
+        health.settleEmptyOutput({ platform, model }, emptyOutput);
       }
     };
 
@@ -368,7 +353,6 @@ export const cliVoice = (
       try {
         fs.copyFileSync(logPath, `${logPath}.no-report`);
       } catch {
-        void 0;
         // The log copy is evidence only; the resume proceeds without it.
       }
 

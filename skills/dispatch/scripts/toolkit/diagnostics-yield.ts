@@ -149,7 +149,9 @@ export const reviewYieldFacts = (
             rowOf({
               kind: native ? "native" : "platform",
               platform: actor.platform,
-              model: served?.model ?? recordedModel(actor.model),
+              model:
+                served?.model ??
+                recordedModel(responder ? responder.model : target?.models[0]),
               effort: served
                 ? (served.effort ?? null)
                 : (responder?.effort ?? null),

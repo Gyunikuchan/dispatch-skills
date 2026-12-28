@@ -5,6 +5,7 @@ import { nodeErrorCode } from "../../../skills/dispatch/scripts/lib/fs-ext.ts";
 import { ToolError } from "../../../skills/dispatch/scripts/lib/tool-error.ts";
 import { testedTree } from "../../../skills/dispatch/scripts/toolkit/evidence.ts";
 import {
+  commitOf,
   git,
   gitOk,
   gitPaths,
@@ -417,6 +418,25 @@ describe("Git spawn failure", () => {
   });
 });
 
+const optionalLocks = async (args: string[], env?: NodeJS.ProcessEnv) => {
+  const f = scripted("linux", [ok("")]);
+
+  await git(f.deps, CWD, args, env);
+
+  return f.calls[0]?.env;
+};
+
+test("a read takes no optional lock on any OS, and a write keeps Git's own locks", async () => {
+  assert.deepEqual(await optionalLocks(["status"]), {
+    GIT_OPTIONAL_LOCKS: "0",
+  });
+  assert.deepEqual(await optionalLocks(["diff"], { GIT_INDEX_FILE: "x" }), {
+    GIT_OPTIONAL_LOCKS: "0",
+    GIT_INDEX_FILE: "x",
+  });
+  assert.equal(await optionalLocks(["commit"]), undefined);
+});
+
 describe("Git questions that exit 1 for no", () => {
   const no = { exit: 1, stdout: "", stderr: "" };
 
@@ -432,9 +452,31 @@ describe("Git questions that exit 1 for no", () => {
     for (const question of [
       headBranch(killed, CWD),
       refCommit(killed, CWD, "refs/x"),
+      commitOf(killed, CWD, "topic"),
       isAncestor(killed, CWD, "a", "b"),
     ]) {
       assert.match(await fault(question), /Git exited SIGKILL/u);
+    }
+  });
+
+  test("a typed name reaches Git behind the option end and means a commit only when Git prints one", async () => {
+    const id = "a".repeat(40);
+
+    const cases = [
+      { result: ok(`${id}\n`), commit: id },
+      { result: no, commit: undefined },
+      { label: "HEAD@{99}", result: { ...no, exit: 128 }, commit: undefined },
+      { label: "^HEAD", result: ok(`^${id}\n`), commit: undefined },
+    ];
+
+    for (const { result, commit, label = "-topic" } of cases) {
+      const f = scripted("linux", [result]);
+
+      assert.equal(await commitOf(f.deps, CWD, label), commit, label);
+      assert.deepEqual(f.calls[0]?.argv.slice(-2), [
+        "--end-of-options",
+        `${label}^{commit}`,
+      ]);
     }
   });
 

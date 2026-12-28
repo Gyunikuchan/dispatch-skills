@@ -52,12 +52,14 @@ const waitWithin = async <T>(clock: Clock, promise: Promise<T>, ms: number) => {
 /** Why Dispatch stopped a launch that had not ended. */
 export type Stop =
   | { by: "deadline" }
+  /** Its output exceeded the cap. */
+  | { by: "cap" }
   | { by: "idle"; silentMs: number }
   /** `early`: at the time that the caller armed, not at the lead time before the deadline. */
   | { by: "wrap-up"; sessionId: string; early: boolean };
 
 interface OwnedOptions {
-  io: Parameters<ProcessPort["start"]>[1];
+  io: Omit<Parameters<ProcessPort["start"]>[1], "onCap">;
   timeoutMs: number;
   /** POSIX time from SIGTERM to SIGKILL; 0 sends SIGKILL at once. */
   graceMs: number;
@@ -74,8 +76,8 @@ interface Teardown {
 
 export interface Settled {
   result: ProcessResult;
-  /** Absent when the process ended by itself. */
-  stop?: Stop | undefined;
+  /** Absent when the process ended by itself or when its output passed the cap, which `result.truncated` tells. */
+  stop?: Exclude<Stop, { by: "cap" }>;
   /** Present when the exit of the whole tree was checked, or when the exit of a stopped process was not confirmed. */
   teardown?: Teardown;
 }
@@ -87,7 +89,20 @@ export const startOwned = (
 ) => {
   const { process, clock, os } = ports;
   const windows = os === "win32";
-  const { pid, done, release } = process.start(launch, io);
+
+  const startedAt = clock.now();
+
+  const { pid, done, release } = process.start(launch, {
+    ...io,
+    onCap: () => {
+      try {
+        stop({ by: "cap" });
+      } catch {
+        /* the deadline still kills a launch whose stop failed */
+      }
+    },
+  });
+
   let stopped: Stop | undefined;
   let exited = false;
   let killer: Promise<ProcessResult> | null = null;
@@ -189,10 +204,10 @@ export const startOwned = (
         exit: null,
         stdout: "",
         stderrTail: "",
-        durationMs: timeoutMs + KILL_ESCALATION_MS,
-        truncated: false,
+        durationMs: Math.round(clock.now() - startedAt),
+        truncated: stopped?.by === "cap",
       },
-      stop: stopped,
+      ...(stopped && stopped.by !== "cap" && { stop: stopped }),
     };
 
     const notExited = `owned process tree ${pid} exit was not confirmed within ${budgetMs} ms`;

@@ -9,7 +9,9 @@ import {
   failureReasonEvidence,
   parseBlockedReply,
 } from "./domain/blocker.ts";
+import type { OptionOf } from "./domain/tool-actions.ts";
 import type { CliDeps, HandlerContext, NativeFailure } from "./handler.ts";
+import { present } from "./narrow.ts";
 import type { EditInput } from "./records.ts";
 
 interface PayloadInput {
@@ -21,15 +23,11 @@ interface PayloadInput {
 export const readNativeFailures = (
   ctx: Pick<PayloadInput, "values">
 ): NativeFailure[] =>
-  [ctx.values["native-failed"] ?? []].flat().map((entry) => {
+  (ctx.values["native-failed"] ?? []).map((entry) => {
     const usage = new ToolError(
       "invalid-input",
       "--native-failed must be <attempt>=<reason>"
     );
-
-    if (typeof entry !== "string") {
-      throw usage;
-    }
 
     const separator = entry.indexOf("=");
     const attempt = entry.slice(0, separator).trim();
@@ -50,7 +48,7 @@ export const readNativeFailures = (
   });
 
 export interface DirectFieldSpec {
-  readonly flag: string;
+  readonly flag: OptionOf<string>;
   readonly key: string;
   readonly optional?: true;
   /** A comma-separated value reads as a list. */
@@ -69,8 +67,8 @@ export const EDIT_FIELDS: readonly (DirectFieldSpec & {
 
 interface TextPayloadSpec {
   readonly positional?: string;
-  readonly fileFlag?: string;
-  readonly inlineFlag?: string;
+  readonly fileFlag?: OptionOf<string>;
+  readonly inlineFlag?: OptionOf<string>;
   readonly label: string;
 }
 
@@ -100,10 +98,6 @@ const readFileOrStdin = (
   unreadableHint?: string
 ) => {
   if (source === "-") {
-    if (!ctx.deps.readStdin) {
-      throw new ToolError("invalid-input", `Cannot read ${label} from stdin`);
-    }
-
     try {
       return { text: stripBom(ctx.deps.readStdin()), origin: "stdin" };
     } catch {
@@ -204,13 +198,11 @@ const resolveSource = (ctx: PayloadInput, spec: JsonPayloadSpec): RawSource => {
 
     const out: DirectValues = {};
 
-    for (const entry of presentDirect) {
-      const value = String(ctx.values[entry.flag]);
+    for (const { flag, key, list } of presentDirect) {
+      const value = present(ctx.values[flag], `--${flag}`);
 
-      out[entry.key] =
-        entry.list === true
-          ? value.split(",").map((item) => item.trim())
-          : value;
+      out[key] =
+        list === true ? value.split(",").map((item) => item.trim()) : value;
     }
 
     return { kind: "direct", value: out };
@@ -219,14 +211,14 @@ const resolveSource = (ctx: PayloadInput, spec: JsonPayloadSpec): RawSource => {
   if (inlineVal !== undefined) {
     return {
       kind: "inline",
-      text: stripBom(String(inlineVal)),
+      text: stripBom(inlineVal),
       origin: `--${spec.inlineFlag}`,
     };
   }
 
   const loaded = readFileOrStdin(
     ctx,
-    String(posArg ?? fileVal),
+    present(posArg ?? fileVal, spec.label),
     spec.label,
     spec.unreadableHint
   );

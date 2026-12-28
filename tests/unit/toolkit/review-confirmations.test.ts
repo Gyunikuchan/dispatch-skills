@@ -4,7 +4,6 @@ import path from "node:path";
 import { test } from "node:test";
 
 import { foldLedger } from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
-import { createReviewCache } from "../../../skills/dispatch/scripts/toolkit/review-round-view.ts";
 import {
   both,
   defined,
@@ -18,7 +17,6 @@ import {
   text,
   withFields,
 } from "../../helpers/guards.ts";
-import type { JsonObject } from "../../helpers/guards.ts";
 import { scriptDelegate, failReply } from "../../helpers/reporting-delegate.ts";
 import {
   CLEAN,
@@ -31,7 +29,8 @@ import {
   patchConfig,
 } from "../../helpers/review-fixture.ts";
 import type { ReviewFixture } from "../../helpers/review-fixture.ts";
-import { roundBudget } from "./helpers/review-rounds.ts";
+import { slotPath } from "../../helpers/review-round.ts";
+import { rejectionStates, roundBudget } from "./helpers/review-rounds.ts";
 import {
   PLAN_REVIEW,
   openCeiling,
@@ -87,13 +86,7 @@ test("confirmation-only: a plan rejection asks the source slot alone, with a foc
   assert.deepEqual(reserveSlotIds(round), ["copilot[0]"]);
   assert.deepEqual(delegateSlots(f), ["agy"]);
   assert.equal(round.requests.length, 1);
-  assert.equal(
-    narrow(
-      f.read(2, "findings.json"),
-      withFields({ confirmations: listOf(jsonObject) })
-    ).confirmations.length,
-    1
-  );
+  assert.deepEqual(rejectionStates(f, PLAN_REVIEW), ["confirmed"]);
   const { prompt } = defined(reads[0]);
 
   for (const expected of [
@@ -265,6 +258,44 @@ test("confirmation-only: a round after a confirmation-only round takes its targe
   assert.deepEqual(targetSlotIds(round), ["claude[0]", "agy[0]"]);
 });
 
+test("confirmation-only: an accepted MUST that a confirmation-only round reports keeps every target in the next round", async () => {
+  const f = await fixture();
+
+  seedCompletedRound(f, 1, []);
+  rewriteRound(f, 1, (metadata) => {
+    metadata["cap"] = 3;
+  });
+
+  const first = narrow(
+    f.read(1, "round.json"),
+    both(jsonObject, withFields({ target: text }))
+  );
+
+  seedConfirmationRound(
+    f,
+    2,
+    { ...first, generation: 1, mode: "confirmation" },
+    [seededFinding("R2-F001", "MUST")]
+  );
+  await f.add("ruling", {
+    subject: `review:${PLAN_REVIEW}:R2-F001`,
+    ruling: "accepted",
+    fix: "proposed",
+    rationale: "Resolution",
+  });
+  scriptDelegate(f, () => CLEAN);
+  fs.appendFileSync(f.plan, "\n## Later\nChanged.\n");
+  const third = await f.call();
+  assert.equal(third.exit, 0, JSON.stringify(third));
+
+  const round = narrow(
+    f.read(3, "round.json"),
+    withFields({ roster: listOf(withFields({ slot: text, reserve: flag })) })
+  );
+
+  assert.deepEqual(targetSlotIds(round), ["claude[0]", "agy[0]"]);
+});
+
 test("confirmation-only: a granted repository rerun after a confirmation-only round reruns every substantive slot", async () => {
   const f = await fixture();
 
@@ -354,26 +385,20 @@ test("confirmation-only: a failed source slot falls back to a reserve, which con
   assert.deepEqual(delegateSlots(f), ["agy", "copilot"]);
   assert.match(defined(reads[0]).prompt, /\(confirmation-only\)/u);
 
-  const [confirmation] = narrow(
-    f.read(2, "findings.json"),
-    withFields({
-      confirmations: listOf(
-        withFields({
-          sourceSlot: text,
-          responder: withFields({ slot: text }),
-        })
-      ),
-    })
-  ).confirmations;
-
-  assert.equal(defined(confirmation).sourceSlot, "agy[0]");
-  assert.equal(defined(confirmation).responder.slot, "copilot[0]");
+  assert.equal(
+    readJson(
+      slotPath(path.join(f.directory, "round-2"), "agy[0]"),
+      withFields({ responder: withFields({ slot: text }) })
+    ).responder.slot,
+    "copilot[0]"
+  );
+  assert.deepEqual(rejectionStates(f, PLAN_REVIEW), ["confirmed"]);
   assert.equal(roundBudget(f, PLAN_REVIEW).state, "optional");
 });
 
 // SECTION: Rejection confirmations
 
-test("a cached rejection state follows a round that is written without a ledger record", async () => {
+test("the reply of a confirming round counts its own confirmations", async () => {
   const f = await fixture();
 
   await rejectedMustRound(f, f.plan, "plan");
@@ -383,22 +408,14 @@ test("a cached rejection state follows a round that is written without a ledger 
 
   assert.equal(second.exit, 0, JSON.stringify(second.output));
 
-  const file = path.join(f.directory, "round-2", "findings.json");
-  const saved = fs.readFileSync(file, "utf-8");
-
-  fs.rmSync(file);
-
-  const cache = createReviewCache(f.session, PLAN_REVIEW);
-  const states = () => cache.rejections().map(({ state }) => state);
-
-  assert.deepEqual(states(), ["pending"]);
-  cache.writeRound(() => {
-    fs.writeFileSync(file, saved);
-  });
-  assert.deepEqual(states(), ["confirmed"]);
+  assert.equal(
+    narrow(second.value, withFields({ budget: withFields({ state: text }) }))
+      .budget.state,
+    "optional"
+  );
 });
 
-test("a saved confirmation counts only while it matches its request, ruling, reviewed text and slot reply", async () => {
+test("a rejection stays confirmed only while the saved slot report answers its request", async () => {
   const f = await fixture();
 
   await rejectedMustRound(f, f.plan, "plan");
@@ -408,46 +425,28 @@ test("a saved confirmation counts only while it matches its request, ruling, rev
 
   assert.equal(second.exit, 0, JSON.stringify(second.output));
 
-  const file = path.join(f.directory, "round-2", "findings.json");
+  const file = slotPath(path.join(f.directory, "round-2"), "agy[0]");
+  const saved = readJson(file, both(jsonObject, withFields({ text })));
 
-  const saved = readJson(
-    file,
-    both(jsonObject, withFields({ confirmations: listOf(jsonObject) }))
-  );
+  const statesWith = (reply: string) => {
+    fs.writeFileSync(file, JSON.stringify({ ...saved, text: reply }));
 
-  const stateWith = (change: JsonObject) => {
-    fs.writeFileSync(
-      file,
-      JSON.stringify({
-        ...saved,
-        confirmations: saved.confirmations.map((reply) => ({
-          ...reply,
-          ...change,
-        })),
-      })
-    );
-
-    return createReviewCache(f.session, PLAN_REVIEW)
-      .rejections()
-      .map(({ state }) => state);
+    return rejectionStates(f, PLAN_REVIEW);
   };
 
-  assert.deepEqual(stateWith({}), ["confirmed"]);
+  assert.deepEqual(statesWith(saved.text), ["confirmed"]);
 
-  for (const change of [
-    { requestId: "f".repeat(64) },
-    { review: "plan-other.plan" },
-    { finding: "R1-F002" },
-    { rulingSeq: 1 },
-    { target: "sha256:other" },
-    { spec: { path: "other.spec.md", hash: "sha256:other" } },
-    { sourceSlot: "claude[0]" },
-    { responder: null },
-    { decision: "disagree" },
-    { replyRationale: "Never said" },
+  for (const reply of [
+    confirmReply(["R1-F001"], "disagree"),
+    confirmReply(["R1-F002"]),
+    CLEAN,
+    "no report",
   ]) {
-    assert.deepEqual(stateWith(change), ["pending"], JSON.stringify(change));
+    assert.deepEqual(statesWith(reply), ["pending"], reply);
   }
+
+  fs.rmSync(file);
+  assert.deepEqual(rejectionStates(f, PLAN_REVIEW), ["pending"]);
 });
 
 test("a duplicate ruling after a rejection keeps its confirmation pending for every source", async () => {
@@ -467,19 +466,20 @@ test("a duplicate ruling after a rejection keeps its confirmation pending for ev
     ruling: "duplicate",
     rationale: "Same original claim; confirmation remains pending",
   });
+  const launched = f.launches.length;
+
   answerConfirmation(f);
   const second = await f.call();
 
   assert.equal(second.exit, 0);
   assert.deepEqual(
-    narrow(
-      f.read(2, "findings.json"),
-      withFields({ confirmations: listOf(withFields({ sourceSlot: text })) })
-    )
-      .confirmations.map(({ sourceSlot }) => sourceSlot)
+    f.launches
+      .slice(launched)
+      .map(({ platform }) => platform)
       .toSorted(),
-    ["agy[0]", "claude[0]"]
+    ["agy", "claude"]
   );
+  assert.deepEqual(rejectionStates(f, PLAN_REVIEW), ["confirmed"]);
   assert.equal(roundBudget(f, PLAN_REVIEW).state, "optional");
 });
 

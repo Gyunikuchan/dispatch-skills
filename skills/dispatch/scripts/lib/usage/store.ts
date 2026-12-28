@@ -176,6 +176,20 @@ export interface HostUsageFs {
   readDb: <T>(file: string, use: (db: DatabaseSync) => T) => T;
 }
 
+/** What the tool of a result does, in words that no platform owns. */
+export const TOOL_LABELS = [
+  "shell",
+  "file reads",
+  "file edits",
+  "searches",
+  "web",
+  "skills",
+  "task tracking",
+  "user questions",
+] as const;
+
+export type ToolLabel = (typeof TOOL_LABELS)[number];
+
 /** What brought text into a session. `skill` and `target` are text of the record, so a cause stays in memory and a stored fact names only what Dispatch itself ships. */
 export interface ContextCause {
   kind: "tool-result" | "agent-reply" | "user-message" | "other";
@@ -183,8 +197,8 @@ export interface ContextCause {
   skill?: string;
   /** The shell command that ran, or the path of the file read. */
   target?: string;
-  /** The name of the tool whose result it is. */
-  tool?: string;
+  /** The kind of tool whose result it is; absent for another tool. */
+  tool?: ToolLabel;
   /** The length of its text, which weighs its share of the new context. */
   textLength: number;
 }

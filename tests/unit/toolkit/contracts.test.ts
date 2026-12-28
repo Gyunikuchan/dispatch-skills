@@ -3,14 +3,13 @@ import path from "node:path";
 import { describe, test } from "node:test";
 
 import {
-  actionContract,
-  CALL_TABLE_MAX_BYTES,
-  OPTIONS,
   renderCallTable,
   readArguments,
   SESSION_ACTIONS,
   TOOL_ACTIONS,
 } from "../../../skills/dispatch/scripts/toolkit/contracts.ts";
+import { OPTIONS } from "../../../skills/dispatch/scripts/toolkit/domain/tool-actions.ts";
+import type { ToolAction } from "../../../skills/dispatch/scripts/toolkit/domain/tool-actions.ts";
 import { recordSchemas } from "../../../skills/dispatch/scripts/toolkit/records.ts";
 import { entryLine } from "../../helpers/entry-call.ts";
 import { defined } from "../../helpers/guards.ts";
@@ -27,21 +26,12 @@ const AGENT_APPENDED = [
 ];
 
 describe("contracts and help call table", () => {
-  test("the call table lists only the phases an agent appends with ledger append", () => {
-    const phased = renderCallTable()
-      .split(/\r?\n/u)
-      .filter((line) => /^\| record \| \w+ \(/u.test(line))
-      .map((line) => line.split("|")[2]?.trim());
-
-    assert.deepEqual(phased, AGENT_APPENDED);
-  });
-
   test("help call table prints a row for each action, record kind and session command within the byte limit, without the skill files", async () => {
     const rendered = renderCallTable();
     const bytes = Buffer.byteLength(rendered, "utf-8");
     assert.ok(
-      bytes <= CALL_TABLE_MAX_BYTES,
-      `renderCallTable() is ${bytes} bytes (limit ${CALL_TABLE_MAX_BYTES})`
+      bytes <= 12_288,
+      `renderCallTable() is ${bytes} bytes (limit 12288)`
     );
 
     const rows = rendered
@@ -69,9 +59,8 @@ describe("contracts and help call table", () => {
   });
 });
 
-const positionalFaults = (action: string) =>
-  readArguments(defined(actionContract(action)), ["T1", "--session", "s"])
-    .faults;
+const positionalFaults = (action: ToolAction) =>
+  readArguments(action, ["T1", "--session", "s"]).faults;
 
 test("an action whose grammar names no positional refuses one, and another takes its own", () => {
   assert.deepEqual(positionalFaults("worktree deliver"), [
@@ -83,11 +72,7 @@ test("an action whose grammar names no positional refuses one, and another takes
 });
 
 const continueFaults = (...args: string[]) =>
-  readArguments(defined(actionContract("worktree continue")), [
-    ...args,
-    "--session",
-    "s",
-  ]).faults;
+  readArguments("worktree continue", [...args, "--session", "s"]).faults;
 
 test("a required positional is named from the usage line, and each one above the first is unexpected", () => {
   assert.deepEqual(continueFaults(), ["<task> is required"]);

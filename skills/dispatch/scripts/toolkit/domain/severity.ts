@@ -167,6 +167,22 @@ export const findingRulings = <Row extends LedgerRow>(
   );
 };
 
+/** The rounds that hold findings without a ruling, with the IDs of those findings. */
+export const unruledFindings = <
+  Round extends { findings: { findings: readonly { id: string }[] } },
+>(
+  rounds: readonly Round[],
+  rulings: readonly LedgerRow[],
+  review: string
+) =>
+  rounds.flatMap((round) => {
+    const ids = round.findings.findings.flatMap(({ id }) =>
+      findingRulings(rulings, review, id).length ? [] : [id]
+    );
+
+    return ids.length ? [{ round, ids }] : [];
+  });
+
 export const latestRuling = <Row extends LedgerRow>(
   rows: readonly Row[],
   review: string,

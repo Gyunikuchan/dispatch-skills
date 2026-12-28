@@ -19,12 +19,12 @@ import type {
 } from "../../lib/usage/counters.ts";
 import { MAX_RESPONSE_AGENTS } from "../../lib/usage/folds.ts";
 import type { CoverageReason } from "../../lib/usage/launch-usage.ts";
+import { hasUsageTokens } from "../../lib/usage/read.ts";
+import { agentIdOf, delegateKindOf, isDelegateChild } from "./agent-ids.ts";
 import { defined, opt } from "./defined.ts";
-import { DELEGATE_CHILD_PREFIX, DELEGATE_PREFIX } from "./diagnostic-events.ts";
 import type { InvocationFacts, RunFacts } from "./diagnostics-facts.ts";
-import type { RatioValue, RoleLabel } from "./diagnostics-types.ts";
 import { sharedRole } from "./dispatch-role.ts";
-import type { DispatchRole } from "./dispatch-role.ts";
+import type { DispatchRole, RoleLabel } from "./dispatch-role.ts";
 import { DASH, NA } from "./format.ts";
 import type { HostUsageRow } from "./host-usage.ts";
 import {
@@ -41,6 +41,7 @@ import {
   exactOf,
   midOrNone,
 } from "./report-values.ts";
+import type { RatioValue } from "./report-values.ts";
 import { STAGE_ORDER, followUpAt } from "./stages.ts";
 import { billedTokens, cacheReadsOf } from "./usage-math.ts";
 import type { UsageSample } from "./usage-math.ts";
@@ -73,12 +74,6 @@ export const usageCountsOf = (
   };
 };
 
-const hasAnyToken = (u: DiagnosticModelUsage) =>
-  u.input > 0 ||
-  u.output > 0 ||
-  (u.cacheWrite ?? 0) > 0 ||
-  (u.reasoning ?? 0) > 0;
-
 const cacheMissing = (
   units: readonly {
     usage?: DiagnosticModelUsage | undefined;
@@ -89,7 +84,8 @@ const cacheMissing = (
   scopePartial ||
   unrecordedOf(units) > 0 ||
   units.some(
-    (u) => !u.usage || (u.usage.cacheRead === undefined && hasAnyToken(u.usage))
+    (u) =>
+      !u.usage || (u.usage.cacheRead === undefined && hasUsageTokens(u.usage))
   );
 
 const cacheReporting = (
@@ -122,7 +118,6 @@ export const cacheHitOf = (
 // Cost units: one host row, one `model#effort` entry of a launched CLI invocation, or one invocation without usage. Rollups sum unit costs.
 export interface Unit {
   platform: string;
-  phase?: string;
   /** The ordinal of the follow-up after delivery that the unit falls in. */
   followUp?: number;
   stage: string;
@@ -157,14 +152,11 @@ export const unitSamples = (units: readonly Unit[]): UsageSample[] =>
   );
 
 interface TurnRow {
-  platform: string;
   stage: string;
   followUp?: number;
   role: string;
   dispatchRole?: DispatchRole;
   usage?: DiagnosticModelUsage;
-  cost: Cost | undefined;
-  limited?: boolean;
   unrecorded?: object;
 }
 
@@ -262,13 +254,7 @@ const invocationUnits = (
       ...opt("coverage", i.coverage),
       ...opt("usageSource", i.usageSource),
       ...opt("unrecorded", unrecorded),
-      cost: priceUnit(
-        pricer,
-        configured ? model.slice(model.lastIndexOf("/") + 1) : model,
-        cleanPart,
-        i.platform,
-        onDate
-      ),
+      cost: priceUnit(pricer, model, cleanPart, i.platform, onDate),
     };
   };
 
@@ -317,7 +303,6 @@ const hostUnitOf = (
   runNumber: number
 ): Unit => ({
   platform,
-  ...opt("phase", h.phase),
   ...opt("followUp", h.followUp),
   stage: h.stage,
   role: h.role,
@@ -349,14 +334,11 @@ export const agentLabelsOf = (run: RunFacts) => {
   const unlabelled = new Set<string>();
 
   const numbered = (agent: string) => {
-    const prefix = agent.startsWith(DELEGATE_CHILD_PREFIX)
-      ? DELEGATE_CHILD_PREFIX
-      : DELEGATE_PREFIX;
+    const kind = delegateKindOf(agent);
+    const ordinal = (ordinals.get(kind) ?? 0) + 1;
+    ordinals.set(kind, ordinal);
 
-    const ordinal = (ordinals.get(prefix) ?? 0) + 1;
-    ordinals.set(prefix, ordinal);
-
-    return `${prefix}${ordinal}`;
+    return agentIdOf(kind, ordinal);
   };
 
   const label = (
@@ -399,7 +381,7 @@ const followUpOfLaunch = (run: RunFacts, { startMs }: InvocationFacts) =>
         startMs
       );
 
-export const unitsOf = (
+const unitsOf = (
   run: RunFacts,
   pricer: Pricer | undefined,
   runNumber: number
@@ -414,7 +396,7 @@ export const unitsOf = (
 
   const delegateUnits = run.invocations.filter(couldSpend).flatMap((launch) => {
     const agent = launch.responses?.find(
-      (r) => hasText(r.agent) && !r.agent.startsWith(DELEGATE_CHILD_PREFIX)
+      (r) => hasText(r.agent) && !isDelegateChild(r.agent)
     )?.agent;
 
     const label = agent === undefined ? undefined : labels.get(agent);
@@ -426,7 +408,6 @@ export const unitsOf = (
       run.startedAt
     ).map((unit) => ({
       ...unit,
-      phase: launch.phase,
       ...opt("followUp", followUpOfLaunch(run, launch)),
       launch,
       run: runNumber,
@@ -455,13 +436,11 @@ export const pricedRunsOf = (
 
 export const turnRowsOf = (run: RunFacts, units: readonly Unit[]) => {
   const out: TurnRow[] = units.map((u) => ({
-    platform: u.platform,
     stage: u.stage,
     ...opt("followUp", u.followUp),
     role: u.role,
     ...opt("dispatchRole", u.dispatchRole),
     ...(u.usage && { usage: u.usage }),
-    cost: u.cost,
     ...opt("unrecorded", u.unrecorded),
   }));
 
@@ -492,12 +471,10 @@ export const turnRowsOf = (run: RunFacts, units: readonly Unit[]) => {
         r.coverage === "complete" || limited ? r.observed : undefined;
 
       out.push({
-        platform: i.platform,
         stage,
         ...opt("followUp", followUp),
         role: "subagent",
         dispatchRole: r.dispatchRole ?? "unknown",
-        cost: undefined,
         usage: {
           input: 0,
           output: 0,
@@ -505,7 +482,6 @@ export const turnRowsOf = (run: RunFacts, units: readonly Unit[]) => {
           ...opt("toolCalls", turns === undefined ? undefined : r.toolCalls),
           ...opt("toolTurns", turns === undefined ? undefined : r.toolTurns),
         },
-        ...(limited && { limited: true }),
       });
     }
   }

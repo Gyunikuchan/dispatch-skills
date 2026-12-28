@@ -75,6 +75,12 @@ export const withHunks = <T extends { path: string }>(
 ) => {
   const groups = patchFiles(patch);
 
+  if (groups.length !== rows.length) {
+    throw new Error(
+      `The patch holds ${groups.length} files and the list ${rows.length}`
+    );
+  }
+
   return rows.map((row, index) => ({ ...row, hunks: groups[index] ?? [] }));
 };
 

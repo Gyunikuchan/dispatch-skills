@@ -1,5 +1,7 @@
 import { foldLedger } from "../../../../skills/dispatch/scripts/toolkit/ledger.ts";
 import { admission } from "../../../../skills/dispatch/scripts/toolkit/review-admission.ts";
+import { createReviewCache } from "../../../../skills/dispatch/scripts/toolkit/review-round-view.ts";
+import { gitId } from "../../../helpers/git-id.ts";
 import {
   flag,
   jsonObject,
@@ -72,6 +74,11 @@ export const readFindings = (f: ReviewFixture, round: number) =>
 export const roundBudget = (f: { session: string }, review: string) =>
   admission(f.session, foldLedger(f.session), review).budget;
 
+export const rejectionStates = (f: { session: string }, review: string) =>
+  createReviewCache(f.session, review)
+    .rejections()
+    .map(({ state }) => state);
+
 export const targetSlots = (metadata: {
   roster: { slot: string; reserve: boolean }[];
 }) => metadata.roster.filter((slot) => !slot.reserve).map((slot) => slot.slot);
@@ -90,7 +97,8 @@ export const rangeGit = (
     if (argv[1] === "rev-parse") {
       return {
         exit: 0,
-        stdout: argv.at(-1) === "feature^{commit}" ? state.feature : "main-id",
+        stdout:
+          argv.at(-1) === "feature^{commit}" ? state.feature : gitId("main-id"),
         stderr: "",
       };
     }

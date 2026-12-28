@@ -50,6 +50,7 @@ const world = (
   const launches: (readonly string[])[] = [];
   const kills: string[] = [];
   const logPaths: (string | undefined)[] = [];
+  let cap: (() => void) | undefined;
   const killerReleases: true[] = [];
 
   const kill = (how: string) => {
@@ -66,6 +67,9 @@ const world = (
     logPaths,
     killerReleases,
     exit: child.resolve,
+    cap: () => {
+      cap?.();
+    },
     ports: {
       os,
       env: {},
@@ -73,7 +77,7 @@ const world = (
       process: {
         start: (
           { argv }: { argv: readonly string[] },
-          io: { logPath?: string }
+          io: { logPath?: string; onCap?: () => void }
         ) => {
           logPaths.push(io.logPath);
 
@@ -93,6 +97,7 @@ const world = (
           }
 
           launches.push(argv);
+          cap = io.onCap;
 
           return {
             pid: over.pid ?? 50,
@@ -143,6 +148,8 @@ const scenarios: readonly {
   /** Exits before the deadline, or, `late`, after it. */
   exit?: Partial<ProcessResult>;
   late?: true;
+  /** Exceeds the output cap before it exits. */
+  capped?: true;
   cls: "config" | "timeout";
   text: string;
   step: LifecycleStep["outcome"];
@@ -157,6 +164,27 @@ const scenarios: readonly {
     step: "failed" as const,
     kills: [],
   })),
+  {
+    name: "an answer above the cap that the kill ends",
+    world: () => world("linux"),
+    capped: true,
+    exit: { exit: null, truncated: true },
+    cls: "config",
+    text: "native introspection failed",
+    step: "failed",
+    kills: ["-50:SIGKILL"],
+  },
+  {
+    name: "an answer above the cap whose process group survives the kill",
+    world: () =>
+      world("linux", { settleGroup: async () => await Promise.resolve(false) }),
+    capped: true,
+    exit: { exit: null, truncated: true },
+    cls: "timeout",
+    text: "process group exit unconfirmed",
+    step: "unconfirmed",
+    kills: ["-50:SIGKILL"],
+  },
   {
     name: "a process that never started",
     world: () => world("win32", { pid: -1 }),
@@ -220,6 +248,10 @@ for (const scenario of scenarios) {
       w.ports,
       steps
     );
+
+    if (scenario.capped === true) {
+      w.cap();
+    }
 
     if (scenario.exit === undefined || scenario.late === true) {
       t.mock.timers.tick(10_000);

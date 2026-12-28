@@ -214,6 +214,10 @@ test("pending MUST rejection prevents report completion until attributed agreeme
   const invokeResult2 = await invoke(f, "report", "complete");
 
   assert.equal(invokeResult2.output.reason, "review-confirmation-required");
+  assert.match(
+    messageOf(invokeResult2),
+    /plan-report\.plan\/R1-F001 is pending/u
+  );
   fs.writeFileSync(path.join(dir, "round.json"), "{invalid");
   const rendered = await invoke(f, "report", "render");
   assert.equal(rendered.exit, 0, JSON.stringify(rendered));
@@ -282,24 +286,7 @@ test("pending MUST rejection prevents report completion until attributed agreeme
     });
   };
 
-  answer(answeredRequest(request, { responder: null }));
-  const invokeResult6 = await invoke(f, "report", "complete");
-
-  assert.equal(invokeResult6.output.reason, "review-confirmation-required");
-  answer(
-    answeredRequest(request, {
-      responder: {
-        slot: "agy[0]",
-        platform: "agy",
-        model: null,
-        native: false,
-      },
-    })
-  );
-  const invokeResult7 = await invoke(f, "report", "complete");
-
-  assert.equal(invokeResult7.output.reason, "review-confirmation-required");
-  answer(answeredRequest(request, { rationale: " " }));
+  answer(answeredRequest(request, " "));
   const invokeResult8 = await invoke(f, "report", "complete");
 
   assert.equal(invokeResult8.output.reason, "review-confirmation-required");
@@ -921,19 +908,20 @@ test("report complete lists the integration changes against the current base aft
   const reported = narrow(
     completed.value,
     withFields({
-      changes: listOf(withFields({ action: text, path: text })),
       deviations: withFields({ unplannedPaths: listOf(text) }),
     })
   );
 
-  assert.deepEqual(
-    reported.changes.map((change) => [change.action, change.path]),
-    [
-      ["NEW", "src/task-1.ts"],
-      ["NEW", "src/unplanned.ts"],
-    ]
-  );
   assert.deepEqual(reported.deviations.unplannedPaths, ["src/unplanned.ts"]);
+
+  const page = fs.readFileSync(
+    path.join(f.session, "report.walkthrough.html"),
+    "utf-8"
+  );
+
+  assert.match(page, /2 files changed/u);
+  assert.ok(page.includes("src/task-1.ts"));
+  assert.ok(page.includes("src/unplanned.ts"));
 });
 
 /** Completes a session with three commits of the work; returns how many of them the report offers to squash. */

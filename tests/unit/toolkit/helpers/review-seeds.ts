@@ -5,6 +5,7 @@ import path from "node:path";
 import { artifactHash } from "../../../../skills/dispatch/scripts/toolkit/artifacts.ts";
 import { appendRecords } from "../../../../skills/dispatch/scripts/toolkit/ledger-append.ts";
 import { appendOne } from "../../../helpers/append-one.ts";
+import { gitId } from "../../../helpers/git-id.ts";
 import {
   both,
   dictionaryOf,
@@ -114,7 +115,7 @@ export const seedCompletedRound = (
       {
         slot: "claude[0]",
         platform: "claude",
-        model: "fake",
+        models: ["fake"],
         reserve: false,
       },
     ],
@@ -194,11 +195,11 @@ export const worktreeRun = (f: ReviewFixture) => {
     if (command === "diff") {
       stdout = "src.ts\0";
     } else if (command === "write-tree") {
-      stdout = "tree-id";
+      stdout = gitId("tree-id");
     } else if (command === "commit-tree") {
-      stdout = "snapshot-id";
+      stdout = gitId("snapshot-id");
     } else if (command === "rev-parse") {
-      stdout = "head-id";
+      stdout = gitId("head-id");
     } else {
       stdout = "";
     }
@@ -281,7 +282,7 @@ export const rewriteRound = (
 const seededSlot = (platform: string) => ({
   slot: `${platform}[0]`,
   platform,
-  model: "fake",
+  models: ["fake"],
   reserve: false,
 });
 

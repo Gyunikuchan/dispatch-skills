@@ -42,7 +42,7 @@ import {
 import { createReviewCache } from "./review-round-view.ts";
 import { runReviewRound } from "./review-round.ts";
 import {
-  latestArtifactRound,
+  latestArtifactReview,
   reviewDirectory,
   roundRecordsArtifact,
 } from "./review-state.ts";
@@ -109,12 +109,12 @@ const appendNote = async (
     return await append();
   }
 
-  const round = latestArtifactRound(reviewDir, artifact)?.number;
+  const round = latestArtifactReview(reviewDir, artifact)?.metadata.round;
 
   if (round === undefined || parsed.round !== round) {
     throw new ToolError(
       "invalid-input",
-      `--note round must be the latest completed round of ${review} for this artifact (${round ?? "none"})`
+      `--note round must be the latest reviewed round of ${review} for this artifact (${round ?? "none"})`
     );
   }
 
@@ -129,11 +129,7 @@ interface NoteOutcome {
 export const requestedReviewKind = (
   values: HandlerContext["values"],
   args: HandlerContext["args"]
-) => {
-  const { kind } = values;
-
-  return typeof kind === "string" ? kind : defaultReviewKind(args[0] ?? "");
-};
+) => values.kind ?? defaultReviewKind(args[0] ?? "");
 
 const isBoundTask = ({ manifest }: HandlerContext, fold: Fold, id: string) => {
   if (!binding(fold)) {
@@ -212,7 +208,7 @@ const runReview = async (ctx: HandlerContext, noted: NoteOutcome) => {
 
   let fold = foldLedger(session);
 
-  const level = selectedLevel(fold, ctx.values["level"]);
+  const level = selectedLevel(fold, ctx.values.level);
 
   if (!isLevel(level)) {
     throw new ToolError("invalid-input", "Unknown level");
@@ -230,9 +226,9 @@ const runReview = async (ctx: HandlerContext, noted: NoteOutcome) => {
 
   // SECTION: --note append
   // The note lands after pure argument validation and before every gate, so a later refusal leaves it durable.
-  if (ctx.values["note"] !== undefined) {
+  if (ctx.values.note !== undefined) {
     // Pins validate before the durable append; a run without --note keeps its gate-first refusal order.
-    parsePinsFlag(ctx.values["pins"]);
+    parsePinsFlag(ctx.values.pins);
 
     try {
       if (kind === "code") {
@@ -260,7 +256,7 @@ const runReview = async (ctx: HandlerContext, noted: NoteOutcome) => {
     // Refuse before the zero-round skip so plan/design review never bypasses confirmation.
     const confirmation = confirmGate(
       fold,
-      resolveSpec(ctx.values["spec"], fold, manifest.repositoryRoot).hash
+      resolveSpec(ctx.values.spec, fold, manifest.repositoryRoot).hash
     );
 
     if (!confirmation.allowed) {

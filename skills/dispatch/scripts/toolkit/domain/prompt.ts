@@ -1,7 +1,6 @@
 // A template declares its variables as backtick-quoted `<Name>` bullets between the section heading and its first fence. Only declared names are replaced, in one pass, so grammar such as `<file>:L<line>` and the text of a value stay as they are.
 
 import { escapeRegExp } from "../../lib/escape-regexp.ts";
-import { defined } from "./defined.ts";
 import {
   authoredText,
   closesFence,
@@ -9,131 +8,8 @@ import {
   splitSections,
   structuralLines,
 } from "./markdown-structure.ts";
-import type { QualityConsumer } from "./quality-families.ts";
-import { duplicateOriginal } from "./severity.ts";
 
-/** The trimmed text between one `<!-- slot:<name> -->` pair; a missing, unclosed or repeated pair throws, so a markup edit cannot silently change a render. */
-export const slotText = (markdown: string, name: string) => {
-  const opened = markdown.split(`<!-- slot:${name} -->`);
-  const closed = opened[1]?.split(`<!-- /slot:${name} -->`);
-
-  if (opened.length !== 2 || closed?.length !== 2) {
-    throw new Error(`Missing slot anchor: ${name}`);
-  }
-
-  return defined(closed[0]).trim();
-};
-
-export interface Settled {
-  id: string;
-  locus: string;
-  defect: string;
-  ruling: string;
-  reason: string;
-  severity?: string;
-  /** `<impact>/<trigger> (<severity>)`, set only when a ruling changed the reviewer's rating. */
-  rating?: string;
-  rejectionConfirmed?: boolean;
-}
-
-// A user-resolved escalation: reviewers treat it as closed and it carries no locus or ruling.
-export interface UserDecision {
-  id: string;
-  summary: string;
-  quote: string;
-}
-
-export type SettledEntry = Settled | UserDecision;
-
-const isDecision = (entry: SettledEntry): entry is UserDecision =>
-  "quote" in entry;
-
-const ratingTag = (rating?: string) =>
-  rating === undefined ? "" : ` [rating: ${rating}]`;
-
-const clip = (value: string, limit: number) =>
-  value.length > limit ? `${value.slice(0, limit - 1)}…` : value;
-
-const head = (value: string) => value.split(/\r\n|\n|\r/u)[0] ?? "";
-
-const ROW_CLIP = 120;
-
-export const showsDefectWhole = (entry: Settled) =>
-  entry.severity === "MUST" ||
-  (head(entry.defect) === entry.defect && entry.defect.length <= ROW_CLIP);
-
-export const settledSection = (
-  settled: readonly SettledEntry[],
-  acceptedNew?: ReadonlySet<string>
-) => {
-  const visible = settled.filter(
-    (entry) =>
-      isDecision(entry) ||
-      entry.severity !== "MUST" ||
-      entry.rejectionConfirmed === true ||
-      (entry.rejectionConfirmed === undefined && entry.ruling !== "rejected")
-  );
-
-  if (!visible.length) {
-    return "";
-  }
-
-  // Each row prints what a reviewer needs to contest its ruling, so of the duplicates only a MUST shows its defect.
-  const row = (entry: SettledEntry) => {
-    if (isDecision(entry)) {
-      return `- ${entry.id} — user decision: ${clip(head(entry.summary), ROW_CLIP)} — quote: "${clip(head(entry.quote), ROW_CLIP)}"`;
-    }
-
-    if (entry.ruling === "accepted") {
-      const defect = showsDefectWhole(entry)
-        ? entry.defect
-        : clip(head(entry.defect), ROW_CLIP);
-
-      const newMark = acceptedNew?.has(entry.id) === true ? " (new)" : "";
-      const reasonLine = clip(head(entry.reason), ROW_CLIP);
-      const reason = reasonLine ? `: ${reasonLine}` : "";
-
-      return `- ${entry.id} ${entry.locus}: ${defect} — accepted${newMark}${reason}${ratingTag(entry.rating)}`;
-    }
-
-    if (entry.ruling === "duplicate") {
-      const reason = entry.reason || "no reason recorded";
-      const target = duplicateOriginal(reason, entry.id);
-
-      const subject =
-        entry.severity === "MUST"
-          ? `${entry.locus}: ${entry.defect}`
-          : entry.locus;
-
-      return target === undefined
-        ? `- ${entry.id} ${subject} — duplicate: ${clip(reason, ROW_CLIP)}`
-        : `- ${entry.id} ${subject} — duplicate of ${target}`;
-    }
-
-    return `- ${entry.id} ${entry.locus}: ${entry.defect} — ${entry.ruling}: ${entry.reason || "no reason recorded"}${ratingTag(entry.rating)}`;
-  };
-
-  return `\n\n### Settled in earlier rounds\n${visible.map(row).join("\n")}\n`;
-};
-
-export interface AcceptedFix {
-  id: string;
-  choice: string;
-  /** The defect that an alternative choice answers; a proposed fix needs none. */
-  defect?: string;
-  alternates: readonly string[];
-}
-
-export interface InterRound {
-  diff: string;
-  accepted: readonly { id: string; locus: string }[];
-  /** The check of the citations that the governed-text diff adds, as prompt lines. */
-  citations?: readonly string[];
-  /** The accepted fixes that differ from their proposal. */
-  fixes?: readonly AcceptedFix[];
-}
-
-export const delegatePrompt = (question: string, native: boolean) =>
+export const delegatePrompt = (question: string) =>
   [
     "# Delegate",
     "",
@@ -144,7 +20,7 @@ export const delegatePrompt = (question: string, native: boolean) =>
     "Work read-only: output only your reply; launch no subagents. Cite each claim with `<file>:L<line>` or a command you ran.",
     "",
     "### Stop condition",
-    `Stop once the objective is answered or evidence is exhausted; say what remains unknown.${native ? "" : " Platform delegates receive a `[DEADLINE]` line: return your final answer before it, and if a wrap-up prompt arrives before the run deadline, stop tool calls and answer from work completed so far."}`,
+    "Stop once the objective is answered or evidence is exhausted; say what remains unknown.",
     "",
     "### Output",
     "Plain text: a short answer first, then the supporting claims, one per line.",
@@ -208,7 +84,8 @@ export const extractTemplate = (
 
 // SECTION: Frame assembly
 
-const parseKindBlock = (markdown: string) => {
+/** The declared variables and the `##` sections of a block file. */
+export const parseBlock = (markdown: string) => {
   const blocks = splitSections(structuralLines(markdown), 2);
 
   const variables = blocks.lead.flatMap(
@@ -219,7 +96,7 @@ const parseKindBlock = (markdown: string) => {
 
   for (const { title, body } of blocks.sections) {
     if (sections.has(title)) {
-      throw new Error(`Kind block declares section "${title}" twice`);
+      throw new Error(`Block declares section "${title}" twice`);
     }
 
     sections.set(
@@ -233,227 +110,34 @@ const parseKindBlock = (markdown: string) => {
   return { variables, sections };
 };
 
-export const qualitySections = {
-  code: ["shared", "code", "testing"],
-  writer: ["shared", "code", "testing"],
-  plan: ["shared", "spec", "plan"],
-  design: ["shared", "spec", "design"],
-  verifier: ["shared"],
-  explorer: ["shared"],
-} as const satisfies Record<QualityConsumer, readonly string[]>;
-
-const FAMILY_LINE = /^- \*\*(?<family>[^*]+)\*\* —/u;
-
-export const familiesIn = (text: string) =>
-  text
-    .split("\n")
-    .flatMap((line) => FAMILY_LINE.exec(line)?.groups?.["family"] ?? []);
-
-// NOTE: the audience tag of these sections' bullets is mandatory; other sections default to every reader.
-const TAGGED_SECTIONS = new Set(["shared", "spec", "testing"]);
-
-const FOR_TAG_PATTERN = /^\s*<!--\s*for:\s*(?<cap1>[^>]+?)\s*-->\s*$/u;
-
-const SLOT_MARKER = /<!-- \/?slot:[a-z-]+ -->/gu;
-
-const audienceAllows = (
-  tags: readonly string[] | null,
-  consumer: QualityConsumer
-) =>
-  tags === null ||
-  (!tags.includes("author") &&
-    (tags.includes("all") || tags.includes(consumer)));
-
-const rotate = <T>(items: readonly T[], by: number) => {
-  if (!items.length) {
-    return [];
-  }
-
-  const shift = ((by % items.length) + items.length) % items.length;
-
-  return [...items.slice(shift), ...items.slice(0, shift)];
-};
-
-const rotateFamilies = (markdown: string, by: number) => {
-  const lines = markdown.split("\n");
-
-  const positions = lines.flatMap((line, index) =>
-    FAMILY_LINE.test(line) ? [index] : []
-  );
-
-  const rotated = rotate(
-    positions.map((index) => defined(lines[index])),
-    by
-  );
-
-  for (const [index, position] of positions.entries()) {
-    lines[position] = defined(rotated[index]);
-  }
-
-  return lines.join("\n");
-};
-
-export const qualityCriteria = (
-  markdown: string,
-  consumer: QualityConsumer,
-  rotation: number,
-  specStageMarkdown: string
-) => {
-  if (!Object.hasOwn(qualitySections, consumer)) {
-    throw new Error(`Unknown quality consumer: ${consumer}`);
-  }
-
-  const { sections } = parseKindBlock(markdown);
-  const layers = slotText(specStageMarkdown, "document-layers");
-
-  return qualitySections[consumer]
-    .map((section) => {
-      const raw = sections.get(section);
-
-      if (raw === undefined) {
-        throw new Error(`Missing quality section: ${section}`);
-      }
-
-      let out = filterSection(raw, consumer, section);
-
-      if (!out.trim()) {
-        throw new Error(`Empty quality section: ${section}`);
-      }
-
-      // NOTE: the verifier and explorer slices carry no document layers bullet.
-      if (
-        section === "shared" &&
-        consumer !== "explorer" &&
-        consumer !== "verifier"
-      ) {
-        out = out.replace(
-          slotText(out, "document-layers"),
-          () => `document layers (${layers})`
-        );
-      }
-
-      return rotateFamilies(out.replaceAll(SLOT_MARKER, "").trim(), rotation);
-    })
-    .join("\n\n");
-};
-
-const parseAudienceTag = (line: string) => {
-  const tags = defined(FOR_TAG_PATTERN.exec(line)?.[1])
-    .split(",")
-    .map((part) => part.trim())
-    .filter((part) => part.length > 0);
-
-  for (const tag of tags) {
-    if (
-      !Object.hasOwn(qualitySections, tag) &&
-      tag !== "all" &&
-      tag !== "author"
-    ) {
-      throw new Error(`Unknown audience tag: ${tag}`);
-    }
-  }
-
-  if (!tags.length) {
-    throw new Error(`Audience tag names no consumer: ${line.trim()}`);
-  }
-
-  return tags;
-};
-
-const filterSection = (
-  body: string,
-  consumer: QualityConsumer,
-  section: string
-) => {
-  const lines = body.replaceAll("\r\n", "\n").split("\n");
-  const out: string[] = [];
-  let pending: string[] | null = null;
-  let active: string[] | null = null;
-  // Audience of the last bullet, so its wrapped continuation lines share its fate.
-  let bullet: string[] | null = null;
-
-  for (const line of lines) {
-    if (FOR_TAG_PATTERN.test(line)) {
-      const tags = parseAudienceTag(line);
-
-      if (pending) {
-        throw new Error(`Audience tag without target: ${line.trim()}`);
-      }
-
-      while (out.at(-1)?.trim() === "") {
-        out.pop();
-      }
-
-      pending = tags;
-      continue;
-    }
-
-    if (/^###\s/u.test(line)) {
-      active = pending;
-      pending = null;
-      bullet = null;
-    } else if (pending) {
-      if (line.trim() === "") {
-        continue;
-      }
-
-      if (!line.startsWith("- ")) {
-        throw new Error(
-          `Audience tag must precede a bullet or subsection: ${pending.join(",")}`
-        );
-      }
-
-      bullet = pending;
-      pending = null;
-    } else if (line.startsWith("- ")) {
-      if (TAGGED_SECTIONS.has(section)) {
-        throw new Error(
-          `Untagged bullet in quality section "${section}": ${line.slice(0, 60)}`
-        );
-      }
-
-      bullet = active;
-    }
-
-    if (audienceAllows(bullet ?? active, consumer)) {
-      out.push(line);
-    }
-  }
-
-  if (pending) {
-    throw new Error(`Audience tag without target: ${pending.join(",")}`);
-  }
-
-  return out.join("\n");
-};
-
-export const qualityBar = (
-  markdown: string,
-  consumer: QualityConsumer,
-  rotation: number,
-  specStageMarkdown: string
-) =>
-  `## quality\n\n${qualityCriteria(markdown, consumer, rotation, specStageMarkdown)}`;
-
+/** `blocks` are template files; `sections` are texts computed for this prompt, by slot name. */
 export const assembleTemplate = (
   frameMarkdown: string,
-  kindMarkdown: string,
-  section = DEFAULT_SECTION,
-  shared: readonly string[] = []
+  {
+    section = DEFAULT_SECTION,
+    blocks = [],
+    sections: computed,
+  }: {
+    section?: string;
+    blocks?: readonly string[];
+    sections: Readonly<Record<string, string>>;
+  }
 ) => {
   const frame = extractTemplate(frameMarkdown, section);
-  const kind = parseKindBlock(kindMarkdown);
+  const variables = new Set(frame.variables);
+  const sections = new Map(Object.entries(computed));
 
-  // Shared blocks parse separately so each file's title line stays out of the previous input's last section.
-  for (const block of shared.map(parseKindBlock)) {
-    kind.variables.push(...block.variables);
+  for (const block of blocks.map(parseBlock)) {
+    for (const variable of block.variables) {
+      variables.add(variable);
+    }
 
     for (const [name, body] of block.sections) {
-      if (kind.sections.has(name)) {
-        throw new Error(`Kind block declares section "${name}" twice`);
+      if (sections.has(name)) {
+        throw new Error(`Prompt section "${name}" is given twice`);
       }
 
-      kind.sections.set(name, body);
+      sections.set(name, body);
     }
   }
 
@@ -461,20 +145,16 @@ export const assembleTemplate = (
     [...frame.template.matchAll(SLOT_PATTERN)].map((match) => match[1] ?? "")
   );
 
-  const missing = [...slots].filter((name) => !kind.sections.has(name));
+  const missing = [...slots].filter((name) => !sections.has(name));
 
   if (missing.length) {
-    throw new Error(
-      `Kind block has no section for slot(s): ${missing.join(", ")}`
-    );
+    throw new Error(`No section for slot(s): ${missing.join(", ")}`);
   }
 
-  const unused = [...kind.sections.keys()].filter((name) => !slots.has(name));
+  const unused = [...sections.keys()].filter((name) => !slots.has(name));
 
   if (unused.length) {
-    throw new Error(
-      `Kind block declares section(s) with no frame slot: ${unused.join(", ")}`
-    );
+    throw new Error(`Section(s) with no frame slot: ${unused.join(", ")}`);
   }
 
   // An empty section removes its whole slot line so assembly adds no phantom blank line.
@@ -482,20 +162,17 @@ export const assembleTemplate = (
     .replaceAll(
       /^[ \t]*<<slot:(?<cap1>[A-Za-z0-9_-]+)>>[ \t]*\n/gmu,
       (line, name: string) => {
-        const replacement = kind.sections.get(name);
+        const replacement = sections.get(name);
 
         return replacement !== undefined && replacement !== "" ? line : "";
       }
     )
     .replaceAll(
       SLOT_PATTERN,
-      (_match, name: string) => kind.sections.get(name) ?? ""
+      (_match, name: string) => sections.get(name) ?? ""
     );
 
-  return {
-    variables: [...new Set([...frame.variables, ...kind.variables])],
-    template,
-  };
+  return { variables: [...variables], template };
 };
 
 // SECTION: Substitution

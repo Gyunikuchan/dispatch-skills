@@ -1,3 +1,4 @@
+import { isNonBlank } from "../lib/json.ts";
 import { isLevel } from "../lib/level.ts";
 import type { Level } from "../lib/level.ts";
 import { opt } from "./domain/defined.ts";
@@ -150,13 +151,8 @@ export const readReviewedRounds = (
 };
 
 /** A null model means the actor ran unconfigured. */
-export const recordedModel = (
-  model: string | readonly string[] | null | undefined
-) => {
-  const first = typeof model === "object" ? model?.[0] : model;
-
-  return first !== undefined && first.trim() !== "" ? first : UNRECORDED_NAME;
-};
+export const recordedModel = (model: string | null | undefined) =>
+  isNonBlank(model) ? model : UNRECORDED_NAME;
 
 export const placesOf = (rounds: readonly ReviewedRound[]) =>
   new Map(
@@ -246,7 +242,7 @@ export const roundTimingOf = (
           run.outcome?.state === "done" ? run.responder?.slot : reserve;
 
         const model = recordedModel(
-          run.responder?.model ?? served?.model ?? run.target?.model
+          run.responder?.model ?? served?.model ?? run.target?.models[0]
         );
 
         return {
@@ -272,7 +268,6 @@ export const reviewFacts = (round: ReviewedRound, fold: Fold) => {
   const ruled = byRulingState(() => 0);
   const raised = noSeverities();
   const reraised = new Set<string>();
-  let recurring = 0;
   let fixInduced = 0;
 
   const rulings = rowsOf(fold, "ruling");
@@ -287,10 +282,6 @@ export const reviewFacts = (round: ReviewedRound, fold: Fold) => {
 
     if (isSeverity(finding.severity)) {
       raised[finding.severity] += 1;
-    }
-
-    if (finding.recurrence || finding.unresolved) {
-      recurring += 1;
     }
 
     if (finding.origin === "fix-induced") {
@@ -314,7 +305,6 @@ export const reviewFacts = (round: ReviewedRound, fold: Fold) => {
     round: round.round,
     ...ruled,
     raised,
-    recurring,
     ...(reraised.size && { reraised: [...reraised] }),
     ...(cause && { cause }),
     ...(fixInduced > 0 && { fixInduced }),

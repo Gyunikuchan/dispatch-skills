@@ -5,6 +5,7 @@ import { test } from "node:test";
 
 import { artifactHash } from "../../../skills/dispatch/scripts/toolkit/artifacts.ts";
 import { foldLedger } from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
+import { gitId } from "../../helpers/git-id.ts";
 import {
   anything,
   defined,
@@ -436,7 +437,7 @@ interface Shown {
 /** A code review of the working tree whose fake Git answers `show` from `shown` and moves the snapshot head with `head.value`. */
 const worktreeReview = async (shown: (argv: string[]) => Shown) => {
   const f = await fixture();
-  const head = { value: "snapshot-1" };
+  const head = { value: gitId("snapshot-1") };
   const shows: string[][] = [];
 
   f.deps.run = (argv) => {
@@ -453,7 +454,8 @@ const worktreeReview = async (shown: (argv: string[]) => Shown) => {
       stdout:
         {
           diff: "src.ts\0",
-          "write-tree": "tree-id",
+          "rev-parse": gitId("head-id"),
+          "write-tree": gitId("tree-id"),
           "commit-tree": head.value,
         }[command ?? ""] ?? "",
       stderr: "",
@@ -498,7 +500,7 @@ test("code review captures the enclosing symbol from the round head and keys the
   const result = await w.f.call("code", "worktree");
 
   assert.equal(result.exit, 0, JSON.stringify(result.output));
-  assert.deepEqual(w.shows, [["git", "show", "snapshot-1:src.ts"]]);
+  assert.deepEqual(w.shows, [["git", "show", `${gitId("snapshot-1")}:src.ts`]]);
 
   const saved = w.findings(1);
 
@@ -519,7 +521,7 @@ test("code review recurs only on the same declaration even when lines move betwe
     const w = await worktreeReview((argv) => ({
       exit: 0,
       stdout:
-        argv[2] === "snapshot-1:src.ts"
+        argv[2] === `${gitId("snapshot-1")}:src.ts`
           ? CACHE_SOURCE
           : [...padding, CACHE_SOURCE].join("\n"),
     }));
@@ -532,7 +534,7 @@ test("code review recurs only on the same declaration even when lines move betwe
       fix: "proposed",
       rationale: "Fixed",
     });
-    w.head.value = "snapshot-2";
+    w.head.value = gitId("snapshot-2");
     w.reply(locus);
 
     const second = await w.f.call("code", "worktree");

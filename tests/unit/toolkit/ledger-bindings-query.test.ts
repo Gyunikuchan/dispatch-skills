@@ -165,19 +165,14 @@ test("ledger append reads a record or a batch from stdin and refuses malformed o
     /^ledger append record from stdin is not valid JSON: .+/u
   );
 
-  for (const readStdin of [
-    undefined,
-    () => {
+  const f = sessionFixture({ memory: true });
+
+  const { output } = await expectCall(f, 1, ["ledger", "append", "-"], {
+    readStdin: () => {
       throw new Error("read failed");
     },
-  ]) {
-    const f = sessionFixture({ memory: true });
+  });
 
-    const { output } = await expectCall(f, 1, ["ledger", "append", "-"], {
-      ...(readStdin && { readStdin }),
-    });
-
-    assert.equal(output.reason, "invalid-input");
-    assert.equal(output.summary, "Cannot read ledger append record from stdin");
-  }
+  assert.equal(output.reason, "invalid-input");
+  assert.equal(output.summary, "Cannot read ledger append record from stdin");
 });

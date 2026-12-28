@@ -8,19 +8,17 @@ import { structuralLines } from "./domain/markdown-structure.ts";
 import {
   assembleTemplate,
   extractTemplate,
-  familiesIn,
   fillTemplate,
-  qualityBar,
-  settledSection,
-  showsDefectWhole,
 } from "./domain/prompt.ts";
+import { familiesIn, readQualityCriteria } from "./domain/quality-bar.ts";
+import { TAGS_WITHOUT_FAMILY } from "./domain/quality-families.ts";
+import { requestAliases, REVIEW_TAGS_BY_KIND } from "./domain/review-reply.ts";
+import { settledSection, showsDefectWhole } from "./domain/settled.ts";
 import type {
   InterRound,
   SettledEntry,
   UserDecision,
-} from "./domain/prompt.ts";
-import { TAGS_WITHOUT_FAMILY } from "./domain/quality-families.ts";
-import { requestAliases, REVIEW_TAGS_BY_KIND } from "./domain/review-reply.ts";
+} from "./domain/settled.ts";
 import type { ReviewKind } from "./domain/types.ts";
 import { present } from "./narrow.ts";
 import { clipBytes } from "./output.ts";
@@ -175,11 +173,6 @@ const interRoundBlock = (
       ])}\n`
     : "";
 
-const deadlineBody = (frameMarkdown: string, native = false) =>
-  native
-    ? ""
-    : extractTemplate(frameMarkdown, "Platform deadline template").template;
-
 type ReviewSubject = TemplateSource & {
   spec: { path: string; hash: string };
   artifact: string;
@@ -201,14 +194,10 @@ export const reviewPrompt = (
     requests?: readonly RejectionRequest[];
     rotation?: number;
     round: number;
-    /** A native slot reads no `[DEADLINE]` line, so its prompt drops the platform-delegate deadline sentence. */
-    native?: boolean;
   }
 ) => {
   const read = referenceReader(context);
-  const kindBlock = read(`templates/review-prompt-${kind}.md`);
   const frameMarkdown = read(FRAME_FILE);
-  const specStage = read("spec-stage.md");
   const settledEntries = context.settled ?? [];
 
   const settled = settledSection(
@@ -229,18 +218,17 @@ export const reviewPrompt = (
         })
       : "";
 
-  const template = assembleTemplate(frameMarkdown, kindBlock, undefined, [
-    qualityBar(
-      read("templates/quality-bar.md"),
-      kind,
-      context.rotation ?? 0,
-      specStage
-    ),
-    read("templates/review-severity.md"),
-    `## readonly\n\n${frameSection(frameMarkdown, "Read-only template")}`,
-    `## rereview\n\n${rereviewBody}`,
-    `## deadline\n\n${deadlineBody(frameMarkdown, context.native)}`,
-  ]);
+  const template = assembleTemplate(frameMarkdown, {
+    blocks: [
+      read(`templates/review-prompt-${kind}.md`),
+      read("templates/review-severity.md"),
+    ],
+    sections: {
+      quality: readQualityCriteria(read, kind, context.rotation),
+      readonly: frameSection(frameMarkdown, "Read-only template"),
+      rereview: rereviewBody,
+    },
+  });
 
   // The quality bar checks its own slice; this check also catches a family bullet that another review template adds.
   const renderedTags = new Set([
@@ -321,14 +309,13 @@ export const confirmationPrompt = (
 ) => {
   const frameMarkdown = referenceReader(context)(FRAME_FILE);
 
-  const template = assembleTemplate(
-    frameMarkdown,
-    `## readonly\n\n${frameSection(frameMarkdown, "Read-only template")}`,
-    "Confirmation template",
-    [
-      `## requestrules\n\n${frameSection(frameMarkdown, "Request rules template")}`,
-    ]
-  );
+  const template = assembleTemplate(frameMarkdown, {
+    section: "Confirmation template",
+    sections: {
+      readonly: frameSection(frameMarkdown, "Read-only template"),
+      requestrules: frameSection(frameMarkdown, "Request rules template"),
+    },
+  });
 
   const kindContext: Record<ReviewKind, () => string[]> = {
     plan: () => [`- Plan: ${context.artifact}`],

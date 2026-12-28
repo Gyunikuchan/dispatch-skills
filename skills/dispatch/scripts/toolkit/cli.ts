@@ -20,7 +20,7 @@ import {
   unknownName,
 } from "./contracts.ts";
 import type { ActionContract } from "./contracts.ts";
-import { isToolAction } from "./domain/tool-actions.ts";
+import { isToolAction, USAGE } from "./domain/tool-actions.ts";
 import type { ToolAction } from "./domain/tool-actions.ts";
 import type { ActionRef, CliDeps } from "./handler.ts";
 import { stepHint } from "./hints.ts";
@@ -32,6 +32,7 @@ import {
   sessionHostRefusal,
 } from "./host-config.ts";
 import { currentHashes, foldLedger } from "./ledger.ts";
+import { present } from "./narrow.ts";
 import {
   printReply,
   refusalReply,
@@ -52,7 +53,7 @@ type PrintedReply = {
   step?: StepName;
   help?: ActionRef;
   hint?: string;
-} & ({ ok: true; reason?: string } | { ok: false; reason: ReplyReason });
+} & ({ ok: true } | { ok: false; reason: ReplyReason });
 
 const keyFields = (value: unknown) =>
   Object.fromEntries(
@@ -112,20 +113,20 @@ export const main = async (
 
     name = argvAction;
     contract = contracts[name];
-    parsed = readArguments(contract, argv.slice(2));
+    parsed = readArguments(name, argv.slice(2));
 
     if (parsed.faults.length > 0) {
       throw new Error(parsed.faults.join("; "));
     }
 
-    session = path.resolve(String(parsed.values["session"]));
+    session = path.resolve(present(parsed.values.session, "--session"));
     manifest = readManifest(session);
-    const hostRaw = parsed.values["host"];
+    const { host: given } = parsed.values;
 
     const hostRefusal = sessionHostRefusal({
       session,
       recorded: hostOf(manifest),
-      given: typeof hostRaw === "string" ? toPlatform(hostRaw) : undefined,
+      given: given === undefined ? undefined : toPlatform(given),
       needed: runsOnHost(name, parsed.values),
       env: deps.env,
     });
@@ -138,7 +139,8 @@ export const main = async (
     }
   } catch (error) {
     const { reason, message } = toolFailure(error, "usage");
-    const synopsis = actionContract(argvAction)?.arguments;
+
+    const synopsis = isToolAction(argvAction) ? USAGE[argvAction] : undefined;
 
     return print(
       refusalReply({
@@ -170,12 +172,7 @@ export const main = async (
   const { resumeRef } = call;
   let { outcome } = call;
 
-  if (
-    resumeRef !== undefined &&
-    resumeRef !== "" &&
-    contract.resumeRef !== undefined &&
-    parsed.values[contract.resumeRef] === true
-  ) {
+  if (resumeRef !== undefined) {
     const value = {
       ...(typeof outcome.value === "object" && outcome.value),
       resumeRef,
@@ -195,7 +192,7 @@ export const main = async (
     const resultPath =
       value === undefined || inline
         ? undefined
-        : (deps.writeResult ?? writeResult)(session, tool, action, value);
+        : writeResult(session, tool, action, value);
 
     const hint = stepHint(contract.hint, outcome.ok, () => {
       const fold = outcome.postFold ?? foldLedger(session);
@@ -230,13 +227,7 @@ export const main = async (
     return print(
       {
         ...(outcome.ok
-          ? {
-              ok: true,
-              ...body,
-              ...(contract.okReason !== undefined && {
-                reason: contract.okReason,
-              }),
-            }
+          ? { ok: true, ...body }
           : { ok: false, ...body, reason: outcome.reason }),
         ...(step !== undefined && { step }),
         ...(stepped !== undefined && { help: stepped }),

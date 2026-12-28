@@ -3,13 +3,13 @@
 import { unnamedSource } from "../../lib/escape-regexp.ts";
 import {
   DESIGN_PIN_VALUE,
+  GLANCE_HEADING,
   linter,
   PLACEHOLDER_WORDS,
   RESOLUTION_HEADING,
   SPEC_PIN_VALUE,
 } from "./document-lint.ts";
 import type { DocumentSchema } from "./document-lint.ts";
-import { GLANCE_HEADING } from "./glance.ts";
 import { TASK_ID_SOURCE } from "./ids.ts";
 import type { SkippableText } from "./types.ts";
 
@@ -93,7 +93,6 @@ export const PLAN_SEVERITIES = {
   "summary-label": "warning",
   "section-order": "warning",
   "missing-satisfies": "warning",
-  "outside-increment": "warning",
   "task-summary": "warning",
   "task-behaviour": "warning",
   "task-overlap": "warning",
@@ -106,6 +105,7 @@ export const PLAN_SEVERITIES = {
   "missing-prerequisite": "warning",
   cycle: "warning",
   "generated-inputs": "warning",
+  "test-paths": "warning",
   "glance-restates-task-map": "warning",
 } as const;
 

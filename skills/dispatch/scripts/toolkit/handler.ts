@@ -8,10 +8,9 @@ import type { ProbeDeps } from "../platforms/probe.ts";
 import type { DelegateRequest, ModeId, RunResult } from "../platforms/types.ts";
 import type { DiagnosticEvent } from "./domain/diagnostic-events.ts";
 import type { LaunchRole } from "./domain/dispatch-role.ts";
-import type { ToolAction } from "./domain/tool-actions.ts";
+import type { ActionName, OptionValues } from "./domain/tool-actions.ts";
 import type { RecoverySelection } from "./domain/types.ts";
 import type { GitDeps } from "./git.ts";
-import type { writeResult } from "./output.ts";
 import type { Fold } from "./records.ts";
 
 export interface NativeFailure {
@@ -40,14 +39,6 @@ export interface RefusedReply extends Reply {
 
 export type HandlerResult = (Reply & { ok: true }) | RefusedReply;
 
-export type SessionAction =
-  | "controller-capture"
-  | "init"
-  | "list"
-  | "quota-reprobe"
-  | "reactivate"
-  | "seed-increment";
-
 /** The steps that the host performs without a call of that name. */
 type HostStep =
   | "adjudicate"
@@ -60,7 +51,7 @@ type HostStep =
   | "writer";
 
 /** Where a resume route or the `help` of a refusal sends the host. */
-export type ActionRef = ToolAction | `session ${SessionAction}` | HostStep;
+export type ActionRef = ActionName | HostStep;
 
 export interface CallObserver {
   event: (event: DiagnosticEvent) => void;
@@ -87,7 +78,7 @@ export interface HandlerContext {
   host: PlatformId | null;
   config: ConfigFile;
   args: string[];
-  values: Record<string, string | boolean | (string | boolean)[] | undefined>;
+  values: OptionValues;
   deps: CliDeps;
   observer?: CallObserver;
 }
@@ -108,7 +99,7 @@ export interface SlotRequest extends DelegateRequest {
 
 export interface CliDeps {
   probe: ProbeDeps;
-  readStdin?: () => string;
+  readStdin: () => string;
   hostUsageFs: HostUsageFs;
   delegate: (
     platform: PlatformId,
@@ -129,8 +120,8 @@ export interface CliDeps {
   stdout: (line: string) => void;
   env: NodeJS.ProcessEnv;
   clock: () => number;
-  /** A repeating timer that returns its stop; defaults to an unreferenced interval. */
-  every?: (run: () => void, ms: number) => () => void;
+  /** A repeating timer that returns its stop and never keeps the process alive. */
+  every: (run: () => void, ms: number) => () => void;
   sleep: (ms: number) => Promise<void>;
   pid: number;
   host: string;
@@ -138,7 +129,6 @@ export interface CliDeps {
   skillRoot: string;
   /** OS that brief renders and Windows-only retries target; defaults to the running OS (`hostOsOf` in `lib/platform.ts`). */
   hostOs?: NodeJS.Platform;
-  /** The caller's working directory; defaults to `process.cwd()`. */
-  cwd?: () => string;
-  writeResult?: typeof writeResult;
+  /** The caller's working directory. */
+  cwd: () => string;
 }

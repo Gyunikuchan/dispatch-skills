@@ -136,7 +136,7 @@ test("completed CLEAN rounds render a summary line per round with per-round rela
   );
 });
 
-test("settled rounds fold closed, open rounds fold open, and the review name shows only across several reviews", () => {
+test("settled rounds fold closed and open rounds fold open", () => {
   const f = fixture();
 
   bind(f);
@@ -147,9 +147,6 @@ test("settled rounds fold closed, open rounds fold open, and the review name sho
   ]);
   addRound(f.session, "plan-work.plan", 2, [
     { id: "R2-F001", severity: "SHOULD" },
-  ]);
-  addRound(f.session, "design-strategy.design", 1, [
-    { id: "R1-F001", severity: "MUST" },
   ]);
   storeRows(f, [
     ...["R1-F001", "R1-F003"].map((id, index) => ({
@@ -181,9 +178,7 @@ test("settled rounds fold closed, open rounds fold open, and the review name sho
 
   const fold = foldLedger(f.session);
   const plan = reviewRows(f.session, fold, [], ["plan-work.plan"]);
-  const both = reviewRows(f.session, fold, [], undefined);
   const single = render(f, plan);
-  const multi = render(f, both);
 
   assert.match(
     single,
@@ -194,14 +189,7 @@ test("settled rounds fold closed, open rounds fold open, and the review name sho
     single,
     /\n {2}<details open>\n {2}<summary>Round 2 details \(1\)/u
   );
-  assert.doesNotMatch(single, /Round \d\*\* \(`/u);
-  assert.doesNotMatch(single, /\| Review \| ID \| Round/u);
-  assert.match(
-    multi,
-    /- \*\*Round 1\*\* \(`design-strategy\.design`\): 1 finding/u
-  );
-  assert.match(multi, /- \*\*Round 1\*\* \(`plan-work\.plan`\): 3 findings/u);
-  assert.match(multi, /^5 findings across 3 rounds \(2 open\)/u);
+  assert.match(single, /^4 findings across 2 rounds \(1 open\)/u);
 });
 
 test("findings sources use current responder metadata and explicit unknowns", () => {
@@ -226,39 +214,39 @@ test("findings sources use current responder metadata and explicit unknowns", ()
       {
         slot: "reviewer[0]",
         platform: "claude",
-        model: ["configured-first", "configured-fallback"],
+        models: ["configured-first", "configured-fallback"],
         effort: "low",
       },
       {
         slot: "reserve-target[0]",
         platform: "claude",
-        model: ["target-configured"],
+        models: ["target-configured"],
         effort: "low",
       },
       {
         slot: "reserve[0]",
         platform: "codex",
-        model: ["reserve-configured"],
+        models: ["reserve-configured"],
         effort: "xhigh",
         reserve: true,
       },
       {
         slot: "native[0]",
         platform: "codex",
-        model: ["native-configured"],
+        models: ["native-configured"],
         effort: "low",
         native: true,
       },
       {
         slot: "historical[0]",
         platform: "claude",
-        model: ["legacy-first", "legacy-fallback"],
+        models: ["legacy-first", "legacy-fallback"],
         effort: "medium",
       },
       {
         slot: "null[0]",
         platform: "opencode",
-        model: ["opencode-configured"],
+        models: ["opencode-configured"],
         effort: "medium",
       },
     ],

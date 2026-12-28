@@ -10,6 +10,7 @@ import {
   validateIncrementRequirements,
 } from "../../../../skills/dispatch/scripts/toolkit/domain/design.ts";
 import type { LintDefect } from "../../../../skills/dispatch/scripts/toolkit/domain/document-lint.ts";
+import { lint } from "../../../../skills/dispatch/scripts/toolkit/domain/plan-schema.ts";
 import {
   outsideIncrementFindings,
   validateDesignTraceability,
@@ -330,7 +331,6 @@ const makePlan = (overrides: Partial<ParsedPlan>) => ({
   title: null,
   parent: null,
   risk: { level: "low" as const, reason: null },
-  glance: null,
   criteria: [],
   tasks: [],
   changes: [],
@@ -375,7 +375,7 @@ test("increment paths admit directory and glob forms while rejecting sibling pre
         [allowed, denied].map(change),
         "I01",
         [scope],
-        true
+        lint
       ).map(({ message }) => message),
       [`Plan path ${denied} is outside increment I01 Paths.`]
     );
@@ -413,6 +413,7 @@ test("template traceability binds Parent path, revision and increment", () => {
 
   for (const entry of [
     "Approved revision",
+    "Increment ID and inherited contract",
     "Prerequisite evidence",
     "Acceptance mapping",
   ]) {

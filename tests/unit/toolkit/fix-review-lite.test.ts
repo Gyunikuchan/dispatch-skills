@@ -11,7 +11,7 @@ import {
 import { readManifest } from "../../../skills/dispatch/scripts/lib/session.ts";
 import { artifactHash } from "../../../skills/dispatch/scripts/toolkit/artifacts.ts";
 import { reviewId } from "../../../skills/dispatch/scripts/toolkit/domain/ids.ts";
-import { slotText } from "../../../skills/dispatch/scripts/toolkit/domain/prompt.ts";
+import { slotText } from "../../../skills/dispatch/scripts/toolkit/domain/quality-bar.ts";
 import { inputDiff } from "../../../skills/dispatch/scripts/toolkit/git.ts";
 import { appendRecords } from "../../../skills/dispatch/scripts/toolkit/ledger-append.ts";
 import {
@@ -1793,35 +1793,19 @@ test("owed lite round: a design bind owes its newest accepted design round", asy
   });
 });
 
-for (const [label, breakSpec, reason] of [
-  [
-    "a round without a recorded spec",
-    (f: ReviewFixture) => {
-      rewriteRound(f, 1, (metadata) => {
-        delete metadata["spec"];
-      });
-    },
-    /round 1 of plan-work.plan.*Round records no spec path and hash/u,
-  ],
-  [
-    "a round whose spec cannot be read",
-    (f: ReviewFixture) => {
-      fs.rmSync(f.spec);
-    },
-    /round 1 of plan-work.plan.*Cannot read spec/u,
-  ],
-] as const) {
-  test(`owed lite round: ${label} is not owed and its warning names the round and the reason`, async () => {
-    const f = await fixture();
+test("owed lite round: a round whose spec cannot be read is not owed and its warning names the round and the reason", async () => {
+  const f = await fixture();
 
-    await reviewed(f);
-    breakSpec(f);
+  await reviewed(f);
+  fs.rmSync(f.spec);
 
-    const result = owedNow(f);
-    assert.equal(result.owed, undefined);
-    assert.match(defined(result.warning), reason);
-  });
-}
+  const result = owedNow(f);
+  assert.equal(result.owed, undefined);
+  assert.match(
+    defined(result.warning),
+    /round 1 of plan-work.plan.*Cannot read spec/u
+  );
+});
 
 test("owed lite round: a round whose governed text is unchanged since its input is not owed and yields the no-change warning", async () => {
   const f = await fixture();
@@ -2050,8 +2034,15 @@ test("fix-review-lite sync brief: a Git fault refuses invalid-input naming the m
 
 const CODE_REVIEW = "code-integration";
 
-const owedCode = (f: ReviewFixture) =>
-  owedLite(f.session, foldLedger(f.session));
+/** The owed review, with the reviewed round reduced to its start. */
+const owedCode = (f: ReviewFixture) => {
+  const { reviewed: round, ...owed } = owedLite(
+    f.session,
+    foldLedger(f.session)
+  );
+
+  return { ...owed, ...(round && { reviewedSeq: round.startSeq }) };
+};
 
 const openIntegration = async (f: ReviewFixture, closed = false) => {
   await recordOpened(f, SHA("a"));

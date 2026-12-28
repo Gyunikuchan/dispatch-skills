@@ -1,6 +1,5 @@
-import { linter, lintDocumentShell } from "./document-lint.ts";
+import { GLANCE_HEADING, linter, lintDocumentShell } from "./document-lint.ts";
 import type { LintDefect, Linter } from "./document-lint.ts";
-import { GLANCE_HEADING } from "./glance.ts";
 import {
   CRITERION_ID_SOURCE,
   DEC_ID_SOURCE,
@@ -30,7 +29,6 @@ export const SPEC_HEADINGS = {
   discussion: "## Discussion Record",
 } as const;
 
-/** The authored text of the intent section; undefined without one. */
 export const specIntent = (source: string) =>
   sectionBodies(source).get(SPEC_HEADINGS.intent.slice(3));
 
@@ -188,11 +186,13 @@ export const parseSpec = (source: string) => {
   const lines = structuralLines(source);
   const defects: LintDefect[] = [];
 
+  const decision = new RegExp(String.raw`^###\s+${DEC_ID_SOURCE}\b`, "u");
+
   const optional = new Set<string>([
     SPEC_HEADINGS.background,
     SPEC_HEADINGS.openQuestions,
     SPEC_HEADINGS.discussion,
-    ...(lines.some(({ text }) => /^###\s+DEC-\d/u.test(text))
+    ...(lines.some(({ text }) => decision.test(text))
       ? []
       : [SPEC_HEADINGS.decisions]),
   ]);

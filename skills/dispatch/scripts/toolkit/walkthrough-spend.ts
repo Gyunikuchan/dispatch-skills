@@ -1,19 +1,21 @@
 import { agentNameText } from "./domain/agent-names.ts";
 import { spenderText } from "./domain/agent-spends.ts";
-import type { Spender } from "./domain/agent-spends.ts";
 import { hasPartialCaptures, hostReasonOf } from "./domain/cost-coverage.ts";
+import type { Spender } from "./domain/cost-drivers.ts";
 import { defined } from "./domain/defined.ts";
+import type { FollowUpState } from "./domain/diagnostic-events.ts";
 import type { RunFacts } from "./domain/diagnostics-facts.ts";
 import type { ReportData } from "./domain/diagnostics-model.ts";
-import type {
-  CostValue,
-  CountValue,
-  FollowUpRowValues,
-} from "./domain/diagnostics-types.ts";
 import type { DispatchRole } from "./domain/dispatch-role.ts";
 import { formatDuration } from "./domain/format.ts";
 import { el } from "./domain/html.ts";
-import { midOrNone, sumCostValues } from "./domain/report-values.ts";
+import {
+  byCostValue,
+  midOrNone,
+  numberOf,
+  sumCostValues,
+} from "./domain/report-values.ts";
+import type { CostValue, CountValue } from "./domain/report-values.ts";
 import { plural } from "./domain/sanitize.ts";
 import { isUnattributed, namedStage } from "./domain/stages.ts";
 import {
@@ -26,7 +28,6 @@ import {
   legendKey,
   markedCost,
   measuredSection,
-  numberOf,
   segment,
 } from "./walkthrough-parts.ts";
 
@@ -75,7 +76,7 @@ const KIND_NAMES: Readonly<Record<DispatchRole, string>> = {
   unknown: "Unidentified helpers",
 };
 
-const FOLLOW_UP_WORDS: Readonly<Record<FollowUpRowValues["state"], string>> = {
+const FOLLOW_UP_WORDS: Readonly<Record<FollowUpState, string>> = {
   landed: "delivered",
   dropped: "dropped",
   open: "still open",
@@ -233,7 +234,7 @@ const rankStages = ({ stageRows }: ReportData) =>
     .toSorted(
       ({ value: a }, { value: b }) =>
         Number(isUnattributed(a.stage)) - Number(isUnattributed(b.stage)) ||
-        (midOrNone(b.cost) ?? -1) - (midOrNone(a.cost) ?? -1) ||
+        byCostValue(a, b) ||
         (numberOf(b.timeMs) ?? -1) - (numberOf(a.timeMs) ?? -1)
     );
 
@@ -484,7 +485,7 @@ const followUps = ({ followUps: all }: ReportData) => {
 };
 
 const kindLine = ({ drivers }: ReportData) => {
-  const groups = (drivers?.rows ?? []).flatMap(({ value, lowerBound }) =>
+  const groups = drivers.flatMap(({ value, lowerBound }) =>
     value.groups.map((group) => ({ ...group, lowerBound }))
   );
 
@@ -502,7 +503,7 @@ const kindLine = ({ drivers }: ReportData) => {
       cost: sumCostValues(own.map((group) => group.cost)),
       lowerBound: own.some((group) => group.lowerBound),
     }))
-    .toSorted((a, b) => (midOrNone(b.cost) ?? -1) - (midOrNone(a.cost) ?? -1));
+    .toSorted(byCostValue);
 
   return el(
     "ul",
@@ -545,15 +546,13 @@ const spenderName = (spender: Spender) => {
 };
 
 const agentFold = (data: ReportData) => {
-  if (!data.drivers) {
+  if (data.drivers.length === 0) {
     return [];
   }
 
   const { shared } = data.agentSpends;
 
-  const named = data.agentSpends.named.toSorted(
-    (a, b) => (midOrNone(b.cost) ?? -1) - (midOrNone(a.cost) ?? -1)
-  );
+  const named = data.agentSpends.named.toSorted(byCostValue);
 
   const listed = named.slice(0, AGENTS_LISTED);
   const rest = [...named.slice(AGENTS_LISTED), ...shared];

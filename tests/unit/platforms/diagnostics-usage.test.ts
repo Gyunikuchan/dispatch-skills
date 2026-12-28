@@ -3,6 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 
+import type { JsonObject } from "../../../skills/dispatch/scripts/lib/json.ts";
 import { readDelegateSession } from "../../../skills/dispatch/scripts/lib/usage/delegate.ts";
 import { MAX_ACTUAL_MODELS } from "../../../skills/dispatch/scripts/lib/usage/launch-usage.ts";
 import { agy } from "../../../skills/dispatch/scripts/platforms/agy.ts";
@@ -12,7 +13,10 @@ import { copilot } from "../../../skills/dispatch/scripts/platforms/copilot.ts";
 import { measureLaunch } from "../../../skills/dispatch/scripts/platforms/measure.ts";
 import { opencode } from "../../../skills/dispatch/scripts/platforms/opencode.ts";
 import { NEW_SESSION } from "../../../skills/dispatch/scripts/platforms/types.ts";
-import type { PlatformSpec } from "../../../skills/dispatch/scripts/platforms/types.ts";
+import type {
+  Invocation,
+  PlatformSpec,
+} from "../../../skills/dispatch/scripts/platforms/types.ts";
 import { sanitizeFacts } from "../../../skills/dispatch/scripts/toolkit/domain/diagnostics-facts.ts";
 import { buildGenMetadataBlob } from "../../helpers/agy-blob.ts";
 import { observe } from "../../helpers/call-context.ts";
@@ -27,6 +31,36 @@ import { sessionReadOf } from "./helpers/runner-harness.ts";
 
 const usageOf = (spec: PlatformSpec, stdout: string) =>
   spec.report(stdout).usage?.counters;
+
+/** The facts of a session whose one observed launch gave `invocation`. */
+const capturedFacts = async (invocation: Invocation) => {
+  const f = sessionFixture({ memory: true });
+
+  const skill = path.join(f.root, "skill");
+  fs.mkdirSync(skill, { recursive: true });
+  fs.writeFileSync(
+    path.join(skill, "config.jsonc"),
+    JSON.stringify({ diagnostics: true })
+  );
+  f.deps.skillRoot = skill;
+  f.deps.delegate = reportingDelegate(() => ({
+    outcome: { status: "ok", text: "done" },
+    invocations: [invocation],
+  }));
+
+  const observer = defined(observe(f, "delegate run"));
+
+  await observer.deps.delegate(
+    invocation.platform,
+    slotRequest(f.session, `${invocation.platform}[0]`),
+    "cli"
+  );
+  observer.finish({ ok: true, summary: "done", value: null });
+
+  return sanitizeFacts(
+    sessionFacts(f.session, { records: [], lastSeq: 0 }, "complete")
+  );
+};
 
 test("Copilot platform collection uses proven session identity", () => {
   const fs = usageFs({
@@ -194,7 +228,26 @@ test("Claude modelUsage keeps per-model counters beside the aggregate; Codex rep
   assert.equal(usageOf(codex, fixture("codex").stdout)?.models, undefined);
 });
 
-test("key bound: claude usage keeps 9 models and bounds 40 models to 32 plus other", () => {
+const capturedModelNames = async (modelUsage: JsonObject) => {
+  const facts = await capturedFacts({
+    platform: "claude",
+    model: null,
+    effort: null,
+    mode: "cli",
+    launched: true,
+    outcome: "ok",
+    usage: {
+      ...defined(
+        usageOf(claude, JSON.stringify({ type: "result", modelUsage }))
+      ),
+      provenance: "stdout",
+    },
+  });
+
+  return Object.keys(facts.invocations[0]?.usage?.models ?? {});
+};
+
+test("key bound: a captured Claude launch keeps 9 models and bounds 40 models to 32 plus other", async () => {
   const nineModels = Object.fromEntries(
     Array.from({ length: 9 }, (_, i) => [
       `m${i}`,
@@ -202,12 +255,8 @@ test("key bound: claude usage keeps 9 models and bounds 40 models to 32 plus oth
     ])
   );
 
-  const nine = usageOf(
-    claude,
-    JSON.stringify({ type: "result", modelUsage: nineModels })
-  );
-
-  assert.equal(Object.keys(nine?.models ?? {}).length, 9);
+  const nine = await capturedModelNames(nineModels);
+  assert.equal(nine.length, 9);
 
   const fortyModels = Object.fromEntries(
     Array.from({ length: 40 }, (_, i) => [
@@ -216,17 +265,12 @@ test("key bound: claude usage keeps 9 models and bounds 40 models to 32 plus oth
     ])
   );
 
-  const forty = usageOf(
-    claude,
-    JSON.stringify({ type: "result", modelUsage: fortyModels })
-  );
-
-  const keys = Object.keys(forty?.models ?? {});
+  const keys = await capturedModelNames(fortyModels);
   assert.equal(keys.length, 33);
   assert.ok(keys.includes("other"));
-  assert.equal("m00" in (forty?.models ?? {}), false);
-  assert.equal("m07" in (forty?.models ?? {}), false);
-  assert.equal("m08" in (forty?.models ?? {}), true);
+  assert.equal(keys.includes("m00"), false);
+  assert.equal(keys.includes("m07"), false);
+  assert.ok(keys.includes("m08"));
 });
 
 test("Claude's aggregate usage keeps its per-TTL cache-write split", () => {
@@ -312,17 +356,36 @@ test("opencode json usage parses probe fixture", () => {
 
 const codexStarted = () => JSON.stringify({ type: "turn.started" });
 
-const codexCompleted = (input: number, output: number) =>
+const codexCompleted = (input: number, output: number, cached = 0) =>
   JSON.stringify({
     type: "turn.completed",
     usage: {
       input_tokens: input,
       output_tokens: output,
-      cached_input_tokens: 0,
+      cached_input_tokens: cached,
       cache_write_input_tokens: 0,
       reasoning_output_tokens: 0,
     },
   });
+
+test("codex takes cached reads out of the input, and a turn with more cached than input tokens leaves the usage unmeasured", () => {
+  const sound = [codexStarted(), codexCompleted(100, 10, 40)];
+
+  assert.deepEqual(usageOf(codex, sound.join("\n")), {
+    input: 60,
+    output: 10,
+    cacheRead: 40,
+    cacheWrite: 0,
+    reasoning: 0,
+  });
+  assert.equal(
+    usageOf(
+      codex,
+      [...sound, codexStarted(), codexCompleted(20, 2, 30)].join("\n")
+    ),
+    undefined
+  );
+});
 
 test("codex sums distinct turns with uncached input", () => {
   const usage = usageOf(
@@ -526,46 +589,49 @@ test("agy's envelope names its models and effort", () => {
   assert.equal(agreed?.actualEffort, "medium");
 });
 
-test("agy stdout envelope caps actualModels at MAX_ACTUAL_MODELS without false ambiguity", () => {
-  const models = Object.fromEntries(
-    Array.from({ length: MAX_ACTUAL_MODELS + 2 }, (_, i) => [
-      `gemini-m${i}`,
-      { input_tokens: 10, output_tokens: 5 },
-    ])
+test("a captured launch names at most MAX_ACTUAL_MODELS models without false ambiguity, resumed or not", async () => {
+  const names = Array.from(
+    { length: MAX_ACTUAL_MODELS + 2 },
+    (_, i) => `gemini-m${i}`
   );
 
-  const parsed = usageOf(
-    agy,
-    JSON.stringify({
-      usage: { input_tokens: 100, output_tokens: 50 },
-      models,
-    })
-  );
+  const reportOf = (input: number) =>
+    agy.report(
+      JSON.stringify({
+        usage: { input_tokens: 10 * input, output_tokens: 50 },
+        models: Object.fromEntries(
+          names.map((name) => [name, { input_tokens: input, output_tokens: 5 }])
+        ),
+      })
+    ).usage;
 
-  assert.equal(parsed?.actualModels?.length, MAX_ACTUAL_MODELS);
-  assert.deepEqual(
-    parsed?.actualModels,
-    Array.from({ length: MAX_ACTUAL_MODELS }, (_, i) => `gemini-m${i}`)
-  );
+  let baseline = NEW_SESSION;
 
-  const f = sessionFixture({ memory: true });
-  const base = sessionFacts(f.session, { records: [], lastSeq: 0 }, "complete");
+  for (const input of [10, 20]) {
+    const measured = measureLaunch({
+      read: undefined,
+      stdout: reportOf(input),
+      ok: true,
+      baseline,
+    });
 
-  const facts = sanitizeFacts({
-    ...base,
-    invocations: [
-      {
-        platform: "agy",
-        model: "gemini-m0",
-        launched: true,
-        reportedModels: parsed?.actualModels,
-        usage: parsed,
-      },
-    ],
-  });
+    ({ baseline } = measured);
 
-  assert.equal(facts.invocations[0]?.reportedModels?.length, MAX_ACTUAL_MODELS);
-  assert.equal(facts.invocations[0]?.reportedModelAmbiguous, undefined);
+    const facts = await capturedFacts({
+      platform: "agy",
+      model: "gemini-m0",
+      effort: null,
+      mode: "cli",
+      launched: true,
+      outcome: "ok",
+      usage: defined(measured.usage),
+    });
+
+    const inv = defined(facts.invocations[0]);
+    assert.equal(inv.usage?.input, 100);
+    assert.deepEqual(inv.reportedModels, names.slice(0, MAX_ACTUAL_MODELS));
+    assert.equal(inv.reportedModelAmbiguous, undefined);
+  }
 });
 
 test("wrapUp and delegate turns/toolCalls/toolTurns survive session read -> observeCall -> sanitizeFacts without leaking session data", async () => {
@@ -618,51 +684,20 @@ test("wrapUp and delegate turns/toolCalls/toolTurns survive session read -> obse
     }
   );
 
-  assert.equal(sessionRead?.complete, true);
-  const f = sessionFixture({ memory: true });
+  const { complete, usage, responses } = defined(sessionRead);
+  assert.equal(complete, true);
 
-  const skill = path.join(f.root, "skill");
-  fs.mkdirSync(skill, { recursive: true });
-  fs.writeFileSync(
-    path.join(skill, "config.jsonc"),
-    JSON.stringify({ diagnostics: true })
-  );
-  f.deps.skillRoot = skill;
-  f.deps.delegate = reportingDelegate(() => ({
-    outcome: {
-      status: "ok",
-      text: "done",
-      sessionId: "c-wrapup-1",
-    },
-    invocations: [
-      {
-        platform: "claude",
-        model: "claude-haiku-5-5",
-        effort: null,
-        mode: "cli",
-        launched: true,
-        outcome: "ok",
-        wrapUp: true,
-        ...(sessionRead?.usage && {
-          usage: { ...sessionRead.usage, provenance: "session" as const },
-        }),
-        ...(sessionRead?.responses && { responses: sessionRead.responses }),
-      },
-    ],
-  }));
-
-  const observer = defined(observe(f, "delegate run"));
-
-  await observer.deps.delegate(
-    "claude",
-    slotRequest(f.session, "claude[0]"),
-    "cli"
-  );
-  observer.finish({ ok: true, summary: "done", value: null });
-
-  const facts = sanitizeFacts(
-    sessionFacts(f.session, { records: [], lastSeq: 0 }, "complete")
-  );
+  const facts = await capturedFacts({
+    platform: "claude",
+    model: "claude-haiku-5-5",
+    effort: null,
+    mode: "cli",
+    launched: true,
+    outcome: "ok",
+    wrapUp: true,
+    usage: { ...defined(usage), provenance: "session" },
+    responses: defined(responses),
+  });
 
   const inv = defined(facts.invocations[0]);
   assert.equal(inv.wrapUp, true);

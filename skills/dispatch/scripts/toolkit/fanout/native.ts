@@ -11,14 +11,13 @@ import {
   blockedRejection,
   parseBlockedReply,
 } from "../domain/blocker.ts";
+import { launchLine } from "../host-config.ts";
 import { replyEvidence } from "./step.ts";
 import type { Step } from "./step.ts";
 import {
   attemptId,
-  firstModelOf,
   makeNonce,
   mergeBlocked,
-  nativeLaunchAs,
   nativePromptName,
   PROMPTS_DIR,
   REPLIES_DIR,
@@ -44,13 +43,13 @@ const attemptOf = (
   logical: RosterSlot,
   {
     platform,
-    model,
+    models,
     effort,
-  }: Pick<NativeOutcome, "platform" | "model" | "effort">
+  }: Pick<NativeOutcome, "platform" | "models" | "effort">
 ) => ({
   slot: logical.slot,
   platform,
-  model,
+  models,
   ...(effort !== undefined && { effort }),
 });
 
@@ -122,7 +121,7 @@ export const nativeVoice = (
       physical: RosterSlot,
       blocked: readonly BlockedAttempt[] = []
     ) => {
-      const { platform, model, effort } = physical;
+      const { platform, models, effort } = physical;
       const nonce = makeNonce();
 
       const promptPath = path.join(
@@ -152,9 +151,9 @@ export const nativeVoice = (
         platform,
         attempt: attemptId(physical.slot, nonce),
         cwd,
-        ...(model !== undefined && { model }),
+        models,
         ...(effort !== undefined && { effort }),
-        launchAs: nativeLaunchAs(model, effort),
+        launchAs: launchLine(models, effort ?? null),
         ...(blocked.length && { blocked: [...blocked] }),
       });
 
@@ -201,7 +200,7 @@ export const nativeVoice = (
         responder: {
           slot: slot.slot,
           platform,
-          model: firstModelOf(native),
+          model: native.models[0] ?? null,
           native: true,
           ...(effort !== undefined && { effort }),
         },

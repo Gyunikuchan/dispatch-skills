@@ -11,7 +11,11 @@ import { resolveLevel } from "../policy/roster.ts";
 import { renderDispatchRules } from "./dispatch-rules.ts";
 import type { DispatchRulesRole } from "./dispatch-rules.ts";
 import type { LaunchRole } from "./domain/dispatch-role.ts";
-import { qualityCriteria, slotText } from "./domain/prompt.ts";
+import {
+  QUALITY_BAR,
+  readQualityCriteria,
+  slotText,
+} from "./domain/quality-bar.ts";
 import type { QualityConsumer } from "./domain/quality-families.ts";
 import type { HandlerContext } from "./handler.ts";
 import {
@@ -131,25 +135,14 @@ export const frictionRequest = (ctx: HandlerContext, separator: string) =>
 export const templatesDir = (skillRoot: string) =>
   path.join(skillRoot, "references", "templates");
 
-const readQualityBar = (skillRoot: string) =>
-  fs.readFileSync(
-    path.join(templatesDir(skillRoot), "quality-bar.md"),
-    "utf-8"
-  );
+const referenceReader = (skillRoot: string) => (name: string) =>
+  fs.readFileSync(path.join(skillRoot, "references", name), "utf-8");
 
 export const briefBarBullet = (skillRoot: string, name: string) =>
-  `- ${slotText(readQualityBar(skillRoot), name)}`;
+  `- ${slotText(referenceReader(skillRoot)(QUALITY_BAR), name)}`;
 
-export const briefQuality = (skillRoot: string, consumer: QualityConsumer) => {
-  const bar = readQualityBar(skillRoot);
-
-  const specStage = fs.readFileSync(
-    path.join(skillRoot, "references", "spec-stage.md"),
-    "utf-8"
-  );
-
-  return qualityCriteria(bar, consumer, 0, specStage);
-};
+export const briefQuality = (skillRoot: string, consumer: QualityConsumer) =>
+  readQualityCriteria(referenceReader(skillRoot), consumer);
 
 export const renderBriefTemplate = (
   skillRoot: string,
@@ -161,14 +154,14 @@ export const renderBriefTemplate = (
     "utf-8"
   );
 
-  for (const slot of Object.keys(values.slots)) {
-    if (!text.includes(`{{${slot}}}`)) {
-      throw new Error(`The ${name} brief template has no slot ${slot}`);
-    }
-  }
-
   return renderTemplate(name, text, values);
 };
+
+/** The base name that marks a map explorer brief, because its kind is a template selector and not rendered text. */
+export const MAP_EXPLORER = "explorer-map";
+
+export const isBriefOf = (base: string, name: string) =>
+  name.startsWith(`${base}-`) && /^\d+\.md$/u.test(name.slice(base.length + 1));
 
 export const nextBriefPath = (session: string, base: string) => {
   const directory = statePath(session, "briefs");

@@ -28,7 +28,7 @@ import {
 import type { ReviewFixture } from "../../helpers/review-fixture.ts";
 import { callTool, expectCall } from "../../helpers/session-call.ts";
 import type { ToolReply } from "../../helpers/session-call.ts";
-import { roundBudget } from "./helpers/review-rounds.ts";
+import { rejectionStates, roundBudget } from "./helpers/review-rounds.ts";
 import {
   PLAN_REVIEW,
   answerConfirmation,
@@ -73,11 +73,11 @@ const ceilingSkeleton = (review: string, ceiling: number, options: string) => ({
 });
 
 const assertSkeleton = (
-  { output, value }: ToolReply,
+  { output }: ToolReply,
   reason: string,
   skeleton: ReturnType<typeof ceilingSkeleton>
 ) => {
-  // A refusal has no value: its summary ends with the skeleton record.
+  // The summary of a refusal ends with the skeleton record.
   const { message, record } = defined(
     /^(?<message>.*); skeleton (?<record>\{.*\})$/su.exec(output.summary)
       ?.groups,
@@ -85,7 +85,6 @@ const assertSkeleton = (
   );
 
   assert.equal(output.reason, reason);
-  assert.equal(value !== undefined, true);
   assert.deepEqual(parseJson(defined(record), jsonObject), skeleton);
 
   return defined(message);
@@ -200,12 +199,9 @@ const assertConfirmationOnlyRound = (f: ReviewFixture, round: number) => {
   );
   assert.equal(metadata.mode, "confirmation", metadata.scope);
   assert.equal(metadata.requests.length, 1, metadata.scope);
-  assert.equal(
-    narrow(
-      f.read(round, "findings.json"),
-      withFields({ confirmations: listOf(jsonObject) })
-    ).confirmations.length,
-    1,
+  assert.deepEqual(
+    rejectionStates(f, PLAN_REVIEW),
+    ["confirmed"],
     metadata.scope
   );
 };
@@ -604,13 +600,7 @@ test("a deferred ceiling runs a full review for an accepted and a rejected MUST"
 
   assert.match(round.scope, /^Re-review round 5 \(full\)/u);
   assert.equal(round.requests.length, 1);
-  assert.equal(
-    narrow(
-      f.read(5, "findings.json"),
-      withFields({ confirmations: listOf(jsonObject) })
-    ).confirmations.length,
-    1
-  );
+  assert.deepEqual(rejectionStates(f, PLAN_REVIEW), ["confirmed"]);
 });
 
 test("a closed ceiling runs a confirmation-only round for a pending rejection", async () => {

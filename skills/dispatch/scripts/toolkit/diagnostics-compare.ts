@@ -4,9 +4,14 @@ import path from "node:path";
 import { median } from "../lib/median.ts";
 import { DIAGNOSTICS_FILE } from "../lib/session-paths.ts";
 import { sessionFolders } from "../lib/session.ts";
-import { parseDiagnostics } from "./domain/diagnostics-json.ts";
+import {
+  parseDiagnostics,
+  storedCost,
+  storedNumber,
+  storedText,
+} from "./domain/diagnostics-json.ts";
 import type { StoredReport } from "./domain/diagnostics-json.ts";
-import { EARLIER_RUNS_NEEDED } from "./domain/diagnostics-types.ts";
+import { EARLIER_RUNS_NEEDED } from "./domain/report-comparison.ts";
 import { namedStage, stageRank } from "./domain/stages.ts";
 
 interface Run {
@@ -32,22 +37,18 @@ const isEarlierOfVerb = (
   { provenance, summary }: StoredReport,
   run: Run
 ): boolean =>
-  summary?.verb?.state === "value" &&
-  summary.verb.value === run.verb &&
-  provenance?.startedAt?.state === "value" &&
-  Date.parse(provenance.startedAt.value ?? "") < Date.parse(run.startedAt);
+  storedText(summary?.verb) === run.verb &&
+  Date.parse(storedText(provenance?.startedAt) ?? "") <
+    Date.parse(run.startedAt);
 
-/** The stages of a stored report that it priced. */
 const stageCostsOf = ({ stages }: StoredReport) =>
-  (stages ?? []).flatMap(({ stage, cost }) =>
-    stage !== undefined &&
-    cost &&
-    "low" in cost &&
-    cost.low !== undefined &&
-    cost.high !== undefined
-      ? [{ stage: namedStage(stage), low: cost.low, high: cost.high }]
-      : []
-  );
+  (stages ?? []).flatMap(({ stage, cost }) => {
+    const priced = storedCost(cost);
+
+    return stage !== undefined && priced
+      ? [{ stage: namedStage(stage), ...priced }]
+      : [];
+  });
 
 const stageMedians = (
   costs: readonly ReturnType<typeof stageCostsOf>[number][]
@@ -72,21 +73,14 @@ const comparableFigures = (folder: string, run: Run) => {
     return [];
   }
 
-  const cost = report.summary?.cost;
-  const span = report.summary?.captureSpanMs;
+  const cost = storedCost(report.summary?.cost);
+  const spanMs = storedNumber(report.summary?.captureSpanMs);
 
-  return cost &&
-    "low" in cost &&
-    cost.low !== undefined &&
-    cost.high !== undefined &&
-    span &&
-    "value" in span &&
-    span.value !== undefined
+  return cost && spanMs !== undefined
     ? [
         {
-          low: cost.low,
-          high: cost.high,
-          spanMs: span.value,
+          ...cost,
+          spanMs,
           partial: report.summary?.costPartial === true,
           stages: stageCostsOf(report),
         },

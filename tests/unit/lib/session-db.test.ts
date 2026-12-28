@@ -12,12 +12,10 @@ import {
   fileSessionDbFactory,
   getDoc,
   insertLedgerRows,
-  isBusy,
   ledgerRecords,
   listDocs,
   peekSessionDb,
   putDoc,
-  putDocOnce,
   readDb,
   readManifestBody,
   SESSION_DB,
@@ -401,20 +399,6 @@ describe("docs API", () => {
     });
   });
 
-  test("putDocOnce keeps the first body and reports whether it inserted", (t) => {
-    const session = withDocs(t);
-
-    const result = writeDb(session, (tx) => [
-      putDocOnce(tx, "build_cache", "k", { first: true }),
-      putDocOnce(tx, "build_cache", "k", { first: false }),
-    ]);
-
-    assert.deepEqual(result, [
-      { inserted: true, body: { first: true } },
-      { inserted: false, body: { first: true } },
-    ]);
-  });
-
   test("listDocs matches a literal prefix in key order", (t) => {
     const session = withDocs(t);
 
@@ -441,15 +425,12 @@ describe("docs API", () => {
     });
   });
 
-  test("doc writes outside a writeDb transaction throw a plain error", (t) => {
+  test("a doc write outside a writeDb transaction throws a plain error", (t) => {
     const session = withDocs(t);
 
     readDb(session, (db) => {
       assert.throws(() => {
         putDoc(db, "quota", "k", 1);
-      }, isPlainError);
-      assert.throws(() => {
-        putDocOnce(db, "quota", "k", 1);
       }, isPlainError);
       assert.deepEqual(listDocs(db, "quota", ""), []);
     });
@@ -573,14 +554,43 @@ describe("session database file", () => {
   });
 });
 
+/** What `readDb` throws when its open fails with `error`. */
+const readFailingWith = (t: TestContext, error: unknown) => {
+  setSessionDbFactory({
+    ...fileSessionDbFactory,
+    open: () => {
+      throw error;
+    },
+  });
+  t.after(() => {
+    setSessionDbFactory(null);
+  });
+
+  return thrown(() => readDb("session", () => 1));
+};
+
 describe("error classification", () => {
-  test("isBusy matches the primary or extended busy code and the locked message only without a code", () => {
-    assert.equal(isBusy({ errcode: 5 }), true);
-    assert.equal(isBusy({ errcode: 261 }), true);
-    assert.equal(isBusy({ errcode: 19, message: "database is locked" }), false);
-    assert.equal(isBusy({ message: "database is locked" }), true);
-    assert.equal(isBusy({ message: "constraint failed" }), false);
-    assert.equal(isBusy("database is locked"), false);
-    assert.equal(isBusy(null), false);
+  test("a primary or extended busy code, or the locked message without a code, refuses lock-held", (t) => {
+    for (const error of [
+      { errcode: 5 },
+      { errcode: 261 },
+      { message: "database is locked" },
+    ]) {
+      const refusal = readFailingWith(t, error);
+
+      assert.ok(refusal instanceof ToolError, JSON.stringify(error));
+      assert.equal(refusal.reason, "lock-held");
+    }
+  });
+
+  test("any other error passes on unchanged, also a locked message with another code", (t) => {
+    for (const error of [
+      { errcode: 19, message: "database is locked" },
+      { message: "constraint failed" },
+      "database is locked",
+      null,
+    ]) {
+      assert.equal(readFailingWith(t, error), error);
+    }
   });
 });

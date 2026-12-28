@@ -57,17 +57,20 @@ export const withReport = (
   {
     usage,
     session,
-    outcome,
+    answer,
+    fault,
   }: {
     usage?: (stdout: string) => StdoutUsage | undefined;
     session?: (stdout: string) => string | null;
-    outcome?: StdoutReport["outcome"];
+    answer?: (stdout: string) => string;
+    fault?: StdoutReport["fault"];
   }
 ): PlatformSpec => ({
   ...spec,
   report: (stdout) => ({
     ...spec.report(stdout),
-    ...(outcome && { outcome }),
+    ...(answer && { answer: answer(stdout) }),
+    ...(fault && { fault }),
     ...(session && { session: () => session(stdout) }),
     ...(usage && { usage: usage(stdout) }),
   }),
@@ -239,6 +242,7 @@ export const harness = (
   let finish: ((r: ProcessResult) => void) | undefined;
   let activity: (() => void) | undefined;
   let line: ((value: string, fragment?: boolean) => void) | undefined;
+  let cap: (() => void) | undefined;
   const fs = memFs(files);
 
   const ports: RunnerPorts = {
@@ -248,6 +252,10 @@ export const harness = (
 
         if (io.onActivity) {
           activity = io.onActivity;
+        }
+
+        if (io.onCap && launch.argv[0] !== "taskkill") {
+          cap = io.onCap;
         }
 
         if (io.onLine) {
@@ -299,6 +307,9 @@ export const harness = (
     },
     activity: () => {
       activity?.();
+    },
+    cap: () => {
+      cap?.();
     },
     line: (value: string, fragment?: boolean) => {
       activity?.();
@@ -371,18 +382,13 @@ export const idleStop = async (
 
 const { silentUntilExit: _silent, ...nudgeBase } = claude;
 
-export const nudgeOutcome = (out: ProcessResult) =>
-  out.stdout.includes("FINAL")
-    ? {
-        status: "ok" as const,
-        text: "FINAL",
-        sessionId: "sess1",
-      }
-    : {
-        status: "fail" as const,
-        cls: "empty-output" as const,
-        detail: "empty",
-      };
+/** Any other stdout is an empty answer. */
+export const finalAnswer = (stdout: string) =>
+  stdout.includes("FINAL") ? "FINAL" : "";
+
+/** A CLI that rejects every requested effort. */
+export const rejectsEffort: StdoutReport["fault"] = (_out, { effort }) =>
+  effort === null ? null : { cls: "config", retryWithoutEffort: true };
 
 /** `spec` with one argv shape for every platform, so a test reads the resumed session and the prompt by position. */
 export const withNudgeArgv = (spec: PlatformSpec): PlatformSpec => ({
@@ -397,5 +403,5 @@ export const withNudgeArgv = (spec: PlatformSpec): PlatformSpec => ({
 export const makeNudgeSpec = (sessionId: string | null) =>
   withReport(withNudgeArgv({ ...nudgeBase, id: "codex" }), {
     session: () => sessionId,
-    outcome: nudgeOutcome,
+    answer: finalAnswer,
   });

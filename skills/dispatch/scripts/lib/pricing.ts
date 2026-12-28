@@ -370,6 +370,22 @@ const SUFFIXES = [
   /[-:]free$/u,
 ];
 
+/** The id without its route and its version and price suffixes, as the rate table names a model. */
+export const genericId = (id: string) => {
+  let rest = id.toLowerCase().slice(id.lastIndexOf("/") + 1);
+
+  // Stacked suffixes (`-20260101-free`) strip in any order, so repeat until stable.
+  for (let previous = ""; previous !== rest;) {
+    previous = rest;
+
+    for (const suffix of SUFFIXES) {
+      rest = rest.replace(suffix, "");
+    }
+  }
+
+  return rest;
+};
+
 /** Undefined when the shipped table is invalid. */
 export const resolvePricing = (
   table: unknown,
@@ -377,8 +393,7 @@ export const resolvePricing = (
 ): Pricer | undefined => {
   if (
     !isRecord(table) ||
-    typeof table["asOf"] !== "string" ||
-    !/^\d{4}-\d{2}-\d{2}$/u.test(table["asOf"]) ||
+    !isIsoDate(table["asOf"]) ||
     !Array.isArray(table["source"]) ||
     !table["source"].every((url) => typeof url === "string") ||
     !isRecord(table["models"]) ||
@@ -423,40 +438,25 @@ export const resolvePricing = (
   }
 
   const find = (id: string) => {
-    let rest = id.toLowerCase();
-    const slash = rest.indexOf("/");
+    const full = id.toLowerCase();
+    const slash = full.indexOf("/");
 
     if (slash > 0) {
-      const exact = qualified.get(rest);
+      const routed =
+        qualified.get(full) ?? wildcards.get(full.slice(0, slash) + WILDCARD);
 
-      if (exact) {
-        return exact;
-      }
-
-      const wildcard = wildcards.get(rest.slice(0, slash) + WILDCARD);
-
-      if (wildcard) {
-        return wildcard;
-      }
-
-      rest = rest.slice(slash + 1);
-    }
-
-    // Stacked suffixes (`-20260101-free`) strip in any order, so repeat until stable.
-    for (let previous = ""; previous !== rest;) {
-      previous = rest;
-
-      for (const suffix of SUFFIXES) {
-        rest = rest.replace(suffix, "");
+      if (routed) {
+        return routed;
       }
     }
 
+    const rest = genericId(full);
     let best: string | undefined;
 
     for (const key of models.keys()) {
       const boundary =
         rest.length === key.length ||
-        ".:/".includes(rest[rest.length - key.length - 1] ?? "");
+        ".:".includes(rest[rest.length - key.length - 1] ?? "");
 
       if (rest.endsWith(key) && boundary && key.length > (best?.length ?? 0)) {
         best = key;

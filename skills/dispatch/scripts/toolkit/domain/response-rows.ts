@@ -1,9 +1,11 @@
 import { sumCostIfAll } from "../../lib/cost.ts";
+import type { PricedCost } from "../../lib/cost.ts";
 import { hasText } from "../../lib/json.ts";
 import type { Pricer } from "../../lib/pricing.ts";
 import { splitUsageKey } from "../../lib/usage/counters.ts";
 import type { DiagnosticModelUsage } from "../../lib/usage/counters.ts";
 import type { ResponseCoverage } from "../../lib/usage/store.ts";
+import { isDelegateChild } from "./agent-ids.ts";
 import { agentKeyOf, agentLabelOf } from "./agent-names.ts";
 import type { AgentRef } from "./agent-names.ts";
 import {
@@ -13,26 +15,22 @@ import {
 } from "./cost-coverage.ts";
 import type { HostRecord } from "./cost-coverage.ts";
 import { defined, opt } from "./defined.ts";
-import { DELEGATE_CHILD_PREFIX } from "./diagnostic-events.ts";
 import type { RunFacts } from "./diagnostics-facts.ts";
-import type {
-  AgentResponseRowValues,
-  AgentRow,
-  AgentRowValues,
-  CountValue,
-  TextValue,
-} from "./diagnostics-types.ts";
 import type { DelegateResponseFacts } from "./diagnostics-usage.ts";
+import type { RoleLabel } from "./dispatch-role.ts";
 import { DASH } from "./format.ts";
 import { couldSpend } from "./launch-facts.ts";
 import {
   NOT_APPLICABLE_TEXT,
   costValueOf,
+  byCostValue,
+  countFrom,
   countOf,
-  exactOf,
-  midOrNone,
+  numberOf,
   perTurnRatio,
+  textOf,
 } from "./report-values.ts";
+import type { TextValue } from "./report-values.ts";
 import { isUnattributed, namedStage } from "./stages.ts";
 import { billedTokens, sum } from "./usage-math.ts";
 import {
@@ -47,7 +45,17 @@ import {
 } from "./usage-units.ts";
 import type { Unit } from "./usage-units.ts";
 
-export const agentValuesOf = (agentRow: AgentRow): AgentRowValues => ({
+export interface AgentRow {
+  run: number;
+  id: string;
+  dispatchRole: RoleLabel;
+  cost?: PricedCost;
+  /** An uncounted or unmeasured entry of this agent lies outside `cost`. */
+  costPartial: boolean;
+}
+
+/** `cost` is present only where every counted record is priced. */
+export const agentValuesOf = (agentRow: AgentRow) => ({
   run: agentRow.run,
   id: agentRow.id,
   dispatchRole: agentRow.dispatchRole,
@@ -167,17 +175,10 @@ export const responseEvidence = (runs: readonly RunFacts[]) => {
     hiding += recordsHidingAgentsOf(run);
   }
 
-  const noLabel: CountValue =
-    hiding === 0
-      ? { state: "exact", value: unlabelled }
-      : { state: "lowerBound", value: unlabelled, unmeasured: hiding };
-
-  return { rows, noLabel };
+  return { rows, noLabel: countFrom(unlabelled, hiding) };
 };
 
 const responseTotals = (rows: readonly ResponseEvidence[]) => {
-  const observed = sum(rows.map((entry) => entry.observed)) ?? null;
-
   const matched = rows.filter(
     (entry) =>
       entry.observed !== undefined &&
@@ -193,15 +194,9 @@ const responseTotals = (rows: readonly ResponseEvidence[]) => {
   // A matched entry that reports no cache-write counter adds none, so `New input / turn` then equals the uncached figure.
   const matchedCacheWrite = sum(matched.map((entry) => entry.cacheWrite)) ?? 0;
 
-  const toolCalls =
-    exactOf(countOf(rows.map((entry) => entry.toolCalls))) ?? null;
-
-  const toolTurns =
-    exactOf(countOf(rows.map((entry) => entry.toolTurns))) ?? null;
-
   let responseCoverage: ResponseCoverage = "partial";
 
-  if (observed === null) {
+  if (rows.every((entry) => entry.observed === undefined)) {
     responseCoverage = "unknown";
   } else if (
     rows.every(
@@ -212,12 +207,9 @@ const responseTotals = (rows: readonly ResponseEvidence[]) => {
   }
 
   return {
-    observed,
     matchedObserved,
     matchedUncachedInput,
     coverage: responseCoverage,
-    toolCalls,
-    toolTurns,
     newInputPerResponse:
       matchedObserved !== null &&
       matchedObserved !== 0 &&
@@ -292,11 +284,6 @@ const modelOfEntries = (entries: readonly ResponseEvidence[]): TextValue => {
     : { state: "value", value: best[0] || DASH };
 };
 
-const turnsOf = (count: CountValue, unmeasured = 0) =>
-  count.state === "exact" || count.state === "lowerBound"
-    ? count.value
-    : unmeasured;
-
 const entriesUsageOf = (
   entries: readonly ResponseEvidence[],
   pricer: Pricer | undefined
@@ -341,7 +328,7 @@ const launchUsageOf = (units: readonly Unit[]) => ({
   llmTurns: unitTurnsOf(units),
 });
 
-/** `entries` are the evidence of a row. Without `agents`, the rows of all agents fold into one per stage, role and basis. */
+/** Without `agents`, the rows of all agents fold into one per stage, role and basis. */
 export const responseTableRows = (
   rows: readonly ResponseEvidence[],
   agents?: {
@@ -378,7 +365,7 @@ export const responseTableRows = (
     basis,
     ref,
     entries,
-  }: (typeof rowGroups)[number]): AgentResponseRowValues => {
+  }: (typeof rowGroups)[number]) => {
     const matched = responseTotals(entries);
 
     const usage =
@@ -393,7 +380,7 @@ export const responseTableRows = (
       agent:
         agents === undefined || ref === undefined
           ? NOT_APPLICABLE_TEXT
-          : { state: "value", value: agentLabelOf(ref, agents.runCount) },
+          : textOf(agentLabelOf(ref, agents.runCount)),
       dispatchRole: groupDispatchRole(entries),
       observed: countOf(entries.map((entry) => entry.observed)),
       coverage: matched.coverage,
@@ -401,6 +388,7 @@ export const responseTableRows = (
       matchedUncachedInput: countOf([
         matched.matchedUncachedInput ?? undefined,
       ]),
+      /** Uncached input plus cache writes per matched turn. */
       newInputPerTurn: perTurnRatio(
         matched.newInputPerResponse,
         matched.coverage
@@ -416,15 +404,15 @@ export const responseTableRows = (
   };
 
   return rowGroups
-    .map((group) => ({ value: valueOf(group), entries: group.entries }))
+    .map(valueOf)
     .toSorted(
       agents
-        ? ({ value: a }, { value: b }) =>
-            (midOrNone(b.cost) ?? -1) - (midOrNone(a.cost) ?? -1) ||
-            turnsOf(b.observed) - turnsOf(a.observed)
-        : ({ value: a }, { value: b }) =>
+        ? (a, b) =>
+            byCostValue(a, b) ||
+            (numberOf(b.observed) ?? 0) - (numberOf(a.observed) ?? 0)
+        : (a, b) =>
             Number(isUnattributed(a.stage)) - Number(isUnattributed(b.stage)) ||
-            turnsOf(b.observed, -1) - turnsOf(a.observed, -1)
+            (numberOf(b.observed) ?? -1) - (numberOf(a.observed) ?? -1)
     );
 };
 
@@ -442,7 +430,7 @@ export const agentRowsOf = (
     const { ref } = defined(labelled[0]);
     const entries = labelled.map(({ entry }) => entry);
 
-    const cost = ref.id.startsWith(DELEGATE_CHILD_PREFIX)
+    const cost = isDelegateChild(ref.id)
       ? undefined
       : entriesCostOf(entries, pricer);
 

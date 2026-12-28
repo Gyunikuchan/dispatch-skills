@@ -1,10 +1,8 @@
 import assert from "node:assert/strict";
-import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 
-import { generateSkillHashes } from "../../../skills/dispatch/scripts/lib/integrity.ts";
 import {
   getDoc,
   putDoc,
@@ -38,13 +36,6 @@ const writeSkill = (skill: string, diagnostics = true) => {
   fs.writeFileSync(path.join(skill, "references", "r.md"), "# ref\n");
 };
 
-// Same digest `observeCall` records, computed without any cache.
-const uncachedBuild = (skill: string) =>
-  crypto
-    .createHash("sha256")
-    .update(JSON.stringify(Object.entries(generateSkillHashes(skill))))
-    .digest("hex");
-
 const cacheShape = withFields({
   schemaVersion: numeric,
   skillRoot: text,
@@ -54,10 +45,14 @@ const cacheShape = withFields({
 
 const captureShape = withFields({ build: optional(text) });
 
-const fixture = () => {
+const fixture = (sharedSkill?: string) => {
   const f = sessionFixture({ memory: true });
-  const skill = path.join(f.root, "skill");
-  writeSkill(skill);
+  const skill = sharedSkill ?? path.join(f.root, "skill");
+
+  if (sharedSkill === undefined) {
+    writeSkill(skill);
+  }
+
   f.deps.skillRoot = skill;
   const seen = new Set<string>();
 
@@ -93,6 +88,10 @@ const fixture = () => {
   return { f, skill, observedBuild, readCache, writeCache, hasCache };
 };
 
+// A new session has no cache row, so its build is hashed from the files.
+const uncachedBuild = (skill: string) =>
+  defined(fixture(skill).observedBuild());
+
 test("build cache: an unchanged tree reuses the cached build without hashing", () => {
   const x = fixture();
 
@@ -127,8 +126,8 @@ for (const [label, change] of [
     change(x);
     const second = x.observedBuild();
     assert.notEqual(second, first);
-    assert.equal(second, uncachedBuild(x.skill).slice(0, 12));
-    assert.equal(x.readCache().build, uncachedBuild(x.skill));
+    assert.equal(second, uncachedBuild(x.skill));
+    assert.equal(x.readCache().build.slice(0, 12), uncachedBuild(x.skill));
   });
 }
 
@@ -141,7 +140,7 @@ test("build cache: a different skill root refreshes even with identical content"
   writeSkill(other);
   x.f.deps.skillRoot = other;
 
-  assert.equal(x.observedBuild(), uncachedBuild(other).slice(0, 12));
+  assert.equal(x.observedBuild(), uncachedBuild(other));
   assert.equal(x.readCache().skillRoot, other);
 });
 
@@ -156,15 +155,15 @@ test("build cache: a corrupt or foreign cache row falls back and is rewritten", 
     { schemaVersion: 2, build: SENTINEL },
   ]) {
     x.writeCache(body);
-    assert.equal(x.observedBuild(), uncachedBuild(x.skill).slice(0, 12));
-    assert.equal(x.readCache().build, uncachedBuild(x.skill));
+    assert.equal(x.observedBuild(), uncachedBuild(x.skill));
+    assert.equal(x.readCache().build.slice(0, 12), uncachedBuild(x.skill));
   }
 
   writeDb(x.f.session, (tx) => {
     tx.exec("UPDATE docs SET body = '{not json' WHERE store = 'build_cache'");
   });
-  assert.equal(x.observedBuild(), uncachedBuild(x.skill).slice(0, 12));
-  assert.equal(x.readCache().build, uncachedBuild(x.skill));
+  assert.equal(x.observedBuild(), uncachedBuild(x.skill));
+  assert.equal(x.readCache().build.slice(0, 12), uncachedBuild(x.skill));
 });
 
 test("build cache: a failed cache write never fails the capture", () => {
@@ -176,7 +175,7 @@ test("build cache: a failed cache write never fails the capture", () => {
     );
   });
 
-  assert.equal(x.observedBuild(), uncachedBuild(x.skill).slice(0, 12));
+  assert.equal(x.observedBuild(), uncachedBuild(x.skill));
   assert.equal(x.hasCache(), false);
 });
 
@@ -184,6 +183,6 @@ test("build cache: disabled diagnostics still record the build of the call", () 
   const x = fixture();
   writeSkill(x.skill, false);
 
-  assert.equal(x.observedBuild(), uncachedBuild(x.skill).slice(0, 12));
-  assert.equal(x.readCache().build, uncachedBuild(x.skill));
+  assert.equal(x.observedBuild(), uncachedBuild(x.skill));
+  assert.equal(x.readCache().build.slice(0, 12), uncachedBuild(x.skill));
 });

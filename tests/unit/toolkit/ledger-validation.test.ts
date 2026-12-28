@@ -14,14 +14,11 @@ import {
 } from "../../../skills/dispatch/scripts/toolkit/ledger-append.ts";
 import { foldLedger } from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
 import { SUMMARY_MAX_BYTES } from "../../../skills/dispatch/scripts/toolkit/output.ts";
-import {
-  defaultKey,
-  validateRecord,
-} from "../../../skills/dispatch/scripts/toolkit/records.ts";
+import { validateRecord } from "../../../skills/dispatch/scripts/toolkit/records.ts";
 import type { RecordInput } from "../../../skills/dispatch/scripts/toolkit/records.ts";
 import { appendOne } from "../../helpers/append-one.ts";
 import { addCriterion, FILE_PLAN } from "../../helpers/artifacts.ts";
-import { defined, narrow, toolFailure } from "../../helpers/guards.ts";
+import { narrow, toolFailure } from "../../helpers/guards.ts";
 import { recordOpened, recordBound } from "../../helpers/ledger-setup.ts";
 import { sessionFixture } from "../../helpers/session-world.ts";
 import { recordInput } from "./helpers/ledger-row.ts";
@@ -315,7 +312,7 @@ test("an increment record refuses a malformed id and a session dir that is not a
   }
 });
 
-test("seed rows carry consecutive seqs and fold back from the ledger", () => {
+test("seed rows carry consecutive seqs, fold back from the ledger and share their keys with later appends", async () => {
   const f = sessionFixture({ memory: true });
 
   const at = "2026-12-08T00:00:00.000Z";
@@ -334,7 +331,6 @@ test("seed rows carry consecutive seqs and fold back from the ledger", () => {
   );
   assert.equal(stamped[0]?.key, "n1");
   assert.equal(stamped[1]?.key, "n2");
-  assert.equal(stamped[2]?.key, defaultKey(defined(inputs[2])));
 
   writeDb(f.session, (tx) => {
     insertLedgerRows(tx, stamped);
@@ -351,6 +347,11 @@ test("seed rows carry consecutive seqs and fold back from the ledger", () => {
     ]
   );
   assert.equal(fold.lastSeq, 3);
+
+  assert.deepEqual(await appendOne(f.session, inputs[2], f.deps), {
+    seq: 3,
+    deduped: true,
+  });
 });
 
 test("seeding validates every record before it assigns a seq", () => {

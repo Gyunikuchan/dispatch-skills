@@ -2,7 +2,6 @@ import path from "node:path";
 
 import { nodeErrorCode } from "../skills/dispatch/scripts/lib/fs-ext.ts";
 import {
-  headingSlug,
   helpSection,
   sectionOf,
 } from "../skills/dispatch/scripts/toolkit/domain/markdown-structure.ts";
@@ -70,12 +69,6 @@ const helpHeadings = (text: string) =>
     ([, heading = ""]) => heading
   );
 
-const helpTarget = (read: Read, heading: string) => {
-  const found = helpSection(read(TOOLKIT), heading);
-
-  return found === null ? null : `${TOOLKIT}#${headingSlug(found.heading)}`;
-};
-
 // SECTION: Required links
 
 const SENTENCE_CONDITION = /^\W*(?:when|if|for|on)\b/iu;
@@ -121,6 +114,6 @@ export const linkErrors = (source: string, read: Read) =>
 export const pointerErrors = (source: string, read: Read) => [
   ...linkErrors(source, read),
   ...helpHeadings(read(source))
-    .filter((heading) => helpTarget(read, heading) === null)
+    .filter((heading) => helpSection(read(TOOLKIT), heading) === null)
     .map((heading) => `${source}: no toolkit.md heading "${heading}"`),
 ];

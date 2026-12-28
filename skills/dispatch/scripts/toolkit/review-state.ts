@@ -2,7 +2,12 @@ import path from "node:path";
 
 import { toPosixPath } from "../lib/fs-ext.ts";
 import { sha256 } from "../lib/hash.ts";
-import { isNonBlank, isPositiveInteger, isRecord } from "../lib/json.ts";
+import {
+  isNonBlank,
+  isPositiveInteger,
+  isRecord,
+  isStringList,
+} from "../lib/json.ts";
 import { isLevel } from "../lib/level.ts";
 import type { Level } from "../lib/level.ts";
 import { statePath } from "../lib/session-paths.ts";
@@ -13,10 +18,8 @@ import {
   INTEGRATION_REVIEW,
   isGitObjectId,
   isSlotLabel,
-  reviewId,
 } from "./domain/ids.ts";
-import type { InterRound } from "./domain/prompt.ts";
-import type { ConfirmationDecision } from "./domain/review-reply.ts";
+import type { InterRound } from "./domain/settled.ts";
 import {
   findingRulings,
   gatingSeverity,
@@ -61,6 +64,14 @@ export const reviewRoundFile = (roundDir: string) =>
 
 export const reviewFindingsFile = (roundDir: string) =>
   path.join(roundDir, "findings.json");
+
+/** The findings as the orchestrator rules them. */
+export const reviewFindingsDocument = (roundDir: string) =>
+  path.join(roundDir, "findings.md");
+
+/** The rulings template of the round's findings. */
+export const reviewRulingsFile = (roundDir: string) =>
+  path.join(roundDir, "rulings.json");
 
 export const reviewPendingFile = (roundDir: string) =>
   path.join(roundDir, "pending.json");
@@ -121,13 +132,6 @@ export interface RejectionRequest {
   sourceSlots: readonly string[];
 }
 
-export type RejectionReply = RejectionRequest & {
-  sourceSlot: string;
-  responder?: Extract<SlotOutcome, { state: "done" }>["responder"];
-  decision: ConfirmationDecision;
-  replyRationale: string;
-};
-
 export type RoundFinding = Finding & {
   recurrence?: { of: string };
   unresolved?: { of: string };
@@ -167,7 +171,6 @@ export interface FindingsValue extends RepositoryReport {
   // Set only for round 2 and later, once the round's findings are final.
   cause?: RoundCause;
   stepBack?: StepBack;
-  confirmations?: RejectionReply[];
   wrapUps?: FanoutState["wrapUps"];
   // Reply parse notices, such as dropped unknown finding keys.
   warnings?: string[];
@@ -221,8 +224,7 @@ export const sameReviewCapture = (
   round: ReviewSnapshot,
   capture: ReviewSnapshot
 ) =>
-  (round.artifactPath === undefined ||
-    round.artifactPath === capture.artifactPath) &&
+  round.artifactPath === capture.artifactPath &&
   round.spec.hash === capture.spec.hash &&
   round.spec.path === capture.spec.path &&
   JSON.stringify(round.target) === JSON.stringify(capture.target) &&
@@ -275,7 +277,8 @@ export const headOf = (target: ReviewTarget) =>
 // SECTION: Stored shapes
 // One guard per stored file. Each proves the fields its readers rely on, not every field the writer sets.
 
-type StoredRosterSlot = Partial<RosterSlot> & { slot: string };
+type StoredRosterSlot = Partial<RosterSlot> &
+  Pick<RosterSlot, "slot" | "models">;
 
 type RoundFile = Pick<Round, "round" | "generation" | "cap"> & {
   roster: StoredRosterSlot[];
@@ -305,13 +308,28 @@ export const isRoundFile = (value: unknown): value is RoundFile =>
   Number.isSafeInteger(value["cap"]) &&
   Array.isArray(value["roster"]) &&
   value["roster"].every(
-    (slot) => isRecord(slot) && typeof slot["slot"] === "string"
+    (slot) =>
+      isRecord(slot) &&
+      typeof slot["slot"] === "string" &&
+      isStringList(slot["models"])
   );
+
+/** A document's hash, which comes with its path, or two commits. */
+const isReviewedTarget = (target: unknown, artifactPath: unknown) =>
+  isRecord(target)
+    ? isGitObjectId(target["base"]) && isGitObjectId(target["head"])
+    : isNonBlank(target) && isNonBlank(artifactPath);
 
 const isStartedRound = (value: unknown): value is Round =>
   isRoundFile(value) &&
   isRecord(value) &&
-  ROUND_MODES.some((mode) => mode === value["mode"]);
+  ROUND_MODES.some((mode) => mode === value["mode"]) &&
+  isLevel(value.level) &&
+  Number.isSafeInteger(value["startSeq"]) &&
+  isRecord(value["spec"]) &&
+  isNonBlank(value["spec"]["path"]) &&
+  isNonBlank(value["spec"]["hash"]) &&
+  isReviewedTarget(value["target"], value["artifactPath"]);
 
 const storedRound = (roundDir: string) =>
   readStoredAs(reviewRoundFile(roundDir), isStartedRound);
@@ -320,35 +338,17 @@ const storedRound = (roundDir: string) =>
 export const readRound = (roundDir: string) =>
   valueOrRefuse(storedRound(roundDir));
 
+/** Whether a round judged the target; a confirmation-only round only re-asks rejections of the target that the round before it judged. */
+export const isSubstantive = ({ mode }: Pick<Round, "mode">) =>
+  mode !== "confirmation";
+
 /** Whether a round reviewed the whole target, so its completions close failed slots. */
 export const isWholeTargetRound = ({ mode }: Pick<Round, "mode">) =>
   mode === "full" || mode === "coverage";
 
-export const isRecoveryRound = (value: unknown): value is Round => {
-  if (!isStartedRound(value) || !isRecord(value)) {
-    return false;
-  }
-
-  const { cap, startSeq, spec, target, roster } = value;
-
-  return (
-    isLevel(value.level) &&
-    (value.pins === null || typeof value.pins === "string") &&
-    cap >= 0 &&
-    typeof startSeq === "number" &&
-    Number.isSafeInteger(startSeq) &&
-    startSeq >= 0 &&
-    typeof value.scope === "string" &&
-    isRecord(spec) &&
-    typeof spec.hash === "string" &&
-    typeof spec.path === "string" &&
-    isRecord(target) &&
-    isGitObjectId(target.base) &&
-    isGitObjectId(target.head) &&
-    roster.length > 0 &&
-    roster.every((slot) => isSlotLabel(slot.slot))
-  );
-};
+/** Whether recovery can name a round's files and commits. */
+export const isRecoveryRound = ({ target, roster }: Round) =>
+  typeof target !== "string" && roster.every(({ slot }) => isSlotLabel(slot));
 
 export const isFindingsFile = (value: unknown): value is FindingsFile =>
   isRecord(value) &&
@@ -389,6 +389,7 @@ export const savedRound = (reviewDir: string, number: number): SavedRound => {
   };
 };
 
+/** Undefined without a readable findings file. */
 export const storedFindings = (
   session: string,
   review: string,
@@ -419,6 +420,20 @@ export const finishedRounds = (rounds: readonly SavedRound[]) =>
     return metadata && reported ? [{ dir, metadata, findings: reported }] : [];
   });
 
+/** The last of `rounds`, oldest first, that judged the target, with its findings and those of the later confirmation-only rounds, which read the same text. */
+export const latestReview = (rounds: readonly FinishedRound[]) => {
+  const at = rounds.findLastIndex(({ metadata }) => isSubstantive(metadata));
+  const reviewed = rounds[at];
+
+  return (
+    reviewed && {
+      dir: reviewed.dir,
+      metadata: reviewed.metadata,
+      findings: rounds.slice(at).flatMap(({ findings }) => findings.findings),
+    }
+  );
+};
+
 // SECTION: Completed rounds
 
 interface RoundedFinding {
@@ -432,15 +447,14 @@ interface RoundedFinding {
 
 export interface CompletedRound {
   round: number;
+  base: string;
   head: string;
+  spec: Round["spec"];
   startSeq: number;
   /** Whether a slot of the current generation finished; false for a confirmation round, which only re-asks rejections. */
   done: boolean;
   findings: RoundedFinding[];
 }
-
-export const isBoundRound = (round: Pick<Round, "spec" | "target">) =>
-  isRecord(round.spec) && isNonBlank(round.spec.path) && Boolean(round.target);
 
 const hasDoneSlot = (dir: string, generation: number, strict: boolean) =>
   readSlots(reviewGenerationDirectory(dir, generation)).some((slot) => {
@@ -490,39 +504,17 @@ const roundHeader = (
   applies: (round: Round) => boolean,
   strict: boolean
 ) => {
-  const drop = () => (strict ? corruptReview(saved.file) : null);
-
   if (saved.state === "unreadable") {
     throw saved.error;
   }
 
-  if (saved.state !== "ok") {
-    return drop();
+  if (saved.state !== "ok" || typeof saved.value.target === "string") {
+    return strict ? corruptReview(saved.file) : null;
   }
 
-  const { value } = saved;
-  // A lenient read keeps a round that lacks the spec and target that `applies` reads.
-  const bound = isBoundRound(value);
-
-  if (strict && !bound) {
-    return corruptReview(saved.file);
-  }
-
-  if (bound && !applies(value)) {
-    return null;
-  }
-
-  const { startSeq } = value;
-  const head = headOf(value.target);
-
-  if (
-    !isGitObjectId(head) ||
-    (strict && !(Number.isSafeInteger(startSeq) && startSeq >= 0))
-  ) {
-    return drop();
-  }
-
-  return { ...value, head, startSeq: startSeq ?? 0 };
+  return applies(saved.value)
+    ? { ...saved.value, ...saved.value.target }
+    : null;
 };
 
 /**
@@ -553,14 +545,16 @@ export const completedReviewRounds = (
         return [];
       }
 
-      const { head, generation, startSeq, mode } = header;
+      const { base, head, spec, generation, startSeq } = header;
 
       return [
         {
           round: number,
+          base,
           head,
+          spec,
           startSeq,
-          done: mode !== "confirmation" && hasDoneSlot(dir, generation, strict),
+          done: isSubstantive(header) && hasDoneSlot(dir, generation, strict),
           findings: roundedFindings(findings, strict),
         },
       ];
@@ -720,9 +714,10 @@ export const readReviews = (session: string) => {
 
 // SECTION: Artifact rounds
 
-const recordsArtifact = (round: Pick<Round, "artifactPath">, real: string) =>
-  typeof round.artifactPath === "string" &&
-  canonical(round.artifactPath) === real;
+export const recordsArtifact = (
+  { artifactPath }: Pick<Round, "artifactPath">,
+  real: string
+) => artifactPath !== undefined && canonical(artifactPath) === real;
 
 /** Whether a round's saved round.json records this artifact path; plan and design review IDs hold only the basename. */
 export const roundRecordsArtifact = (
@@ -737,55 +732,17 @@ export const roundRecordsArtifact = (
   );
 };
 
-/** A round with a file that cannot be read is not completed. */
-export const latestArtifactRound = (reviewDir: string, artifact: string) => {
+/** The latest review of this artifact; a round with a file that cannot be read is not finished. */
+export const latestArtifactReview = (reviewDir: string, artifact: string) => {
   const real = canonical(artifact);
 
-  return savedRounds(reviewDir)
-    .flatMap(({ number, dir, round, findings }) =>
+  return latestReview(
+    savedRounds(reviewDir).flatMap(({ dir, round, findings }) =>
       round.state === "ok" &&
       recordsArtifact(round.value, real) &&
       findings.state === "ok"
-        ? [
-            {
-              number,
-              dir,
-              spec: round.value.spec,
-              findings: findings.value.findings,
-            },
-          ]
+        ? [{ dir, metadata: round.value, findings: findings.value }]
         : []
     )
-    .at(-1);
-};
-
-/** Undefined when none. A round counts once it records the plan path, kept findings and has a finished slot of its generation; a confirmation-only round never counts. A malformed file refuses as `review-corrupt`. */
-export const finishedPlanRound = (
-  session: string,
-  plan: string,
-  covers: (reviewedHash: string) => boolean
-) => {
-  const real = canonical(plan);
-
-  for (const saved of savedRounds(
-    reviewDirectory(session, reviewId("plan", plan))
-  ).toReversed()) {
-    const { number, dir, findings, complete } = saved;
-    const round = valueOrRefuse(saved.round);
-
-    if (
-      round !== null &&
-      complete &&
-      round.mode !== "confirmation" &&
-      typeof round.target === "string" &&
-      recordsArtifact(round, real) &&
-      covers(round.target) &&
-      hasDoneSlot(dir, round.generation, true)
-    ) {
-      return { number, findings: roundedFindings(findings, true) };
-    }
-  }
-
-  // oxlint-disable-next-line unicorn/no-useless-undefined -- explicit undefined keeps consistent-return satisfied across the found and absent branches.
-  return undefined;
+  );
 };

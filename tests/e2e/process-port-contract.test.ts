@@ -28,6 +28,7 @@ interface ProcessObservation {
   stderrTail: string;
   lines: string[];
   activity: boolean;
+  capCalls: number;
   /** A process that did not exit 0, whether by code or by signal. */
   failed: boolean;
   created: string[];
@@ -46,7 +47,7 @@ interface ProcessScenario {
   noLog?: true;
   /** Releases the pipes once the program has exited. */
   release?: true;
-  /** Only these observation fields are compared; the others differ by design (for example, the exit of a tree killed at the cap). */
+  /** Only these observation fields are compared; the others differ by design. */
   expect: Partial<ProcessObservation>;
 }
 
@@ -63,6 +64,7 @@ const SCENARIOS: readonly ProcessScenario[] = [
       stderrTail: "boom",
       lines: ["hello"],
       activity: true,
+      capCalls: 0,
       failed: true,
     },
   },
@@ -82,10 +84,19 @@ const SCENARIOS: readonly ProcessScenario[] = [
     },
   },
   {
-    name: "cuts stdout and the log at the cap and flags the truncation",
-    program: { out: [{ text: "x".repeat(100) }], exit: 0 },
+    name: "cuts stdout and the log at the cap, says so once and leaves the program running",
+    program: {
+      out: [{ text: "x".repeat(100) }, { text: "y", delayMs: 100 }],
+      exit: 3,
+    },
     capBytes: 10,
-    expect: { stdout: "x".repeat(10), log: "x".repeat(10), truncated: true },
+    expect: {
+      exit: 3,
+      stdout: "x".repeat(10),
+      log: "x".repeat(10),
+      truncated: true,
+      capCalls: 1,
+    },
   },
   {
     name: "without a log path, caps stdout in memory and creates no file",
@@ -198,6 +209,7 @@ const observe = async (scenario: ProcessScenario) => {
   const logPath = path.join(root, "out.log");
   const lines: string[] = [];
   let activity = false;
+  let capCalls = 0;
   const pidFile = path.join(root, "descendant.pid");
 
   const running = nodeProcess.start(
@@ -216,6 +228,9 @@ const observe = async (scenario: ProcessScenario) => {
       capBytes: scenario.capBytes,
       onActivity: () => {
         activity = true;
+      },
+      onCap: () => {
+        capCalls += 1;
       },
       onLine: (line) => {
         lines.push(line);
@@ -256,6 +271,7 @@ const observe = async (scenario: ProcessScenario) => {
     stderrTail,
     lines,
     activity,
+    capCalls,
     failed: exit !== 0,
     created: fs.readdirSync(parentCwd).filter((file) => !existing.has(file)),
     descendantAlive,

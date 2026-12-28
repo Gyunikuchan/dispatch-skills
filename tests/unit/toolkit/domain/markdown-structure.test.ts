@@ -60,14 +60,11 @@ test("helpSection matches a ## or ### heading case-insensitively and keeps neste
     "## Other",
   ].join("\n");
 
-  assert.deepEqual(helpSection(text, "GROUP"), {
-    heading: "Group",
-    text: "## Group\na\n### Item\nb\n### Next",
-  });
-  assert.deepEqual(helpSection(text, "item"), {
-    heading: "Item",
-    text: "### Item\nb",
-  });
+  assert.equal(
+    helpSection(text, "GROUP"),
+    "## Group\na\n### Item\nb\n### Next"
+  );
+  assert.equal(helpSection(text, "item"), "### Item\nb");
   assert.equal(helpSection(text, "top"), null);
   assert.equal(helpSection(text, ""), null);
 });

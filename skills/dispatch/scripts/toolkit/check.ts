@@ -286,7 +286,7 @@ export const checkRun = async (ctx: HandlerContext) => {
 
 /** `--open` lets a plan's setup command run in the checkout before the first check. */
 export const checkAction = async (ctx: HandlerContext) => {
-  if (ctx.values["open"] !== true) {
+  if (ctx.values.open !== true) {
     return await checkRun(ctx);
   }
 

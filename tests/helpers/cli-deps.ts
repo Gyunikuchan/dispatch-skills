@@ -39,15 +39,22 @@ export const stubDeps = (ports: Partial<CliDeps> = {}): CliDeps => ({
     copilot: true,
     opencode: true,
   },
+  readStdin: () => {
+    throw new Error("Unscripted stdin");
+  },
   stdout: () => {
     throw new Error("Unscripted stdout");
   },
   env: {},
   clock: () => 0,
+  every: () => () => {
+    void 0;
+  },
   sleep: settle,
   pid: 42,
   host: "test-host",
   isAlive: () => false,
   skillRoot: path.resolve("skills/dispatch"),
+  cwd: () => process.cwd(),
   ...ports,
 });

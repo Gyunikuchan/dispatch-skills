@@ -7,11 +7,13 @@ import {
   briefQuality,
 } from "../../skills/dispatch/scripts/toolkit/brief-shared.ts";
 import { DISPATCH_RULES_ROLES } from "../../skills/dispatch/scripts/toolkit/dispatch-rules.ts";
+import { parseContextMap } from "../../skills/dispatch/scripts/toolkit/domain/context.ts";
 import { parseDesign } from "../../skills/dispatch/scripts/toolkit/domain/design.ts";
 import { parsePlan } from "../../skills/dispatch/scripts/toolkit/domain/plan-parse.ts";
 import {
   AGENT_CONSTRAINTS_HEADING,
   CHECKS_HEADING,
+  PLAN_HEADINGS,
   TRACE_FIELDS,
   TRACEABILITY_HEADING,
 } from "../../skills/dispatch/scripts/toolkit/domain/plan-schema.ts";
@@ -19,11 +21,15 @@ import { selectTaskBrief } from "../../skills/dispatch/scripts/toolkit/domain/pl
 import {
   familiesIn,
   qualityCriteria,
-} from "../../skills/dispatch/scripts/toolkit/domain/prompt.ts";
+} from "../../skills/dispatch/scripts/toolkit/domain/quality-bar.ts";
 import { REQUIRED_RULES_BY_CONSUMER } from "../../skills/dispatch/scripts/toolkit/domain/quality-families.ts";
 import type { QualityConsumer } from "../../skills/dispatch/scripts/toolkit/domain/quality-families.ts";
-import { parseSpec } from "../../skills/dispatch/scripts/toolkit/domain/spec.ts";
+import {
+  parseSpec,
+  SPEC_HEADINGS,
+} from "../../skills/dispatch/scripts/toolkit/domain/spec.ts";
 import { checkStory } from "../../skills/dispatch/scripts/toolkit/domain/story.ts";
+import { CONTRACT_FIELDS } from "../../skills/dispatch/scripts/toolkit/domain/types.ts";
 import { isRelativeLinkTarget } from "../../skills/dispatch/scripts/toolkit/template-blocks.ts";
 import { defined, narrow } from "../helpers/guards.ts";
 import { markdownFiles, readOverlay } from "./scan.ts";
@@ -39,6 +45,45 @@ const skeletonOf = (template: string) =>
     /(?<fence>`{3,})markdown\n(?<body>[\s\S]*?)\k<fence>/u.exec(template)
       ?.groups?.["body"]
   );
+
+const field = (name: string) => `- ${name}:`;
+
+test("each template holds every heading and field that the code reads by name", () => {
+  for (const [name, starts] of [
+    [
+      "plan.md",
+      [
+        ...Object.values(PLAN_HEADINGS),
+        AGENT_CONSTRAINTS_HEADING,
+        CHECKS_HEADING,
+        TRACEABILITY_HEADING,
+        ...Object.values(TRACE_FIELDS).map(field),
+      ],
+    ],
+    ["spec.md", Object.values(SPEC_HEADINGS)],
+    ["design.md", CONTRACT_FIELDS.map(field)],
+  ] as const) {
+    const lines = skeletonOf(readTemplate(name)).split("\n");
+
+    assert.deepEqual(
+      starts.filter(
+        (start) =>
+          !lines.some((line) =>
+            start.startsWith("#") ? line === start : line.startsWith(start)
+          )
+      ),
+      [],
+      name
+    );
+  }
+
+  assert.deepEqual(
+    parseContextMap(readTemplate("context-map.md"), () => null)
+      .sections.filter(({ present }) => !present)
+      .map(({ section }) => section),
+    []
+  );
+});
 
 test("the design template parses without a defect or warning", () => {
   const template = readTemplate("design.md");
@@ -100,16 +145,6 @@ test("the story example of the walkthrough template passes the story check", () 
 
 test("the plan template parses without a warning and each field reaches the parsed plan", () => {
   const template = readTemplate("plan.md");
-
-  // The skeleton shows every subsection and field that the replacements below drop.
-  for (const label of [
-    AGENT_CONSTRAINTS_HEADING,
-    CHECKS_HEADING,
-    TRACEABILITY_HEADING,
-    ...Object.values(TRACE_FIELDS),
-  ]) {
-    assert.ok(skeletonOf(template).includes(label), label);
-  }
 
   // The criterion fields stand in the field notes, outside the skeleton's plain line.
   for (const label of [

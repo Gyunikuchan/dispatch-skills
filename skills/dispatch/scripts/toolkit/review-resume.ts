@@ -1,8 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 
-import { errorMessage, toPosixPath } from "../lib/fs-ext.ts";
-import { isRecord } from "../lib/json.ts";
+import { errorMessage } from "../lib/fs-ext.ts";
 import { boundRejections, loadRejections } from "./confirmations.ts";
 import { containedSessionPath, storedPath } from "./contained-path.ts";
 import {
@@ -11,7 +10,12 @@ import {
   reviewKindOf,
 } from "./domain/ids.ts";
 import type { ArtifactReviewKind } from "./domain/ids.ts";
-import { currentSeverity, findingRulings } from "./domain/severity.ts";
+import {
+  acceptedFindings,
+  currentSeverity,
+  findingRulings,
+  unruledFindings,
+} from "./domain/severity.ts";
 import type { RecoverySelection } from "./domain/types.ts";
 import { parsePinsFlag } from "./fanout/launch.ts";
 import {
@@ -25,10 +29,9 @@ import {
   slotFile,
   SLOTS_DIR,
 } from "./fanout/store.ts";
-import { approvalChain, levelGate, gate } from "./gates.ts";
+import { approvalChain, gateEvidence, levelGate } from "./gates.ts";
 import { treeOf } from "./git.ts";
 import type { SessionScope } from "./handler.ts";
-import { phasesOf } from "./host-config.ts";
 import { currentHashes } from "./ledger.ts";
 import { owedLiteRound } from "./lite-debt.ts";
 import { textValue, present } from "./narrow.ts";
@@ -40,6 +43,7 @@ import { captureReviewTarget } from "./review-capture.ts";
 import {
   finishedRounds,
   isRecoveryRound,
+  latestReview,
   recoveryTargetHash,
   reviewDirectory,
   reviewFindingsFile,
@@ -84,23 +88,16 @@ const recoveryPath = (
   return stored.real;
 };
 
-/** Unlike the delivery gate's `settled` (delivery-gates.ts), this asks only whether the orchestrator owes a ruling or, with `fixOwed`, a fix: an accepted finding at MUST or SHOULD waits until the target moves. */
-const awaitsAdjudication = (
+/** Unlike the delivery gate's `settled` (delivery-gates.ts), this asks only whether the orchestrator owes a fix: an accepted finding at MUST or SHOULD waits until the target moves. */
+const awaitsFix = (
   rows: readonly LedgerRecord<"ruling">[],
   review: string,
-  finding: { id: string } & Parameters<typeof currentSeverity>[0],
-  fixOwed: boolean
+  finding: { id: string } & Parameters<typeof currentSeverity>[0]
 ) => {
   const history = findingRulings(rows, review, finding.id);
-  const ruling = history.at(-1);
-
-  if (!ruling) {
-    return true;
-  }
 
   return (
-    fixOwed &&
-    ruling.data.ruling === "accepted" &&
+    history.at(-1)?.data.ruling === "accepted" &&
     (finding.severity !== "CONSIDER" ||
       currentSeverity(finding, history) !== "CONSIDER")
   );
@@ -138,7 +135,7 @@ const openNativeSlot = (session: string, saved: Round, roundDir: string) => {
 
     const reply =
       typeof slot.replyPath === "string" && path.isAbsolute(slot.replyPath)
-        ? toPosixPath(path.relative(session, slot.replyPath))
+        ? reviewPointer(session, slot.replyPath)
         : "";
 
     const parent = reviewPointer(session, path.join(directory, REPLIES_DIR));
@@ -195,9 +192,9 @@ export const unreadableStep = (error: unknown) => ({
   evidence: errorMessage(error).slice(0, EVIDENCE_MAX_CHARS),
 });
 
-const blocked = (evidence?: string): ReviewStep => ({
+const blocked = (evidence: string): ReviewStep => ({
   reason: "gate-blocked",
-  ...(evidence !== undefined && { evidence }),
+  evidence,
 });
 
 const heldByUser = (
@@ -211,13 +208,13 @@ const heldByUser = (
   return escalationOpen ? blocked("escalation-open") : undefined;
 };
 
-/** The latest of `rounds` that waits for a ruling; the round numbered `current` also waits for the fix of an accepted finding, because its target has not moved. */
+/** The latest of `rounds` that waits for a ruling; round `current` and later ones also wait for the fix of an accepted finding, because their target has not moved. */
 const unruledStep = (
   session: string,
   rounds: readonly {
     readonly metadata: Round;
     readonly findings: {
-      readonly findings: readonly Parameters<typeof awaitsAdjudication>[2][];
+      readonly findings: readonly Parameters<typeof awaitsFix>[2][];
     };
     readonly dir: string;
   }[],
@@ -225,22 +222,28 @@ const unruledStep = (
   review: string,
   current: number | undefined
 ): ReviewStep | undefined => {
-  const unruled = rounds.findLast(({ metadata, findings }) =>
-    findings.findings.some((finding) =>
-      awaitsAdjudication(rows, review, finding, metadata.round === current)
-    )
+  const unruled = unruledFindings(rounds, rows, review).at(-1)?.round;
+
+  const waiting = rounds.findLast(
+    (round) =>
+      round === unruled ||
+      (current !== undefined &&
+        round.metadata.round >= current &&
+        round.findings.findings.some((finding) =>
+          awaitsFix(rows, review, finding)
+        ))
   );
 
   return (
-    unruled && {
+    waiting && {
       reason: "findings-pending",
-      evidence: reviewPointer(session, reviewFindingsFile(unruled.dir)),
+      evidence: reviewPointer(session, reviewFindingsFile(waiting.dir)),
     }
   );
 };
 
 // SECTION: Design and plan reviews
-/** Null once the artifact waits only for approval. A round that holds an accepted finding is no `target-moved`: the owed fix check judges it. A status warning reports a round without a spec path. */
+/** Null once the artifact waits only for approval. A round that holds an accepted finding is no `target-moved`: the owed fix check judges it. */
 export const artifactReviewStep = (
   { session, manifest }: Pick<SessionScope, "session" | "manifest">,
   fold: Fold,
@@ -260,7 +263,7 @@ export const artifactReviewStep = (
     const rounds = savedRounds(directory).flatMap((saved) => {
       const metadata = valueOrRefuse(saved.round);
 
-      return metadata !== null && isRecord(metadata.spec) && applies(metadata)
+      return metadata !== null && applies(metadata)
         ? [
             {
               dir: saved.dir,
@@ -305,14 +308,18 @@ export const artifactReviewStep = (
         : { reason: "native-pending", evidence: slot, round };
     }
 
+    const finished = rounds.flatMap((entry) =>
+      entry.findings ? [{ ...entry, findings: entry.findings }] : []
+    );
+
+    const reviewed = latestReview(finished);
+
     const unruled = unruledStep(
       session,
-      rounds.flatMap((entry) =>
-        entry.findings ? [{ ...entry, findings: entry.findings }] : []
-      ),
+      finished,
       rulings,
       review,
-      moved ? undefined : metadata.round
+      moved ? undefined : reviewed?.metadata.round
     );
 
     if (unruled) {
@@ -323,13 +330,9 @@ export const artifactReviewStep = (
       return { reason: "review-required" };
     }
 
-    const accepted = findings.findings.some(
-      ({ id }) =>
-        findingRulings(rulings, review, id).at(-1)?.data.ruling === "accepted"
-    );
-
     return moved &&
-      !accepted &&
+      acceptedFindings(rulings, review, reviewed?.findings ?? []).length ===
+        0 &&
       !approvalChain(fold, kind, textValue(metadata.target), artifact).allowed
       ? { reason: "target-moved", round }
       : null;
@@ -338,20 +341,30 @@ export const artifactReviewStep = (
   }
 };
 
+/** The step for the accepted fixes of the last plan or design round; null when they need none. */
+export const owedLiteStep = (
+  { session }: Pick<SessionScope, "session">,
+  fold: Fold
+) => {
+  const { owed, followup } = owedLiteRound(session, fold);
+
+  if (owed) {
+    return { reason: "fix-review-lite-pending" as const, owedLite: owed };
+  }
+
+  return followup ? { reason: "review-required" as const } : null;
+};
+
 /** A plan's review holds the baseline and the first writer even after approval; null once settled. */
 export const openArtifactReview = (
   ctx: Pick<SessionScope, "session" | "manifest">,
   fold: Fold,
   kind: ArtifactReviewKind
 ) => {
-  const { owed, followup } = owedLiteRound(ctx.session, fold);
+  const lite = owedLiteStep(ctx, fold);
 
-  if (owed) {
-    return { reason: "fix-review-lite-pending" as const, owedLite: owed };
-  }
-
-  if (followup) {
-    return { reason: "review-required" as const };
+  if (lite) {
+    return lite;
   }
 
   const current = currentHashes(ctx.manifest.repositoryRoot, binding(fold));
@@ -411,30 +424,18 @@ export const integrationReviewStep = async (
   const round = reviewPointer(session, reviewRoundFile(roundDir));
   const saved = valueOrRefuse(latest.round);
 
-  if (!isRecoveryRound(saved) || saved.round !== last) {
+  if (saved === null || !isRecoveryRound(saved) || saved.round !== last) {
     return { held: { reason: "state-unreadable" } };
   }
 
   parsePinsFlag(saved.pins);
   const findings = valueOrRefuse(latest.findings);
 
-  const bound = binding(fold);
-  const current = currentHashes(manifest.repositoryRoot, bound);
+  const current = currentHashes(manifest.repositoryRoot, binding(fold));
+  const decision = levelGate(fold, saved.level);
 
-  if (
-    bound?.plan === undefined ||
-    (current.plan ?? "") === "" ||
-    (current.spec ?? "") === ""
-  ) {
-    return { held: blocked() };
-  }
-
-  if (!gate(fold, current, phasesOf(ctx.config)["plan-review"]).allowed) {
-    return { held: blocked("approval") };
-  }
-
-  if (!levelGate(fold, saved.level).allowed) {
-    return { held: blocked("level") };
+  if (!decision.allowed) {
+    return { held: blocked(gateEvidence(decision)) };
   }
 
   const applies = applicableReviewIds(manifest, fold).get(REVIEW);
@@ -529,7 +530,7 @@ export const integrationReviewStep = async (
     ),
     rulings,
     REVIEW,
-    moved ? undefined : last
+    moved || !findings ? undefined : latestReview(published)?.metadata.round
   );
 
   if (unruled) {

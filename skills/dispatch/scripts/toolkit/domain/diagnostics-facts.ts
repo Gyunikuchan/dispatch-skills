@@ -336,11 +336,10 @@ const severityCounts = object({
 } satisfies FieldsOf<SeverityCounts>);
 
 const reviewFacts = object({
-  phase: phaseKey,
+  phase: reviewId,
   round: positive,
   ...byRulingState(() => zero),
   raised: severityCounts,
-  recurring: zero,
   /** The driver's own convergence result, never a re-derivation. */
   reraised: optional(someOf(itemId)),
   /** The saved round cause's primary; absent on round 1 and for an invalid value. */
@@ -352,7 +351,7 @@ const reviewFacts = object({
 /** `stepBacks` keeps ledger order, repeats included. */
 const reviewChoiceFacts = refine(
   object({
-    phase: phaseKey,
+    phase: reviewId,
     proposed: zero,
     alternative: zero,
     stepBacks: listOf(
@@ -403,12 +402,7 @@ const roundWorkload = object({
   review: reviewId,
   round: positive,
   kind: optional(oneOf(REVIEW_KINDS)),
-  calls: optional(
-    object({
-      total: count,
-      phases: listOf(object({ key: phaseKey, count }), 100),
-    })
-  ),
+  calls: optional(count),
   hostTurns: optional(count),
   hostTokens: optional(count),
   /** The round's host counters per `model#effort`, with bands; set whenever `hostTokens` is. */
@@ -536,8 +530,6 @@ const runSettings = object({
     object({ phase: oneOf(PHASES), reviewers: phaseBreadth, rounds: count })
   ),
 });
-
-export type RunSettings = Infer<typeof runSettings>;
 
 /** Tool-call durations can overlap; they do not measure session elapsed time. */
 const phaseFacts = object({

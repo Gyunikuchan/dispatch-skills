@@ -10,7 +10,6 @@ import {
   parseSessionCommand,
   renderCallTable,
   SESSION_CONTRACTS,
-  stripGeneratedMarkers,
   TOOL_NAMES,
   unknownName,
 } from "./toolkit/contracts.ts";
@@ -39,11 +38,9 @@ const printHelp = (heading: string, deps: CliDeps) => {
   let text: string;
 
   try {
-    text = stripGeneratedMarkers(
-      fs.readFileSync(
-        path.join(deps.skillRoot, "references", "toolkit.md"),
-        "utf-8"
-      )
+    text = fs.readFileSync(
+      path.join(deps.skillRoot, "references", "toolkit.md"),
+      "utf-8"
     );
   } catch (error) {
     return fail(toolFailure(error, "fault"));
@@ -58,7 +55,7 @@ const printHelp = (heading: string, deps: CliDeps) => {
   deps.stdout(
     section === null
       ? renderCallTable(key)
-      : `${section.text}
+      : `${section}
 `
   );
 
@@ -154,7 +151,7 @@ export const main = async (
 
   try {
     const command = parseSessionCommand(argv);
-    const repo = findRepoRoot(deps.cwd ? deps.cwd() : process.cwd());
+    const repo = findRepoRoot(deps.cwd());
 
     if (repo === null) {
       throw new ToolError("usage", "session requires a Git repository");

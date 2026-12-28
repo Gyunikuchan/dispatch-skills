@@ -5,6 +5,7 @@ import { errorMessage, toPosixPath } from "../lib/fs-ext.ts";
 import { sha256 } from "../lib/hash.ts";
 import type { Manifest } from "../lib/session.ts";
 import { ToolError } from "../lib/tool-error.ts";
+import { CONTRACT_CRITERION } from "./domain/ids.ts";
 import { parseReview } from "./domain/plan-criteria.ts";
 import { parsePlan } from "./domain/plan-parse.ts";
 import { selectTaskBrief } from "./domain/plan-views.ts";
@@ -19,7 +20,6 @@ type CheckEvidenceClass =
 
 export interface Check {
   criterion: string;
-  /** Every plan check for the `contract` row and each `check` criterion, none for an `inspect` or `review` criterion. */
   commands: readonly string[];
   evidenceClass: CheckEvidenceClass;
   /** Null when no ruling may carry across a sync. */
@@ -183,7 +183,7 @@ export const checks = (plan: ParsedPlan) => {
 
   if (plan.checks.length > 0) {
     rows.push({
-      criterion: "contract",
+      criterion: CONTRACT_CRITERION,
       commands: plan.checks,
       evidenceClass: "contract",
     });
@@ -191,3 +191,10 @@ export const checks = (plan: ParsedPlan) => {
 
   return rows;
 };
+
+export const generatedPaths = (plan: ParsedPlan | undefined) =>
+  new Set(
+    plan?.changes
+      .filter((change) => change.action === "GENERATED")
+      .map((change) => change.path)
+  );

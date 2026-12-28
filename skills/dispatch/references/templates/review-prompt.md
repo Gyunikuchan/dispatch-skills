@@ -1,6 +1,6 @@
 # Review prompt (shared frame)
 
-Shared by every review kind; `domain/prompt.ts` `assembleTemplate` fills each `<<slot:NAME>>` from its kind block and the shared blocks (`qualityBar` output, `review-severity.md`, and the read-only, re-review and deadline sections below). The compact confirmation prompt renders `## Confirmation template` from the same read-only, request-rule and closed-decision sections.
+Shared by every review kind; `domain/prompt.ts` `assembleTemplate` fills each `<<slot:NAME>>` from its kind block, `review-severity.md`, the quality criteria, and the read-only and re-review sections below. The compact confirmation prompt renders `## Confirmation template` from the same read-only, request-rule and closed-decision sections.
 
 ## Prompt template
 
@@ -27,7 +27,6 @@ Tag each finding with one bold family from the quality criteria above, `standard
 
 ### Stop
 Stop when every governing target is judged and each finding is grounded.
-<<slot:deadline>>
 
 ### Severity
 <<slot:rubric>>
@@ -63,12 +62,6 @@ Spec Hash is lint's identity, not a raw-file hash.
 Read and search files; run read-only commands in the foreground, Git for inspection only. A host read tool may update only its own cache or index, unless a stricter host rule forbids it.
 Work read-only: output only your reply; launch no subagents. Run no test or build commands (the orchestrator supplies verification evidence).
 If you cannot read the target or the governing spec after trying your other read tools, reply only `{"status":"BLOCKED","reason":"<what you could not read, and why>"}`; a missing convenience tool or an unrun test is not a blocker.
-```
-
-## Platform deadline template
-
-```markdown
-Platform delegates get a `[DEADLINE]` line: answer before it; if `wrap-up at` is listed, stop tool calls when prompted and answer from work so far.
 ```
 
 ## Re-review template

@@ -17,13 +17,9 @@ import { clipBytes, summaryWithItems } from "../output.ts";
 import { nativeSummaryItems } from "./store.ts";
 import type { fallbacksOf, FanoutState, NativeOutcome } from "./store.ts";
 
-export const parsePinsFlag = (raw: unknown): Pins | null => {
+export const parsePinsFlag = (raw: string | null | undefined): Pins | null => {
   if (raw === undefined || raw === null) {
     return null;
-  }
-
-  if (typeof raw !== "string") {
-    throw new ToolError("invalid-input", "--pins must be a string");
   }
 
   try {
@@ -64,9 +60,6 @@ const reasoningOf = (file: ConfigFile) => {
   return file.config.reasoning;
 };
 
-const SINGLE_PLATFORM_MODEL =
-  "--model needs --pins naming one platform, or reasoning with one platform";
-
 // A platform-specific model ID must never reach another platform or a fallback reserve; returns the one platform that may take it.
 const assertModelPinnable = (
   pins: Pins | null,
@@ -79,13 +72,16 @@ const assertModelPinnable = (
   const [only, ...rest] = Object.keys(reasoning);
 
   if (only === undefined || rest.length > 0) {
-    throw new ToolError("invalid-input", SINGLE_PLATFORM_MODEL);
+    throw new ToolError(
+      "invalid-input",
+      "--model needs --pins naming one platform, or reasoning with one platform"
+    );
   }
 
   return only;
 };
 
-/** With `overridesShapeRoster` (delegate) every slot takes the overrides, so a `--model` roster must stay on one platform; without it (review) only slots on `modelPlatform` take the model. */
+/** With `overridesShapeRoster` (delegate) the roster comes back with the overrides applied; without it (review) the caller applies them, the model only to slots on `modelPlatform`. */
 export const resolveLaunch = (
   {
     values,
@@ -96,7 +92,7 @@ export const resolveLaunch = (
   phase: Pick<RosterInput, "level" | "policy">,
   { overridesShapeRoster }: { overridesShapeRoster: boolean }
 ) => {
-  const pins = parsePinsFlag(values["pins"]);
+  const pins = parsePinsFlag(values.pins);
   const overrides = readOverrides(values);
   const reasoning = reasoningOf(config);
 
@@ -119,18 +115,6 @@ export const resolveLaunch = (
     });
   } catch (error) {
     throw new ToolError("invalid-input", errorMessage(error));
-  }
-
-  // An unstaffed roster is the caller's own refusal.
-  if (
-    overridesShapeRoster &&
-    overrides.model !== undefined &&
-    roster.targets.length > 0 &&
-    new Set(
-      [...roster.targets, ...roster.reserves].map((slot) => slot.platform)
-    ).size > 1
-  ) {
-    throw new ToolError("invalid-input", SINGLE_PLATFORM_MODEL);
   }
 
   return { pins, overrides, modelPlatform, roster };

@@ -149,6 +149,16 @@ export const nodeDeps = (): CliDeps => {
     },
     env: process.env,
     ...lockPorts,
+    every(run, ms) {
+      const timer = setInterval(run, ms);
+
+      timer.unref();
+
+      return () => {
+        clearInterval(timer);
+      };
+    },
+    cwd: () => process.cwd(),
     pid: process.pid,
     skillRoot: fileURLToPath(new URL("../..", import.meta.url)),
   };

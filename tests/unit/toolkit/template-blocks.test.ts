@@ -36,10 +36,35 @@ describe("renderTemplate quoted slot names", () => {
   test("a relative link in a dropped block does not refuse", () => {
     assert.equal(
       renderTemplate("t", "<!-- x -->\n[plan](plan.md)\n<!-- /x -->\nend", {
-        blocks: [["x", false]],
         slots: {},
+        blocks: { x: false },
       }),
       "end"
     );
+  });
+
+  test("a block follows the slot of its name or its own condition, a nested one inside its parent", () => {
+    const text =
+      "a<!-- note --> {{note}}<!-- /note -->\n<!-- kind: map -->\nmap<!-- deep --> deep<!-- /deep -->\n<!-- /kind: map -->\nend";
+
+    const rendered = (note: string, map: boolean, deep: boolean) =>
+      renderTemplate("t", text, {
+        slots: { note },
+        blocks: { "kind: map": map, deep },
+      });
+
+    assert.equal(rendered("n", true, true), "a nmap deepend");
+    assert.equal(rendered("", true, false), "amapend");
+    assert.equal(rendered("", false, true), "aend");
+  });
+
+  test("a name that only the template or only the code knows refuses", () => {
+    for (const [text, values, message] of [
+      ["<!-- x -->a<!-- /x -->", { slots: {} }, /block x has no condition/u],
+      ["a", { slots: {}, blocks: { x: true } }, /template has no block x/u],
+      ["a", { slots: { x: "" } }, /template has no slot x/u],
+    ] as const) {
+      assert.throws(() => renderTemplate("t", text, values), message);
+    }
   });
 });

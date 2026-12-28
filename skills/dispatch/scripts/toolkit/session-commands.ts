@@ -9,30 +9,27 @@ import { hasText } from "../lib/json.ts";
 import { writeAtomic } from "../lib/node-fs-ext.ts";
 import type { PlatformId } from "../lib/platform-registry.ts";
 import { hostOsOf } from "../lib/platform.ts";
-import type { QuotaKey } from "../lib/quota-record.ts";
 import { quotaStore } from "../lib/quota-store.ts";
 import { hostSessionId } from "../lib/session-id.ts";
 import { statePath, SESSION_ROOT } from "../lib/session-paths.ts";
 import {
   initSession,
-  isManifestError,
   owningRepository,
   reactivateSession,
   readManifest,
   recordHost,
   scanSession,
   sessionFolders,
-  sessionOwnershipFault,
   sessionRootPath,
 } from "../lib/session.ts";
 import { ToolError } from "../lib/tool-error.ts";
 import { sameContent } from "./append-rules.ts";
 import { renderOrchestratorBrief } from "./brief-orchestrator.ts";
 import { runCall } from "./call.ts";
-import { reprobeCli } from "./cli-health.ts";
 import { captureController } from "./controller-capture.ts";
 import { renderDispatchRules } from "./dispatch-rules.ts";
 import { doctorReport } from "./doctor.ts";
+import type { OptionValues } from "./domain/tool-actions.ts";
 import { confirmGate, editsFrom, levelGate } from "./gates.ts";
 import type { CliDeps } from "./handler.ts";
 import { sessionInitHint } from "./hints.ts";
@@ -43,7 +40,7 @@ import { foldLedger } from "./ledger.ts";
 import { present } from "./narrow.ts";
 import { isPhase, latest } from "./records.ts";
 import type { LedgerRecord, RecordInput } from "./records.ts";
-import { resumeStatus } from "./status.ts";
+import { resumeStatus } from "./resume.ts";
 
 interface SeedOptions {
   repositoryRoot: string;
@@ -363,14 +360,11 @@ export const listSessions = async ({
 
 export interface SessionCommand {
   action: string;
-  flags: Record<string, string>;
+  values: OptionValues;
   host: PlatformId | undefined;
   platform: PlatformId | undefined;
   limit: number | undefined;
 }
-
-const requiredText = ({ flags }: SessionCommand, name: string) =>
-  present(flags[name], `--${name}`);
 
 const DEFAULT_LIST_LIMIT = 20;
 
@@ -432,85 +426,31 @@ const writeHostBrief = (session: string, rules: string) => {
   return file;
 };
 
-interface SeedReply {
-  ok: true;
-  summary: string;
-  path: string;
-  reused: boolean;
-  increment: string;
-  briefPath?: string;
-  bytes?: number;
-  briefRefusal?: { reason: string; message: string };
-  warnings?: string[];
-}
-
-export type SessionReply =
-  | SeedReply
-  | {
-      ok: true;
-      summary: string;
-      sessions: readonly object[];
-      warnings?: string[];
-    }
-  | {
-      v: 1;
-      action: "quota-reprobe";
-      key: QuotaKey;
-      appliesTo: "future-waves";
-    }
-  | {
-      ok: true;
-      summary: string;
-      path: string;
-      commit: string;
-      inventory: string;
-      doctor: { ok: true };
-    }
-  | {
-      ok: true;
-      summary: string;
-      path: string;
-      reused: boolean;
-      hostRules: string;
-      instructions: string;
-      doctor: object;
-      hint: string;
-      sessionIdSource?: "env" | "generated";
-      warning?: string;
-    };
-
 export interface SessionInput {
   command: SessionCommand;
   repo: string;
   deps: CliDeps;
 }
 
-// A refused manifest names a caller mistake; any other reprobe error is a fault.
-const reprobeUsage = (error: unknown) =>
-  isManifestError(error) ? new ToolError("usage", error.message) : error;
+/** The `--session-dir` session; the call may run from a worktree that the session owns. */
+const ownedSession = ({ command, repo }: SessionInput) => {
+  const session = path.resolve(
+    present(command.values["session-dir"], "--session-dir")
+  );
 
-export const quotaReprobe = ({
-  command,
-  repo,
-  deps,
-}: SessionInput): SessionReply => {
+  return reactivateSession(
+    session,
+    owningRepository(session, repo, readManifest(session))
+  );
+};
+
+export const quotaReprobe = (input: SessionInput) => {
+  const { command } = input;
   const platform = present(command.platform, "--platform");
-  const mode = requiredText(command, "mode");
-  const key = { platform, model: command.flags["model"] ?? null, mode };
-  const session = requiredText(command, "session-dir");
+  const mode = present(command.values.mode, "--mode");
+  const key = { platform, model: command.values.model ?? null, mode };
 
-  try {
-    const manifest = readManifest(session);
-    const owner = owningRepository(session, repo, manifest);
-
-    if (sessionOwnershipFault(session, owner, manifest)) {
-      throw new ToolError("usage", "Quota session ownership mismatch");
-    }
-
-    reprobeCli(quotaStore(session), key, deps.clock());
-  } catch (error) {
-    throw reprobeUsage(error);
-  }
+  quotaStore(ownedSession(input)).reprobe(key);
 
   return {
     v: 1,
@@ -520,11 +460,7 @@ export const quotaReprobe = ({
   };
 };
 
-export const listCommand = async ({
-  command,
-  repo,
-  deps,
-}: SessionInput): Promise<SessionReply> => {
+export const listCommand = async ({ command, repo, deps }: SessionInput) => {
   // A listing stays readable when the config is invalid: its gates read as required, and the reply carries the error.
   const config = readConfig(deps.skillRoot);
 
@@ -545,27 +481,26 @@ export const listCommand = async ({
   };
 };
 
-export const seedCommand = async ({
-  command,
-  repo,
-  deps,
-}: SessionInput): Promise<SeedReply> => {
-  const withBrief = command.flags["brief"] === "true";
-  const parentModelEffort = command.flags["parent-model-effort"];
+export const seedCommand = async ({ command, repo, deps }: SessionInput) => {
+  const withBrief = command.values.brief === true;
+  const parentModelEffort = command.values["parent-model-effort"];
 
   if (parentModelEffort !== undefined && !withBrief) {
     throw new ToolError("usage", "--parent-model-effort needs --brief");
   }
 
   const host = present(command.host, "--host");
-  const increment = requiredText(command, "increment");
+  const increment = present(command.values.increment, "--increment");
   const config = readConfig(deps.skillRoot);
 
   assertConfigUsable(config);
 
   const seeded = await seedIncrement({
     repositoryRoot: repo,
-    designSession: requiredText(command, "design-session"),
+    designSession: present(
+      command.values["design-session"],
+      "--design-session"
+    ),
     increment,
     host,
     now: new Date(deps.clock()),
@@ -631,16 +566,12 @@ export const seedCommand = async ({
   };
 };
 
-export const captureCommand = async ({
-  command,
-  repo,
-  deps,
-}: SessionInput): Promise<SessionReply> => {
+export const captureCommand = async ({ command, repo, deps }: SessionInput) => {
   const captured = await captureController({
-    sessionDir: requiredText(command, "session-dir"),
+    sessionDir: present(command.values["session-dir"], "--session-dir"),
     repositoryRoot: repo,
     host: present(command.host, "--host"),
-    ref: command.flags["ref"],
+    ref: command.values.ref,
     deps,
   });
 
@@ -682,14 +613,14 @@ const bindHost = (
   };
 };
 
-export const initCommand = (input: SessionInput): SessionReply => {
+export const initCommand = (input: SessionInput) => {
   const { command, repo, deps } = input;
   const host = present(command.host, "--host");
-  const objective = requiredText(command, "objective");
+  const objective = present(command.values.objective, "--objective");
   const chatId = deps.env["DISPATCH_CHAT_ID"]?.trim();
 
   const suppliedId =
-    command.flags["session-id"] ??
+    command.values["session-id"] ??
     (hasText(chatId) ? chatId : hostSessionId(host, (name) => deps.env[name]));
 
   const session = initSession({
@@ -708,16 +639,8 @@ export const initCommand = (input: SessionInput): SessionReply => {
   };
 };
 
-export const reactivateCommand = (input: SessionInput): SessionReply => {
-  const { command, repo } = input;
-  const host = present(command.host, "--host");
+export const reactivateCommand = (input: SessionInput) => {
+  const host = present(input.command.host, "--host");
 
-  const session = path.resolve(requiredText(command, "session-dir"));
-
-  const dir = reactivateSession(
-    session,
-    owningRepository(session, repo, readManifest(session))
-  );
-
-  return bindHost(input, host, { path: dir, reused: true });
+  return bindHost(input, host, { path: ownedSession(input), reused: true });
 };

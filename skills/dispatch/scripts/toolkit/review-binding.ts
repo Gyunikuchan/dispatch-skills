@@ -12,6 +12,7 @@ import type { ArtifactReviewKind } from "./domain/ids.ts";
 import { integrationRecord, openingBases } from "./integration-state.ts";
 import { binding } from "./records.ts";
 import type { BoundPaths, Fold } from "./records.ts";
+import { recordsArtifact } from "./review-state.ts";
 import type { Round } from "./review-state.ts";
 
 export interface BoundReview {
@@ -63,8 +64,7 @@ export const applicableReviewIds = (
       review,
       (round) =>
         canonical(round.spec.path) === spec &&
-        (round.artifactPath === undefined ||
-          canonical(round.artifactPath) === canonical(artifact))
+        recordsArtifact(round, canonical(artifact))
     );
   }
 

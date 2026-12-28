@@ -15,16 +15,17 @@ import { boundRejections } from "./confirmations.ts";
 import type { RejectionState } from "./confirmations.ts";
 import { sessionRegularFile } from "./contained-path.ts";
 import { coverageState } from "./coverage.ts";
-import { storyCause, storyRefusal } from "./delivery-gates.ts";
+import { rejectionBlock } from "./delivery-gates.ts";
+import { keyOf as reviewKeyOf } from "./diagnostics-rounds.ts";
 import { measureRun, writeMeasured } from "./diagnostics.ts";
 import { opt } from "./domain/defined.ts";
+import { yieldIssueKeyOf } from "./domain/diagnostic-events.ts";
 import { joinWarnings } from "./domain/format.ts";
 import { renderHtml, visibleText } from "./domain/html.ts";
 import {
   CEILING_ID,
   DEVIATION_SUBJECT,
   INTEGRATION_REVIEW,
-  parseReviewSubject,
   rejectionId,
 } from "./domain/ids.ts";
 import { isScreenshot } from "./domain/relative-path.ts";
@@ -36,7 +37,7 @@ import {
   isCleanTree,
   verifiedStage,
 } from "./evidence.ts";
-import { commitPaths, headCommit, isAncestor } from "./git.ts";
+import { headCommit, isAncestor } from "./git.ts";
 import type { HandlerContext } from "./handler.ts";
 import { diagnosticsOn } from "./host-config.ts";
 import {
@@ -45,12 +46,12 @@ import {
   integrationCheckout,
   integrationRecord,
   landedDelivery,
-  liteCoveredCommits,
   openFollowUp,
 } from "./integration-state.ts";
 import { lateFixScope } from "./late-fix-paths.ts";
 import { withLedger } from "./ledger-append.ts";
 import { foldLedger } from "./ledger.ts";
+import { liteCoveredCommits } from "./lite-debt.ts";
 import { present } from "./narrow.ts";
 import { checks, ownedPaths } from "./plan-view.ts";
 import { proofView, proofWarnings } from "./proof-view.ts";
@@ -61,13 +62,18 @@ import {
   latestEscalations,
   rowsOf,
 } from "./records.ts";
-import type { BoundPaths, Fold, ReviewFix } from "./records.ts";
+import type { BoundPaths, Fold } from "./records.ts";
 import { deliveredSourceRef } from "./refs.ts";
 import { retroWarning } from "./retro.ts";
 import { reviewRows } from "./review-findings.ts";
 import { completedReviewRounds } from "./review-state.ts";
 import { squashState } from "./squash.ts";
-import { storyState, workState } from "./story-state.ts";
+import {
+  storyCause,
+  storyRefusal,
+  storyState,
+  workState,
+} from "./story-state.ts";
 import {
   currentRuntimeVerification,
   lateFixes,
@@ -77,19 +83,6 @@ import { renderVerificationSummary } from "./verification-summary.ts";
 import { measuredSections } from "./walkthrough-measured.ts";
 import { walkthroughPage } from "./walkthrough-page.ts";
 import type { WalkthroughView } from "./walkthrough-page.ts";
-
-interface ReviewFixReport {
-  commit: string;
-  reason: string;
-  metadata: ReviewFix;
-  status: WalkthroughView["reviewFixes"][number]["status"];
-  paths: string[];
-  verification?: {
-    tree: string;
-    criteria: string[];
-    contract: string[];
-  };
-}
 
 type Snapshot = Awaited<ReturnType<typeof capture>>;
 
@@ -115,7 +108,7 @@ const capture = async (ctx: HandlerContext, fold: Fold) => {
 
   const fixes = rowsOf(fold, "integrate", "fix").flatMap(
     ({ data: { commit, reason, reviewFix } }) =>
-      reviewFix ? [{ commit, reason, metadata: reviewFix }] : []
+      reviewFix ? [{ commit, reason }] : []
   );
 
   const rounds = doneReviewRounds(ctx.session);
@@ -129,10 +122,10 @@ const capture = async (ctx: HandlerContext, fold: Fold) => {
     verifiedStage(fold, checkRows, current)
   );
 
-  const reviewFixes: ReviewFixReport[] = [];
+  const reviewFixes: WalkthroughView["reviewFixes"][number][] = [];
   const repository = ctx.manifest.repositoryRoot;
 
-  for (const { commit, reason, metadata } of fixes) {
+  for (const { commit, reason } of fixes) {
     let reviewed = lightReviewed.has(commit);
 
     for (const target of reviewed ? [] : reviewHeads) {
@@ -143,42 +136,22 @@ const capture = async (ctx: HandlerContext, fold: Fold) => {
       }
     }
 
-    const verification =
+    const verified =
       !reviewed &&
       head !== null &&
       hasCurrentVerification &&
       // oxlint-disable-next-line eslint/no-await-in-loop -- iterations share mutable orchestration state and control flow; sequential execution is by design.
-      (await isAncestor(ctx.deps, repository, commit, head))
-        ? {
-            tree: present(current, "the current integration trees").headTree,
-            criteria: checkRows
-              .filter((check) => check.criterion !== "contract")
-              .map((check) => check.criterion),
-            contract: checkRows
-              .filter((check) => check.criterion === "contract")
-              .map((check) => check.criterion),
-          }
-        : undefined;
+      (await isAncestor(ctx.deps, repository, commit, head));
 
-    let status: ReviewFixReport["status"];
+    let status: (typeof reviewFixes)[number]["status"] = "not verified";
 
     if (reviewed) {
       status = "re-reviewed";
-    } else if (verification === undefined) {
-      status = "not verified";
-    } else {
+    } else if (verified) {
       status = "verified but not re-reviewed";
     }
 
-    reviewFixes.push({
-      commit,
-      reason,
-      metadata,
-      status,
-      // oxlint-disable-next-line eslint/no-await-in-loop -- one Git read per recorded fix.
-      paths: await commitPaths(ctx.deps, repository, commit),
-      ...(verification && { verification }),
-    });
+    reviewFixes.push({ commit, reason, status });
   }
 
   const planTaskIds = new Set(plan.tasks.map((task) => task.id));
@@ -241,12 +214,6 @@ const screenshotsOf = (session: string, proof: ProofView | undefined) =>
       .map((entry) => [entry, readEvidence(session, entry)])
   );
 
-const changeAction = {
-  added: "NEW",
-  deleted: "DELETE",
-  changed: "MODIFY",
-} as const;
-
 // oxlint-disable-next-line eslint/complexity -- materialization branches per ledger kind and view field.
 const materialize = (
   ctx: HandlerContext,
@@ -256,26 +223,25 @@ const materialize = (
 ) => {
   const { plan, landed, integration, history } = snapshot;
 
-  const changes = story.files.map((file) => ({
-    action: changeAction[file.action],
-    path: file.path,
+  const owned = story.files.map(({ path: file }) => ({
+    path: file,
     owners: plan.tasks
-      .filter((task) => ownedPaths(plan, task.id).includes(file.path))
-      .map((task) => ({ id: task.id, title: task.title })),
+      .map((task) => task.id)
+      .filter((id) => ownedPaths(plan, id).includes(file)),
   }));
 
-  const unplanned = changes
-    .filter((change) => change.owners.length === 0)
-    .map((change) => change.path);
+  const unplanned = owned
+    .filter(({ owners }) => owners.length === 0)
+    .map((file) => file.path);
 
   const taskGroups =
     plan.tasks.length > 1
       ? [
           ...plan.tasks.map((task) => ({
             title: task.title,
-            files: changes
-              .filter((change) => change.owners[0]?.id === task.id)
-              .map((change) => change.path),
+            files: owned
+              .filter(({ owners }) => owners[0] === task.id)
+              .map((file) => file.path),
           })),
           { title: "Other changes", files: unplanned },
         ]
@@ -327,12 +293,12 @@ const materialize = (
     data.state === "open" ? [{ id: data.id, summary: data.summary }] : []
   );
 
-  const deferredEscalations = [...escalations.values()].flatMap(
+  const deferred = [...escalations.values()].flatMap(
     ({ data: { id, state, summary } }) =>
       state === "resolved" &&
       CEILING_ID.has(id) &&
       ceilingDecision(summary) === "defer"
-        ? [{ id, summary }]
+        ? [summary]
         : []
   );
 
@@ -345,28 +311,11 @@ const materialize = (
     ).values(),
   ];
 
-  const deferredRulings = rulings.flatMap((record) => {
-    const reviewed = parseReviewSubject(record.data.subject);
-
-    return record.data.ruling === "deferred" && reviewed
-      ? [{ review: reviewed.review, finding: reviewed.finding }]
-      : [];
-  });
-
   const deviations = rulings.flatMap(({ data }) =>
     data.ruling === "accepted" && DEVIATION_SUBJECT.has(data.subject)
       ? [data.rationale]
       : []
   );
-
-  const userRecords = snapshot.fold.records
-    .filter((record) => record.by === "user")
-    .map((record) => ({
-      seq: record.seq,
-      kind: record.kind,
-      summary: JSON.stringify(record.data),
-      quote: record.quote ?? "",
-    }));
 
   let review: ReturnType<typeof reviewRows>;
   let { confirmationError } = snapshot;
@@ -443,13 +392,18 @@ const materialize = (
       ...(row.downgradedFrom !== undefined && {
         downgradedFrom: row.downgradedFrom,
       }),
-      ...opt("reviewers", foundBy.get(row.issueKey)),
-      confirmed: snapshot.rejectionConfirmations.some(
-        (state) =>
-          state.state === "confirmed" &&
-          state.request.review === row.review &&
-          state.request.finding === row.id
+      ...opt(
+        "reviewers",
+        foundBy.get(
+          yieldIssueKeyOf(
+            reviewKeyOf(ctx.session, row.review),
+            row.round,
+            row.generation,
+            row.id
+          )
+        )
       ),
+      confirmed: row.confirmation === "confirmed",
     })),
     reviewsUnreadable: confirmationError !== undefined,
     coverage: snapshot.coverage,
@@ -457,7 +411,7 @@ const materialize = (
     unplanned,
     edits,
     deviations,
-    deferred: deferredEscalations.map((item) => item.summary),
+    deferred,
   };
 
   const delivered = integration
@@ -476,12 +430,8 @@ const materialize = (
 
   const value = {
     statuses: snapshot.statuses,
-    changes,
     deviations: { edits, unplannedPaths: unplanned },
     openEscalations,
-    deferredRulings,
-    deferredEscalations,
-    userRecords,
     delivered,
     rejectionConfirmations: snapshot.rejectionConfirmations,
     confirmationError,
@@ -521,6 +471,13 @@ const writeColdRead = (
   return file;
 };
 
+const writeSummary = (session: string, fold: Fold, proof: ProofView) => {
+  writeAtomic(
+    path.join(session, SUMMARY_FILE),
+    renderVerificationSummary(proof, proofWarnings(fold, "other"))
+  );
+};
+
 const storySummary = (story: StoryState) =>
   `story ${story.state}${story.state === "invalid" ? `: ${storyCause(story)}` : ""}${story.notice === undefined ? "" : `; ${story.notice}`}`;
 
@@ -530,9 +487,10 @@ const publishReport = (
   snapshot: Snapshot,
   story: StoryState,
   outcome: "rendered" | "complete",
-  diagnostics: boolean,
   squash?: { commits: number }
 ) => {
+  const diagnostics = diagnosticsOn(ctx.config);
+
   const measurement = measureRun(ctx.session, snapshot.fold, outcome, {
     manifest: ctx.manifest,
     host: ctx.host,
@@ -551,13 +509,7 @@ const publishReport = (
   const otherProof = story.proofs.other;
 
   if (otherProof) {
-    writeAtomic(
-      path.join(ctx.session, SUMMARY_FILE),
-      renderVerificationSummary(
-        otherProof,
-        proofWarnings(snapshot.fold, "other")
-      )
-    );
+    writeSummary(ctx.session, snapshot.fold, otherProof);
   }
 
   const coldRead = writeColdRead(ctx, snapshot, story, view);
@@ -580,7 +532,11 @@ const publishReport = (
   const deviations =
     value.deviations.edits.length + value.deviations.unplannedPaths.length;
 
-  const summary = `walkthrough ${relative}; SC verified ${counts.verified}${counts.inspected > 0 ? `, inspected ${counts.inspected}` : ""}, manual ${counts.manual}, waived ${counts.waived}, missing ${counts.missing}; deviations ${deviations}; user records ${value.userRecords.length}; ${storySummary(story)}${coldRead === undefined ? "" : `; cold read ${coldRead}`}`;
+  const userRecords = snapshot.fold.records.filter(
+    (record) => record.by === "user"
+  ).length;
+
+  const summary = `walkthrough ${relative}; SC verified ${counts.verified}${counts.inspected > 0 ? `, inspected ${counts.inspected}` : ""}, manual ${counts.manual}, waived ${counts.waived}, missing ${counts.missing}; deviations ${deviations}; user records ${userRecords}; ${storySummary(story)}${coldRead === undefined ? "" : `; cold read ${coldRead}`}`;
 
   const confirmation =
     complete || value.confirmationError === undefined
@@ -624,10 +580,7 @@ const unboundSummary = (ctx: HandlerContext, fold: Fold) => {
     );
   }
 
-  writeAtomic(
-    path.join(ctx.session, SUMMARY_FILE),
-    renderVerificationSummary(proof, proofWarnings(fold, "other"))
-  );
+  writeSummary(ctx.session, fold, proof);
 
   return {
     ok: true as const,
@@ -659,7 +612,6 @@ export const reportRender = async (ctx: HandlerContext) => {
     return unboundSummary(ctx, fold);
   }
 
-  const diagnostics = diagnosticsOn(ctx.config);
   const snapshot = await capture(ctx, fold);
 
   if (snapshot.integration && !hasContent(snapshot)) {
@@ -669,7 +621,7 @@ export const reportRender = async (ctx: HandlerContext) => {
   const story = await storyState(ctx, snapshot);
   ctx.observer?.walkthrough(writtenAt(story.path));
 
-  return publishReport(ctx, snapshot, story, "rendered", diagnostics);
+  return publishReport(ctx, snapshot, story, "rendered");
 };
 
 const nextActions = (plan: ParsedPlan, missing: readonly string[]) => {
@@ -720,13 +672,10 @@ const refusal = async (ctx: HandlerContext, snapshot: Snapshot) => {
     );
   }
 
-  if (
-    snapshot.rejectionConfirmations.some((state) => state.state !== "confirmed")
-  ) {
-    return new ToolError(
-      "review-confirmation-required",
-      "Rejected MUST findings need explicit reviewer confirmation"
-    );
+  const rejection = rejectionBlock(snapshot.rejectionConfirmations);
+
+  if (rejection) {
+    return new ToolError(rejection.reason, rejection.message);
   }
 
   if (!hasContent(snapshot)) {
@@ -803,7 +752,6 @@ export const reportComplete = async (ctx: HandlerContext) => {
     snapshot,
     captured.story,
     "complete",
-    diagnosticsOn(ctx.config),
     captured.squash
   );
 

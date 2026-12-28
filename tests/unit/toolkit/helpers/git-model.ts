@@ -1355,71 +1355,6 @@ export const gitModel = (ignored: readonly string[] = []) => {
   const commitOrObject = (checkout: Checkout, spec: string) =>
     resolve(checkout, spec)?.id;
 
-  const showRef = (args: readonly string[]) => {
-    const flags = new Set(args.filter((arg) => arg.startsWith("-")));
-    const patterns = args.filter((arg) => !arg.startsWith("-"));
-
-    const known = new Set([
-      "--verify",
-      "--quiet",
-      "-q",
-      "--heads",
-      "--branches",
-      "--tags",
-      "--hash",
-      "-s",
-    ]);
-
-    if ([...flags].some((flag) => !known.has(flag))) {
-      return unmodelled(["show-ref", ...args]);
-    }
-
-    const quiet = flags.has("--quiet") || flags.has("-q");
-    const hash = flags.has("--hash") || flags.has("-s");
-
-    const kinds = [
-      ...(flags.has("--heads") || flags.has("--branches")
-        ? ["refs/heads/"]
-        : []),
-      ...(flags.has("--tags") ? ["refs/tags/"] : []),
-    ];
-
-    const line = (ref: string) =>
-      hash ? `${refs.get(ref)}\n` : `${refs.get(ref)} ${ref}\n`;
-
-    if (flags.has("--verify")) {
-      const missing = patterns.filter((ref) => !refs.has(ref));
-
-      if (patterns.length === 0 || missing.length > 0) {
-        return quiet
-          ? silent(1)
-          : fatal(`'${missing[0] ?? ""}' - not a valid ref`);
-      }
-
-      return ok(quiet ? "" : patterns.map(line).join(""));
-    }
-
-    const names = [...refs.keys()]
-      .filter(
-        (ref) =>
-          kinds.length === 0 || kinds.some((kind) => ref.startsWith(kind))
-      )
-      .filter(
-        (ref) =>
-          patterns.length === 0 ||
-          patterns.some(
-            (pattern) => ref === pattern || ref.endsWith(`/${pattern}`)
-          )
-      )
-      .toSorted();
-
-    if (names.length === 0) {
-      return silent(1);
-    }
-
-    return ok(quiet ? "" : names.map(line).join(""));
-  };
-
   const deleteBranches = (
     checkout: Checkout,
     names: readonly string[],
@@ -1455,18 +1390,6 @@ export const gitModel = (ignored: readonly string[] = []) => {
 
     const has = (...names: string[]) =>
       flags.some((flag) => names.includes(flag));
-
-    if (
-      flags.length === 1 &&
-      flags[0] === "--show-current" &&
-      operands.length === 0
-    ) {
-      return ok(
-        checkout.head.ref === undefined
-          ? ""
-          : `${shortBranch(checkout.head.ref)}\n`
-      );
-    }
 
     if (
       flags.length === 1 &&
@@ -1557,42 +1480,23 @@ export const gitModel = (ignored: readonly string[] = []) => {
     return best[0] === undefined ? silent(1) : ok(`${best[0]}\n`);
   };
 
+  // Only `cat-file -s <rev>:<path>` is modelled: the byte size of that blob.
   const catFile = (checkout: Checkout, args: readonly string[]) => {
     const [mode, spec, ...extra] = args;
-
-    if (mode === "-s" && spec?.includes(":") === true && extra.length === 0) {
-      return sizeOf(checkout, spec);
-    }
+    const colon = spec?.indexOf(":") ?? -1;
 
     if (
-      (mode !== "-e" && mode !== "-t") ||
+      mode !== "-s" ||
       spec === undefined ||
+      colon === -1 ||
       extra.length > 0
     ) {
       return unmodelled(["cat-file", ...args]);
     }
 
-    const at = resolve(checkout, spec);
-
-    if (at === undefined) {
-      return fatal(`Not a valid object name ${spec}`);
-    }
-
-    if (mode === "-e") {
-      return silent(at.kind === undefined ? 1 : 0);
-    }
-
-    return at.kind === undefined
-      ? fatal("git cat-file: could not get object info")
-      : ok(`${at.kind}\n`);
-  };
-
-  // Only `cat-file -s <rev>:<path>` is modelled: the byte size of that blob.
-  const sizeOf = (checkout: Checkout, spec: string) => {
-    const rev = spec.slice(0, spec.indexOf(":"));
-    const file = spec.slice(rev.length + 1);
-    const entries = treeIshOf(checkout, rev);
-    const blob = entries?.get(file);
+    const rev = spec.slice(0, colon);
+    const file = spec.slice(colon + 1);
+    const blob = treeIshOf(checkout, rev)?.get(file);
 
     return blob === undefined
       ? fatal(`path '${file}' does not exist in '${rev}'`)
@@ -2525,7 +2429,7 @@ export const gitModel = (ignored: readonly string[] = []) => {
     );
   };
 
-  // `log -1` prints the whole message or the subject of HEAD.
+  // `log -1` prints the whole message of HEAD.
   const log = (checkout: Checkout, args: readonly string[]) => {
     if (args.slice(0, LOG_PATHS.length).join(" ") === LOG_PATHS.join(" ")) {
       return logPaths(checkout, args.slice(LOG_PATHS.length));
@@ -2537,11 +2441,7 @@ export const gitModel = (ignored: readonly string[] = []) => {
 
     const message = commits.get(headCommit(checkout) ?? "")?.message;
 
-    if (
-      count !== "-1" ||
-      (format !== "--format=%B" && format !== "--format=%s") ||
-      extra.length > 0
-    ) {
+    if (count !== "-1" || format !== "--format=%B" || extra.length > 0) {
       return unmodelled(["log", ...args]);
     }
 
@@ -2549,13 +2449,7 @@ export const gitModel = (ignored: readonly string[] = []) => {
       return fatal("your current branch does not have any commits yet");
     }
 
-    const [paragraph = ""] = message.split("\n\n");
-
-    return ok(
-      format === "--format=%B"
-        ? `${message}\n\n`
-        : `${paragraph.replaceAll("\n", " ")}\n`
-    );
+    return ok(`${message}\n\n`);
   };
 
   // `reset --soft` moves HEAD and leaves the index and the files.
@@ -3004,10 +2898,6 @@ export const gitModel = (ignored: readonly string[] = []) => {
         return updateRef(checkout, rest);
       }
 
-      case "show-ref": {
-        return showRef(rest);
-      }
-
       case "symbolic-ref": {
         return symbolicRef(checkout, rest);
       }
@@ -3053,7 +2943,7 @@ export const gitModel = (ignored: readonly string[] = []) => {
   };
 
   const run: CliDeps["run"] = async (argv, { cwd, env }) => {
-    const args = argv.slice(1).filter((arg) => arg !== "--no-optional-locks");
+    const args = argv.slice(1);
     const fault = faults.find((one) => one.times > 0 && one.match(args, cwd));
 
     if (fault !== undefined) {
@@ -3074,7 +2964,7 @@ export const gitModel = (ignored: readonly string[] = []) => {
   return {
     run,
     /**
-     * Makes the next `times` runs whose Git arguments (without the leading `git` and `--no-optional-locks`) satisfy
+     * Makes the next `times` runs whose Git arguments (without the leading `git`) satisfy
      * `match` end with `result` and change nothing; model state stays the oracle for every other run.
      */
     fail: (

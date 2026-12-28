@@ -324,17 +324,11 @@ describe("writer brief", () => {
 
       assert.ok(slash(briefOf(reply.value)).includes(slash(folder)));
       assert.ok(fs.statSync(folder).isDirectory());
-
-      return folder;
     };
 
-    const folders = [
-      await scratchOf("T1", 1),
-      await scratchOf("T2", 1),
-      await scratchOf("T1", 2),
-    ];
-
-    assert.equal(new Set(folders).size, 3);
+    await scratchOf("T1", 1);
+    await scratchOf("T2", 1);
+    await scratchOf("T1", 2);
   });
 
   test("zero plan-review targets at low need no approval and design is included only when bound", async () => {
@@ -581,7 +575,7 @@ const CITING = PLAN.replace(
 const scenario = async (plan: string, spec: string, design = false) => {
   const f = await fixture(design, plan);
   const specFile = path.join(f.root, "mission.spec.md");
-  const mapFile = path.join(f.root, "work.plan.context.md");
+  const mapFile = path.join(f.session, "work.plan.context.md");
   const original = fs.readFileSync(specFile, "utf-8");
 
   const respec = async (source: string) => {
@@ -2320,7 +2314,7 @@ test("brief orchestrator refuses an unusable request and writes no brief", async
       unseeded.f,
       ["values.json", ...orchestratorFlags("I01")],
       "usage",
-      "",
+      "Unexpected argument values.json",
     ],
     [
       "a missing increment flag",

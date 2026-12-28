@@ -20,6 +20,7 @@ import {
   admission,
   renderBudget,
 } from "../../../skills/dispatch/scripts/toolkit/review-admission.ts";
+import { gitId } from "../../helpers/git-id.ts";
 import type { JsonObject } from "../../helpers/guards.ts";
 import { memoryFs } from "../../helpers/memory-fs.ts";
 import { onRelease } from "../../helpers/release.ts";
@@ -108,7 +109,10 @@ const tree = () => {
       mode,
       startSeq: 0,
       spec: SPEC,
-      target: { base: input.base ?? "base", head: `head${input.n}` },
+      target: {
+        base: gitId(input.base ?? "base"),
+        head: gitId(`head${input.n}`),
+      },
       roster: [
         ...input.roster.map((slot) => ({
           slot,
@@ -226,7 +230,7 @@ const bound: LedgerRecord[] = [
     at: "t",
     kind: "integrate",
     by: "tool",
-    data: { phase: "opened", base: "base" },
+    data: { phase: "opened", base: gitId("base") },
   }),
 ];
 
@@ -552,10 +556,9 @@ const breakerStore = (t: ReturnType<typeof tree>) => {
     // The failed rounds that trip the breaker of `slot` for any round after them.
     trip: (slot: string, ...rounds: number[]) => {
       for (const round of rounds) {
-        store.appendDeadCli(
+        store.settleDeadCli(
           { platform: "codex", slot },
-          { kind: "round-failure", review: REVIEW, round, cls: "timeout" },
-          0
+          { review: REVIEW, round, cls: "timeout" }
         );
       }
     },
@@ -665,11 +668,7 @@ test("liveCoverageSlots keeps an open slot when the breaker store cannot be read
     ]);
 
     writeDb(t.session, (tx) => {
-      for (const { key } of listDocs(
-        tx,
-        "dead_cli",
-        ".state/quota/dead-cli/"
-      )) {
+      for (const { key } of listDocs(tx, "dead_cli", "")) {
         putDoc(tx, "dead_cli", key, "not a record");
       }
     });

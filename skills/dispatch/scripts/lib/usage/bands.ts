@@ -1,14 +1,19 @@
 import {
+  ACTIVITY_KEYS,
   addCounters,
   BAND_TOPS,
   BANDS,
+  sumCounters,
   tokenTotal,
   usageKey,
+  withoutActivity,
 } from "./counters.ts";
 import type {
   BandedCounters,
+  Bands,
   CacheRebuilds,
   Counters,
+  DiagnosticModelUsage,
   ModelMap,
 } from "./counters.ts";
 import type { ModelCall } from "./store.ts";
@@ -31,28 +36,58 @@ export const OTHER_KEY = "other";
 export const promptOf = (row: Counters) =>
   row.input + (row.cacheRead ?? 0) + (row.cacheWrite ?? 0);
 
-export const bandOf = (row: Counters) => {
+const bandOf = (row: Counters) => {
   const prompt = promptOf(row);
 
   return BAND_TOPS.find(({ top }) => prompt <= top)?.band ?? "gt272k";
 };
 
+const addBands = (total: Bands, part: Bands) => {
+  for (const band of BANDS) {
+    const tokens = part[band];
+
+    if (tokens) {
+      addCounters((total[band] ??= { input: 0, output: 0 }), tokens);
+    }
+  }
+};
+
 export const addRebuilds = (total: CacheRebuilds, part: CacheRebuilds) => {
   total.count += part.count;
   total.longestWaitMs = Math.max(total.longestWaitMs, part.longestWaitMs);
+  addBands(total.bands, part.bands);
 
-  for (const band of BANDS) {
-    const tokens = part.bands[band];
+  return total;
+};
 
-    if (tokens) {
-      total.bands[band] = addCounters(
-        total.bands[band] ?? { input: 0, output: 0 },
-        tokens
-      );
+/** Keeps an activity count, and the bands, only when both sides have them. */
+export const mergeModelUsage = (
+  a: DiagnosticModelUsage,
+  b: DiagnosticModelUsage
+) => {
+  const { bands: _, ...counts } = withoutActivity(a);
+  const merged: DiagnosticModelUsage = addCounters(counts, b);
+
+  for (const key of ACTIVITY_KEYS) {
+    const aValue = a[key];
+    const bValue = b[key];
+
+    if (
+      aValue !== undefined &&
+      bValue !== undefined &&
+      Number.isSafeInteger(aValue + bValue)
+    ) {
+      merged[key] = aValue + bValue;
     }
   }
 
-  return total;
+  if (a.bands && b.bands) {
+    merged.bands = {};
+    addBands(merged.bands, a.bands);
+    addBands(merged.bands, b.bands);
+  }
+
+  return merged;
 };
 
 const rewritten = (row: Counters, tokens: number): Counters => {
@@ -125,24 +160,17 @@ export const cacheRebuilds = (rows: readonly ModelCall[]) => {
 };
 
 export const foldRows = (rows: readonly ModelCall[]) => {
-  const total: Counters = { input: 0, output: 0 };
   const models: Record<string, BandedCounters> = {};
 
   for (const row of rows) {
-    addCounters(total, row);
     const key = usageKey(row.model, row.effort);
     const entry = models[key] ?? { input: 0, output: 0 };
     models[key] = entry;
     addCounters(entry, row);
-    const band = bandOf(row);
-    const bands = entry.bands ?? {};
-    entry.bands = bands;
-    const bandEntry = bands[band] ?? { input: 0, output: 0 };
-    bands[band] = bandEntry;
-    addCounters(bandEntry, row);
+    addBands((entry.bands ??= {}), { [bandOf(row)]: row });
   }
 
-  return { total, models };
+  return { total: sumCounters(rows), models };
 };
 
 /** `models` is a result of `boundModels`. */
@@ -186,19 +214,10 @@ export const boundModels = <T extends Counters>(models: Record<string, T>) => {
   }
 
   if (overflowCount > 0 || existingOther) {
-    const other: Counters = { input: 0, output: 0 };
-
-    if (existingOther) {
-      addCounters(other, existingOther);
-    }
-
-    for (const [key, value] of entries) {
-      if (dropped.has(key)) {
-        addCounters(other, value);
-      }
-    }
-
-    out[OTHER_KEY] = other;
+    out[OTHER_KEY] = sumCounters([
+      ...(existingOther ? [existingOther] : []),
+      ...entries.flatMap(([key, value]) => (dropped.has(key) ? [value] : [])),
+    ]);
   }
 
   return out;

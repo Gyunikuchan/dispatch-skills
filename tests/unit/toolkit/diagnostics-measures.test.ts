@@ -3,7 +3,6 @@ import { test } from "node:test";
 
 import { resolvePricing } from "../../../skills/dispatch/scripts/lib/pricing.ts";
 import { readManifest } from "../../../skills/dispatch/scripts/lib/session.ts";
-import { sessionFacts } from "../../../skills/dispatch/scripts/toolkit/diagnostics.ts";
 import type {
   RunFacts,
   YieldIssueFacts,
@@ -17,6 +16,7 @@ import { reviewsSection } from "../../../skills/dispatch/scripts/toolkit/walkthr
 import { defined } from "../../helpers/guards.ts";
 import { recordLevel } from "../../helpers/ledger-setup.ts";
 import { facts, invocation } from "../../helpers/run-facts.ts";
+import { sessionFacts } from "../../helpers/session-facts.ts";
 import { sessionFixture } from "../../helpers/session-world.ts";
 import { saveReviewedRound } from "./helpers/diagnosed-round.ts";
 import { captureBody, writeCapture } from "./helpers/session.ts";
@@ -32,13 +32,7 @@ const pricer = defined(
   )
 );
 
-const modelOf = (...runs: RunFacts[]) => {
-  const { model } = renderDiagnostics(runs, pricer);
-
-  assert.ok(!model.truncated);
-
-  return model;
-};
+const modelOf = (...runs: RunFacts[]) => renderDiagnostics(runs, pricer).model;
 
 const interval = (start: number, end: number) => ({ start, end });
 

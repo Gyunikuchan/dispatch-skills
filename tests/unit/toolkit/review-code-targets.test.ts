@@ -3,7 +3,6 @@ import fs from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 
-import { readDb } from "../../../skills/dispatch/scripts/lib/session-db.ts";
 import { appendRecords } from "../../../skills/dispatch/scripts/toolkit/ledger-append.ts";
 import {
   defined,
@@ -108,10 +107,6 @@ test("a code review runs without admission gates and tracks changed targets", as
   const first = await review();
 
   assert.deepEqual(first.findings, []);
-  assert.deepEqual(
-    readDb(f.session, (db) => db.prepare("SELECT name FROM leases").all()),
-    []
-  );
 
   const metadata = readJson(
     path.join(f.session, ".state/reviews/code-T1/round-1/round.json"),

@@ -12,13 +12,9 @@ import { readJsonPayload } from "./input.ts";
 import { ensureIntegration } from "./integration.ts";
 import { withPostFold } from "./ledger-append.ts";
 import type { LedgerTransaction } from "./ledger-append.ts";
+import { present } from "./narrow.ts";
 import { refuse, result } from "./output.ts";
-import {
-  refuseIntegrationPending,
-  refuseLanded,
-  refuseMovePending,
-  refuseSyncPending,
-} from "./pending-guards.ts";
+import { refuseHeld } from "./pending-guards.ts";
 import { recordedHead, rowsOf, validateReviewFix } from "./records.ts";
 import type { ReviewFix } from "./records.ts";
 
@@ -34,10 +30,7 @@ const readReviewFix = (ctx: HandlerContext) =>
   );
 
 const openCommit = async (tx: LedgerTransaction, ctx: HandlerContext) => {
-  refuseMovePending(tx.fold);
-  refuseLanded(tx.fold);
-  refuseIntegrationPending(tx.fold);
-  refuseSyncPending(tx.fold);
+  refuseHeld(tx.fold);
 
   const cwd = await ensureIntegration(tx, ctx);
 
@@ -123,5 +116,9 @@ export const commit = async (ctx: HandlerContext) => {
       ? readReviewFix(ctx)
       : undefined;
 
-  return await commitFix(ctx, String(ctx.values["reason"]), reviewFix);
+  return await commitFix(
+    ctx,
+    present(ctx.values.reason, "--reason"),
+    reviewFix
+  );
 };

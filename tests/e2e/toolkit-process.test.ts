@@ -11,7 +11,6 @@ import {
 import { pathToFileURL } from "node:url";
 import { promisify } from "node:util";
 
-import { stripGeneratedMarkers } from "../../skills/dispatch/scripts/toolkit/contracts.ts";
 import { nodeDeps } from "../../skills/dispatch/scripts/toolkit/node-deps.ts";
 import { defined } from "../helpers/guards.ts";
 import { removeReleasedTree } from "./helpers/released-tree.ts";
@@ -171,15 +170,15 @@ process.on("exit", () => process.stdout.write(String(performance.now() - settled
 });
 
 test("help prints the raw section with empty stderr and writes nothing in a CommonJS host project", () => {
-  const doc = stripGeneratedMarkers(
-    fs.readFileSync(
+  const doc = fs
+    .readFileSync(
       path.resolve("skills/dispatch/references/toolkit.md"),
       "utf-8"
     )
-  ).replaceAll("\r\n", "\n");
+    .replaceAll("\r\n", "\n");
 
-  const afterMarker = defined(doc.split("\n### lint run\n")[1]);
-  const firstSection = defined(afterMarker.split(/\n#{1,3} /u)[0]);
+  const afterHeading = defined(doc.split("\n### lint run\n")[1]);
+  const firstSection = defined(afterHeading.split(/\n#{1,3} /u)[0]);
   const expected = `${`### lint run\n${firstSection}`.trimEnd()}\n`;
 
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "host-"));

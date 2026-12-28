@@ -104,15 +104,15 @@ const rosterOf = (f: ReviewFixture, round = 1) =>
           slot: text,
           platform: text,
           reserve: flag,
-          model: optional(text),
+          models: listOf(text),
           effort: optional(text),
         })
       ),
     })
-  ).roster.map(({ slot, reserve, model, effort }) => ({
+  ).roster.map(({ slot, reserve, models, effort }) => ({
     slot,
     reserve,
-    model,
+    models,
     effort,
   }));
 
@@ -133,7 +133,7 @@ test("review run grants a pinned platform its model and effort in the roster, la
     {
       slot: "claude[0]",
       reserve: false,
-      model: "granted-model",
+      models: ["granted-model"],
       effort: "high",
     },
   ]);
@@ -156,8 +156,8 @@ test("review run --model and --effort grants reach each target of the roster", a
       },
       flags: ["--effort", "high"],
       roster: [
-        { slot: "claude[0]", reserve: false, model: "fake", effort: "high" },
-        { slot: "agy[0]", reserve: true, model: "fake", effort: "high" },
+        { slot: "claude[0]", reserve: false, models: ["fake"], effort: "high" },
+        { slot: "agy[0]", reserve: true, models: ["fake"], effort: "high" },
       ],
     },
     {
@@ -170,7 +170,7 @@ test("review run --model and --effort grants reach each target of the roster", a
         {
           slot: "claude[0]",
           reserve: false,
-          model: "granted-model",
+          models: ["granted-model"],
           effort: undefined,
         },
       ],
@@ -182,8 +182,8 @@ test("review run --model and --effort grants reach each target of the roster", a
       },
       flags: ["--effort", "high"],
       roster: [
-        { slot: "claude[0]", reserve: false, model: "a", effort: "high" },
-        { slot: "claude[1]", reserve: false, model: "b", effort: "high" },
+        { slot: "claude[0]", reserve: false, models: ["a"], effort: "high" },
+        { slot: "claude[1]", reserve: false, models: ["b"], effort: "high" },
       ],
     },
   ];
@@ -226,7 +226,7 @@ test("review run keeps the model of a confirmation-only slot on another platform
 
   assert.equal(result.exit, 0, JSON.stringify(result));
   assert.deepEqual(rosterOf(f, 2), [
-    { slot: "agy[0]", reserve: false, model: "fake", effort: "high" },
+    { slot: "agy[0]", reserve: false, models: ["fake"], effort: "high" },
   ]);
   assert.match(defined(runValue(result).warning), /--model.*agy\[0\]/u);
 });
@@ -248,10 +248,10 @@ test("review run keeps the model of a request slot the pins leave out and warns 
 
   assert.equal(result.exit, 0, JSON.stringify(result));
   assert.deepEqual(
-    rosterOf(f, 2).map(({ slot, model }) => ({ slot, model })),
+    rosterOf(f, 2).map(({ slot, models }) => ({ slot, models })),
     [
-      { slot: "claude[0]", model: "granted-model" },
-      { slot: "agy[0]", model: "fake" },
+      { slot: "claude[0]", models: ["granted-model"] },
+      { slot: "agy[0]", models: ["fake"] },
     ]
   );
   assert.match(defined(runValue(result).warning), /--model.*agy\[0\]/u);
@@ -269,7 +269,7 @@ test("review run grants a request slot on the pinned platform that no target cov
       {
         slot: "agy[1]",
         platform: "agy",
-        model: "fake",
+        models: ["fake"],
         reserve: false,
       },
     ];
@@ -291,10 +291,10 @@ test("review run grants a request slot on the pinned platform that no target cov
 
   assert.equal(result.exit, 0, JSON.stringify(result));
   assert.deepEqual(
-    rosterOf(f, 2).map(({ slot, model }) => ({ slot, model })),
+    rosterOf(f, 2).map(({ slot, models }) => ({ slot, models })),
     [
-      { slot: "agy[0]", model: "granted-model" },
-      { slot: "agy[1]", model: "granted-model" },
+      { slot: "agy[0]", models: ["granted-model"] },
+      { slot: "agy[1]", models: ["granted-model"] },
     ]
   );
 });
@@ -319,8 +319,8 @@ test("review run continuing a saved round keeps its roster and warns naming the 
 
   assert.equal(second.exit, 0, JSON.stringify(second));
   assert.deepEqual(rosterOf(f), [
-    { slot: "claude[0]", reserve: false, model: "fake", effort: undefined },
-    { slot: "agy[0]", reserve: false, model: "fake", effort: undefined },
+    { slot: "claude[0]", reserve: false, models: ["fake"], effort: undefined },
+    { slot: "agy[0]", reserve: false, models: ["fake"], effort: undefined },
   ]);
   assert.match(
     defined(runValue(second).warning),
@@ -349,6 +349,6 @@ test("a later round without the flags keeps the granted values of a reused slot"
   assert.equal(second.exit, 0, JSON.stringify(second));
   assert.deepEqual(
     rosterOf(f, 2).filter(({ reserve }) => !reserve),
-    [{ slot: "claude[0]", reserve: false, model: "fake", effort: "high" }]
+    [{ slot: "claude[0]", reserve: false, models: ["fake"], effort: "high" }]
   );
 });

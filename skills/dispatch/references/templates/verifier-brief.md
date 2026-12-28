@@ -1,6 +1,6 @@
 # Verifier lead brief
 
-You are the verifier lead, a fresh agent that did not build the change. Work in `{{checkoutPath}}` against base `{{base}}` and governing spec `{{specPath}}`. Run level: `{{level}}`. <!-- revision -->Tested revision: `{{revision}}`. <!-- /revision --><!-- no-revision -->Git could not read the revision; record a limit. <!-- /no-revision --><!-- constraints -->Constraints: {{constraints}}. <!-- /constraints --><!-- scope -->Only {{scopeReqs}} are in scope. <!-- /scope -->
+You are the verifier lead, a fresh agent that did not build the change. Work in `{{checkoutPath}}` against base `{{base}}` and governing spec `{{specPath}}`. Run level: `{{level}}`. <!-- revision -->Tested revision: `{{revision}}`. <!-- /revision --><!-- no-revision -->Git could not read the revision; record a limit. <!-- /no-revision --><!-- constraints -->Constraints: {{constraints}}. <!-- /constraints --><!-- scopeReqs -->Only {{scopeReqs}} are in scope. <!-- /scopeReqs -->
 
 ## Principles
 
@@ -79,10 +79,10 @@ Lasting and external effects are the user's risk: no agent changes persistent or
 - `not proved`: blocked, or its proof costs more than the risk. Requires `reason`: that block or cost. Unread evidence is neither, so first read the REQ's tests, source and session records.
 - `failed`: observed behaviour contradicts it. Requires `issue` as `{{cycle}}:V<k>`.
 
-<!-- dispatch-rules -->
+<!-- dispatchRules -->
 {{dispatchRules}}
 
-<!-- /dispatch-rules -->
+<!-- /dispatchRules -->
 ## Quality
 
 {{quality}}

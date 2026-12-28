@@ -5,6 +5,14 @@ import type { CallEvidence, ModelCall } from "./store.ts";
 
 export const MAX_RESPONSE_AGENTS = 32;
 
+export const actorIdOf = (serial: number) => `actor-${serial}`;
+
+export const isActorId = (id: string) => {
+  const serial = /^actor-(?<n>[1-9]\d*)$/u.exec(id)?.groups?.["n"];
+
+  return serial !== undefined && Number(serial) <= MAX_RESPONSE_AGENTS;
+};
+
 /** Without a label for its agent, the group proves neither one agent nor its place. */
 export const mergeEvidence = (
   parts: readonly (CallEvidence | undefined)[],

@@ -5,7 +5,6 @@ import { test } from "node:test";
 
 import type { JsonObject } from "../../../skills/dispatch/scripts/lib/json.ts";
 import type { PlatformId } from "../../../skills/dispatch/scripts/lib/platform-registry.ts";
-import { delegateStateKey } from "../../../skills/dispatch/scripts/toolkit/delegate.ts";
 import { assertHostNotSandboxed } from "../../../skills/dispatch/scripts/toolkit/fanout/launch.ts";
 import { appendRecords } from "../../../skills/dispatch/scripts/toolkit/ledger-append.ts";
 import { foldLedger } from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
@@ -86,13 +85,11 @@ const fixture = (native = false) => {
 
   const question = f.artifact("q.md", "Why does this work?");
 
-  const hostFor = () => f.caller.host ?? defaultTestHost(f.deps.skillRoot);
-
   const call = async (...options: string[]) => {
     const args = [...options];
 
     if (!args.includes("--host")) {
-      args.push("--host", hostFor());
+      args.push("--host", f.caller.host ?? defaultTestHost(f.deps.skillRoot));
     }
 
     const {
@@ -110,18 +107,7 @@ const fixture = (native = false) => {
     };
   };
 
-  const digest = () =>
-    delegateStateKey({
-      host: hostFor(),
-      question: fs.readFileSync(question, "utf-8"),
-      level: "medium",
-      pins: null,
-    });
-
-  const digestDirectory = () =>
-    path.join(f.session, ".state", "delegates", digest());
-
-  return { ...f, question, call, digest, digestDirectory };
+  return { ...f, question, call };
 };
 
 const writeConfig = (
@@ -142,13 +128,15 @@ test("delegate run returns sanitized source answers and launches a new completed
     "answer",
     "\u001B[31mUseful `answer`\u001B[0m\n```sh\nsecret\n```\n<!--visible-->"
   );
-  assert.equal(fs.existsSync(f.digestDirectory()), false);
   const first = await f.call();
   assert.equal(first.exit, 0);
-  assert.equal(
-    fs.existsSync(path.join(f.digestDirectory(), "attempt-1", "answers.json")),
-    true
+
+  const attempt = path.dirname(
+    path.dirname(defined(f.launches[0]).request.promptPath)
   );
+
+  assert.equal(path.basename(attempt), "attempt-1");
+  assert.equal(fs.existsSync(path.join(attempt, "answers.json")), true);
   assert.deepEqual(first.value.answers, [
     {
       slot: "codex[0]",
@@ -174,8 +162,6 @@ test("delegate run returns sanitized source answers and launches a new completed
   );
 
   assert.match(firstPrompt, /Why does this work\?/u);
-  assert.match(firstPrompt, /Platform delegates receive a `\[DEADLINE\]`/u);
-  assert.doesNotMatch(firstPrompt, /CLI delegates/u);
   assert.equal(f.launches[0]?.request.sessionRoot, f.session);
   assert.deepEqual(foldLedger(f.session).records, []);
 });
@@ -282,14 +268,13 @@ test("delegate run holds an exclusive lease while a delegate is active", async (
   ]);
 
   await Promise.race([active, first]);
-  assert.deepEqual(leaseNames(f.session), [`delegate:${f.digest()}`]);
+  assert.equal(leaseNames(f.session).length, 1);
   const held = await f.call();
   assert.equal(held.exit, 3);
   assert.equal(held.output.reason, "lock-held");
   release();
   await first;
   assert.deepEqual(leaseNames(f.session), []);
-  assert.equal(fs.existsSync(path.join(f.digestDirectory(), "claim")), false);
 });
 
 test("delegate run promotes native replies before publishing answers", async () => {
@@ -463,40 +448,6 @@ test("delegate run attributes reserve and cross-platform native answers to their
       result.value.answers
     );
   }
-});
-
-test("delegate run drops the deadline sentence from a native-only slot prompt and keeps it on a CLI slot", async () => {
-  const f = fixture();
-
-  writeConfig(f, {
-    claude: { targets: [{ medium: { model: "cli" } }] },
-    codex: {
-      nativeSubagentsOnly: true,
-      targets: [{ medium: { model: "native", effort: "high" } }],
-    },
-  });
-  f.caller.host = "codex";
-  f.script("claude", "cli", "CLI answer");
-
-  const pending = await f.call("--pins", "(codex,claude)");
-  assert.equal(pending.output.reason, "native-pending");
-  assert.equal(pending.value.cliWave, "pending");
-  assert.equal(f.launches.length, 0, "no CLI before the host launches");
-
-  const deadline = /Platform delegates receive a `\[DEADLINE\]`/u;
-
-  assert.doesNotMatch(
-    fs.readFileSync(defined(pending.value.native?.[0]).promptPath, "utf-8"),
-    deadline
-  );
-
-  const waved = await f.call("--pins", "(codex,claude)");
-  assert.equal(waved.value.cliWave, "done");
-
-  assert.match(
-    fs.readFileSync(defined(f.launches[0]).request.promptPath, "utf-8"),
-    deadline
-  );
 });
 
 const nativeExclusionFixture = () => {
@@ -698,6 +649,7 @@ test("delegate run asks the pinned platforms and refuses invalid pins", async ()
 const slotOn = (platform: PlatformId, reserve: boolean) => ({
   slot: `${platform}[0]`,
   platform,
+  models: [],
   reserve,
   native: false,
 });

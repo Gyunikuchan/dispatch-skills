@@ -9,12 +9,11 @@ import { cliHealth } from "./cli-health.ts";
 import { slotCascade } from "./fanout/cascade.ts";
 import { nativeVoice } from "./fanout/native.ts";
 import { reserveHold } from "./fanout/reserve.ts";
-import { nextStep, physicalIn } from "./fanout/step.ts";
+import { isReplay, nextStep, physicalIn } from "./fanout/step.ts";
 import type { Phase, Step } from "./fanout/step.ts";
 import {
   assertSlotLabels,
   fallbacksOf,
-  firstModelOf,
   LOGS_DIR,
   PROMPTS_DIR,
   readState,
@@ -65,16 +64,6 @@ const isOpen = (outcome: SlotOutcome | undefined) =>
 
 /** How often a call looks for native replies while its CLI voices run. */
 const NATIVE_LOOK_MS = 30_000;
-
-const unreferencedInterval: NonNullable<CliDeps["every"]> = (run, ms) => {
-  const timer = setInterval(run, ms);
-
-  timer.unref();
-
-  return () => {
-    clearInterval(timer);
-  };
-};
 
 type WrapUpRound = ReturnType<typeof wrapUpCoordinator>;
 
@@ -136,7 +125,6 @@ const watchNativeReplies = (
           wrapUp.settle(native.slot, true);
         }
       } catch {
-        void 0;
         // The later steps read the reply again and report the fault.
       }
     }
@@ -144,7 +132,7 @@ const watchNativeReplies = (
 
   look();
 
-  return (every ?? unreferencedInterval)(look, NATIVE_LOOK_MS);
+  return every(look, NATIVE_LOOK_MS);
 };
 
 const emitter =
@@ -159,7 +147,7 @@ const emitter =
     }
 
     try {
-      const model = firstModelOf(slot);
+      const [model] = slot.models;
 
       observer.event({
         ...event,
@@ -167,11 +155,10 @@ const emitter =
         slot: slot.slot,
         platform: slot.platform,
         ...(slot.effort !== undefined && { effort: slot.effort }),
-        ...(model !== null && { model }),
+        ...(model !== undefined && { model }),
         attempt: ordinals.get(slot.slot) ?? 0,
       });
     } catch {
-      void 0;
       // Diagnostics never alter routing.
     }
   };
@@ -368,39 +355,52 @@ export const fanOut = async (input: FanOutInput, call: FanOutCall) => {
     saved,
     step,
   }: (typeof entries)[number]): Promise<SlotOutcome | undefined> => {
-    if (step.do === "keep") {
-      emit(slot, { kind: "slot", state: step.outcome.state, replay: true });
+    switch (step.do) {
+      case "keep": {
+        emit(slot, { kind: "slot", state: step.outcome.state, replay: true });
 
-      return step.outcome;
-    }
-
-    if (step.do === "settle") {
-      return native.settle(slot, step);
-    }
-
-    if (step.do === "reject") {
-      return native.reject(slot, step);
-    }
-
-    if (step.do === "end") {
-      if (!handsOver || !step.deferrable) {
-        return await cascade.end(slot, step);
+        return step.outcome;
       }
 
-      native.endAttempt(slot, step);
-
-      return undefined;
-    }
-
-    if (step.do === "run") {
-      if (!handsOver) {
-        return await cascade.run(slot, saved?.blocked);
+      // The loop above launched it.
+      case "launch": {
+        return undefined;
       }
 
-      return saved?.state === "failed" ? saved : undefined;
-    }
+      case "settle": {
+        return native.settle(slot, step);
+      }
 
-    return step.do === "retry" ? step.failed : undefined;
+      case "reject": {
+        return native.reject(slot, step);
+      }
+
+      case "end": {
+        if (!handsOver || !step.deferrable) {
+          return await cascade.end(slot, step);
+        }
+
+        native.endAttempt(slot, step);
+
+        return undefined;
+      }
+
+      case "run": {
+        if (!handsOver) {
+          return await cascade.run(slot, saved?.blocked);
+        }
+
+        return saved?.state === "failed" ? saved : undefined;
+      }
+
+      case "retry": {
+        return step.failed;
+      }
+
+      default: {
+        return step satisfies never;
+      }
+    }
   };
 
   const forEach = async (
@@ -441,7 +441,7 @@ export const fanOut = async (input: FanOutInput, call: FanOutCall) => {
     generation.setWave("done");
   }
 
-  let ran = steps.some((step) => step.do !== "keep" && step.do !== "retry");
+  let ran = !steps.every(isReplay);
 
   // The native voices ran beside the CLI voices: a valid reply on disk saves the host a call.
   if (phase === "cli" && !handsOver) {

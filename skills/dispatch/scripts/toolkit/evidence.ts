@@ -1,10 +1,7 @@
-import { randomUUID } from "node:crypto";
-
-import { statePath } from "../lib/session-paths.ts";
 import { inspectionSubject } from "./domain/ids.ts";
 import { skipsToolEvidence } from "./domain/types.ts";
 import type { CriterionStatus, WaivedCommand } from "./domain/types.ts";
-import { gitOk, treeOf, withTempIndex } from "./git.ts";
+import { gitOk, treeOf, withSessionIndex } from "./git.ts";
 import type { GitDeps } from "./git.ts";
 import type { Check } from "./plan-view.ts";
 import { movesTree, rowsOf } from "./records.ts";
@@ -18,20 +15,13 @@ export interface CurrentTree {
 }
 
 /** Includes every uncommitted and untracked change. */
-export const testedTree = async (
-  deps: GitDeps,
-  session: string,
-  cwd: string
-) => {
-  const index = statePath(session, "tmp", `${randomUUID()}.index`);
-
-  return await withTempIndex(index, async (env) => {
+export const testedTree = async (deps: GitDeps, session: string, cwd: string) =>
+  await withSessionIndex(session, async (env) => {
     await gitOk(deps, cwd, ["read-tree", "HEAD"], env);
     await gitOk(deps, cwd, ["add", "-A"], env);
 
     return await gitOk(deps, cwd, ["write-tree"], env);
   });
-};
 
 export const currentTree = async (
   deps: GitDeps,
@@ -50,7 +40,7 @@ export const isCleanTree = (current: CurrentTree) =>
 export const isProved = ({ state }: Pick<CriterionStatus, "state">) =>
   state === "verified" || state === "inspected";
 
-export const skipsCheckEvidence = (check: Pick<Check, "evidenceClass">) =>
+const skipsCheckEvidence = (check: Pick<Check, "evidenceClass">) =>
   check.evidenceClass !== "contract" && skipsToolEvidence(check.evidenceClass);
 
 interface OwedProof {
@@ -290,7 +280,6 @@ export const criterionStatuses = (
 
     const inspection = inspectionRuling(fold, check, current);
 
-    // A preserved criterion (see `preservedInspections`) stays inspected on its ruling from an earlier tree.
     if (
       inspection?.bound === true ||
       (inspection && preserved?.has(check.criterion) === true)

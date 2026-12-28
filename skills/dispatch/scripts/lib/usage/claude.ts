@@ -1,27 +1,23 @@
 import path from "node:path";
 
-import { hasText, row } from "../json.ts";
+import { row } from "../json.ts";
 import type { JsonObject } from "../json.ts";
-import { storeEnv } from "../platform-registry.ts";
 import { promptOf } from "./bands.ts";
-import {
-  addCounters,
-  BASE_COUNTER_KEYS,
-  sameCounters,
-  turnWith,
-} from "./counters.ts";
+import { addsUpTo, turnWith } from "./counters.ts";
 import type { Counters } from "./counters.ts";
 import {
   cacheSplit,
+  isLiveChild,
   mapCounters,
   note,
   readErrorReason,
   readRoleTranscript,
   recordTime,
+  storeRoot,
   transcriptRows,
 } from "./read.ts";
 import type { FieldMap, RecordTime } from "./read.ts";
-import { readGap } from "./store.ts";
+import { readGap, TOOL_LABELS } from "./store.ts";
 import type {
   ContextCause,
   ContextMessage,
@@ -33,46 +29,26 @@ import type {
   ModelCall,
   StoreQuery,
   StoreRead,
+  ToolLabel,
 } from "./store.ts";
 
-// The launch prompt of a subagent is its first user record. Other records (queued-command attachments) can precede it; an assistant record means a fork, which has none.
-const launchPromptOf = (text: string): string | undefined => {
-  for (const entry of transcriptRows(text)) {
-    // NOTE: An unparsable record leaves the prompt unknown.
-    if (entry === undefined || entry?.["type"] === "assistant") {
-      return undefined;
-    }
-
-    if (entry?.["type"] !== "user") {
-      continue;
-    }
-
-    const content = row(entry["message"])?.["content"];
-
-    if (typeof content === "string") {
-      return content;
-    }
-
-    return Array.isArray(content)
-      ? content
-          .map((block: unknown) => row(block)?.["text"])
-          .filter((value): value is string => typeof value === "string")
-          .join("\n")
-      : undefined;
+/** The content blocks of a record's message, or of a tool result; plain text is one text block. */
+const blocksIn = (content: unknown): JsonObject[] => {
+  if (typeof content === "string") {
+    return [{ type: "text", text: content }];
   }
 
-  return undefined;
+  return Array.isArray(content)
+    ? content.map((block: unknown) => row(block) ?? {})
+    : [];
 };
 
-const claudeStoreRoot = (home: string, env: StoreQuery["env"]) => {
-  const configDir = env(storeEnv("claude"));
-
-  return hasText(configDir) ? configDir : path.join(home, ".claude");
-};
+const blocksOf = (entry: JsonObject) =>
+  blocksIn(row(entry["message"])?.["content"]);
 
 /** Whether a user record is a prompt of the user, not a tool result or a note of the CLI. */
 const isPrompt = (entry: JsonObject) => {
-  const content = row(entry["message"])?.["content"];
+  const blocks = blocksOf(entry);
   // Older transcripts name no origin.
   const origin = row(entry["origin"])?.["kind"];
 
@@ -82,27 +58,21 @@ const isPrompt = (entry: JsonObject) => {
     entry["isMeta"] !== true &&
     entry["toolUseResult"] === undefined &&
     !(
-      Array.isArray(content) &&
-      content.length > 0 &&
-      content.every((block: unknown) => row(block)?.["type"] === "tool_result")
+      blocks.length > 0 &&
+      blocks.every((block) => block["type"] === "tool_result")
     )
   );
 };
 
-const answersOne = (entry: JsonObject, questions: ReadonlySet<unknown>) => {
-  const content = row(entry["message"])?.["content"];
+/** The calls of the tools so far, by their id. */
+type ToolUses = ReadonlyMap<unknown, JsonObject>;
 
-  return (
-    Array.isArray(content) &&
-    content.some((rawBlock: unknown) => {
-      const block = row(rawBlock);
-
-      return (
-        block?.["type"] === "tool_result" && questions.has(block["tool_use_id"])
-      );
-    })
+const answersQuestion = (entry: JsonObject, uses: ToolUses) =>
+  blocksOf(entry).some(
+    (block) =>
+      block["type"] === "tool_result" &&
+      uses.get(block["tool_use_id"])?.["name"] === "AskUserQuestion"
   );
-};
 
 const LOADED_SKILL = /^Base directory for this skill: (?<folder>[^\r\n]+)/u;
 
@@ -120,22 +90,12 @@ const UNTEXTED_BLOCK_LENGTH = 6000;
 
 type CauseFacts = Omit<ContextCause, "textLength">;
 
-const textLength = (content: unknown): number => {
-  if (typeof content === "string") {
-    return content.length;
-  }
-
-  const blocks: readonly unknown[] = Array.isArray(content) ? content : [];
-
-  let length = 0;
-
-  for (const block of blocks) {
-    const text = row(block)?.["text"];
-    length += typeof text === "string" ? text.length : UNTEXTED_BLOCK_LENGTH;
-  }
-
-  return length;
-};
+const textLength = (blocks: readonly JsonObject[]) =>
+  blocks.reduce(
+    (length, { text }) =>
+      length + (typeof text === "string" ? text.length : UNTEXTED_BLOCK_LENGTH),
+    0
+  );
 
 // The fields in which inspected attachment records hold the text that they send.
 const ATTACHMENT_TEXT_FIELDS = [
@@ -151,7 +111,7 @@ const attachmentLength = (attachment: ReturnType<typeof row>) => {
     const value = attachment?.[field];
 
     if (typeof value === "string" || Array.isArray(value)) {
-      return textLength(value);
+      return textLength(blocksIn(value));
     }
   }
 
@@ -170,6 +130,31 @@ const attachmentLength = (attachment: ReturnType<typeof row>) => {
   return json.length + images * UNTEXTED_BLOCK_LENGTH;
 };
 
+const TOOLS: Readonly<Record<ToolLabel, readonly string[]>> = {
+  shell: [
+    "Bash",
+    "PowerShell",
+    "BashOutput",
+    "KillShell",
+    "Monitor",
+    "TaskOutput",
+    "TaskStop",
+  ],
+  "file reads": ["Read", "NotebookRead"],
+  "file edits": ["Edit", "MultiEdit", "Write", "NotebookEdit"],
+  searches: ["Grep", "Glob", "LS", "ToolSearch"],
+  web: ["WebFetch", "WebSearch"],
+  skills: ["Skill"],
+  "task tracking": [
+    "TodoWrite",
+    "TaskCreate",
+    "TaskGet",
+    "TaskList",
+    "TaskUpdate",
+  ],
+  "user questions": ["AskUserQuestion"],
+};
+
 const toolCause = (use: JsonObject | undefined): CauseFacts => {
   const tool = use?.["name"];
 
@@ -179,9 +164,11 @@ const toolCause = (use: JsonObject | undefined): CauseFacts => {
 
   const input = row(use?.["input"]);
 
-  if (tool === "Skill" && typeof input?.["skill"] === "string") {
-    return { kind: "tool-result", tool, skill: input["skill"] };
-  }
+  const label = TOOL_LABELS.find((name) =>
+    TOOLS[name].some((known) => known === tool)
+  );
+
+  const skill = tool === "Skill" ? input?.["skill"] : undefined;
 
   const target =
     tool === "Bash" || tool === "PowerShell"
@@ -190,7 +177,8 @@ const toolCause = (use: JsonObject | undefined): CauseFacts => {
 
   return {
     kind: "tool-result",
-    ...(typeof tool === "string" && { tool }),
+    ...(label !== undefined && { tool: label }),
+    ...(typeof skill === "string" && { skill }),
     ...(typeof target === "string" && { target }),
   };
 };
@@ -205,11 +193,9 @@ const originCause = (origin: unknown): CauseFacts | undefined => {
 
 const recordCause = (
   entry: JsonObject,
-  blocks: readonly unknown[]
+  blocks: readonly JsonObject[]
 ): CauseFacts => {
-  const content = row(entry["message"])?.["content"];
-
-  const text = typeof content === "string" ? content : row(blocks[0])?.["text"];
+  const text = blocks[0]?.["text"];
 
   const skill =
     entry["isMeta"] === true && typeof text === "string"
@@ -248,21 +234,11 @@ const attachmentCauses = (entry: JsonObject): ContextCause[] => {
 };
 
 /** Collects what enters the session between its messages. */
-const causeCollector = () => {
-  const uses = new Map<unknown, JsonObject>();
+const causeCollector = (uses: ToolUses) => {
   let pending: ContextCause[] = [];
   let compacted = false;
 
   return {
-    called(content: readonly unknown[]) {
-      for (const rawBlock of content) {
-        const block = row(rawBlock);
-
-        if (block?.["type"] === "tool_use") {
-          uses.set(block["id"], block);
-        }
-      }
-    },
     received(entry: JsonObject) {
       if (entry["type"] === "system") {
         compacted ||= entry["subtype"] === "compact_boundary";
@@ -276,30 +252,23 @@ const causeCollector = () => {
         return;
       }
 
-      const content = row(entry["message"])?.["content"];
-      const blocks: readonly unknown[] = Array.isArray(content) ? content : [];
-
-      const others = blocks.filter((rawBlock) => {
-        const block = row(rawBlock);
-
-        if (block?.["type"] !== "tool_result") {
+      const others = blocksOf(entry).filter((block) => {
+        if (block["type"] !== "tool_result") {
           return true;
         }
 
         pending.push({
           ...toolCause(uses.get(block["tool_use_id"])),
-          textLength: textLength(block["content"]),
+          textLength: textLength(blocksIn(block["content"])),
         });
 
         return false;
       });
 
-      if (others.length > 0 || typeof content === "string") {
+      if (others.length > 0) {
         pending.push({
           ...recordCause(entry, others),
-          textLength: textLength(
-            typeof content === "string" ? content : others
-          ),
+          textLength: textLength(others),
         });
       }
     },
@@ -365,20 +334,14 @@ const toolCounter = () => {
   const byMessage = new Map<string, { ids: Set<string>; unnamed: number }>();
 
   return {
-    add(id: string, content: readonly unknown[]) {
+    add(id: string, uses: readonly JsonObject[]) {
       const seen = byMessage.get(id) ?? { ids: new Set<string>(), unnamed: 0 };
       byMessage.set(id, seen);
       let unnamed = 0;
 
-      for (const rawBlock of content) {
-        const block = row(rawBlock);
-
-        if (block?.["type"] !== "tool_use") {
-          continue;
-        }
-
-        if (typeof block["id"] === "string" && block["id"]) {
-          seen.ids.add(block["id"]);
+      for (const use of uses) {
+        if (typeof use["id"] === "string" && use["id"]) {
+          seen.ids.add(use["id"]);
         } else {
           unnamed += 1;
         }
@@ -410,12 +373,26 @@ const parseTranscript = (text: string, gap: (count?: number) => void) => {
   >();
 
   const tools = toolCounter();
-  const causes = causeCollector();
+  const uses = new Map<unknown, JsonObject>();
+  const causes = causeCollector(uses);
   const prompts: number[] = [];
-  const questions = new Set<unknown>();
   const answers: number[] = [];
+  let launchPrompt: string | undefined;
+  let opened = false;
 
   for (const entry of transcriptRows(text)) {
+    // The launch prompt of a subagent is its first user record. Other records (queued-command attachments) can precede it; an assistant record means a fork, which has none, and a record that does not parse leaves it unknown.
+    if (!opened && entry?.["type"] === "user") {
+      launchPrompt = blocksOf(entry)
+        .flatMap(({ text: part }) => (typeof part === "string" ? [part] : []))
+        .join("\n");
+    }
+
+    opened ||=
+      entry === undefined ||
+      entry?.["type"] === "user" ||
+      entry?.["type"] === "assistant";
+
     if (entry === undefined) {
       gap();
       continue;
@@ -437,7 +414,7 @@ const parseTranscript = (text: string, gap: (count?: number) => void) => {
 
       if (time && isPrompt(entry)) {
         prompts.push(time.atMs);
-      } else if (time && answersOne(entry, questions)) {
+      } else if (time && answersQuestion(entry, uses)) {
         answers.push(time.atMs);
       }
 
@@ -450,18 +427,14 @@ const parseTranscript = (text: string, gap: (count?: number) => void) => {
       continue;
     }
 
-    const { id, model, content } = message;
+    const { id, model } = message;
 
-    if (typeof id === "string" && id && Array.isArray(content)) {
-      tools.add(id, content);
-      causes.called(content);
+    if (typeof id === "string" && id) {
+      const called = blocksOf(entry).filter(({ type }) => type === "tool_use");
+      tools.add(id, called);
 
-      for (const rawBlock of content) {
-        const block = row(rawBlock);
-
-        if (block?.["name"] === "AskUserQuestion") {
-          questions.add(block["id"]);
-        }
+      for (const use of called) {
+        uses.set(use["id"], use);
       }
     }
 
@@ -483,6 +456,11 @@ const parseTranscript = (text: string, gap: (count?: number) => void) => {
       continue;
     }
 
+    // It is no API call, so what entered the session stays for the next one.
+    if (model === "<synthetic>") {
+      continue;
+    }
+
     const calls = claudeCalls(message["usage"], usage);
 
     if (calls.malformed > 0) {
@@ -496,22 +474,16 @@ const parseTranscript = (text: string, gap: (count?: number) => void) => {
       effort: typeof entry["effort"] === "string" ? entry["effort"] : null,
       calls,
       surcharged: isSurcharged(message["usage"]),
-      // A `<synthetic>` record is no API call, so what entered stays for the next one.
-      entered:
-        messages.get(id)?.entered ??
-        (model === "<synthetic>"
-          ? { causes: [], compacted: false }
-          : causes.take()),
+      entered: messages.get(id)?.entered ?? causes.take(),
     });
   }
 
-  const calls = [...messages].flatMap(([id, message]) => {
-    if (message.model === "<synthetic>") {
-      return [];
-    }
+  const counted = [...messages].map(([id, message]) => ({
+    ...message,
+    toolCalls: tools.count(id),
+  }));
 
-    const toolCalls = tools.count(id);
-
+  const calls = counted.flatMap(({ toolCalls, ...message }) => {
     const shared = {
       ...message.time,
       firstAtMs: message.firstAtMs,
@@ -540,22 +512,26 @@ const parseTranscript = (text: string, gap: (count?: number) => void) => {
     ];
   });
 
-  const context = contextMessagesOf(
-    [...messages].flatMap(([id, message]) =>
-      message.model === "<synthetic>"
-        ? []
-        : [{ ...message, toolCalls: tools.count(id) }]
-    )
-  );
-
-  return { calls, prompts, answers, context };
+  return {
+    calls,
+    prompts,
+    answers,
+    context: contextMessagesOf(counted),
+    launchPrompt,
+  };
 };
 
 const findClaudeTranscript = (
-  { cwd, sessionId, home, env }: StoreQuery,
+  query: StoreQuery,
   fs: HostUsageFs
 ): { file: string } | { unavailable: HostUnavailable } => {
-  const root = path.join(claudeStoreRoot(home, env), "projects");
+  const { cwd, sessionId } = query;
+
+  const root = path.join(
+    storeRoot(query, "claude", path.join(query.home, ".claude")),
+    "projects"
+  );
+
   const found: { file: string; mtimeMs: number }[] = [];
   let failure: HostUnavailable | undefined;
 
@@ -648,6 +624,7 @@ const readClaudeStore = (query: StoreQuery, fs: HostUsageFs): StoreRead => {
     return { ...result, unavailable: found.unavailable };
   }
 
+  /** Returns the launch prompt. */
   const read = (
     file: string,
     role: HostRole,
@@ -674,24 +651,7 @@ const readClaudeStore = (query: StoreQuery, fs: HostUsageFs): StoreRead => {
       result.contextMessages = parsed.context;
     }
 
-    return text;
-  };
-
-  const readSubagent = (file: string, id: string, depth: number) => {
-    let stat: ReturnType<HostUsageFs["stat"]> = null;
-
-    try {
-      stat = fs.stat(file);
-    } catch {
-      // The missing stat below names the file as unreadable.
-    }
-
-    if (!stat) {
-      note(notes, "subagent", "unreadable files");
-    } else if (stat.mtimeMs >= query.startMs) {
-      const text = read(file, "subagent", depth, id);
-      agents.push({ id, launchPrompt: launchPromptOf(text ?? "") });
-    }
+    return parsed.launchPrompt;
   };
 
   read(found.file, "host", 0, query.sessionId);
@@ -708,7 +668,10 @@ const readClaudeStore = (query: StoreQuery, fs: HostUsageFs): StoreRead => {
     for (const { file, id, folders } of files) {
       const nested = folders.filter((name) => name !== "subagents");
 
-      readSubagent(file, id, 1 + nested.length);
+      if (isLiveChild(fs, file, query, notes)) {
+        const launchPrompt = read(file, "subagent", 1 + nested.length, id);
+        agents.push({ id, launchPrompt });
+      }
 
       if (readGap(notes, "subagent") === "stopped") {
         break;
@@ -780,17 +743,6 @@ const iterationCounters = (entry: unknown) => {
   return part;
 };
 
-/** Ignores the lifetime split of the cache writes. */
-const sumsTo = (parts: readonly Counters[], top: Counters) => {
-  const sum: Counters = { input: 0, output: 0 };
-
-  for (const part of parts) {
-    addCounters(sum, part);
-  }
-
-  return parts.length > 0 && sameCounters(sum, top, BASE_COUNTER_KEYS);
-};
-
 /** A call list that is absent or disagrees with the top-level `usage` leaves the one top-level call. The advisor is never in the top level, so its valid entries count either way. */
 const claudeCalls = (usage: unknown, top: Counters): ClaudeCalls => {
   const iterations = row(usage)?.["iterations"];
@@ -825,7 +777,7 @@ const claudeCalls = (usage: unknown, top: Counters): ClaudeCalls => {
   }
 
   return {
-    main: mainValid && sumsTo(main, top) ? main : [top],
+    main: mainValid && addsUpTo(main, top) ? main : [top],
     advisors,
     malformed,
   };

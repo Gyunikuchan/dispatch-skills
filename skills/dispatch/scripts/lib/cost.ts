@@ -99,10 +99,6 @@ export const sumCostIfAll = (
   return total.priced ? total : undefined;
 };
 
-/** An unpriced cost counts 0. */
-export const costRangeOf = (cost: Cost): CostRange =>
-  cost.priced ? { low: cost.low, high: cost.high } : { low: 0, high: 0 };
-
 // SECTION: Text
 
 const usd = (v: number) => {

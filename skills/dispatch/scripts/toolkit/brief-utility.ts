@@ -8,6 +8,7 @@ import {
   cliPathFor,
   dispatchRulesFor,
   frictionRequest,
+  MAP_EXPLORER,
   nextBriefPath,
   publishBrief,
   readingBudget,
@@ -26,18 +27,6 @@ const explorerRender = ({ outputPath }: { outputPath?: string }) =>
     kind: outputPath === undefined ? "research" : "map",
     preSpec: outputPath !== undefined && isSpecContextMap(outputPath),
   }) as const;
-
-const explorerBlocks = (
-  render: ReturnType<typeof explorerRender>,
-  solo: boolean
-) =>
-  [
-    [String.raw`kind:\s*map`, render.kind === "map"],
-    [String.raw`kind:\s*research`, render.kind === "research"],
-    [String.raw`phase:\s*scope`, !render.preSpec],
-    ["nesting", !solo],
-    ["solo", solo],
-  ] as const;
 
 const QUESTIONS = {
   accepts:
@@ -58,9 +47,8 @@ const EXPLORER_FIELDS = [
 export const renderExplorerBrief = async (ctx: HandlerContext) => {
   const values = readBriefValues(ctx, "explorer values", EXPLORER_FIELDS);
 
-  const render = explorerRender(values);
-  const { kind } = render;
-  const solo = ctx.values["solo"] === true;
+  const { kind, preSpec } = explorerRender(values);
+  const solo = ctx.values.solo === true;
 
   const resolved = resolveHost(ctx);
   const entry = resolved.utility;
@@ -95,14 +83,20 @@ export const renderExplorerBrief = async (ctx: HandlerContext) => {
   };
 
   const text = renderBriefTemplate(ctx.deps.skillRoot, "explorer", {
-    blocks: explorerBlocks(render, solo),
     slots,
+    blocks: {
+      "kind: map": kind === "map",
+      "kind: research": kind === "research",
+      "phase: scope": !preSpec,
+      nesting: !solo,
+      solo,
+    },
   });
 
   return publishBrief(ctx, {
     file: nextBriefPath(
       ctx.session,
-      kind === "map" ? "explorer-map" : "explorer"
+      kind === "map" ? MAP_EXPLORER : "explorer"
     ),
     title: "explorer brief",
     role: "explorer",

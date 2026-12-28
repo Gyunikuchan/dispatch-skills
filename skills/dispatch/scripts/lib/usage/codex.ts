@@ -1,10 +1,8 @@
 import path from "node:path";
 
-import { hasText, isCount, row } from "../json.ts";
+import { isCount, row } from "../json.ts";
 import type { JsonObject } from "../json.ts";
-import { storeEnv } from "../platform-registry.ts";
 import { turnWith } from "./counters.ts";
-import type { Counters } from "./counters.ts";
 import {
   MAX_DESCENDANTS,
   mapCounters,
@@ -13,6 +11,7 @@ import {
   readFailed,
   readRoleTranscript,
   recordTime,
+  storeRoot,
   transcriptRows,
 } from "./read.ts";
 import type { FieldMap } from "./read.ts";
@@ -26,12 +25,6 @@ import type {
   StoreQuery,
   StoreRead,
 } from "./store.ts";
-
-const codexStoreRoot = (home: string, env: StoreQuery["env"]) => {
-  const codexHome = env(storeEnv("codex"));
-
-  return hasText(codexHome) ? codexHome : path.join(home, ".codex");
-};
 
 const MODEL_ITEMS: ReadonlySet<unknown> = new Set([
   "reasoning",
@@ -79,7 +72,10 @@ const readCodexStore = (query: StoreQuery, fs: HostUsageFs) => {
     notes,
   };
 
-  const root = path.join(codexStoreRoot(query.home, query.env), "sessions");
+  const root = path.join(
+    storeRoot(query, "codex", path.join(query.home, ".codex")),
+    "sessions"
+  );
 
   const dirs: { dir: string; date: string }[] = [];
   const failedLists = new Set<string>();
@@ -123,27 +119,35 @@ const readCodexStore = (query: StoreQuery, fs: HostUsageFs) => {
     }
   }
 
-  const hosts: File[] = [];
+  const rolloutsIn = (
+    days: typeof dirs,
+    role: HostRole,
+    keep: (id: string) => boolean
+  ) =>
+    days.flatMap(({ dir, date }) =>
+      list(dir, role).flatMap((name): File[] => {
+        const id = pattern.exec(name)?.[1];
 
-  for (const { dir, date } of dirs) {
-    for (const name of list(dir, "host")) {
-      const match = pattern.exec(name);
+        if (id === undefined || !keep(id)) {
+          return [];
+        }
 
-      if (!match || match[1] !== query.sessionId) {
-        continue;
-      }
+        const file = path.join(dir, name);
+        const info = stat(file, role);
 
-      const file = path.join(dir, name);
-      const info = stat(file, "host");
-      hosts.push({
-        file,
-        id: match[1],
-        mtime: info?.mtimeMs ?? query.startMs,
-        date,
-        failed: !info,
-      });
-    }
-  }
+        return [
+          {
+            file,
+            id,
+            mtime: info?.mtimeMs ?? query.startMs,
+            date,
+            failed: !info,
+          },
+        ];
+      })
+    );
+
+  const hosts = rolloutsIn(dirs, "host", (id) => id === query.sessionId);
 
   if (failedLists.size) {
     return result;
@@ -236,13 +240,7 @@ const readCodexStore = (query: StoreQuery, fs: HostUsageFs) => {
 
       const counts = mapCounters(info?.["last_token_usage"], CODEX_FIELDS);
 
-      if (
-        !isCount(total) ||
-        !counts ||
-        (counts.cacheRead ?? 0) > counts.input ||
-        !time ||
-        !model
-      ) {
+      if (!isCount(total) || !counts || !time || !model) {
         note(notes, role, "unparsed lines");
         continue;
       }
@@ -256,7 +254,7 @@ const readCodexStore = (query: StoreQuery, fs: HostUsageFs) => {
       pendingToolCalls = 0;
 
       fileCalls.push({
-        ...uncachedInput(counts),
+        ...counts,
         role,
         model,
         effort,
@@ -291,7 +289,7 @@ const readCodexStore = (query: StoreQuery, fs: HostUsageFs) => {
     );
 
   for (const { file, id, failed } of sortedHosts) {
-    const text = failed === true ? undefined : readText(file, "host");
+    const text = failed ? undefined : readText(file, "host");
 
     if (text === undefined) {
       break;
@@ -310,31 +308,12 @@ const readCodexStore = (query: StoreQuery, fs: HostUsageFs) => {
   }
 
   const end = new Date(query.endMs + 86_400_000).toISOString().slice(0, 10);
-  const candidates: File[] = [];
 
-  for (const { dir, date } of dirs) {
-    if (date < earliest.date || date > end) {
-      continue;
-    }
-
-    for (const name of list(dir, "subagent")) {
-      const id = pattern.exec(name)?.[1];
-
-      if (id === undefined || id === query.sessionId) {
-        continue;
-      }
-
-      const file = path.join(dir, name);
-      const info = stat(file, "subagent");
-      candidates.push({
-        file,
-        id,
-        mtime: info?.mtimeMs ?? query.startMs,
-        date,
-        failed: !info,
-      });
-    }
-  }
+  const candidates = rolloutsIn(
+    dirs.filter(({ date }) => date >= earliest.date && date <= end),
+    "subagent",
+    (id) => id !== query.sessionId
+  );
 
   if (failedLists.size) {
     return result;
@@ -371,7 +350,7 @@ const readCodexStore = (query: StoreQuery, fs: HostUsageFs) => {
       return "waits";
     }
 
-    const text = f.failed === true ? undefined : readText(f.file, "subagent");
+    const text = f.failed ? undefined : readText(f.file, "subagent");
 
     const rows = transcriptRows(text ?? "");
     const first = rows.next();
@@ -454,7 +433,7 @@ interface File {
   id: string;
   mtime: number;
   date: string;
-  failed?: boolean;
+  failed: boolean;
 }
 
 export const codex: HostUsageAdapter = {
@@ -467,13 +446,5 @@ export const CODEX_FIELDS: FieldMap = {
   output: "output_tokens",
   cacheRead: "cached_input_tokens",
   reasoning: "reasoning_output_tokens",
-};
-
-/** Codex counts cached reads inside `input_tokens`; usage rows carry uncached input. */
-export const uncachedInput = <T extends Counters>(counts: T) => {
-  if (counts.cacheRead !== undefined) {
-    counts.input = Math.max(0, counts.input - counts.cacheRead);
-  }
-
-  return counts;
+  inputHolds: ["cacheRead"],
 };

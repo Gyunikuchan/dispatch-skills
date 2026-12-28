@@ -9,10 +9,10 @@ import { DASH } from "./domain/format.ts";
 import { el } from "./domain/html.ts";
 import type { HtmlElement, HtmlNode } from "./domain/html.ts";
 import { yieldIdentityOf, yieldRowKey } from "./domain/launch-facts.ts";
-import { costValueText, midOrNone } from "./domain/report-values.ts";
+import { costValueText, midOrNone, numberOf } from "./domain/report-values.ts";
 import { plural } from "./domain/sanitize.ts";
 import { SEVERITIES } from "./domain/severity.ts";
-import { FINDINGS_ANCHOR, SEVERITY_WORDS } from "./walkthrough-page.ts";
+import { FINDINGS_ANCHOR, severityWord } from "./walkthrough-page.ts";
 import {
   bar,
   costText,
@@ -20,7 +20,6 @@ import {
   gapMark,
   legendKey,
   measuredSection,
-  numberOf,
   segment,
   UNMEASURED,
 } from "./walkthrough-parts.ts";
@@ -60,11 +59,10 @@ const KIND_NAMES: Readonly<Record<IssueCategory, string>> = {
 const severityParts = (issues: readonly Issue[]) =>
   SEVERITIES.map((severity) => ({
     css: severity.toLowerCase(),
-    label: SEVERITY_WORDS.get(severity) ?? severity,
+    label: severityWord(severity),
     count: issues.filter((issue) => issue.severity === severity).length,
   }));
 
-/** A part of a bar: its class, its legend word and its count. */
 type Part = ReturnType<typeof severityParts>[number];
 
 // SECTION: rows

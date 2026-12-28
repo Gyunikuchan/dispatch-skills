@@ -1,7 +1,7 @@
 // The verification proof that the report renders and the warnings that status shows with it, from ledger records only.
 
 import { storedTable } from "./claim-table.ts";
-import type { LimitEntry } from "./claim-table.ts";
+import type { Concern, LimitEntry } from "./claim-table.ts";
 import { CONCERN_SUBJECT, concernSubject } from "./domain/ids.ts";
 import { isRuling } from "./domain/severity.ts";
 import type { ClaimRow } from "./domain/types.ts";
@@ -23,12 +23,7 @@ import type {
 
 // SECTION: Proof view shape
 
-interface ProofConcern {
-  id: string;
-  cycle: number;
-  questions: string;
-  evidence: string;
-  alternative: string;
+interface ProofConcern extends Omit<Concern, "reported"> {
   disposition?: { ruling: string; rationale: string };
 }
 

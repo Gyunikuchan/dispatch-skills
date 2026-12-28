@@ -6,13 +6,6 @@ import type { Pricer } from "../../lib/pricing.ts";
 import type { CostCoverage } from "./cost-coverage.ts";
 import { costCoverage, hasPartialCaptures } from "./cost-coverage.ts";
 import type { InvocationFacts, RunFacts } from "./diagnostics-facts.ts";
-import type {
-  CostValue,
-  ReviewChurnRunValues,
-  ReviewChurnValues,
-  CountValue,
-  RecoveryValues,
-} from "./diagnostics-types.ts";
 import { isLaunchedCli, isQuotaRefusal } from "./launch-facts.ts";
 import { phaseName, reviewSubjectKey } from "./phase-names.ts";
 import {
@@ -25,6 +18,7 @@ import {
   countCell,
   midOf,
 } from "./report-values.ts";
+import type { CostValue, CountValue } from "./report-values.ts";
 import { sum } from "./usage-math.ts";
 import { costsOf, hasPartialCost, priceUnit } from "./usage-units.ts";
 import type { Unit, PricedRun } from "./usage-units.ts";
@@ -107,11 +101,12 @@ export const reviewRoundsOf = (run: RunFacts) => {
     });
 };
 
+/** Review churn of one run: rounds past the cap or that carry a fix-induced finding, priced from host and delegate usage. `pastCap*` slices to the rounds past the cap. */
 const churnOfRun = (
   priced: PricedRun,
   runNumber: number,
   pricer: Pricer | undefined
-): ReviewChurnRunValues => {
+) => {
   const { run, units, total } = priced;
   const reviews = new Set<string>();
   const pastCapReviews = new Set<string>();
@@ -218,7 +213,7 @@ const reviewChurnOf = (
   priced: readonly PricedRun[],
   pricer: Pricer | undefined,
   { total, coverage }: CostCoverage
-): ReviewChurnValues => {
+) => {
   const byRun = priced.flatMap((run, idx) => {
     const c = churnOfRun(run, idx + 1, pricer);
 
@@ -246,9 +241,7 @@ const reviewChurnOf = (
   };
 };
 
-const recoveryCoverageOf = (
-  runs: readonly RunFacts[]
-): RecoveryValues["coverage"] => {
+const recoveryCoverageOf = (runs: readonly RunFacts[]) => {
   if (hasPartialCaptures(runs)) {
     return "partial";
   }
@@ -266,7 +259,7 @@ interface CauseGroup {
   driverMs: (number | undefined)[];
 }
 
-/** `wasteCostPartial` marks a waste cost that lacks a part. */
+/** `failedAttempts` and `failedDriverMs` cover every launched CLI attempt that did not end `ok`; `byCause` covers the cause groups, so the two sets differ. `wasteCostPartial` marks a waste cost that lacks a part. */
 export const recoveryOf = (
   priced: readonly PricedRun[],
   pricer: Pricer | undefined,
@@ -346,7 +339,7 @@ export const recoveryOf = (
 
   const wasteCost = wasteCostOf();
 
-  const values: RecoveryValues = {
+  const values = {
     coverage,
     extraLaunches: observed(countCell(extraLaunches)),
     reworkLaunches: observed(countCell(reworkLaunches)),

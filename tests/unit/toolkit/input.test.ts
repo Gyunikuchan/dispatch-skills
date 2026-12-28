@@ -212,9 +212,6 @@ describe("unified payload input reader and handlers", () => {
         COMMIT
       )
     );
-
-    delete f.deps.readStdin;
-    assertInvalidInput(() => readTextPayload(makeContext(f, ["-"]), QUESTION));
   });
 
   test("a bare - in an inline JSON flag reads stdin, and in an inline text flag stays text", () => {

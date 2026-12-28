@@ -9,12 +9,12 @@ import type {
   RunFacts,
 } from "../../../../skills/dispatch/scripts/toolkit/domain/diagnostics-facts.ts";
 import { renderDiagnostics } from "../../../../skills/dispatch/scripts/toolkit/domain/diagnostics-render.ts";
+import type { DispatchRole } from "../../../../skills/dispatch/scripts/toolkit/domain/dispatch-role.ts";
+import { costValueText } from "../../../../skills/dispatch/scripts/toolkit/domain/report-values.ts";
 import type {
   CostValue,
   CountValue,
-} from "../../../../skills/dispatch/scripts/toolkit/domain/diagnostics-types.ts";
-import type { DispatchRole } from "../../../../skills/dispatch/scripts/toolkit/domain/dispatch-role.ts";
-import { costValueText } from "../../../../skills/dispatch/scripts/toolkit/domain/report-values.ts";
+} from "../../../../skills/dispatch/scripts/toolkit/domain/report-values.ts";
 import { defined } from "../../../helpers/guards.ts";
 import { bare, facts, invocation } from "../../../helpers/run-facts.ts";
 
@@ -37,12 +37,8 @@ const PRICES = {
 
 const pricer = defined(resolvePricing(PRICES, undefined));
 
-const reportOf = (runs: RunFacts[], priced: Pricer | null = pricer) => {
-  const { model } = renderDiagnostics(runs, priced ?? undefined);
-  assert.ok(!model.truncated, "the report must not be cut");
-
-  return model;
-};
+const reportOf = (runs: RunFacts[], priced: Pricer | null = pricer) =>
+  renderDiagnostics(runs, priced ?? undefined).model;
 
 type Model = ReturnType<typeof reportOf>;
 
@@ -507,7 +503,6 @@ const endToEndRun = () =>
           // two haiku requests of 90,000 and 110,000 prompt tokens, one on each side of the tier threshold
           {
             stage: "plan",
-            phase: "plan",
             role: "host",
             model: "claude-haiku-5-5",
             effort: "low",
@@ -520,7 +515,6 @@ const endToEndRun = () =>
           },
           {
             stage: "plan",
-            phase: "plan",
             role: "subagent",
             model: "claude-sonnet-5-5",
             effort: null,
@@ -619,6 +613,24 @@ test("cost end to end: mixed-platform facts price in all four locations", () => 
       delegate: ["~$3.20", exact(4_300_000)],
     }
   );
+});
+
+test("a launch without a reported model prices its configured model by the override of its route", () => {
+  const override = { "relay/*": { rates: { input: 7, output: 7 } } };
+
+  const model = reportOf(
+    [
+      facts({
+        invocations: [
+          mega("relay/alpha", "high", M),
+          mega("other/alpha", "high", M),
+        ],
+      }),
+    ],
+    defined(resolvePricing(PRICES, override))
+  );
+
+  assert.equal(summaryCost(model), "~$17.00");
 });
 
 test("usage-less launched unit shows no usage instead of unpriced model", () => {
@@ -741,13 +753,6 @@ const percentSum = (values: readonly { share: CountValue }[]) =>
 const lows = (rows: readonly { cost: CostValue }[]) =>
   rows.reduce((n, r) => n + ("low" in r.cost ? r.cost.low : 0), 0);
 
-/** The drivers that the report keeps before the one row that sums the others. */
-const headOf = (model: Model) =>
-  model.costDrivers.slice(
-    0,
-    model.costDrivers.length - model.omitted.costDrivers
-  );
-
 test("Cost drivers lists every group with priced shares totalling 100%, unpriced groups last, and a cache-hit ratio", () => {
   const pricedRun = facts({
     invocations: [
@@ -762,7 +767,6 @@ test("Cost drivers lists every group with priced shares totalling 100%, unpriced
 
   const priced = reportOf([pricedRun]);
   assert.equal(priced.costDrivers.length, 8);
-  assert.equal(priced.omitted.costDrivers, 0);
   assert.deepEqual(
     priced.costDrivers.slice(0, 2).map((d) => d.cacheHit),
     [{ state: "exact", value: 0.5, partial: false }, unavailable]
@@ -850,54 +854,21 @@ test("Cost drivers lists every group with priced shares totalling 100%, unpriced
   assert.deepEqual(outputOnly.costDrivers[0]?.cacheHit, unavailable);
 });
 
-test("Cost drivers of 30 groups keep rows to 80% cumulative share within 5 to 12, then sum the rest by tier", () => {
-  const total = (30 * 31) / 2;
-
+test("Cost drivers rank by cost, and an all-unpriced run ranks by tokens with token shares", () => {
   const model = reportOf([facts({ invocations: rankedGroups(30) })]);
-  const head = headOf(model);
-  const rest = model.omitted.remainderByTier;
 
-  // Group costs descend from $30, so 80% would need 17 rows and the 12-row bound holds.
-  assert.equal(head.length, 12);
-  assert.equal(model.omitted.costDrivers, 18);
-  assert.equal(lows(head) + lows(rest), total);
+  assert.equal(model.costDrivers.length, 30);
+  assert.equal(lows(model.costDrivers), (30 * 31) / 2);
 
-  // Even-indexed groups are writers (coding), odd ones explorers (utility); the remainder holds groups 12 to 29: writers $18 down to $2, explorers $17 down to $1.
+  // Even-indexed groups are writers (coding), odd ones explorers (utility).
   assert.deepEqual(
-    rest.map((r) => [r.tier, costValueText(r.cost)]),
+    model.costDrivers.slice(0, 2).map((r) => [r.tiers, costValueText(r.cost)]),
     [
-      ["utility", "~$81.00"],
-      ["coding", "~$90.00"],
+      [["coding"], "~$30.00"],
+      [["utility"], "~$29.00"],
     ]
   );
-  assert.deepEqual(
-    head.slice(0, 2).map((r) => r.tiers),
-    [["coding"], ["utility"]]
-  );
 
-  // One group holds over 90% of the cost, so its row crosses 80% and the 5-row floor holds.
-  const heavy = rankedGroups(30);
-  heavy[0] = mega("alpha", "e00", 500 * M, { dispatchRole: "writer" });
-
-  const heavyModel = reportOf([facts({ invocations: heavy })]);
-  assert.equal(headOf(heavyModel).length, 5);
-  assert.equal(heavyModel.omitted.costDrivers, 25);
-
-  const top = defined(heavyModel.costDrivers[0]).cumulativeShare;
-  assert.ok("value" in top && top.value >= 80);
-});
-
-test("Cost drivers cut an 11-group run at the head that holds 80%, and rank an all-unpriced run by tokens", () => {
-  const head = [
-    mega("alpha", "e00", 10 * M),
-    ...Array.from({ length: 10 }, (_, k) => mega("alpha", `f${k}`, 10)),
-  ];
-
-  const model = reportOf([facts({ invocations: head })]);
-  assert.equal(headOf(model).length, 5);
-  assert.equal(model.omitted.costDrivers, 6);
-
-  // No priced group: groups rank by tokens, the cumulative share is a token share, and the remainder counts its unpriced groups.
   const unpriced = reportOf([
     facts({
       invocations: Array.from({ length: 30 }, (_, i) =>
@@ -906,11 +877,6 @@ test("Cost drivers cut an 11-group run at the head that holds 80%, and rank an a
     }),
   ]);
 
-  assert.equal(headOf(unpriced).length, 12);
-  assert.deepEqual(
-    [unpriced.omitted.costDrivers, unpriced.omitted.costDriversUnpriced],
-    [18, 18]
-  );
   assert.deepEqual(
     unpriced.costDrivers.slice(0, 3).map((r) => r.cumulativeShare),
     [exact(6), exact(12), exact(18)]
@@ -1729,16 +1695,6 @@ test("follow-up rows name their run, all reach the model and are empty without o
     ["1.1", "1.2", "1.3", "2.1", "2.2", "2.3"]
   );
 
-  const many = reportOf([
-    facts({
-      followUps: Array.from({ length: 22 }, (_, index) => ({
-        startMs: index,
-        state: "open" as const,
-      })),
-    }),
-  ]);
-
-  assert.equal(many.followUps.length, 22);
   assert.deepEqual(reportOf([agentRun(agentHost("subagent-1"))]).followUps, []);
 });
 
@@ -1948,7 +1904,7 @@ test("a quota refusal without a response costs zero, is counted and marks no tot
   assert.equal(partialTotal(model), false);
   assert.deepEqual(model.summary.cost, without.summary.cost);
   assert.deepEqual(model.summary.waste.cost, usdOf(0));
-  assert.partialDeepStrictEqual(model.summary.waste.share, exact(0));
+  assert.partialDeepStrictEqual(model.recovery.wasteShare, exact(0));
 });
 
 test("a launch that failed otherwise, or a refused one with a response, still marks the total partial", () => {
@@ -2026,7 +1982,6 @@ test("a stage with only an unmeasured delegate launch and a synthetic zero-token
     value: 3,
     unmeasured: 2,
   });
-  assert.equal(stageRow.limited, true);
 });
 
 test("a follow-up with only an unmeasured delegate launch and a synthetic zero-token subagent turn row reports unavailable tokens while keeping observed LLM turns", () => {

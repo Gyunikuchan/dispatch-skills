@@ -1,8 +1,10 @@
 import { escapeRegExp } from "../../lib/escape-regexp.ts";
 import { toPosixPath } from "../../lib/fs-ext.ts";
 import { defined } from "./defined.ts";
+import { requirementCoverage } from "./document-lint.ts";
 import type { LintDefect } from "./document-lint.ts";
 import { lint, TRACE_FIELDS } from "./plan-schema.ts";
+import type { advisoryLint } from "./plan-schema.ts";
 import type { ParsedPlan, PlanChange } from "./types.ts";
 
 const incrementPathMatches: (file: string, scope: string) => boolean = (
@@ -51,19 +53,18 @@ const incrementPathMatches: (file: string, scope: string) => boolean = (
   return new RegExp(`^${expression}$`, "u").test(file);
 };
 
-/** A bound design blocks an outside path; a `Parent:` pin alone warns. */
 export const outsideIncrementFindings = (
   changes: readonly PlanChange[],
   increment: string,
   paths: readonly string[],
-  bound: boolean
+  report: typeof advisoryLint
 ) =>
   changes.flatMap(({ path, line }) =>
     paths.some((owned) => incrementPathMatches(path, owned))
       ? []
       : [
-          lint(
-            bound ? "design-traceability" : "outside-increment",
+          report(
+            "design-traceability",
             line,
             `Plan path ${path} is outside increment ${increment} Paths.`
           ),
@@ -78,59 +79,6 @@ interface DesignBinding {
 
 const traceDefect = (message: string) =>
   lint("design-traceability", null, message);
-
-const approvedTraceDefects = (
-  plan: ParsedPlan,
-  binding: DesignBinding,
-  value: (name: string) => string | undefined
-) => {
-  const defects: LintDefect[] = [];
-  const { parent } = plan;
-
-  if (
-    parent?.kind !== "design" ||
-    parent.path !== binding.path ||
-    parent.increment !== binding.increment
-  ) {
-    defects.push(
-      traceDefect(`Parent must equal ${binding.path} · ${binding.increment}.`)
-    );
-  }
-
-  if (value(TRACE_FIELDS.revision) !== binding.revision) {
-    defects.push(
-      traceDefect(`${TRACE_FIELDS.revision} must equal ${binding.revision}.`)
-    );
-  }
-
-  const inherited = value(TRACE_FIELDS.inherited) ?? "";
-
-  if (!new RegExp(`^${binding.increment}(?:\\s|$)`, "u").test(inherited)) {
-    defects.push(
-      traceDefect(`${TRACE_FIELDS.inherited} must name ${binding.increment}.`)
-    );
-  } else if (
-    inherited.slice(binding.increment.length).replace(/^[\s:—–-]+/u, "") === ""
-  ) {
-    defects.push(
-      traceDefect(
-        `${TRACE_FIELDS.inherited} must summarize ${binding.increment} after its ID.`
-      )
-    );
-  }
-
-  for (const key of [TRACE_FIELDS.prerequisites, TRACE_FIELDS.acceptance]) {
-    const entry = value(key);
-
-    if (entry === undefined || entry === "") {
-      defects.push(
-        traceDefect(`### Technical-Design Traceability requires ${key}.`)
-      );
-    }
-  }
-
-  return defects;
-};
 
 /** The revision comes from the design's bytes, never from artifact metadata. */
 export const validateDesignTraceability = (
@@ -149,50 +97,79 @@ export const validateDesignTraceability = (
 
   const value = (name: string) => trace[name]?.replaceAll("`", "").trim();
 
-  return value(TRACE_FIELDS.revision) === undefined
-    ? [
-        traceDefect(
-          `### Technical-Design Traceability requires ${TRACE_FIELDS.revision}.`
-        ),
-      ]
-    : approvedTraceDefects(plan, binding, value);
+  const missing = Object.values(TRACE_FIELDS).filter(
+    (field) => (value(field) ?? "") === ""
+  );
+
+  const defects = missing.map((field) =>
+    traceDefect(`### Technical-Design Traceability requires ${field}.`)
+  );
+
+  if (plan.parent?.path !== binding.path) {
+    defects.push(
+      traceDefect(`Parent must equal ${binding.path} · ${binding.increment}.`)
+    );
+  }
+
+  if (
+    !missing.includes(TRACE_FIELDS.revision) &&
+    value(TRACE_FIELDS.revision) !== binding.revision
+  ) {
+    defects.push(
+      traceDefect(`${TRACE_FIELDS.revision} must equal ${binding.revision}.`)
+    );
+  }
+
+  if (missing.includes(TRACE_FIELDS.inherited)) {
+    return defects;
+  }
+
+  const inherited = value(TRACE_FIELDS.inherited) ?? "";
+
+  if (!new RegExp(`^${binding.increment}(?:\\s|$)`, "u").test(inherited)) {
+    defects.push(
+      traceDefect(`${TRACE_FIELDS.inherited} must name ${binding.increment}.`)
+    );
+  } else if (
+    inherited.slice(binding.increment.length).replace(/^[\s:—–-]+/u, "") === ""
+  ) {
+    defects.push(
+      traceDefect(
+        `${TRACE_FIELDS.inherited} must summarize ${binding.increment} after its ID.`
+      )
+    );
+  }
+
+  return defects;
 };
 
 export const validateSpecTraceability = (
   plan: ParsedPlan,
   reqIds: readonly string[]
 ) => {
-  const known = new Set(reqIds);
-  const cited = new Set<string>();
-  const defects: LintDefect[] = [];
+  const { unknown, uncited } = requirementCoverage(
+    reqIds,
+    plan.criteria.flatMap(({ satisfies }) => satisfies)
+  );
 
-  for (const criterion of plan.criteria) {
-    for (const id of criterion.satisfies) {
-      cited.add(id);
-
-      if (!known.has(id)) {
-        defects.push(
+  return [
+    ...plan.criteria.flatMap(({ id: criterion, line, satisfies }) =>
+      satisfies
+        .filter((id) => unknown.includes(id))
+        .map((id) =>
           lint(
             "unknown-requirement",
-            criterion.line,
-            `Criterion ${criterion.id} cites unknown requirement ${id}.`
+            line,
+            `Criterion ${criterion} cites unknown requirement ${id}.`
           )
-        );
-      }
-    }
-  }
-
-  for (const id of known) {
-    if (!cited.has(id)) {
-      defects.push(
-        lint(
-          "unsatisfied-requirement",
-          null,
-          `Requirement ${id} is not cited by a criterion.`
         )
-      );
-    }
-  }
-
-  return defects;
+    ),
+    ...uncited.map((id) =>
+      lint(
+        "unsatisfied-requirement",
+        null,
+        `Requirement ${id} is not cited by a criterion.`
+      )
+    ),
+  ];
 };

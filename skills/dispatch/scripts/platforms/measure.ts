@@ -1,6 +1,7 @@
 import { isRecord } from "../lib/json.ts";
 import {
   addCounters,
+  addToModel,
   COUNTER_KEYS,
   emptyModelMap,
   pickCounters,
@@ -8,7 +9,6 @@ import {
 } from "../lib/usage/counters.ts";
 import type { Counters, DiagnosticModelUsage } from "../lib/usage/counters.ts";
 import type { SessionRead } from "../lib/usage/delegate.ts";
-import { MAX_ACTUAL_MODELS } from "../lib/usage/launch-usage.ts";
 import type {
   CoverageReason,
   DiagnosticUsage,
@@ -73,7 +73,7 @@ const addUsage = (
 
     for (const source of [counted.models, launch.models]) {
       for (const [model, part] of Object.entries(source)) {
-        addCounters((models[model] ??= { input: 0, output: 0 }), part);
+        addToModel(models, model, part);
       }
     }
 
@@ -83,7 +83,7 @@ const addUsage = (
   if (launch.actualModels) {
     total.actualModels = [
       ...new Set([...(counted.actualModels ?? []), ...launch.actualModels]),
-    ].slice(0, MAX_ACTUAL_MODELS);
+    ];
   }
 
   if (launch.actualEffort !== undefined) {
@@ -193,10 +193,7 @@ const withGenerations = (
         const part = generation.counters;
 
         if (part) {
-          addCounters(
-            (perModel[generation.model ?? ""] ??= { input: 0, output: 0 }),
-            part
-          );
+          addToModel(perModel, generation.model ?? "", part);
           addCounters(sum, part);
         }
 
@@ -214,7 +211,7 @@ const withGenerations = (
     counters: {
       ...counters,
       ...(names.length > 0 && {
-        actualModels: names.slice(0, MAX_ACTUAL_MODELS),
+        actualModels: names,
       }),
       ...(models && { models }),
       ...(last.effort !== undefined && { actualEffort: last.effort }),

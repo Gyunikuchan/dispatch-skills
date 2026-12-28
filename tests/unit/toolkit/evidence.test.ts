@@ -521,7 +521,7 @@ const scopePlan = {
   tasks: [
     {
       criteria: ["SC1"],
-      paths: ["src/one.ts", "docs/pinned.md", "docs/spec/"],
+      paths: ["src/one.ts", "docs/pinned.md", "docs/spec"],
     },
     { criteria: ["SC2"], paths: ["docs/inspected.md"] },
     {
@@ -529,7 +529,7 @@ const scopePlan = {
       paths: ["docs/manual.md", "docs/guide.md", "tests/notes.md"],
     },
   ],
-  testPaths: ["tests/one.test.ts", "docs/proof.md", "./checks/declared"],
+  testPaths: ["tests/one.test.ts", "docs/proof.md", "checks/declared"],
 };
 
 const scope = lateFixScope(scopePlan);
@@ -554,20 +554,6 @@ describe("late fix path classification", () => {
       ["tests/notes.md", "docs/proof.md"]
     );
   });
-
-  test("Windows separators classify like forward slashes", () => {
-    assert.deepEqual(
-      requiredLateFixPaths(
-        [
-          String.raw`docs\spec\page.md`,
-          String.raw`tests\notes.md`,
-          String.raw`docs\guide.md`,
-        ],
-        scope
-      ),
-      [String.raw`docs\spec\page.md`, String.raw`tests\notes.md`]
-    );
-  });
 });
 
 describe("test-touched paths", () => {
@@ -581,8 +567,8 @@ describe("test-touched paths", () => {
           "helpers/notes.md",
           "docs/proof.md",
           "checks/declared/case.json",
+          "checks/declared-not/case.json",
           "docs/guide.md",
-          String.raw`tests\notes.md`,
         ],
         scope
       ),
@@ -592,7 +578,6 @@ describe("test-touched paths", () => {
         "helpers/notes.md",
         "docs/proof.md",
         "checks/declared/case.json",
-        String.raw`tests\notes.md`,
       ]
     );
   });

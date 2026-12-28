@@ -1,10 +1,11 @@
 import assert from "node:assert/strict";
-import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 
 import { readConfig } from "../../../skills/dispatch/scripts/lib/config.ts";
+import type { PlatformId } from "../../../skills/dispatch/scripts/lib/platform-registry.ts";
+import { quotaStore } from "../../../skills/dispatch/scripts/lib/quota-store.ts";
 import {
   lastSeq,
   listDocs,
@@ -40,7 +41,6 @@ import type {
 import {
   anything,
   defined,
-  narrow,
   numeric,
   optional,
   readJson,
@@ -70,19 +70,8 @@ const fanOutcomes = async (...args: Parameters<typeof fanOutRound>) => {
   return outcomes;
 };
 
-const docRows = (
-  f: { session: string },
-  store: DocStore,
-  prefix = ".state/quota/"
-) => readDb(f.session, (db) => listDocs(db, store, prefix));
-
-const observationRows = (f: { session: string }) =>
-  docRows(f, "quota").filter((row) => !row.key.endsWith("/generation.json"));
-
-const keyHash = (...parts: (string | null)[]) =>
-  createHash("sha256")
-    .update(JSON.stringify(["v2", ...parts]))
-    .digest("hex");
+const docRows = (f: { session: string }, store: DocStore) =>
+  readDb(f.session, (db) => listDocs(db, store, ""));
 
 /** Seeds a wrong-shape row at each key, so reading it fails validation, then makes every later insert into `store` abort, so only the breaker store faults and the manifest read still passes. */
 const faultStore = (
@@ -280,7 +269,7 @@ const seedNative = (
     platform: defined(attempt.split("[")[0]),
     attempt,
     cwd: path.dirname(dir),
-    model: "good",
+    models: ["good"],
     launchAs: "launch: model good, no effort set",
     ...(failure && { failure }),
   };
@@ -548,8 +537,7 @@ test("fan-out cascades validation models modes quota and one reserve", async () 
 
   assert.equal(outcome.state === "done" && outcome.text, "reserve answer");
 
-  // Empty-output breaker rows hold streak records, not cooldown observations.
-  assert.equal(observationRows(f).length, 1);
+  assert.equal(docRows(f, "quota").length, 1);
   f.deps.modes = () => ["cli", "desktop"];
   scriptDelegate(f, (_platform, _request, mode) =>
     mode === "cli" ? failReply("quota", "quota") : "desktop"
@@ -1063,13 +1051,7 @@ test("terminal failures take no reserve and publish no cooldown", async () => {
 
   assert.equal(outcomes[0]?.state, "failed");
   assert.equal(outcomes[0]?.state === "failed" && outcomes[0].cls, "capacity");
-  assert.ok(
-    docRows(f, "quota").length > 0,
-    "the quota store is consulted before the failure"
-  );
-
-  // Empty-output breaker rows hold streak records, not cooldown observations.
-  assert.deepEqual(observationRows(f), []);
+  assert.deepEqual(docRows(f, "quota"), []);
 });
 
 test("diagnostics observe validation, the reserve and native replay without changing slots", async () => {
@@ -1362,7 +1344,7 @@ test("a native descriptor carries the cwd, models, effort and launch line of the
   const native = nativeAt(outcomes, "claude[0]");
 
   assert.equal(native.cwd, f.root);
-  assert.deepEqual(native.model, ["a", "b"]);
+  assert.deepEqual(native.models, ["a", "b"]);
   assert.equal(native.effort, "high");
   assert.equal(native.launchAs, "launch: model a, effort high, else b");
   assert.ok(native.attempt.startsWith("claude[0]#"));
@@ -3128,13 +3110,11 @@ test("a settled success resets the empty-output streak", async () => {
 test("empty-output breaker faults fail open and keep the alias cascade", async () => {
   const f = sessionFixture({ memory: true });
 
-  // The rows the voices read hold the wrong shape and every breaker write aborts, so every breaker read and write fails.
+  // The docs the voices read hold the wrong shape and every breaker write aborts, so every breaker read and write fails.
   faultStore(
     f,
     "empty_output",
-    ["a", "b"].map(
-      (model) => `.state/quota/empty-output-${keyHash("codex", model)}/1.json`
-    )
+    ["a", "b"].map((model) => JSON.stringify(["codex", model]))
   );
   f.script("codex", "a", "");
   f.script("codex", "b", "b answer");
@@ -3175,24 +3155,11 @@ const deadRound = async (
     f
   );
 
-const deadRows = (f: Fixture, slotId: string) =>
-  docRows(f, "dead_cli")
-    .map(({ body }) =>
-      narrow(
-        body,
-        withFields({
-          slot: stringField,
-          seq: numeric,
-          kind: stringField,
-          round: optional(numeric),
-          cls: optional(stringField),
-          reason: optional(stringField),
-        })
-      )
-    )
-    .filter((row) => row.slot === slotId)
-    .toSorted((a, b) => a.seq - b.seq)
-    .map((row) => `${row.kind}:${row.round}:${row.cls ?? row.reason}`);
+/** Newest first. */
+const deadRounds = (f: Fixture, platform: PlatformId) =>
+  quotaStore(f.session)
+    .deadCliFailures({ platform, slot: `${platform}[0]` })
+    .map(({ round, cls }) => `${round}:${cls}`);
 
 const launched = (f: Fixture, platform: string) =>
   f.launches
@@ -3221,9 +3188,9 @@ test("dead-CLI breaker sends a dead slot to its reserve from round 3", async () 
     f.launches.map((launch) => launch.platform),
     ["copilot"]
   );
-  assert.deepEqual(deadRows(f, "codex[0]"), [
-    "round-failure:1:empty-output",
-    "round-failure:2:empty-output",
+  assert.deepEqual(deadRounds(f, "codex"), [
+    "2:empty-output",
+    "1:empty-output",
   ]);
   assert.deepEqual(
     docRows(f, "empty_output"),
@@ -3249,9 +3216,7 @@ test("dead-CLI breaker writes no verdict when a resumed voice exhausts", async (
   const [outcome] = await deadRound(f, "r2", slots, 2);
 
   assert.equal(outcome?.state, "failed");
-  assert.deepEqual(deadRows(f, "opencode[0]"), [
-    "round-failure:1:empty-output",
-  ]);
+  assert.deepEqual(deadRounds(f, "opencode"), ["1:empty-output"]);
 });
 
 const modelGone = {
@@ -3310,9 +3275,9 @@ test("dead-CLI breaker opens a slot on round 3 for each dead failure class", asy
     assert.deepEqual(f.launches, [], `${c.cls}: round 3 launches nothing`);
 
     assert.deepEqual(
-      deadRows(f, "codex[0]"),
-      [`round-failure:1:${c.cls}`, `round-failure:2:${c.cls}`],
-      `${c.cls}: breaker rows for rounds 1 and 2`
+      deadRounds(f, "codex"),
+      [`2:${c.cls}`, `1:${c.cls}`],
+      `${c.cls}: failed rounds 2 and 1`
     );
   }
 });
@@ -3335,48 +3300,50 @@ test("dead-CLI breaker records a timeout when the outer deadline ends the voice 
 
   assert.ok(outcome?.state === "failed");
   assert.equal(outcome.cls, "timeout");
-  assert.deepEqual(deadRows(f, "codex[0]"), ["round-failure:1:timeout"]);
+  assert.deepEqual(deadRounds(f, "codex"), ["1:timeout"]);
 });
 
-// The wave deadline is read once at the start, then once at the loop top and once more before the launch; the clock crosses it on the given read.
-const crossDeadlineAt = (f: Fixture, crossing: number) => {
-  let reads = 0;
-
-  f.deps.clock = () => {
-    reads += 1;
-
-    return reads >= crossing ? 31 * 60 * 1000 : 0;
-  };
-};
+const PAST_DEADLINE = 31 * 60 * 1000;
 
 test("timed-out exit before any attempt records nothing and keeps a prior failure", async () => {
-  // Crossing read 2 ends the voice at the loop top; read 3 ends it at the inner budget check.
-  for (const crossing of [2, 3]) {
-    const f = sessionFixture({ memory: true });
+  const f = sessionFixture({ memory: true });
 
-    f.script("codex", "a", "");
-    const slots = [slot("codex", ["a"])];
+  f.script("codex", "a", "");
+  const slots = [slot("codex", ["a"])];
 
-    await deadRound(f, "r1", slots, 1);
-    f.launches.length = 0;
-    crossDeadlineAt(f, crossing);
+  await deadRound(f, "r1", slots, 1);
+  f.launches.length = 0;
 
-    const [outcome] = await deadRound(f, "r2", slots, 2);
+  let now = 0;
+  const { modes } = f.deps;
+  f.deps.clock = () => now;
 
-    assert.ok(outcome?.state === "failed", `crossing ${crossing}`);
-    assert.equal(outcome.cls, "timeout");
-    assert.deepEqual(launched(f, "codex"), []);
-    assert.deepEqual(deadRows(f, "codex[0]"), ["round-failure:1:empty-output"]);
-  }
+  // The voice looks up its modes after the wave starts and before its first launch.
+  f.deps.modes = (platform) => {
+    now = PAST_DEADLINE;
+
+    return modes(platform);
+  };
+
+  const [outcome] = await deadRound(f, "r2", slots, 2);
+
+  assert.ok(outcome?.state === "failed");
+  assert.equal(outcome.cls, "timeout");
+  assert.deepEqual(launched(f, "codex"), []);
+  assert.deepEqual(deadRounds(f, "codex"), ["1:empty-output"]);
 });
 
 test("timed-out report resume after a live reply records nothing", async () => {
   const f = sessionFixture({ memory: true });
+  const prompts = path.join(f.session, "r1", "prompts");
 
   f.script("codex", "a", okReply("partial notes", "ses_abc"));
 
-  // Reads: wave start, loop top, first launch budget, resume check, then the resumed launch budget crosses.
-  crossDeadlineAt(f, 5);
+  const resumeAsked = () =>
+    fs.existsSync(prompts) &&
+    fs.readdirSync(prompts).some((name) => name.endsWith(".no-report.md"));
+
+  f.deps.clock = () => (resumeAsked() ? PAST_DEADLINE : 0);
 
   const [outcome] = await deadRound(f, "r1", [slot("codex", ["a"])], 1, {
     validate: () => ({
@@ -3388,8 +3355,9 @@ test("timed-out report resume after a live reply records nothing", async () => {
 
   assert.ok(outcome?.state === "failed");
   assert.equal(outcome.cls, "timeout");
+  assert.equal(resumeAsked(), true);
   assert.deepEqual(launched(f, "codex"), ["a"]);
-  assert.deepEqual(deadRows(f, "codex[0]"), []);
+  assert.deepEqual(deadRounds(f, "codex"), []);
 });
 
 test("dead-CLI breaker is bypassed by pins, keeps a failing trip and closes on a pinned success", async () => {
@@ -3405,10 +3373,10 @@ test("dead-CLI breaker is bypassed by pins, keeps a failing trip and closes on a
   await deadRound(f, "r3", slots, 3, { pinned: true });
 
   assert.deepEqual(launched(f, "codex"), ["a"]);
-  assert.deepEqual(deadRows(f, "codex[0]"), [
-    "round-failure:1:empty-output",
-    "round-failure:2:empty-output",
-    "round-failure:3:empty-output",
+  assert.deepEqual(deadRounds(f, "codex"), [
+    "3:empty-output",
+    "2:empty-output",
+    "1:empty-output",
   ]);
 
   f.script("codex", "a", "recovered answer");
@@ -3417,7 +3385,7 @@ test("dead-CLI breaker is bypassed by pins, keeps a failing trip and closes on a
   await deadRound(f, "r5", slots, 5);
 
   assert.deepEqual(launched(f, "codex"), ["a"]);
-  assert.deepEqual(deadRows(f, "codex[0]").slice(3), ["round-reset:4:settled"]);
+  assert.deepEqual(deadRounds(f, "codex"), []);
 });
 
 test("dead-CLI breaker keys a failing reserve on its own slot", async () => {
@@ -3432,11 +3400,11 @@ test("dead-CLI breaker keys a failing reserve on its own slot", async () => {
   f.script("copilot", "good", "");
   await deadRound(f, "r3", slots, 3);
 
-  assert.deepEqual(deadRows(f, "codex[0]"), [
-    "round-failure:1:empty-output",
-    "round-failure:2:empty-output",
+  assert.deepEqual(deadRounds(f, "codex"), [
+    "2:empty-output",
+    "1:empty-output",
   ]);
-  assert.deepEqual(deadRows(f, "copilot[0]"), ["round-failure:3:empty-output"]);
+  assert.deepEqual(deadRounds(f, "copilot"), ["3:empty-output"]);
 });
 
 test("dead-CLI breaker leaves a native-first CLI fallback under the attempt-level breaker", async () => {
@@ -4034,7 +4002,7 @@ const jsonOnly = (raw: string) => {
   }
 };
 
-test("malformed non-BLOCKED native reply stays open with quarantine while sibling settles, and BLOCKED or --native-failed still ends the attempt", async () => {
+test("malformed non-BLOCKED native reply stays open with quarantine while sibling settles", async () => {
   const f = sessionFixture({ memory: true });
   const dir = path.join(f.session, "native-malformed-repair");
 
@@ -4073,37 +4041,15 @@ test("malformed non-BLOCKED native reply stays open with quarantine while siblin
     afterRepair.find((item) => item.slot === "agy[0]")?.state,
     "done"
   );
-
-  // Explicit --native-failed still ends the attempt.
-  const failDir = path.join(f.session, "native-failed-ends");
-
-  const failInput = {
-    dir: failDir,
-    slots: [slot("claude")],
-    validate: jsonOnly,
-    review: reviewLaunch(f),
-  };
-
-  const pendingFail = nativeAt(await fanOutcomes(failInput, f), "claude[0]");
-
-  const [endedByReport] = await fanOutcomes(
-    {
-      ...failInput,
-      nativeFailures: [gone(pendingFail, "model refused")],
-    },
-    f
-  );
-
-  assert.equal(endedByReport?.state, "failed");
 });
 
-test("a rejected native reply stays open for syntax repair, while a BLOCKED reply ends the attempt and adds no second attempt on retry", async () => {
+test("a BLOCKED native reply ends the attempt and adds no second attempt on retry", async () => {
   const f = sessionFixture({ memory: true });
 
   const dir = path.join(f.session, "native-class");
 
   f.caller.host = "claude";
-  f.script("agy", "good", "cli answer");
+  f.script("agy", "good", "FINAL");
 
   const input = {
     dir,
@@ -4112,23 +4058,8 @@ test("a rejected native reply stays open for syntax repair, while a BLOCKED repl
     review: reviewLaunch(f),
   };
 
-  f.script("agy", "good", "FINAL");
   const { replyPath } = nativeAt(await fanOutcomes(input, f), "claude[0]");
   await fanOutcomes(input, f);
-  fs.writeFileSync(replyPath, "no verdict");
-
-  const [pending] = await fanOutcomes(input, f);
-
-  assert.equal(pending?.state, "native");
-  assert.equal(
-    pending?.state === "native" ? pending.error : undefined,
-    "uncovered-scope: none"
-  );
-  assert.equal(
-    fs.readFileSync(`${replyPath}.invalid-1`, "utf-8"),
-    "no verdict"
-  );
-
   fs.writeFileSync(replyPath, "BLOCKED: no verdict");
 
   const [first] = await fanOutcomes(input, f);

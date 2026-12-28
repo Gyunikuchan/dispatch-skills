@@ -25,7 +25,7 @@ interface ReportedConcern {
 }
 
 /** `reported` keeps the ID that the claims file gave when the append renumbered it. */
-interface Concern extends ReportedConcern {
+export interface Concern extends ReportedConcern {
   cycle: number;
   reported?: string;
 }

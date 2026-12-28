@@ -8,7 +8,6 @@ import {
 import {
   ACTION_CONTRACTS,
   SESSION_CONTRACTS,
-  stripGeneratedMarkers,
   TOOL_ACTIONS,
 } from "../../skills/dispatch/scripts/toolkit/contracts.ts";
 import type { ActionContract } from "../../skills/dispatch/scripts/toolkit/contracts.ts";
@@ -37,21 +36,21 @@ import {
   recordSchemas,
 } from "../../skills/dispatch/scripts/toolkit/records.ts";
 import type { RecordSchema } from "../../skills/dispatch/scripts/toolkit/records.ts";
-import { RESUME_ROUTES } from "../../skills/dispatch/scripts/toolkit/status.ts";
+import { RESUME_ROUTES } from "../../skills/dispatch/scripts/toolkit/resume.ts";
 import { defined } from "../helpers/guards.ts";
 import { readOverlay, scanTree } from "../integration/scan.ts";
 
 const readReference = (name: string) =>
   readOverlay(`skills/dispatch/references/${name}`);
 
-const toolkitText = () => stripGeneratedMarkers(readReference("toolkit.md"));
+const toolkitText = () => readReference("toolkit.md");
 
 const sectionOf = (heading: string) => {
   const found = helpSection(toolkitText(), heading);
 
   assert.ok(found !== null, `no help section for ${heading}`);
 
-  return found.text;
+  return found;
 };
 
 const bodyOf = (name: string, title: string) =>
@@ -114,12 +113,7 @@ const namesIn = (markdown: string) =>
 
 /** The modules that raise the refusals of each action that writes the caller or moves a branch of the session. */
 const RAISED_IN = {
-  "worktree deliver": [
-    "deliver",
-    "delivery-gates",
-    "caller-sync",
-    "caller-write",
-  ],
+  "worktree deliver": ["deliver", "caller-sync", "caller-write"],
   "worktree reopen": ["follow-up"],
   "worktree drop": ["follow-up", "caller-write"],
   "worktree squash": ["squash"],

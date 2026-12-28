@@ -234,7 +234,6 @@ const sameLocation = (a: string, b: string, window: number) => {
   return sectionKey(a) === sectionKey(b);
 };
 
-/** Recurrence across rounds. */
 export const matchFinding = (a: MatchKey, b: MatchKey) =>
   (a.category === b.category ||
     a.alternateTags?.includes(b.category) === true ||

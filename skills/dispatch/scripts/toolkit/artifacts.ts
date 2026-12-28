@@ -1,3 +1,5 @@
+import path from "node:path";
+
 import { canonicalMarkdown } from "../lib/canonical-markdown.ts";
 import { sha256 } from "../lib/hash.ts";
 import { readRepositoryFile } from "./contained-path.ts";
@@ -23,8 +25,12 @@ export const DOCUMENT_SUFFIXES = DOCUMENT_KINDS.map(suffixOf);
 export const artifactKind = (file: string) =>
   DOCUMENT_KINDS.find((kind) => file.endsWith(suffixOf(kind))) ?? null;
 
-export const contextMapOf = (artifact: string) =>
+const contextMapOf = (artifact: string) =>
   artifact.replace(/\.md$/u, suffixOf("context"));
+
+/** The session holds each map, wherever the artifact lies. */
+export const sessionMapOf = (session: string, artifact: string) =>
+  path.join(session, contextMapOf(path.basename(artifact)));
 
 export const isSpecContextMap = (file: string) =>
   file.endsWith(contextMapOf(suffixOf("spec")));

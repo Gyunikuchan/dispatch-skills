@@ -39,22 +39,15 @@ import { excludeSpec, literalSpec } from "./domain/pathspec.ts";
 import { displayPath, safeText } from "./domain/sanitize.ts";
 import { skipBlockers } from "./domain/skip-blockers.ts";
 import {
+  contentDiff,
   diffPaths,
-  gitRaw,
-  readOnlyEnv,
   gitOk,
   parentsOf,
-  CONTENT_DIFF_FLAGS,
   inputDiff,
   listFiles,
 } from "./git.ts";
 import type { HandlerContext } from "./handler.ts";
-import {
-  integrationCheckout,
-  liteCoveredCommits,
-  openingSeq,
-} from "./integration-state.ts";
-import type { OwedSyncReview } from "./integration-state.ts";
+import { integrationCheckout, openingSeq } from "./integration-state.ts";
 import { withLedger } from "./ledger-append.ts";
 import { foldLedger } from "./ledger.ts";
 import {
@@ -65,10 +58,11 @@ import {
   nextLiteNoteKey,
   NO_CHANGE,
   nextOwedLite,
+  owedCodeFixes,
   owedLiteRound,
   reviewedRoundOf,
 } from "./lite-debt.ts";
-import type { Fix } from "./lite-debt.ts";
+import type { Fix, OwedSyncReview } from "./lite-debt.ts";
 import { warningCount } from "./output.ts";
 import type { Fold, LedgerRecord } from "./records.ts";
 import { rowsOf } from "./records.ts";
@@ -79,17 +73,16 @@ import {
   sensitiveScan,
 } from "./review-lookups.ts";
 import {
-  baseOf,
-  headOf,
-  latestArtifactRound,
-  readRound,
+  finishedRounds,
+  latestArtifactReview,
+  latestReview,
   reviewDirectory,
-  reviewRoundDirectory,
   reviewerInputPath,
+  savedRounds,
   specSnapshotFile,
   storedFindings,
 } from "./review-state.ts";
-import type { ReviewTarget } from "./review-state.ts";
+import type { CompletedRound } from "./review-state.ts";
 import { sessionScope } from "./session-scope.ts";
 import { cycleFiles, cycleRel } from "./verification-layout.ts";
 import { currentVerificationCycle } from "./verification-state.ts";
@@ -109,7 +102,6 @@ interface LiteCollected<Identity extends object, Counts extends object> {
   withheld: readonly string[];
   identity: Identity;
   counts: Counts;
-  /** The commits that the brief shows and a code or sync note names. */
   commits?: readonly string[];
 }
 
@@ -153,9 +145,9 @@ const planDesignCollector = async (
   // NOTE: selection by recorded artifactPath, not the bind, so a same-basename artifact or an unbound session never picks the wrong round.
   const review = reviewId(kind, artifact);
   const reviewDir = reviewDirectory(ctx.session, review);
-  const round = latestArtifactRound(reviewDir, artifact);
+  const reviewed = latestArtifactReview(reviewDir, artifact);
 
-  if (!round) {
+  if (!reviewed) {
     throw new ToolError(
       "nothing-to-review",
       `No completed review round reviewed ${artifact}`
@@ -163,7 +155,9 @@ const planDesignCollector = async (
   }
 
   const fold = foldLedger(ctx.session);
-  const questions = acceptedFixes(fold, review, round.findings);
+  const { dir, metadata, findings } = reviewed;
+  const { round } = metadata;
+  const questions = acceptedFixes(fold, review, findings);
 
   if (!questions.length) {
     throw new ToolError(
@@ -172,29 +166,26 @@ const planDesignCollector = async (
     );
   }
 
-  const { specPath, specHash, specText, source } = briefSources(
-    round,
-    artifact
-  );
-
-  const snapshot = specSnapshotFile(round.dir);
+  const { path: specPath, hash: specHash } = metadata.spec;
+  const { specText, source } = briefSources(metadata, artifact);
+  const snapshot = specSnapshotFile(dir);
   let specLine: string;
 
   if (artifactHash("spec", specText) === specHash) {
     specLine = `Governing spec: \`${specPath}\`.`;
   } else {
-    const reviewed = readTextIfPresent(snapshot);
+    const reviewedSpec = readTextIfPresent(snapshot);
     specLine =
-      reviewed !== null && artifactHash("spec", reviewed) === specHash
+      reviewedSpec !== null && artifactHash("spec", reviewedSpec) === specHash
         ? `Governing spec: \`${specPath}\`, changed since the round. Reviewed spec text: \`${snapshot}\`.`
         : `Governing spec: \`${specPath}\`, changed since the round. The reviewed spec text is unavailable.`;
   }
 
   const listing = await listFiles(ctx.deps, root);
   const scope = sessionScope(root, ctx.session);
-  const inputFile = reviewerInputPath(reviewDir, round.number);
+  const inputFile = reviewerInputPath(reviewDir, round);
 
-  const noteKey = nextLiteNoteKey(fold, review, round.number);
+  const noteKey = nextLiteNoteKey(fold, review, round);
 
   return {
     kind,
@@ -233,7 +224,7 @@ const planDesignCollector = async (
       const withheld = [...citations.withheld, ...scan.withheld];
 
       return {
-        summary: `fix-review-lite brief ${review} round ${round.number}: ${questions.length} accepted, ${kept.length} citations, ${unresolved.length} unresolved, ${withheld.length} withheld`,
+        summary: `fix-review-lite brief ${review} round ${round}: ${questions.length} accepted, ${kept.length} citations, ${unresolved.length} unresolved, ${withheld.length} withheld`,
         subject: PLAN_DESIGN_SUBJECT,
         questions,
         inputs: [
@@ -254,7 +245,7 @@ const planDesignCollector = async (
         ].join("\n"),
         excludes: [...scope.excludes, ...scan.flagged],
         withheld,
-        identity: { review, round: round.number },
+        identity: { review, round },
         counts: { citations: kept.length, unresolved: unresolved.length },
       };
     },
@@ -314,19 +305,11 @@ const diffSections = async (
 
   for (const { title, from, to, pathspec } of ranges) {
     // oxlint-disable-next-line eslint/no-await-in-loop -- sequential Git reads keep the process count bounded.
-    const diff = await gitRaw(
+    const diff = await contentDiff(
       ctx.deps,
       canonical(ctx.manifest.repositoryRoot),
-      [
-        "diff",
-        ...CONTENT_DIFF_FLAGS,
-        from,
-        to,
-        "--",
-        pathspec,
-        ...excludes.map(excludeSpec),
-      ],
-      readOnlyEnv()
+      { from, to },
+      [pathspec, ...excludes.map(excludeSpec)]
     );
 
     sections.push(`=== ${title} ===\n${diff || "(no change)\n"}`);
@@ -336,9 +319,6 @@ const diffSections = async (
 };
 
 // SECTION: fix questions
-
-const roundFindings = (session: string, review: string, round: number) =>
-  storedFindings(session, review, round)?.findings ?? [];
 
 const oneLine = (text: string) => safeText(text.replaceAll(/[\r\n]+/gu, " "));
 
@@ -372,9 +352,9 @@ const fixQuestions = (session: string, fold: Fold, fixes: readonly Fix[]) => {
     fold,
     INTEGRATION_REVIEW,
     [...rounds].flatMap((round) =>
-      roundFindings(session, INTEGRATION_REVIEW, round).filter((finding) =>
-        named.has(finding.id)
-      )
+      (
+        storedFindings(session, INTEGRATION_REVIEW, round)?.findings ?? []
+      ).filter((finding) => named.has(finding.id))
     )
   );
 
@@ -431,12 +411,11 @@ const readSyncRanges = async (
       ? {
           first,
           second,
-          base: await gitOk(
-            ctx.deps,
-            repository,
-            ["merge-base", first, second],
-            readOnlyEnv()
-          ),
+          base: await gitOk(ctx.deps, repository, [
+            "merge-base",
+            first,
+            second,
+          ]),
         }
       : undefined;
 
@@ -564,8 +543,7 @@ const syncCollector = (
 
 interface CodeSelection {
   review: string;
-  round: number;
-  reviewedSeq: number;
+  reviewed: CompletedRound;
 }
 
 const CODE_SUBJECT =
@@ -580,7 +558,6 @@ const NO_EDIT = "No change since the reviewed snapshot";
 interface CodeEdits {
   ranges: readonly DiffRange[];
   root: string;
-  /** The commits that the note clears. */
   commits: readonly string[];
   /** Why the brief is refused when the ranges change no path. */
   unchanged: string;
@@ -593,19 +570,16 @@ interface CodeEdits {
 type CodeEditReader = (
   ctx: HandlerContext,
   fold: Fold,
-  selection: CodeSelection,
-  target: ReviewTarget
+  selection: CodeSelection
 ) => CodeEdits | Promise<CodeEdits>;
 
 const integrationFixes: CodeEditReader = (
   ctx,
   fold,
-  { review, round, reviewedSeq }
+  { review, reviewed: { round, startSeq } }
 ) => {
-  const recorded = codeFixes(fold, reviewedSeq);
-  const covered = liteCoveredCommits(fold);
-  const owed = recorded.filter((fix) => !covered.has(fix.commit));
-  const fixes = owed.length > 0 ? owed : recorded;
+  const owed = owedCodeFixes(fold, startSeq);
+  const fixes = owed.length > 0 ? owed : codeFixes(fold, startSeq);
   const commits = fixes.map(({ commit }) => commit);
 
   return {
@@ -634,27 +608,20 @@ const integrationFixes: CodeEditReader = (
   };
 };
 
-/** A worktree round records no fix commit, so its brief asks about every accepted finding of the round. */
+/** A worktree round records no fix commit, so its brief asks about every accepted finding of the review. */
 const worktreeEdits: CodeEditReader = async (
   ctx,
   fold,
-  { review, round },
-  target
+  { review, reviewed: { head } }
 ) => {
-  const reviewed = headOf(target);
-
-  if (reviewed === undefined) {
-    throw new Error("the round records no reviewed snapshot");
-  }
-
   const root = canonical(ctx.manifest.repositoryRoot);
   const snapshot = await worktreeSnapshot(ctx.deps, root, ctx.session);
 
   return {
     ranges: [
       {
-        title: `working tree against reviewed snapshot ${reviewed}`,
-        from: reviewed,
+        title: `working tree against reviewed snapshot ${head}`,
+        from: head,
         to: snapshot.head,
         pathspec: ".",
       },
@@ -668,12 +635,14 @@ const worktreeEdits: CodeEditReader = async (
       questions: acceptedFixes(
         fold,
         review,
-        roundFindings(ctx.session, review, round)
+        latestReview(
+          finishedRounds(savedRounds(reviewDirectory(ctx.session, review)))
+        )?.findings ?? []
       ),
       inputs: [],
     }),
     inputs: [
-      `- Reviewed snapshot \`${reviewed}\`. The diff runs from it to the working tree, new files included; read a changed file in the working tree.`,
+      `- Reviewed snapshot \`${head}\`. The diff runs from it to the working tree, new files included; read a changed file in the working tree.`,
     ],
   };
 };
@@ -683,18 +652,10 @@ const readCodeEdits = async (
   fold: Fold,
   selection: CodeSelection
 ) => {
-  const { review, round } = selection;
+  const read =
+    selection.review === INTEGRATION_REVIEW ? integrationFixes : worktreeEdits;
 
-  const saved = readRound(
-    reviewRoundDirectory(reviewDirectory(ctx.session, review), round)
-  );
-
-  if (saved === null) {
-    throw new Error("the round file is missing");
-  }
-
-  const read = review === INTEGRATION_REVIEW ? integrationFixes : worktreeEdits;
-  const edits = await read(ctx, fold, selection, saved.target);
+  const edits = await read(ctx, fold, selection);
   const repository = canonical(ctx.manifest.repositoryRoot);
   const changed = new Set<string>();
 
@@ -712,7 +673,6 @@ const readCodeEdits = async (
   return {
     edits,
     diff: await diffSections(ctx, edits.ranges, excludes),
-    specPath: saved.spec.path,
     changed: changed.size,
     withheld,
     excludes,
@@ -727,20 +687,26 @@ const codeCollector = (
   { review: string; round: number },
   { [key: string]: never }
 > => {
-  const { review, round } = selection;
+  const {
+    review,
+    reviewed: { round, spec },
+  } = selection;
 
   return {
     kind: "code",
     fold,
     noteKey: nextLiteNoteKey(fold, review, round),
     collect: async ({ diffFile, written }) => {
-      const { edits, diff, specPath, changed, withheld, excludes } =
-        await readCodeEdits(ctx, fold, selection).catch((error: unknown) => {
-          throw new ToolError(
-            "invalid-input",
-            `Cannot read code review ${review} round ${round}: ${errorMessage(error)}`
-          );
-        });
+      const { edits, diff, changed, withheld, excludes } = await readCodeEdits(
+        ctx,
+        fold,
+        selection
+      ).catch((error: unknown) => {
+        throw new ToolError(
+          "invalid-input",
+          `Cannot read code review ${review} round ${round}: ${errorMessage(error)}`
+        );
+      });
 
       if (changed === 0) {
         throw new ToolError("nothing-to-review", edits.unchanged);
@@ -758,7 +724,7 @@ const codeCollector = (
         inputs: [
           `- Diff sections, one per range: \`${safeText(diffFile)}\`.`,
           ...edits.inputs,
-          `- Governing spec: \`${safeText(specPath)}\`.`,
+          `- Governing spec: \`${safeText(spec.path)}\`.`,
           ...asked.inputs,
         ].join("\n"),
         excludes,
@@ -888,21 +854,9 @@ const selectCodeReview = (
   review: string
 ): CodeSelection => {
   let reviewed: ReturnType<typeof reviewedRoundOf>;
-  let base: string | undefined;
 
   try {
     reviewed = reviewedRoundOf(ctx.session, fold, review);
-
-    const target =
-      reviewed &&
-      readRound(
-        reviewRoundDirectory(
-          reviewDirectory(ctx.session, review),
-          reviewed.round
-        )
-      )?.target;
-
-    base = target === undefined || target === null ? undefined : baseOf(target);
   } catch (error) {
     throw new ToolError(
       "invalid-input",
@@ -920,8 +874,7 @@ const selectCodeReview = (
   // NOTE: a worktree round records HEAD at review as the base of its ID series; matching the whole ID keeps a revision review of a branch named `worktree-*` out.
   if (
     review !== INTEGRATION_REVIEW &&
-    (base === undefined ||
-      reviewId("code", "worktree", worktreeSeries(base)) !== review)
+    reviewId("code", "worktree", worktreeSeries(reviewed.base)) !== review
   ) {
     throw new ToolError(
       "invalid-input",
@@ -929,14 +882,14 @@ const selectCodeReview = (
     );
   }
 
-  return { review, round: reviewed.round, reviewedSeq: reviewed.startSeq };
+  return { review, reviewed };
 };
 
 /** The comparison runs under the lock on the locked fold, so nothing is written on a refusal. */
 const skipLiteReview = async (ctx: HandlerContext, target?: string) => {
   const { reason } = ctx.values;
 
-  if (typeof reason !== "string" || /[\r\n\u2028\u2029]/u.test(reason)) {
+  if (reason === undefined || /[\r\n\u2028\u2029]/u.test(reason)) {
     throw new ToolError("invalid-input", "--skip needs --reason with one line");
   }
 
@@ -1008,18 +961,18 @@ const skipLiteReview = async (ctx: HandlerContext, target?: string) => {
 export const renderLiteReview = async (ctx: HandlerContext) => {
   const [target] = ctx.args;
 
-  if (ctx.values["skip"] === true) {
+  if (ctx.values.skip === true) {
     return await skipLiteReview(ctx, target);
   }
 
-  if (ctx.values["reason"] !== undefined) {
+  if (ctx.values.reason !== undefined) {
     throw new ToolError("invalid-input", "--reason is only for --skip");
   }
 
   if (target === undefined) {
     const fold = foldLedger(ctx.session);
 
-    const { sync, owed, artifact, reviewedSeq, warning } = nextOwedLite(
+    const { sync, owed, artifact, reviewed, warning } = nextOwedLite(
       ctx.session,
       fold
     );
@@ -1032,18 +985,16 @@ export const renderLiteReview = async (ctx: HandlerContext) => {
       return await renderFixReviewLiteBrief(ctx, artifact);
     }
 
-    if (!owed || reviewedSeq === undefined) {
+    if (!owed || !reviewed) {
       throw new ToolError(
         "nothing-to-review",
         warning ?? "No lite review is owed"
       );
     }
 
-    const { review, round } = owed;
-
     return await renderLiteBrief(
       ctx,
-      codeCollector(ctx, fold, { review, round, reviewedSeq })
+      codeCollector(ctx, fold, { review: owed.review, reviewed })
     );
   }
 

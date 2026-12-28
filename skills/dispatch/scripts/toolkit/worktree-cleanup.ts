@@ -14,15 +14,12 @@ import { SESSION_WORKTREES } from "../lib/session-paths.ts";
 import { testedTree } from "./evidence.ts";
 import {
   diffPaths,
-  git,
-  gitDetail,
   gitOk,
   gitPaths,
   headCommit,
   refCommit,
   treeOf,
 } from "./git.ts";
-import type { GitResult } from "./git.ts";
 import type { HandlerContext, CliDeps } from "./handler.ts";
 import {
   integrationClosed,
@@ -50,7 +47,7 @@ import { writerLaunches } from "./writer-state.ts";
 import type { Launch } from "./writer-state.ts";
 
 /** Undefined: not terminal. `delivered`: terminal once the checkout holds the delivered source. An abandoned candidate counts as settled, because cleanup releases no ref that keeps it. */
-export const integrationTerminal = (
+const integrationTerminal = (
   fold: Fold,
   all: readonly Launch[]
 ): "closed" | "delivered" | undefined => {
@@ -91,15 +88,8 @@ const errorFields = (
   code?: unknown;
   gitExit?: unknown;
   message?: unknown;
-  stderr?: unknown;
-  stdout?: unknown;
   recoveryPath?: unknown;
 } => (typeof error === "object" && error !== null ? error : {});
-
-const gitRefusal = (refused: GitResult, silent: string) =>
-  Object.assign(new Error(gitDetail(refused) || silent), {
-    gitExit: refused.exit,
-  });
 
 const strandedFault = (error: unknown, recovery: string, fallback: string) => {
   const { code, message } = errorFields(error);
@@ -153,8 +143,6 @@ const failureRow = (
     code = "CLEANUP_FAILED";
   }
 
-  const detail = [row.message, row.stderr, row.stdout].find(isNonBlank);
-
   const recoveryPath =
     typeof row.recoveryPath === "string"
       ? toPosixPath(path.relative(session, row.recoveryPath))
@@ -175,7 +163,7 @@ const failureRow = (
     reason,
     code,
     message: capSummary(
-      `${lead}${detail ?? String(error)}${
+      `${lead}${isNonBlank(row.message) ? row.message : String(error)}${
         recoveryPath === undefined ? "" : ` Recovery path: ${recoveryPath}.`
       }`
     ),
@@ -242,7 +230,7 @@ const integrationBranchHead = async (
 
 /** Compares like with like, so a symlinked or junction parent still matches. */
 const holdsCallerCwd = (deps: CliDeps, target: string) => {
-  const caller = path.resolve((deps.cwd ?? process.cwd)());
+  const caller = path.resolve(deps.cwd());
   let physical: string | undefined;
 
   try {
@@ -295,10 +283,7 @@ const inspect = async (
   }
 
   if (recovery !== undefined) {
-    await recoveryStep(
-      recovery,
-      restoreStranded(deps, root, boundary, registered, cwd, recovery)
-    );
+    await recoveryStep(recovery, restoreStranded(view, cwd));
   }
 
   if (!fs.existsSync(cwd)) {
@@ -598,23 +583,17 @@ const removeDirectory = async (deps: CliDeps, dir: string) => {
   }
 };
 
-const forceRemove = async (
-  { deps, root }: CleanupView,
-  cwd: string,
-  silent: string
-) => {
-  try {
-    const remove = await git(deps, root, [
-      "worktree",
-      "remove",
-      "--force",
-      cwd,
-    ]);
+/** The refusal; undefined after a removal. */
+const forceRemove = async ({ deps, root }: CleanupView, cwd: string) => {
+  let refusal: unknown;
 
-    return remove.exit ? gitRefusal(remove, silent) : undefined;
+  try {
+    await gitOk(deps, root, ["worktree", "remove", "--force", cwd]);
   } catch (error) {
-    return error;
+    refusal = error;
   }
+
+  return refusal;
 };
 
 const removeRemnant = async ({ deps }: CleanupView, cwd: string) => {
@@ -629,8 +608,7 @@ const removeRemnant = async ({ deps }: CleanupView, cwd: string) => {
 
 const removeMerged = async (view: CleanupView, cwd: string) => {
   const { deps, root } = view;
-  const stillRegistered = "Git still registers the worktree after removal";
-  const refusal = await forceRemove(view, cwd, stillRegistered);
+  const refusal = await forceRemove(view, cwd);
 
   const registered = await step(
     "registration-check-failed",
@@ -650,7 +628,7 @@ const removeMerged = async (view: CleanupView, cwd: string) => {
     throw refusal === undefined
       ? new StepError("registration-check-failed", {
           gitExit: 0,
-          message: stillRegistered,
+          message: "Git still registers the worktree after removal",
         })
       : new StepError("removal-failed", refusal);
   }
@@ -659,10 +637,9 @@ const removeMerged = async (view: CleanupView, cwd: string) => {
 };
 
 /** Removes the directory before Git's registration, so an interrupted removal leaves a worktree that the next cleanup can check again. */
-const removePreserved = async (
-  { deps, root, boundary, registered }: CleanupView,
-  cwd: string
-) => {
+const removePreserved = async (view: CleanupView, cwd: string) => {
+  const { deps, root } = view;
+
   try {
     if (hostOsOf(deps) === "win32") {
       probeWorktreeMove(cwd);
@@ -692,10 +669,7 @@ const removePreserved = async (
       throw new StepError("removal-failed", error);
     }
 
-    await recoveryStep(
-      recovery,
-      verifyRecovery(deps, root, boundary, registered, cwd, recovery)
-    );
+    await recoveryStep(recovery, verifyRecovery(view, cwd));
 
     throw new StepError(
       "removal-failed",
@@ -715,25 +689,11 @@ const deregister = async (
     isRegistered(await registeredPaths(deps, root), cwd);
 
   const refusal = (await step("deregister-failed", isListed()))
-    ? await forceRemove(
-        view,
-        cwd,
-        "Git refused to deregister the removed worktree"
-      )
+    ? await forceRemove(view, cwd)
     : undefined;
 
   if (mayPrune) {
-    const prune = await step(
-      "deregister-failed",
-      git(deps, root, ["worktree", "prune"])
-    );
-
-    if (prune.exit) {
-      throw new StepError(
-        "prune-failed",
-        gitRefusal(prune, "Git worktree prune failed")
-      );
-    }
+    await step("prune-failed", gitOk(deps, root, ["worktree", "prune"]));
   }
 
   if (await step("deregister-failed", isListed())) {

@@ -39,9 +39,7 @@ interface FakeRepo {
 
 const fakeGit = (repo: FakeRepo): GitDeps => ({
   run: async (argv) => {
-    const [, subcommand] = argv.includes("--no-optional-locks")
-      ? [argv[0], argv[2]]
-      : argv;
+    const [, subcommand] = argv;
 
     const stdout = {
       "rev-parse": `${repo.head}
@@ -177,24 +175,6 @@ test("a sibling session's change is excluded when the checkout is reached throug
   });
 
   assert.deepEqual(report, {});
-});
-
-test("a baseline stored with session-root entries reports no change for them", async () => {
-  const { root, checkout, own, round } = sessionFixture();
-  const elsewhere = path.join(root, "elsewhere", "own");
-
-  // The stored baseline holds the sibling entry: it was captured with no session-root exclusion.
-  const repo: FakeRepo = {
-    head: "h1",
-    untracked: [SIBLING_PLAN],
-    diffNames: [],
-  };
-
-  const check = { deps: fakeGit(repo), dir: round, dirs: [checkout] };
-  await writeBaselineIfMissing({ ...check, session: elsewhere }, 1);
-  repo.untracked = [];
-
-  assert.deepEqual(await compareForRound({ ...check, session: own }, 1), {});
 });
 
 test("a session root outside the checkout excludes nothing", async () => {

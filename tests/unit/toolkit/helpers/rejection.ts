@@ -6,7 +6,6 @@ import { appendRecords } from "../../../../skills/dispatch/scripts/toolkit/ledge
 import { foldLedger } from "../../../../skills/dispatch/scripts/toolkit/ledger.ts";
 import type { RejectionRequest } from "../../../../skills/dispatch/scripts/toolkit/review-state.ts";
 import { defined } from "../../../helpers/guards.ts";
-import type { JsonObject } from "../../../helpers/guards.ts";
 import { saveRound, roundDirectory } from "../../../helpers/review-round.ts";
 import type { sessionFixture } from "../../../helpers/session-world.ts";
 
@@ -42,19 +41,16 @@ export const rejectedFinding = (severity = "MUST", id = REJECTED_FINDING) => ({
   scope: "in",
 });
 
-/** The slots and findings of a confirmation-only round in which `responder` answers `request` for the source slot. */
+/** The slots and findings of a confirmation-only round in which the source slot answers `request`. */
 export const answeredRequest = (
   request: RejectionRequest,
-  {
-    rationale = "The captured implementation has a bound",
-    responder = RESPONDER,
-  }: { rationale?: string; responder?: JsonObject | null } = {}
+  rationale = "The captured implementation has a bound"
 ) => ({
   slots: [
     {
       slot: "claude[0]",
       state: "done",
-      ...(responder && { responder }),
+      responder: RESPONDER,
       text: JSON.stringify({
         status: "CLEAN",
         findings: [],
@@ -65,17 +61,6 @@ export const answeredRequest = (
     },
   ],
   findings: [],
-  result: {
-    confirmations: [
-      {
-        ...request,
-        sourceSlot: "claude[0]",
-        decision: "agree",
-        replyRationale: rationale,
-        ...(responder && { responder }),
-      },
-    ],
-  },
 });
 
 const metadata = (f: Fixture) => ({

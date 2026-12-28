@@ -28,7 +28,10 @@ export const deadlineNotice = (
 ) =>
   `[DEADLINE]: ${new Date(deadlineMs).toISOString()} (${Math.max(0, Math.round(remainingMs / 60_000))}m remaining${wrapUpAtMs === undefined ? "" : `; wrap-up at ${new Date(wrapUpAtMs).toISOString()}`})`;
 
-/** The notice follows the body, so the body stays a stable prefix across launches. */
+const DEADLINE_RULE =
+  "The `[DEADLINE]` line below ends this run: return your final answer before it. If a wrap-up prompt comes first, stop tool calls and answer from the work done so far.";
+
+/** The rule and the notice follow the body, so the body stays a stable prefix across launches. */
 export const firstPrompt = (
   req: DelegateRequest,
   notice: string,
@@ -36,10 +39,14 @@ export const firstPrompt = (
 ) =>
   req.nudge !== undefined && req.resume !== null
     ? nudgeLine(notice, req.nudge.trim())
-    : formatSafetyPrompt(`${fs.readText(req.promptPath)}\n\n${notice}`, fs, {
-        workspaceRoot: req.cwd,
-        sessionRoot: req.sessionRoot,
-      });
+    : formatSafetyPrompt(
+        `${fs.readText(req.promptPath)}\n\n${DEADLINE_RULE}\n\n${notice}`,
+        fs,
+        {
+          workspaceRoot: req.cwd,
+          sessionRoot: req.sessionRoot,
+        }
+      );
 
 const bytes = (text: string) => Buffer.byteLength(text, "utf-8");
 

@@ -107,8 +107,8 @@ describe("session controller-capture refuses before any copy", () => {
 
     const { exit, out } = await f.capture();
 
-    assert.equal(exit, 2);
-    assert.equal(out.reason, "fault");
+    assert.equal(exit, 1);
+    assert.equal(out.reason, "usage");
     assert.match(out.summary, /different repository/u);
     assert.equal(fs.existsSync(f.controller), false);
   });
@@ -121,7 +121,7 @@ describe("session controller-capture refuses before any copy", () => {
 
     const { exit, out } = await f.capture();
 
-    assert.equal(exit, 2);
+    assert.equal(exit, 1);
     assert.match(out.summary, /different repository/u);
     assert.equal(fs.existsSync(f.controller), false);
   });
@@ -170,7 +170,7 @@ const modelRepo = () => {
     if (command === "rev-parse") {
       const revision = defined(operands.at(-1)).replace(/\^\{commit\}$/u, "");
 
-      if (revision.startsWith("-")) {
+      if (revision.startsWith("-") && !operands.includes("--end-of-options")) {
         return { exit: 129, stdout: "", stderr: `usage: ${revision}` };
       }
 

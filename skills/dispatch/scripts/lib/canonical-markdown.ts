@@ -428,7 +428,6 @@ const runLength = (s: string, at: number, ch: string) => {
   return end - at;
 };
 
-// Index of the next run of exactly `len` `ch` at or after `from`, or -1.
 const findRun = (s: string, from: number, ch: string, len: number) => {
   for (let p = from; p < s.length;) {
     if (s[p] !== ch) {
@@ -503,7 +502,6 @@ const inline = (s: string) => inlineSpan(s, 0, "").out;
 
 // SECTION: tables
 
-// Splits on unescaped pipes outside code spans; cells are trimmed.
 const splitCells = (body: string) => {
   const cells: string[] = [];
   let cur = "";

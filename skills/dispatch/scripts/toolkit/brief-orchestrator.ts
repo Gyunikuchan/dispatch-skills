@@ -1,9 +1,9 @@
-import fs from "node:fs";
 import path from "node:path";
 
+import { readRegularFile } from "../lib/node-fs-ext.ts";
 import { inheritsModelEffort } from "../lib/platform-registry.ts";
 import { ToolError } from "../lib/tool-error.ts";
-import { contextMapOf } from "./artifacts.ts";
+import { sessionMapOf } from "./artifacts.ts";
 import {
   dispatchRulesFor,
   nextBriefPath,
@@ -21,26 +21,8 @@ import type { HandlerContext } from "./handler.ts";
 import { phasesOf } from "./host-config.ts";
 import { admitIncrement, designGates } from "./increments.ts";
 import { foldLedger } from "./ledger.ts";
-import { textValue } from "./narrow.ts";
+import { present, textValue } from "./narrow.ts";
 import { rowsOf } from "./records.ts";
-
-const flagText = (ctx: HandlerContext, flag: string) => {
-  const value = ctx.values[flag];
-
-  if (typeof value !== "string" || !value.trim()) {
-    throw new ToolError("invalid-input", `--${flag} needs a non-blank value`);
-  }
-
-  return value;
-};
-
-const isReadableFile = (file: string) => {
-  try {
-    return fs.statSync(file).isFile();
-  } catch {
-    return false;
-  }
-};
 
 const incrementBriefSource = (ctx: HandlerContext, id: string) => {
   const { repositoryRoot } = ctx.manifest;
@@ -113,9 +95,9 @@ const designContextMaps = (
   { specFile, designFile }: IncrementBriefSource
 ) => {
   const maps = [specFile, designFile].flatMap((file) => {
-    const map = path.join(ctx.session, contextMapOf(path.basename(file)));
+    const map = sessionMapOf(ctx.session, file);
 
-    return isReadableFile(map) ? [`\`${map}\``] : [];
+    return readRegularFile(map) === null ? [] : [`\`${map}\``];
   });
 
   return maps.join(", ") || "none";
@@ -140,7 +122,7 @@ const priorIncrements = (
       const { commit, plan } = done.data;
       const file = path.resolve(repositoryRoot, plan);
 
-      if (!isReadableFile(file)) {
+      if (readRegularFile(file) === null) {
         throw new ToolError(
           "invalid-input",
           `The plan ${file} of ${other} is unreadable`
@@ -166,13 +148,18 @@ const launchAuthority = (approvalRequired: boolean, optIn: boolean) => {
 
 // oxlint-disable-next-line eslint/require-await -- handler signature requires async; this brief builds synchronously.
 export const renderOrchestratorBrief = async (ctx: HandlerContext) => {
-  const id = flagText(ctx, "increment");
+  const id = present(ctx.values.increment, "--increment");
 
   const parentModelEffort =
-    ctx.values["parent-model-effort"] === undefined &&
-    inheritsModelEffort(ctx.host ?? "")
-      ? "inherited"
-      : flagText(ctx, "parent-model-effort");
+    ctx.values["parent-model-effort"] ??
+    (inheritsModelEffort(ctx.host ?? "") ? "inherited" : undefined);
+
+  if (parentModelEffort === undefined) {
+    throw new ToolError(
+      "invalid-input",
+      "--parent-model-effort needs a non-blank value"
+    );
+  }
 
   const source = incrementBriefSource(ctx, id);
   const { fold, specFile, designFile, row, seeded, hashes } = source;

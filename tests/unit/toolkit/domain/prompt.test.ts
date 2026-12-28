@@ -7,16 +7,17 @@ import { REVIEW_PROMPT_INPUTS } from "../../../../scripts/fixtures/review-prompt
 import { escapeRegExp } from "../../../../skills/dispatch/scripts/lib/escape-regexp.ts";
 import {
   assembleTemplate,
-  delegatePrompt,
   extractTemplate,
   fillTemplate,
+} from "../../../../skills/dispatch/scripts/toolkit/domain/prompt.ts";
+import {
   qualityCriteria,
   qualitySections,
-  settledSection,
   slotText,
-} from "../../../../skills/dispatch/scripts/toolkit/domain/prompt.ts";
-import type { Settled } from "../../../../skills/dispatch/scripts/toolkit/domain/prompt.ts";
+} from "../../../../skills/dispatch/scripts/toolkit/domain/quality-bar.ts";
 import type { QualityConsumer } from "../../../../skills/dispatch/scripts/toolkit/domain/quality-families.ts";
+import { settledSection } from "../../../../skills/dispatch/scripts/toolkit/domain/settled.ts";
+import type { Settled } from "../../../../skills/dispatch/scripts/toolkit/domain/settled.ts";
 import {
   IMPACTS,
   TRIGGERS,
@@ -44,6 +45,9 @@ const rawConsumer = (value: string) =>
     (candidate): candidate is QualityConsumer => typeof candidate === "string"
   );
 
+const LAYERS_SLOT =
+  "<!-- slot:document-layers -->the layers link<!-- /slot:document-layers -->";
+
 const SHARED_LINES = [
   "## shared",
   "<!-- for: all -->",
@@ -55,7 +59,7 @@ const SHARED_LINES = [
   "<!-- for: writer -->",
   "- Git rule: no writes.",
   "<!-- for: code,plan,design,writer -->",
-  "- Altitude shared. Check <!-- slot:document-layers -->the layers link<!-- /slot:document-layers --> tail.",
+  `- Altitude shared. Check ${LAYERS_SLOT} tail.`,
   "<!-- for: author -->",
   "- Author-only: never rendered.",
 ];
@@ -659,11 +663,6 @@ test("each review kind prompt fills the spec hash and states the reviewer bar on
       /Apply Proportionality: host-rule and reachable intent or correctness defects qualify, preference never\./u,
       `${kind}: concise proportionality reference`
     );
-    assert.doesNotMatch(
-      prompt,
-      /Outside the simplicity floor, harm must exceed/u,
-      `${kind}: no restated harm-exceeds-cost clause`
-    );
   }
 });
 
@@ -706,40 +705,36 @@ test("review voices receive identical guidance with their families in rotated or
 });
 
 test("assembleTemplate binds slots and rejects mismatches", () => {
-  const frame =
-    "## Prompt template\n````markdown\n<<slot:a>> <<slot:b>>\n````\n";
-
   const single = "## Prompt template\n````markdown\n<<slot:a>>\n````\n";
+
+  const frame =
+    "## Prompt template\n- `<A>` — frame\n````markdown\n<<slot:a>> <<slot:b>>\n````\n";
+
   assert.throws(
-    () => assembleTemplate(single, "## b\ntext\n"),
-    /no section for slot/u
+    () => assembleTemplate(single, { sections: { b: "text" } }),
+    /No section for slot/u
   );
   assert.throws(
-    () => assembleTemplate(single, "## a\nx\n## b\ny\n"),
+    () => assembleTemplate(single, { sections: { a: "x", b: "y" } }),
     /no frame slot/u
   );
-  assert.throws(
-    () =>
-      assembleTemplate(frame, "## a\nx\n## b\ny\n", undefined, ["## b\nz\n"]),
-    /declares section "b" twice/u
-  );
-  assert.throws(
-    () =>
-      assembleTemplate(frame, "## a\nx\n", undefined, [
-        "## b\ny\n",
-        "## b\nz\n",
-      ]),
-    /declares section "b" twice/u
-  );
 
-  const { variables, template } = assembleTemplate(
-    "## Prompt template\n- `<A>` — frame\n````markdown\n<<slot:a>> <<slot:b>>\n````\n",
-    "## a\nkind\n",
-    undefined,
-    ["- `<S>` — shared\n\n## b\nshared <S>\n"]
-  );
+  for (const [blocks, sections] of [
+    [["## a\nx\n## b\ny\n"], { b: "z" }],
+    [["## a\nx\n## b\ny\n", "## b\nz\n"], {}],
+  ] as const) {
+    assert.throws(
+      () => assembleTemplate(frame, { blocks, sections }),
+      /"b" is given twice/u
+    );
+  }
 
-  assert.equal(template, "kind shared <S>");
+  const { variables, template } = assembleTemplate(frame, {
+    blocks: ["- `<S>` — shared\n\n## b\nshared <S>\n"],
+    sections: { a: "computed\n## kept" },
+  });
+
+  assert.equal(template, "computed\n## kept shared <S>");
   assert.deepEqual(variables, ["A", "S"]);
 });
 
@@ -849,7 +844,6 @@ test("quality selection fails closed on a missing, empty or repeated section, an
   for (const [consumer, section] of [
     ["code", "testing"],
     ["plan", "spec"],
-    ["explorer", "shared"],
   ] as const) {
     assert.throws(() => render(replaceSection(bar, section, ""), consumer), {
       message: `Missing quality section: ${section}`,
@@ -884,23 +878,16 @@ test("quality selection fails closed on a missing, empty or repeated section, an
   assert.throws(
     () =>
       render(
-        "## shared\n<!-- for: writer -->\n- Only writer.\n## code\n- Code.\n## testing\n- Testing."
+        `## shared\n<!-- for: writer -->\n- Only writer: ${LAYERS_SLOT}.\n## code\n- Code.\n## testing\n<!-- for: code -->\n- Testing.`
       ),
-    /Empty quality section/u
+    { message: "Empty quality section: shared" }
   );
   assert.ok(render(FENCED_BAR).includes("real"), "a fenced heading is text");
 
-  const noLayers = bar.replace(
-    "<!-- slot:document-layers -->the layers link<!-- /slot:document-layers -->",
-    "document layers missing."
-  );
-
   assert.throws(
-    () => render(noLayers),
+    () => render(bar.replace(LAYERS_SLOT, "document layers missing.")),
     /Missing slot anchor: document-layers/u
   );
-  // This slice holds no layers bullet, so the anchor guard exempts it.
-  assert.doesNotThrow(() => render(noLayers, "verifier"));
 });
 
 test("an untagged bullet in shared, spec or testing throws", () => {
@@ -1499,41 +1486,6 @@ test("design context lists the pinned increment's contract and warns when the pi
       warning: `pinned design strategy.design.md ${problem}; the reviewers get no design context for ${id}`,
     });
   }
-});
-
-// The review frame and the delegate stop condition both state the deadline.
-const DEADLINE_SENTENCE =
-  /Platform delegates (?:get|receive) a `\[DEADLINE\]`/u;
-
-test("reviewPrompt and delegatePrompt drop the deadline sentence only for a native slot", () => {
-  for (const kind of reviewKinds) {
-    const cli = reviewPrompt(kind, reviewContext(kind));
-
-    const absent = reviewPrompt(kind, {
-      ...reviewContext(kind),
-      native: false,
-    });
-
-    const native = reviewPrompt(kind, { ...reviewContext(kind), native: true });
-
-    assert.match(cli, DEADLINE_SENTENCE, kind);
-    assert.equal(absent, cli, kind);
-    assert.doesNotMatch(native, DEADLINE_SENTENCE, kind);
-
-    const lines = cli.split("\n");
-    const at = lines.findIndex((line) => DEADLINE_SENTENCE.test(line));
-
-    assert.equal(native, lines.toSpliced(at, 1).join("\n"), kind);
-  }
-
-  const cli = delegatePrompt("Why?", false);
-
-  assert.match(cli, DEADLINE_SENTENCE);
-
-  const native = delegatePrompt("Why?", true);
-
-  assert.doesNotMatch(native, DEADLINE_SENTENCE);
-  assert.match(native, /say what remains unknown\.\n\n### Output/u);
 });
 
 test("diff packet: every review kind ends its Context block with it, and an empty one changes nothing", () => {

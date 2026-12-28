@@ -266,27 +266,6 @@ test("H1 gives quota, capacity and no-report their own fix text", () => {
   assert.equal(new Set(fixes).size, fixes.length, fixes.join("\n"));
 });
 
-test("H4 reports a low cache-read share", () => {
-  const lowShare = assertStructure(
-    only(
-      unpricedFindings(
-        facts({
-          invocations: [
-            invocation({ usage: { input: 700, cacheRead: 300, output: 10 } }),
-          ],
-        })
-      ),
-      "H4"
-    )[0],
-    "token-economy"
-  );
-
-  assert.match(
-    lowShare.evidence,
-    /codex: cache read 30% of input and cache tokens \(300 of 1,000 tokens\) across 1 invocation\./u
-  );
-});
-
 test("even cache shares and settled reviews raise no finding", () => {
   const even = invocation({
     usage: { input: 1000, cacheRead: 1000, output: 0 },
@@ -722,7 +701,6 @@ test("H2 reports no continuation label for a past-cap round whose recurrences we
       round,
       accepted: 1,
       rejected: 0,
-      recurring: round === 4 ? 2 : 0,
     })
   );
 

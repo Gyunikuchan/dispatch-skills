@@ -8,6 +8,8 @@ import {
   readErrorReason,
   readRoleTranscript,
   recordTime,
+  storeRoot,
+  transcriptRows,
 } from "./read.ts";
 import type { FieldMap, RecordTime } from "./read.ts";
 import { billingCoverageOf } from "./store.ts";
@@ -38,12 +40,10 @@ const responseActorFor = (
   return { responseActor: sessionId };
 };
 
-const copilotStoreRoot = (home: string) => path.join(home, ".copilot");
-
 /* oxlint-disable eslint/complexity -- Copilot JSONL folding mirrors the on-disk event schema; refactor deferred to avoid behavior drift. */
 const readCopilotStore = (query: StoreQuery, fs: HostUsageFs): StoreRead => {
   const file = path.join(
-    copilotStoreRoot(query.home),
+    storeRoot(query, "copilot", path.join(query.home, ".copilot")),
     "session-state",
     query.sessionId,
     "events.jsonl"
@@ -73,44 +73,20 @@ const readCopilotStore = (query: StoreQuery, fs: HostUsageFs): StoreRead => {
   const launchPrompts = new Map<string, string>();
   const conflicting = new Set<string>();
 
-  for (const line of text.split("\n")) {
-    if (!line.trim()) {
-      continue;
-    }
+  for (const event of transcriptRows(text)) {
+    const type = event?.["type"];
 
-    // Parse only telemetry/lifecycle lines; conversation fields never become retained facts.
-    if (
-      !/"(?:session\.usage_record|assistant\.usage|subagent\.started|user\.message)"/u.test(
-        line
-      )
-    ) {
-      if (
-        !/"type"\s*:\s*"[^"]+"/u.test(line) ||
-        /"type"\s*:\s*"[^"]*usage[^"]*"/u.test(line)
-      ) {
-        note(notes, "host", "unparsed lines");
-      }
-
-      continue;
-    }
-
-    let event: JsonObject | null;
-
-    try {
-      event = row(JSON.parse(line));
-    } catch {
+    if (!event || typeof type !== "string" || type === "") {
       note(notes, "host", "unparsed lines");
       continue;
     }
 
-    if (!event) {
-      continue;
-    }
+    const data = row(event["data"]);
 
     // The first prompt of each agent is its launch prompt; the text is matched and never stored.
-    if (event["type"] === "user.message") {
+    if (type === "user.message") {
       const actor = identity(event["agentId"]);
-      const content = row(event["data"])?.["content"];
+      const content = data?.["content"];
 
       if (
         hasText(actor) &&
@@ -123,9 +99,7 @@ const readCopilotStore = (query: StoreQuery, fs: HostUsageFs): StoreRead => {
       continue;
     }
 
-    const data = row(event["data"]);
-
-    if (event["type"] === "subagent.started" && data) {
+    if (type === "subagent.started" && data) {
       const actor = identity(event["agentId"]);
 
       if (!hasText(actor)) {
@@ -154,19 +128,15 @@ const readCopilotStore = (query: StoreQuery, fs: HostUsageFs): StoreRead => {
       continue;
     }
 
-    if (!data) {
-      note(notes, "host", "unparsed lines");
-      continue;
-    }
+    let raw: ReturnType<typeof row> = null;
 
-    let raw: ReturnType<typeof row>;
-
-    if (event["type"] === "session.usage_record") {
-      raw = row(data["usage"]);
-    } else if (event["type"] === "assistant.usage") {
+    if (type === "session.usage_record") {
+      raw = row(data?.["usage"]);
+    } else if (type === "assistant.usage") {
       raw = data;
-    } else {
-      raw = null;
+    } else if (type !== "subagent.started" && !type.includes("usage")) {
+      // A conversation event; its text is never kept.
+      continue;
     }
 
     if (!raw) {
@@ -191,7 +161,7 @@ const readCopilotStore = (query: StoreQuery, fs: HostUsageFs): StoreRead => {
       [
         "model",
         "reasoningEffort",
-        ...Object.values(COPILOT_FIELDS),
+        ...Object.values(COPILOT_COUNTERS),
         "cost",
         "aiCreditsStatus",
       ].map((k) => [k, raw[k]])
@@ -332,13 +302,8 @@ const readCopilotStore = (query: StoreQuery, fs: HostUsageFs): StoreRead => {
     const u = receipt.usage;
 
     const counters = mapNullableCounters(u, COPILOT_FIELDS);
-    const cached = (counters?.cacheRead ?? 0) + (counters?.cacheWrite ?? 0);
 
-    if (
-      !counters ||
-      cached > counters.input ||
-      (counters.reasoning ?? 0) > counters.output
-    ) {
+    if (!counters || (counters.reasoning ?? 0) > counters.output) {
       note(notes, role, "unparsed lines");
       continue;
     }
@@ -384,8 +349,6 @@ const readCopilotStore = (query: StoreQuery, fs: HostUsageFs): StoreRead => {
 
     calls.push({
       ...counters,
-      // Copilot counts cached tokens inside `inputTokens`.
-      input: counters.input - cached,
       role,
       ...(graph.depth !== undefined && { depth: graph.depth }),
       ...time,
@@ -428,12 +391,17 @@ const readCopilotStore = (query: StoreQuery, fs: HostUsageFs): StoreRead => {
 };
 /* oxlint-enable eslint/complexity */
 
-const COPILOT_FIELDS: FieldMap = {
+const COPILOT_COUNTERS = {
   input: "inputTokens",
   output: "outputTokens",
   cacheRead: "cacheReadTokens",
   cacheWrite: "cacheWriteTokens",
   reasoning: "reasoningTokens",
+};
+
+const COPILOT_FIELDS: FieldMap = {
+  ...COPILOT_COUNTERS,
+  inputHolds: ["cacheRead", "cacheWrite"],
 };
 
 interface Link {

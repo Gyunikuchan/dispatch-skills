@@ -4,6 +4,7 @@ import type { PlatformId } from "../lib/platform-registry.ts";
 import { isPlatformId } from "../lib/platform-registry.ts";
 import { hostModel } from "../lib/platform.ts";
 import { hostSessionId } from "../lib/session-id.ts";
+import { mergeModelUsage } from "../lib/usage/bands.ts";
 import {
   COUNTER_KEYS,
   pickActivity,
@@ -19,7 +20,6 @@ import { readHostRaw } from "./diagnostics-host-read.ts";
 import type { HostWindow } from "./diagnostics-host-read.ts";
 import { opt } from "./domain/defined.ts";
 import type { RoundWorkload } from "./domain/diagnostics-facts.ts";
-import { mergeModelUsage } from "./domain/diagnostics-usage.ts";
 import type { LaunchScope } from "./domain/dispatch-role.ts";
 import type {
   RenderMark,
@@ -113,7 +113,7 @@ export const rowsInSeveralRuns = (logs: readonly HostReadLog[]) => {
 interface SessionUsage {
   session: HostSession;
   facts: HostUsageFacts;
-  roundRows?: HostUsageRow[];
+  roundRows?: ReadonlyMap<string, HostUsageRow[]>;
   spans?: SubagentSpan[];
 }
 
@@ -302,7 +302,6 @@ interface HostRun {
   startMs: number;
   stages: readonly Milestone[];
   followUps: readonly { reopenedMs: number }[];
-  phases: readonly PhaseMilestone[];
   launches: LaunchScope;
   parentLaunches: LaunchScope | undefined;
   /** `host` is the platform that ran the render, when it was detected. */
@@ -504,9 +503,8 @@ const readHostSessions = (
         session.platform,
         {
           stages: run.stages,
-          phases: run.phases,
           aliasStart,
-          ...(run.roundPhases.length > 0 && { roundPhases: run.roundPhases }),
+          roundPhases: run.roundPhases,
         },
         raw
       );
@@ -517,7 +515,7 @@ const readHostSessions = (
         {
           session,
           facts,
-          ...(roundRows && { roundRows }),
+          roundRows,
           ...(subagentSpans && { spans: subagentSpans }),
         },
       ];
@@ -652,7 +650,7 @@ export const readHosts = (
         return {};
       }
 
-      const mine = usage.roundRows.filter((row) => row.phase === phase);
+      const mine = usage.roundRows.get(phase) ?? [];
 
       return {
         hostTokens: mine.reduce(

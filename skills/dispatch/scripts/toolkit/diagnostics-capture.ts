@@ -8,6 +8,7 @@ import { isRecord } from "../lib/json.ts";
 import { getDoc, putDoc, readDb, writeDb } from "../lib/session-db.ts";
 import { hostSessionId } from "../lib/session-id.ts";
 import { STATE_DIR } from "../lib/session-paths.ts";
+import { MAX_ACTUAL_MODELS } from "../lib/usage/launch-usage.ts";
 import { SPECS } from "../platforms/index.ts";
 import { launchMarksOf } from "../platforms/types.ts";
 import type { Invocation } from "../platforms/types.ts";
@@ -19,9 +20,9 @@ import {
   hostThreadOf,
   readCapture,
 } from "./capture-store.ts";
+import { agentIdOf } from "./domain/agent-ids.ts";
 import { opt } from "./domain/defined.ts";
 import {
-  delegateAgentId,
   diagnosticSubject,
   nativeOutcomeOf,
   REFUSED_REQUESTS,
@@ -133,8 +134,8 @@ const responsesOf = (row: Invocation, launch: Launch) =>
         const agent =
           actor === undefined
             ? undefined
-            : delegateAgentId(
-                role === "subagent",
+            : agentIdOf(
+                role === "subagent" ? "delegate-child" : "delegate",
                 hiddenId(launch.session, [row.platform, role, actor])
               );
 
@@ -189,7 +190,10 @@ const launchFacts = (row: Invocation, launch: Launch): CapturedInvocation => {
         : undefined
     ),
     ...opt("coverage", row.coverage),
-    ...opt("reportedModels", row.usage?.actualModels),
+    ...opt(
+      "reportedModels",
+      row.usage?.actualModels?.slice(0, MAX_ACTUAL_MODELS)
+    ),
     ...(row.usage?.models &&
       Object.keys(row.usage.models).length > 0 &&
       !usage?.models && { reportedModelAmbiguous: true as const }),

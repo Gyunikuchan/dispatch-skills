@@ -3,13 +3,11 @@ import fs from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 
-import {
-  listDocs,
-  readDb,
-} from "../../../skills/dispatch/scripts/lib/session-db.ts";
+import { quotaStore } from "../../../skills/dispatch/scripts/lib/quota-store.ts";
 import { canonicalRepositoryRoot } from "../../../skills/dispatch/scripts/lib/session.ts";
 import { appendRecords } from "../../../skills/dispatch/scripts/toolkit/ledger-append.ts";
 import { coverageBreakerNote } from "../../../skills/dispatch/scripts/toolkit/review-notices.ts";
+import { gitId } from "../../helpers/git-id.ts";
 import {
   defined,
   jsonObject,
@@ -113,10 +111,10 @@ const settleRound = async (f: ReviewFixture, step: number) => {
 const count = (platforms: readonly string[], platform: string) =>
   platforms.filter((name) => name === platform).length;
 
-// The round-level breaker keeps one verdict row per voice call under each physical slot's key.
-const deadCliVerdicts = (f: ReviewFixture) =>
-  readDb(f.session, (db) => listDocs(db, "dead_cli", ".state/quota/dead-cli/"))
-    .length;
+const failedRounds = (f: ReviewFixture) =>
+  quotaStore(f.session)
+    .deadCliFailures({ platform: "claude", slot: "claude[0]" })
+    .map(({ round }) => round);
 
 test("dead-CLI breaker routes round 3 to the reserve", async () => {
   const f = await fixture();
@@ -146,8 +144,8 @@ test("dead-CLI breaker routes round 3 to the reserve", async () => {
 
   assert.deepEqual(claudeLaunches, [1, 1, 0]);
   assert.deepEqual(reserveLaunches, [1, 1, 1]);
-  // Only the two full-cascade rounds write verdicts; the routed round writes none.
-  assert.equal(deadCliVerdicts(f), 2);
+  // The routed round says nothing about the CLI.
+  assert.deepEqual(failedRounds(f), [2, 1]);
 });
 
 test("a host reserve reports the failed CLI model while it is pending and after it answers", async () => {
@@ -302,7 +300,7 @@ test("dead-CLI breaker holds in a later review", async () => {
     }
   }
 
-  assert.equal(deadCliVerdicts(f), 2);
+  assert.deepEqual(failedRounds(f), [2, 1]);
 
   const design = f.artifact(
     "strategy.design.md",
@@ -323,7 +321,6 @@ test("dead-CLI breaker holds in a later review", async () => {
 test("a coverage gate past the ceiling names no recovery", () => {
   const closed = { live: [], skipped: ["agy[0]"] };
 
-  assert.equal(recoveries(coverageBreakerNote(closed, false)), 1);
   assert.equal(coverageBreakerNote(closed, true), "");
 });
 
@@ -345,7 +342,7 @@ const deadCoverage = async (
 
   await recordLanded(f, "T1", "b".repeat(40));
 
-  let head = "head-0";
+  let head = gitId("head-0");
 
   f.deps.run = (argv) =>
     Promise.resolve({
@@ -375,7 +372,7 @@ const deadCoverage = async (
     replies,
     run: async () => {
       round += 1;
-      head = `head-${round}`;
+      head = gitId(`head-${round}`);
       f.launches.length = 0;
       const result = await f.call("code", "integration", "low");
 

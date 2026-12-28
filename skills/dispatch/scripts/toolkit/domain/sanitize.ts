@@ -18,7 +18,7 @@ const CONTROL = new RegExp(`${CSI}|${OSC}|${OTHER_CONTROLS}`, "gu");
 
 export const stripControls = (text: string) => text.replaceAll(CONTROL, "");
 
-export const neutralizeComments = (text: string) =>
+const neutralizeComments = (text: string) =>
   text.replaceAll("<!--", "&lt;!--").replaceAll(/--!?>/gu, "--&gt;");
 
 export const line = (value: unknown) =>

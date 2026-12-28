@@ -1,19 +1,23 @@
+import { TOOL_LABELS } from "../../lib/usage/store.ts";
 import type { ContextCause, ContextMessage } from "../../lib/usage/store.ts";
 import { COMPONENTS } from "./components.ts";
 import { isToolAction } from "./tool-actions.ts";
 
-type ContextGroup =
-  | "dispatch-rules"
-  | "toolkit-results"
-  | "other-tool-results"
-  | "agent-replies"
-  | "user-messages"
-  | "mixed-or-unknown"
-  | "own-output";
+export const CONTEXT_GROUPS = [
+  "dispatch-rules",
+  "toolkit-results",
+  "other-tool-results",
+  "agent-replies",
+  "user-messages",
+  "own-output",
+  "mixed-or-unknown",
+] as const;
+
+type ContextGroup = (typeof CONTEXT_GROUPS)[number];
 
 export interface ContextRow {
   group: ContextGroup;
-  /** A toolkit action or a shipped rule file; absent when the tokens name no single one. */
+  /** A toolkit action, a shipped rule file or a tool label; absent when the tokens name no single one. */
   name?: string | undefined;
   tokens: number;
   calls: number;
@@ -40,45 +44,15 @@ type Label = Pick<ContextRow, "group" | "name">;
 
 const OTHER_TOOL = "other tools";
 
-// A Map, so a tool called `constructor` finds no label.
-const TOOL_LABELS: ReadonlyMap<string, string> = new Map(
-  Object.entries({
-    shell: [
-      "Bash",
-      "PowerShell",
-      "BashOutput",
-      "KillShell",
-      "Monitor",
-      "TaskOutput",
-      "TaskStop",
-    ],
-    "file reads": ["Read", "NotebookRead"],
-    "file edits": ["Edit", "MultiEdit", "Write", "NotebookEdit"],
-    searches: ["Grep", "Glob", "LS", "ToolSearch"],
-    web: ["WebFetch", "WebSearch"],
-    skills: ["Skill"],
-    "task tracking": [
-      "TodoWrite",
-      "TaskCreate",
-      "TaskGet",
-      "TaskList",
-      "TaskUpdate",
-    ],
-    "user questions": ["AskUserQuestion"],
-  }).flatMap(([label, tools]) => tools.map((tool) => [tool, label] as const))
-);
-
 /** The only names that a row of another tool's results carries. */
 export const TOOL_LABEL_NAMES: ReadonlySet<string> = new Set([
-  ...TOOL_LABELS.values(),
+  ...TOOL_LABELS,
   OTHER_TOOL,
 ]);
 
-const otherLabel = ({ kind, tool = "" }: ContextCause): Label => ({
+const otherLabel = ({ kind, tool }: ContextCause): Label => ({
   group: KIND_GROUPS[kind],
-  ...(kind === "tool-result" && {
-    name: TOOL_LABELS.get(tool) ?? OTHER_TOOL,
-  }),
+  ...(kind === "tool-result" && { name: tool ?? OTHER_TOOL }),
 });
 
 const DISPATCH_SKILL = /(?:^|:)dispatch(?:-[a-z]+)*$/u;

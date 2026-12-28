@@ -13,7 +13,10 @@ import type {
   JsonValue,
 } from "../../../../skills/dispatch/scripts/lib/json.ts";
 import { isEntry } from "../../../../skills/dispatch/scripts/lib/node-fs-ext.ts";
-import { resolvePricing } from "../../../../skills/dispatch/scripts/lib/pricing.ts";
+import {
+  genericId,
+  resolvePricing,
+} from "../../../../skills/dispatch/scripts/lib/pricing.ts";
 
 const API = "https://openrouter.ai/api/v1/models";
 const TIMEOUT_MS = 30_000;
@@ -158,9 +161,6 @@ const configModels = (value: unknown): string[] => {
     : [];
 };
 
-const bareId = (model: string) =>
-  (model.split("/").at(-1) ?? model).replace(/[-:]free$/u, "");
-
 export const comparePrices = async (
   table: JsonObject,
   config: JsonObject,
@@ -184,7 +184,7 @@ export const comparePrices = async (
 
   const missing = new Set(
     configured.flatMap((id) =>
-      pricer.price(id, { input: 1, output: 1 }).priced ? [] : [bareId(id)]
+      pricer.price(id, { input: 1, output: 1 }).priced ? [] : [genericId(id)]
     )
   );
 

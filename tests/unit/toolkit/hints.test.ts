@@ -11,6 +11,10 @@ import type { Manifest } from "../../../skills/dispatch/scripts/lib/session.ts";
 import { artifactHash } from "../../../skills/dispatch/scripts/toolkit/artifacts.ts";
 import { actionContract } from "../../../skills/dispatch/scripts/toolkit/contracts.ts";
 import {
+  OPTIONS,
+  USAGE,
+} from "../../../skills/dispatch/scripts/toolkit/domain/tool-actions.ts";
+import {
   HINT_MAX_BYTES,
   sessionInitHint,
   stepHint,
@@ -123,6 +127,35 @@ const NO_MANIFEST: Manifest = {
   createdAt: "2026-01-01T00:00:00.000Z",
 };
 
+const COMMAND_PARTS = new RegExp(
+  `${Object.keys(USAGE).join("|")}|--[a-z][a-z-]*`,
+  "gu"
+);
+
+const ACCEPTED = new Set(
+  OPTIONS.map(({ action, flag }) => `${action} --${flag}`)
+);
+
+/** An agent sends a hint's command as it stands, so the grammar must accept each flag. */
+const assertAcceptedFlags = (hint = "") => {
+  let action = "";
+
+  for (const [part] of hint.matchAll(COMMAND_PARTS)) {
+    if (part.startsWith("--")) {
+      assert.ok(
+        ACCEPTED.has(`${action} ${part}`),
+        `"${action}" does not accept ${part}: ${hint}`
+      );
+    } else {
+      action = part;
+    }
+  }
+};
+
+/** The hint text of a reply that may also carry a record. */
+const textOf = (next: ReturnType<typeof stepHint>) =>
+  typeof next === "object" ? next.hint : next;
+
 /** A case with no candidate reads no manifest. */
 const replyOf = ({
   action,
@@ -136,19 +169,24 @@ const replyOf = ({
   Partial<HintView> & {
     action: string;
     result: { ok: boolean; value: unknown };
-  }) =>
-  stepHint(defined(actionContract(action)).hint, result.ok, () => ({
-    ...view,
-    value,
-    args,
-    session,
-    manifest,
-    codingLaunch,
-  }));
+  }) => {
+  const next = stepHint(
+    defined(actionContract(action)).hint,
+    result.ok,
+    () => ({
+      ...view,
+      value,
+      args,
+      session,
+      manifest,
+      codingLaunch,
+    })
+  );
 
-/** The hint text of a reply that may also carry a record. */
-const textOf = (next: ReturnType<typeof replyOf>) =>
-  typeof next === "object" ? next.hint : next;
+  assertAcceptedFlags(textOf(next));
+
+  return next;
+};
 
 const hintOf = (input: Parameters<typeof replyOf>[0]) => textOf(replyOf(input));
 
@@ -178,42 +216,6 @@ const bindHint = (
 
 const openedIntegrate = (seq: number) =>
   rec(seq, "integrate", openedIntegration("/repo", COMMIT_A), "tool");
-
-test("every hint command names flags its action's grammar accepts", () => {
-  const source = fs.readFileSync(
-    path.join(
-      import.meta.dirname,
-      "../../../skills/dispatch/scripts/toolkit/hints.ts"
-    ),
-    "utf-8"
-  );
-
-  const commands = [
-    ...source.matchAll(
-      /(?:— (?:help [^—`'"]+ — )?|then |: )(?<command>[a-z]+ [a-z][a-z-]* [^`'"\n;]*)/gu
-    ),
-  ].flatMap((match) => {
-    const command = String(match.groups?.["command"]);
-    const action = command.split(" ").slice(0, 2).join(" ");
-
-    return actionContract(action) === undefined ? [] : [{ action, command }];
-  });
-
-  assert.ok(commands.length >= 8, `found ${commands.length} hint commands`);
-
-  for (const { action, command } of commands) {
-    for (const match of command.matchAll(/--(?<flag>[a-z][a-z-]*)/gu)) {
-      const flag = String(match.groups?.["flag"]);
-
-      assert.ok(
-        new RegExp(`--${flag}(?![a-z-])`, "u").test(
-          defined(actionContract(action)).arguments
-        ),
-        `${action} does not accept --${flag}: ${command}`
-      );
-    }
-  }
-});
 
 describe("stepHint review run rows", () => {
   const ROUND_DIRECTORY = ".state/reviews/plan-work.plan/round-1";
@@ -661,13 +663,22 @@ describe("stepHint state machine and router hint envelope", () => {
       "a closed session": {
         more: [step(6, { phase: "closed", reason: "done" })],
       },
-      "a pick that stopped on a conflict": {
+      "a squash that stopped halfway": {
         more: [
-          step(6, { phase: "started", task: "T2", candidate: COMMIT_C }),
-          step(7, { phase: "conflict", task: "T2", paths: ["src/b.ts"] }),
+          step(6, {
+            phase: "move-started",
+            action: "squash",
+            from: COMMIT_A,
+            to: COMMIT_C,
+            end: {
+              phase: "squashed",
+              commit: COMMIT_C,
+              replaced: [COMMIT_A],
+              ref: "refs/dispatch/test/squashed/1",
+            },
+          }),
         ],
       },
-      "a caller sync that has not finished": { more: [syncing(6)] },
       "a written delivery without its commit": {
         changed: { delivered: written },
       },
@@ -871,11 +882,11 @@ describe("stepHint state machine and router hint envelope", () => {
       hint: LAND("T1"),
     },
     {
-      name: "a plan edit that names no task makes every candidate stale",
+      name: "a plan edit that names no task makes no candidate stale",
       change: async (l) => {
         await l.append(edit("plan", l.hashes().plan, []));
       },
-      hint: undefined,
+      hint: LAND("T2"),
     },
     {
       name: "a plan that changed after its approval names no candidate",

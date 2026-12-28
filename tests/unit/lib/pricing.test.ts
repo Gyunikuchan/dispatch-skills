@@ -11,7 +11,6 @@ import {
 import {
   formatCost,
   sumCost,
-  costRangeOf,
 } from "../../../skills/dispatch/scripts/lib/cost.ts";
 import type {
   Cost,
@@ -676,12 +675,13 @@ test("cost pricing never throws and keeps finite non-negative ordered costs for 
 
   for (const usage of hostile) {
     for (const model of ["claude-haiku-5-5", "gpt-6.1-sol", "nope"]) {
-      const cost = costRangeOf(untrusted.price(model, usage));
+      const cost = untrusted.price(model, usage);
       assert.ok(
-        Number.isFinite(cost.low) &&
-          Number.isFinite(cost.high) &&
-          cost.low >= 0 &&
-          cost.low <= cost.high,
+        !cost.priced ||
+          (Number.isFinite(cost.low) &&
+            Number.isFinite(cost.high) &&
+            cost.low >= 0 &&
+            cost.low <= cost.high),
         `${model} ${JSON.stringify(usage)}`
       );
     }
@@ -853,6 +853,7 @@ test("shipped rate table yields no pricer when it is unreadable, unparsable or i
     null,
     [],
     { ...valid, asOf: "yesterday" },
+    { ...valid, asOf: "2026-02-30" },
     { ...valid, asOf: undefined },
     { ...valid, source: "https://x.test" },
     { ...valid, source: [1] },
@@ -1049,7 +1050,7 @@ test("pricing override entries that are malformed are skipped and named by key a
     assert.equal(problems.length, 1, key);
     assert.match(defined(problems[0]), message, key);
 
-    const pricer = resolvePricing(JSON.parse(tableText), {
+    const pricer = resolvePricing(JSON.parse(FIXED_TABLE), {
       ...good,
       [key]: entry,
     });
@@ -1084,7 +1085,7 @@ test("pricing override entries that are malformed are skipped and named by key a
   for (const whole of ["x", 5, null, [], true]) {
     assert.deepEqual(pricingProblems(whole), ["pricing: not an object"]);
     assert.equal(
-      resolvePricing(JSON.parse(tableText), whole)?.price("claude-opus-5-5", {
+      resolvePricing(JSON.parse(FIXED_TABLE), whole)?.price("claude-opus-5-5", {
         input: 1,
         output: 1,
       }).priced,
@@ -1116,7 +1117,7 @@ test("pricing override falls back to the shipped table when the config is missin
 
   const unreadable = load((file) => {
     if (file.endsWith("pricing.json")) {
-      return tableText;
+      return FIXED_TABLE;
     }
 
     throw Object.assign(new Error("EACCES"), { code: "EACCES" });

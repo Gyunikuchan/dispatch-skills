@@ -15,12 +15,6 @@ import {
 } from "./domain/ids.ts";
 import { parseSlotReport, slotRequests } from "./domain/review-reply.ts";
 import { fanOut } from "./fanout.ts";
-import {
-  fallbackNote,
-  nativeDescriptors,
-  nativePendingReply,
-  underfillNote,
-} from "./fanout/launch.ts";
 import type { SlotOutcome, Validation } from "./fanout/store.ts";
 import { phasesOf } from "./host-config.ts";
 import { integratedTasks } from "./integration-state.ts";
@@ -33,21 +27,18 @@ import {
 } from "./prompts.ts";
 import { binding, rowsOf } from "./records.ts";
 import type { Fold } from "./records.ts";
-import { writeReviewerInput } from "./review-capture.ts";
 import type { Capture } from "./review-capture.ts";
 import { writeBaselineIfMissing } from "./review-checkout.ts";
-import { blockedReport, breakerNote, userDecisions } from "./review-notices.ts";
+import { userDecisions } from "./review-notices.ts";
+import { admit } from "./review-round-admit.ts";
 import { chooseRound, refuseIfMoved } from "./review-round-plan.ts";
 import {
   publishRound,
   readPending,
-  roundNotice,
-  roundResult,
   settleRound,
 } from "./review-round-publish.ts";
-import type { RoundNotice } from "./review-round-publish.ts";
+import { roundReply } from "./review-round-reply.ts";
 import {
-  admit,
   captureTarget,
   checkoutCheck,
   readRoundView,
@@ -69,32 +60,6 @@ const worktreeWarnings = (fold: Fold) =>
     ? ["implement code review targets integration, not worktree"]
     : [];
 
-// Plan and design reviewers read governed text only; a resumed round reuses the same path and bytes.
-const reviewerArtifactFor = (
-  { kind, artifact, directory }: ReviewRoundEnv,
-  n: number,
-  current: Capture
-) => {
-  if (!isArtifactReviewKind(kind)) {
-    return artifact;
-  }
-
-  const inputPath = reviewerInputPath(directory, n);
-
-  if (!fs.existsSync(inputPath)) {
-    if (current.source === undefined) {
-      throw new ToolError(
-        "review-failed",
-        `Cannot write reviewer input ${inputPath}: missing source`
-      );
-    }
-
-    writeReviewerInput(directory, n, current.source);
-  }
-
-  return inputPath;
-};
-
 // SECTION: Fan-out
 
 /** A plan or code review attaches the design increment its plan pins; a design review judges the design itself. */
@@ -111,8 +76,8 @@ const pinnedDesign = (
 
   let planSource: string | null = null;
 
-  if (kind === "plan") {
-    planSource = current.source ?? null;
+  if (current.kind === "document") {
+    planSource = current.source;
   } else if (bound?.plan !== undefined) {
     planSource = read(bound.plan);
   }
@@ -126,29 +91,36 @@ const fanOutRound = async (
   {
     round,
     current,
-    reviewerArtifact,
     fanoutDir,
-    notice,
     designContext,
     observeRecovery,
-    skipped,
   }: {
     round: Round;
-    skipped: readonly string[];
     current: Capture;
-    reviewerArtifact: string;
     fanoutDir: string;
-    notice: RoundNotice;
     designContext: string;
     observeRecovery: ((replies: readonly SlotOutcome[]) => void) | undefined;
   }
 ) => {
-  const { ctx, kind, review, nativeFailures, pins, directory, cache } =
-    view.env;
+  const {
+    ctx,
+    kind,
+    artifact,
+    review,
+    nativeFailures,
+    pins,
+    directory,
+    cache,
+  } = view.env;
 
   const { session, manifest, deps } = ctx;
 
   const { n, settled } = view;
+
+  // Plan and design reviewers read governed text only.
+  const reviewerArtifact = isArtifactReviewKind(kind)
+    ? reviewerInputPath(directory, n)
+    : artifact;
 
   const boundPlan = binding(cache.fold())?.plan;
   const targets = round.roster.filter((entry) => !entry.reserve);
@@ -208,7 +180,6 @@ const fanOutRound = async (
       requests: slotRequests(round.requests, slot.slot),
       rotation: position === -1 ? 0 : position,
       round: round.round,
-      native: slot.native,
     });
   };
 
@@ -260,7 +231,6 @@ const fanOutRound = async (
     ran,
     ignoredReports,
     cliWave,
-    fallbacks,
   } = await fanOut(
     {
       dir: fanoutDir,
@@ -303,33 +273,9 @@ const fanOutRound = async (
       checkoutCheck(view, current.cwd),
       round.generation
     );
-
-    const blocked = blockedReport(directory, n);
-    const breaker = breakerNote(fanoutDir, skipped);
-
-    return {
-      nativePending: nativePendingReply(native, cliWave, {
-        value: {
-          review,
-          round: n,
-          pending: nativeDescriptors(native),
-          ...notice.value,
-          ...(cliWave !== undefined && { cliWave }),
-          ...(fallbacks.length && { fallbacks }),
-          ...(ignoredReports.length && {
-            ignoredFailureReports: ignoredReports,
-          }),
-          ...blocked.fields,
-          ...(round.underfill && { underfill: round.underfill }),
-        },
-        before: `${notice.prefix}review ${review}: `,
-        noteTail: breaker,
-        after: `${breaker}${blocked.notice ? `; ${blocked.notice}` : ""}${fallbackNote(fallbacks)}${underfillNote(round)}`,
-      }),
-    } as const;
   }
 
-  return { replies, captured, ignoredReports } as const;
+  return { replies, native, cliWave, captured, ignoredReports };
 };
 
 // SECTION: Round
@@ -361,21 +307,17 @@ export const runReviewRound = async (env: ReviewRoundEnv) => {
 
   const design = pinnedDesign(env, current);
 
-  const notice = roundNotice(
-    [
-      ...(round.optional
-        ? [
-            `round ${n} is past the round cap ${round.cap} and no MUST finding requires it`,
-          ]
-        : []),
-      ...targetWarnings,
-      ...plan.warnings,
-      ...(design.warning === undefined ? [] : [design.warning]),
-    ],
-    plan.lintWarnings
-  );
+  const reply = roundReply(view, plan, [
+    ...(round.optional
+      ? [
+          `round ${n} is past the round cap ${round.cap} and no MUST finding requires it`,
+        ]
+      : []),
+    ...targetWarnings,
+    ...plan.warnings,
+    ...(design.warning === undefined ? [] : [design.warning]),
+  ]);
 
-  const reviewerArtifact = reviewerArtifactFor(env, n, current);
   let pending = readPending(view);
   const fanoutDir = reviewGenerationDirectory(dir, round.generation);
 
@@ -404,33 +346,27 @@ export const runReviewRound = async (env: ReviewRoundEnv) => {
     const fanned = await fanOutRound(view, {
       round,
       current,
-      reviewerArtifact,
       fanoutDir,
-      notice,
       designContext: design.section,
       observeRecovery,
-      skipped: plan.skipped,
     });
-
-    if ("nativePending" in fanned) {
-      return fanned.nativePending;
-    }
 
     ({ ignoredReports } = fanned);
-    pending = await settleRound(view, round, {
-      ...fanned,
-      skipped: plan.skipped,
-    });
+
+    if (fanned.native.length) {
+      return reply.pending(fanned.native, fanned.cliWave, ignoredReports);
+    }
+
+    const settled = await settleRound(view, round, fanned);
+
+    if ("allFailed" in settled) {
+      throw reply.failed(settled.allFailed, ignoredReports);
+    }
+
+    ({ pending } = settled);
   }
 
   const published = await publishRound(view, round, pending);
 
-  return roundResult(view, {
-    round,
-    notice,
-    pending,
-    ignoredReports,
-    published,
-    skipped: plan.skipped,
-  });
+  return reply.finished(pending, published, ignoredReports);
 };

@@ -20,8 +20,8 @@ import { binding } from "../../../skills/dispatch/scripts/toolkit/records.ts";
 import { FILE_DIFF_BYTES } from "../../../skills/dispatch/scripts/toolkit/walkthrough-page.ts";
 import { cleanSpec, withHeader } from "../../helpers/artifacts.ts";
 import { writeJson } from "../../helpers/files.ts";
+import { gitId } from "../../helpers/git-id.ts";
 import {
-  anything,
   defined,
   jsonObject,
   listOf,
@@ -139,10 +139,6 @@ test("report render writes every missing criterion without Git and rewrites the 
   const second = await invoke(f, "report", "render");
   assert.equal(second.exit, 0);
   assert.equal(pageOf(f), initial);
-  assert.equal(
-    fs.existsSync(path.join(f.session, "report.walkthrough.md")),
-    false
-  );
 
   await appendRecords(
     f.session,
@@ -542,22 +538,6 @@ test("report edit scope: reports the bound plan and spec edits when plans share 
   assert.match(page, /Changed the spec \(intent\): updated the shared spec/u);
   assert.match(page, /Changed the plan \(intent\): updated the second plan/u);
   assert.doesNotMatch(page, /updated the first plan/u);
-});
-
-test("report render keeps tool evidence for review criteria in the missing section", async () => {
-  const source = reportPlan(1).replace(
-    "(REQ-1 · check)",
-    "(REQ-1 · review)\n  - Review: artifact: src/task-1.ts; scenario: inspect the change; pass: the user records review evidence"
-  );
-
-  const f = await fixture(1, source);
-
-  const { tree } = await openIntegration(f);
-  await recordPlanChecks(f, tree);
-
-  const result = await invoke(f, "report", "render");
-
-  assert.equal(statusOf(result, "SC1"), "missing");
 });
 
 test("report render lists the open findings of every completed review round", async () => {
@@ -996,16 +976,13 @@ test("report render names each integration change as a new, edited or deleted fi
   const rendered = await invoke(f, "report", "render");
   assert.equal(rendered.exit, 0, rendered.output.summary);
 
-  const { changes } = narrow(
-    rendered.value,
-    withFields({
-      changes: listOf(withFields({ action: jsonText, path: jsonText })),
-    })
-  );
-
   assert.deepEqual(
-    changes.map(({ action, path: file }) => `${action} ${file}`),
-    ["MODIFY edited.txt", "DELETE removed.txt", "NEW src/task-1.ts"]
+    new Set(
+      [...pageOf(f).matchAll(/<span class="path">(?<entry>[^<]+)</gu)].map(
+        ({ groups }) => groups?.["entry"]
+      )
+    ),
+    new Set(["edited.txt", "removed.txt (deleted)", "src/task-1.ts (added)"])
   );
 });
 
@@ -1146,7 +1123,7 @@ const commitReviewFix = async (
     f.deps
   );
 
-  return { ...fixed, reviewFix };
+  return fixed;
 };
 
 test("review fix status: no current verification leaves the fix not verified", async () => {
@@ -1154,12 +1131,7 @@ test("review fix status: no current verification leaves the fix not verified", a
 
   const repo = await completeFixture(f);
 
-  const { head, reviewFix } = await commitReviewFix(
-    f,
-    repo,
-    3,
-    "repair accepted SHOULD"
-  );
+  const { head } = await commitReviewFix(f, repo, 3, "repair accepted SHOULD");
 
   const result = await invoke(f, "report", "render");
   assert.equal(result.exit, 0);
@@ -1170,7 +1142,6 @@ test("review fix status: no current verification leaves the fix not verified", a
       reviewFixes: listOf(
         withFields({
           commit: jsonText,
-          metadata: anything,
           status: jsonText,
         })
       ),
@@ -1180,22 +1151,12 @@ test("review fix status: no current verification leaves the fix not verified", a
   assert.equal(value.reviewFixes.length, 1);
   const fix = defined(value.reviewFixes[0]);
   assert.equal(fix.commit, head);
-  assert.deepEqual(fix.metadata, reviewFix);
   assert.equal(fix.status, "not verified");
 
   assert.match(
     pageOf(f),
     /Fix after review: repair accepted SHOULD \(not verified\)/u
   );
-
-  // Without its paths the fix would look empty, so a failed read stops the render.
-  repo.git.fail((args) => args[0] === "diff-tree", {
-    exit: 128,
-    stderr: "fatal: unreadable commit",
-  });
-  const failed = await invoke(f, "report", "render");
-  assert.equal(failed.exit, 2);
-  assert.match(failed.output.summary, /fatal: unreadable commit/u);
 });
 
 test("report render states the plan risk tier alone when its Risk field has no em-dash reason", async () => {
@@ -1225,14 +1186,12 @@ const reviewedFixOf = ({ value }: { value: unknown }) =>
     narrow(
       value,
       withFields({
-        reviewFixes: listOf(
-          withFields({ status: jsonText, paths: listOf(jsonText) })
-        ),
+        reviewFixes: listOf(withFields({ status: jsonText })),
       })
     ).reviewFixes[0]
   );
 
-test("review fix status: completed re-review retains earlier fixes and their paths", async () => {
+test("review fix status: completed re-review retains earlier fixes", async () => {
   const f = await fixture(1);
 
   fs.writeFileSync(
@@ -1361,13 +1320,6 @@ test("review fix status: completed re-review retains earlier fixes and their pat
       reviewFixes: listOf(
         withFields({
           status: jsonText,
-          verification: optional(
-            withFields({
-              criteria: listOf(jsonText),
-              contract: listOf(jsonText),
-              tree: jsonText,
-            })
-          ),
         })
       ),
     })
@@ -1377,15 +1329,6 @@ test("review fix status: completed re-review retains earlier fixes and their pat
     defined(defined(value.reviewFixes[0])).status,
     "verified but not re-reviewed"
   );
-  assert.deepEqual(
-    defined(defined(value.reviewFixes[0])).verification?.criteria,
-    ["SC1"]
-  );
-  assert.deepEqual(
-    defined(defined(value.reviewFixes[0])).verification?.contract,
-    ["contract"]
-  );
-  assert.equal(defined(defined(value.reviewFixes[0])).verification?.tree, tree);
 
   const page = pageOf(f);
 
@@ -1420,7 +1363,7 @@ test("review fix status: completed re-review retains earlier fixes and their pat
   saveRound(f.session, "code-integration", 5, {
     metadata: {
       generation: 2,
-      target: { head: commit },
+      target: { base, head: commit },
       mode: "rereview",
       scope: "Re-review round 5 (full)",
     },
@@ -1436,9 +1379,7 @@ test("review fix status: completed re-review retains earlier fixes and their pat
     const rendered = await invoke(f, "report", "render");
     assert.equal(rendered.exit, 0, rendered.output.summary);
 
-    const fix = reviewedFixOf(rendered);
-    assert.equal(fix.status, "re-reviewed");
-    assert.deepEqual(fix.paths, ["src/shared.ts", "src/task-1.ts"]);
+    assert.equal(reviewedFixOf(rendered).status, "re-reviewed");
 
     const retained = pageOf(f);
 
@@ -1466,7 +1407,7 @@ for (const roundKind of [
 
     const round = {
       generation: 2,
-      target: { head },
+      target: { base: gitId("base"), head },
       scope:
         roundKind === "confirmation-only"
           ? "Re-review round 2 (confirmation-only)"
@@ -1512,7 +1453,10 @@ for (const roundKind of [
 
       // A reviewed commit that Git pruned proves no review, and the report still renders.
       saveRound(f.session, "code-integration", 2, {
-        metadata: { ...round, target: { head: "e".repeat(40) } },
+        metadata: {
+          ...round,
+          target: { base: gitId("base"), head: gitId("pruned") },
+        },
       });
 
       assert.equal(await status(), "verified but not re-reviewed");

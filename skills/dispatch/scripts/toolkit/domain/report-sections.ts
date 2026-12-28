@@ -19,18 +19,6 @@ import type {
   YieldIssueFacts,
   YieldRowFacts,
 } from "./diagnostics-facts.ts";
-import type {
-  PastCapRowValues,
-  PhaseRowValues,
-  ReviewChoiceRowValues,
-  ReviewRoundRowValues,
-  ReviewYieldRowValues,
-  ReviewYieldTotalValues,
-  RoundTimingRowValues,
-  RoundWorkloadRowValues,
-  TokenPlatformRowValues,
-  TokenStageRowValues,
-} from "./diagnostics-types.ts";
 import { DASH } from "./format.ts";
 import {
   couldSpend,
@@ -44,19 +32,24 @@ import { reviewRoundsOf } from "./recovery.ts";
 import {
   NOT_APPLICABLE_COUNT,
   NOT_APPLICABLE_TEXT,
-  UNAVAILABLE_TEXT,
   costValueOf,
   countCell,
   countOf,
   reviewerCountOf,
+  textOf,
 } from "./report-values.ts";
+import type { CostValue, CountValue } from "./report-values.ts";
 import { ROLE_NAMES, configuredModelOf } from "./report-vocabulary.ts";
 import type { ResponseEvidence } from "./response-rows.ts";
 import { responseTableRows } from "./response-rows.ts";
 import { roundSpanOf, timingSlotsOf } from "./round-timing.ts";
 import type { RoundTiming } from "./round-timing.ts";
 import { byRulingState, noSeverities } from "./severity.ts";
-import type { DecisiveRuling, SeverityCounts } from "./severity.ts";
+import type {
+  DecisiveRuling,
+  RulingState,
+  SeverityCounts,
+} from "./severity.ts";
 import { isUnattributed, stageRank } from "./stages.ts";
 import { billedTokens, sum, totals } from "./usage-math.ts";
 import type { UsageSample } from "./usage-math.ts";
@@ -78,8 +71,10 @@ const addSeverities = (total: SeverityCounts, counts: SeverityCounts) => {
 interface Ranked {
   units: readonly Unit[];
   tokens: number;
-  key: string;
 }
+
+/** The row that sums the other phase rows of its run. */
+export const ALL_PHASES = "all phases";
 
 interface PhaseRow {
   units: readonly Unit[];
@@ -103,7 +98,7 @@ const overviewPhase = (run: RunFacts, p: PhaseFacts) => {
 const costPerAcceptedValueOf = (
   accepted: number,
   totalCost: Cost
-): ReviewYieldRowValues["costPerAccepted"] => {
+): CostValue | { state: "notApplicable" } => {
   if (accepted === 0) {
     return { state: "notApplicable" };
   }
@@ -112,6 +107,41 @@ const costPerAcceptedValueOf = (
     ? { low: totalCost.low / accepted, high: totalCost.high / accepted }
     : { state: "unavailable" };
 };
+
+/** One round row of the review-health table. `cap` is set only on a round past it. `wallMs` is the round's span from its first start to its critical end; `lowerBound` marks a span that excludes an unmeasured slot. */
+interface RoundRow extends Record<RulingState, CountValue> {
+  run: number;
+  review: string;
+  round: number;
+  cap?: number;
+  wallMs: CountValue;
+  lowerBound: boolean;
+  raised: SeverityCounts | { state: "unavailable" };
+  /** `notApplicable` in round 1, which follows no fix. */
+  fromFixes: CountValue;
+}
+
+interface PastCapRow {
+  run: number;
+  review: string;
+  cap: number;
+  rounds: { round: number; cause: string }[];
+}
+
+type ReviewChoiceRow =
+  | {
+      kind: "fix";
+      run: number;
+      review: string;
+      proposed: number;
+      alternative: number;
+    }
+  | {
+      kind: "step-backs";
+      run: number;
+      review: string;
+      steps: { round: number; outcome: string }[];
+    };
 
 interface YieldBucket {
   row: YieldRowFacts;
@@ -223,16 +253,14 @@ const tokenClassesOf = (samples: UsageSample[]) => {
   };
 };
 
-const phaseValuesOf = (r: PhaseRow): PhaseRowValues => {
+/** The token cells of a toolkit phase cover its delegate invocations only. */
+const phaseValuesOf = (r: PhaseRow) => {
   const t = tokenClassesOf(unitSamples(r.units));
 
   return {
     run: r.run,
     phase: r.phase,
-    outcome:
-      r.outcome === undefined
-        ? UNAVAILABLE_TEXT
-        : { state: "value", value: r.outcome },
+    outcome: textOf(r.outcome),
     wallMs: countCell(r.wallMs),
     invocations: r.items.length,
     input: t.input,
@@ -244,41 +272,36 @@ const phaseValuesOf = (r: PhaseRow): PhaseRowValues => {
   };
 };
 
-const timingValuesOf = (
-  round: RoundTiming,
-  run: number,
-  review: string
-): RoundTimingRowValues[] =>
+const timingValuesOf = (round: RoundTiming, run: number, review: string) =>
   timingSlotsOf(round).map((slot) => ({
     run,
     review,
     round: round.round,
     slot: slot.slot,
-    model:
-      slot.model === undefined
-        ? { state: "unavailable" }
-        : { state: "value", value: slot.model },
+    model: textOf(slot.model),
     startOffsetMs: countCell(slot.startOffsetMs),
     wallMs: countCell(slot.wallMs),
     slackMs: countCell(slot.slackMs),
     critical: slot.critical,
+    /** The critical slot of a round with an unmeasured slot: the round's true critical slot may be an unmeasured one. */
     lowerBound: slot.lowerBound,
-    unmeasured: slot.unmeasured
-      ? { state: "value", value: slot.unmeasured }
-      : NOT_APPLICABLE_TEXT,
+    unmeasured:
+      slot.unmeasured === undefined
+        ? NOT_APPLICABLE_TEXT
+        : textOf(slot.unmeasured),
   }));
 
-const workloadRowOf = (
-  round: RoundWorkload,
-  run: number,
-  review: string
-): RoundWorkloadRowValues => ({
+export type RoundTimingRow = ReturnType<typeof timingValuesOf>[number];
+
+const workloadRowOf = (round: RoundWorkload, run: number, review: string) => ({
   run,
   review,
   round: round.round,
   kind: round.kind ?? DASH,
-  callsTotal: countCell(round.calls?.total),
-  hostTokens: countCell(round.calls ? round.hostTokens : undefined),
+  callsTotal: countCell(round.calls),
+  hostTokens: countCell(
+    round.calls === undefined ? undefined : round.hostTokens
+  ),
   hostTurns: countCell(round.hostTurns),
   reviewerTurns: reviewerCountOf([round]),
 });
@@ -319,7 +342,7 @@ export const sectionsOf = (
           p.outcome,
           p.wallMs,
           run.invocations.filter((i) => i.phase === p.key),
-          units.filter((u) => u.phase === p.key)
+          units.filter((u) => u.launch?.phase === p.key)
         )
       )
     );
@@ -328,7 +351,7 @@ export const sectionsOf = (
       run.phases.some((p) => p.key === phase);
 
     const unmatched = run.invocations.filter((i) => !known(i.phase));
-    const before = units.filter((u) => !known(u.phase));
+    const before = units.filter((u) => !known(u.launch?.phase));
 
     if (before.length) {
       phaseRows.push(
@@ -339,7 +362,7 @@ export const sectionsOf = (
     if (run.phases.length !== 1 || unmatched.length || before.length) {
       phaseRows.push(
         mkRow(
-          "all phases",
+          ALL_PHASES,
           run.outcome,
           sum(run.phases.map((p) => p.wallMs)),
           run.invocations,
@@ -451,7 +474,6 @@ export const sectionsOf = (
         (n, s) => n + billedTokens(s.usage, s.platform),
         0
       ),
-      key: platform,
     });
   }
 
@@ -560,7 +582,7 @@ export const sectionsOf = (
       const costPartial = lacksUsage || units.some(hasPartialCost);
       const unmeasured = gaps.length;
 
-      const value: ReviewYieldRowValues = {
+      const value = {
         platform:
           row.kind === "native" ? `${row.platform} (native)` : row.platform,
         model: row.model,
@@ -568,11 +590,13 @@ export const sectionsOf = (
         unique: held.size,
         exclusive: exclusive.length,
         shared: held.size - exclusive.length,
-        rounds: { state: "exact", value: bucket.rounds },
+        rounds: { state: "exact" as const, value: bucket.rounds },
         raised: bucket.raised,
         accepted,
         rejected: rulingCount(held, "rejected"),
+        /** The summed wall time of the row's launches; a lower bound when a launch has no span. */
         runtimeMs: countOf(spans),
+        /** A lower bound when a native slot run has no subagent, as are `turns`, `runtimeMs` and the costs. */
         tokens: countOf(
           units.map((u) =>
             u.usage ? billedTokens(u.usage, u.platform) : undefined
@@ -583,10 +607,12 @@ export const sectionsOf = (
           units.map((u) => u.usage?.turns),
           unrecordedOf(units) + unmeasured
         ),
+        /** Why native slot runs of the row have no subagent; absent when each has one. */
         ...(unmeasured > 0 && {
           subagentGap: [...new Set(gaps)].toSorted().join(", "),
         }),
         cost: costValueOf(totalCost),
+        /** Whether `cost` and `costPerAccepted` omit a gap; set only on a priced row. */
         costPartial: totalCost.priced && costPartial,
         costPerAccepted: costPerAcceptedValueOf(accepted, totalCost),
       };
@@ -621,7 +647,7 @@ export const sectionsOf = (
     yieldEntries.flatMap((entry) => costsOf(entry.units))
   );
 
-  const yieldTotal: ReviewYieldTotalValues = {
+  const yieldTotal = {
     cost: costValueOf(reviewerCost),
     costPartial:
       reviewerCost.priced &&
@@ -643,12 +669,12 @@ export const sectionsOf = (
     ),
   };
 
-  const timing: RoundTimingRowValues[][] = [];
-  const workload: RoundWorkloadRowValues[] = [];
-  const pastCapRows: PastCapRowValues[] = [];
+  const timing: RoundTimingRow[][] = [];
+  const workload: ReturnType<typeof workloadRowOf>[] = [];
+  const pastCapRows: PastCapRow[] = [];
   const reviewKeys = new Set<string>();
 
-  const roundRows: ReviewRoundRowValues[] = [];
+  const roundRows: RoundRow[] = [];
   const roundWorkloads: (RoundWorkload | undefined)[] = [];
 
   for (const [runIndex, run] of runs.entries()) {
@@ -711,7 +737,7 @@ export const sectionsOf = (
   }
 
   const choiceLines = runs.flatMap((run, runIndex) =>
-    (run.reviewChoices ?? []).flatMap((choice): ReviewChoiceRowValues[] => {
+    (run.reviewChoices ?? []).flatMap((choice): ReviewChoiceRow[] => {
       const at = { run: runIndex + 1, review: phaseName(run, choice.phase) };
 
       return [
@@ -780,7 +806,7 @@ export const sectionsOf = (
       }),
       health: roundRows,
       phase: phaseRows.map(phaseValuesOf),
-      platform: platformRows.map((r): TokenPlatformRowValues => ({
+      platform: platformRows.map((r) => ({
         platform: r.platform,
         ...tokenClassesOf(r.samples),
         coverage:
@@ -788,15 +814,12 @@ export const sectionsOf = (
         costNotes: [...r.costNotes, ...rateNotes(r.units)],
         cost: costValueOf(sumCost(costsOf(r.units))),
       })),
-      stage: tokenRows.map((r): TokenStageRowValues => ({
+      stage: tokenRows.map((r) => ({
         stage: r.stage,
         platform: r.platform,
         role: r.role,
         model: configuredModelOf(r.model, r.configured, r.advisor),
-        effort:
-          r.effort === DASH
-            ? UNAVAILABLE_TEXT
-            : { state: "value", value: r.effort },
+        effort: textOf(r.effort === DASH ? undefined : r.effort),
         ...tokenClassesOf(r.samples),
         coverage: coverageRow(r),
         costNotes: costNotesOf(r),

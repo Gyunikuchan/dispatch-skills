@@ -12,6 +12,7 @@ import { documentKind, lintDocument } from "./claims-lint.ts";
 import { lintLine } from "./domain/document-lint.ts";
 import { reviewId } from "./domain/ids.ts";
 import { withSpecApproval } from "./domain/spec.ts";
+import type { OptionName } from "./domain/tool-actions.ts";
 import { renderFixReviewLiteBrief } from "./fix-review-lite.ts";
 import type { HandlerContext } from "./handler.ts";
 import { EDIT_FIELDS, readJsonPayload } from "./input.ts";
@@ -244,21 +245,25 @@ interface LintOutcome {
   stamped?: boolean;
 }
 
-const EDIT_FLAGS = ["edit", "json", ...EDIT_FIELDS.map(({ flag }) => flag)];
+const EDIT_FLAGS: readonly OptionName[] = [
+  "edit",
+  "json",
+  ...EDIT_FIELDS.map(({ flag }) => flag),
+];
 
 const LINT_BARRED_FLAGS = {
   claims: [...EDIT_FLAGS, "confirm", "fix", "fix-review-lite"],
   confirm: [...EDIT_FLAGS, "cycle", "fix", "fix-review-lite"],
   fix: [...EDIT_FLAGS, "cycle", "fix-review-lite"],
   artifact: ["cycle"],
-};
+} satisfies Record<string, readonly OptionName[]>;
 
 const checkLintFlags = (
   values: HandlerContext["values"],
   mode: keyof typeof LINT_BARRED_FLAGS
 ) => {
   const clash = LINT_BARRED_FLAGS[mode].find(
-    (flag) => values[flag] !== undefined && values[flag] !== false
+    (flag) => values[flag] !== undefined
   );
 
   if (clash !== undefined) {
@@ -318,7 +323,7 @@ const confirmSpec = async (
   artifactPath: string,
   quote: string
 ) => {
-  if (quote.trim() === "" || /[\r\n]/u.test(quote)) {
+  if (/[\r\n]/u.test(quote)) {
     throw confirmRefusal("needs the user's quote as one nonblank line");
   }
 
@@ -423,7 +428,7 @@ const readLintEditFields = (ctx: HandlerContext) => {
 export const lintRun = async (ctx: HandlerContext) => {
   const { manifest, session, deps } = ctx;
   const target = present(ctx.args[0], "the artifact argument");
-  const fix = ctx.values["fix"] === true;
+  const fix = ctx.values.fix === true;
 
   const kind = documentKind(target);
 
@@ -434,7 +439,7 @@ export const lintRun = async (ctx: HandlerContext) => {
       kind,
       session,
       path.resolve(target),
-      typeof ctx.values["cycle"] === "string" ? ctx.values["cycle"] : undefined
+      ctx.values.cycle
     );
 
     return {
@@ -448,11 +453,11 @@ export const lintRun = async (ctx: HandlerContext) => {
     };
   }
 
-  const quote = ctx.values["confirm"];
+  const quote = ctx.values.confirm;
 
   const mode =
     (["confirm", "fix"] as const).find(
-      (flag) => ctx.values[flag] !== undefined && ctx.values[flag] !== false
+      (flag) => ctx.values[flag] !== undefined
     ) ?? "artifact";
 
   checkLintFlags(ctx.values, mode);

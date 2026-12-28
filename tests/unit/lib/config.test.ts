@@ -8,7 +8,6 @@ import {
   parseConfig,
   parseJsonc,
   readConfig,
-  stripJsonc,
 } from "../../../skills/dispatch/scripts/lib/config.ts";
 import type { ReadFile } from "../../../skills/dispatch/scripts/lib/config.ts";
 import { isRecord } from "../../../skills/dispatch/scripts/lib/json.ts";
@@ -64,7 +63,7 @@ test("JSONC comments and trailing commas strip without touching strings", () => 
       b: [1, 2],
     }
   );
-  assert.equal(stripJsonc('"a,}"'), '"a,}"');
+  assert.equal(parseJsonc('"a,}"'), "a,}");
 });
 
 test("strict validation rejects an unknown key and a missing or empty reasoning table naming config.sample.jsonc; the shipped sample validates", () => {

@@ -29,7 +29,7 @@ const slot = (
 ): RosterSlot => ({
   slot: `${platform}[0]`,
   platform,
-  model: "good",
+  models: ["good"],
   native: mode === "native-only",
   reserve,
 });

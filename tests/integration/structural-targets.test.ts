@@ -4,7 +4,6 @@ import { test } from "node:test";
 
 import { VERB_READS, VERBS } from "../../scripts/reading-size.ts";
 import { PLATFORMS } from "../../skills/dispatch/scripts/lib/platform-registry.ts";
-import { stripGeneratedMarkers } from "../../skills/dispatch/scripts/toolkit/contracts.ts";
 import { renderDispatchRules } from "../../skills/dispatch/scripts/toolkit/dispatch-rules.ts";
 import type { DispatchRulesRole } from "../../skills/dispatch/scripts/toolkit/dispatch-rules.ts";
 import {
@@ -46,7 +45,7 @@ test("toolkit stays within the structural size limits", () => {
     .reduce((total, { text }) => total + text.split("\n").length - 1, 0);
 
   const sizes: [string, number, number][] = [
-    ["toolkit source lines", lines, 81_000],
+    ["toolkit source lines", lines, 80_500],
     ["ledger kinds", KINDS.length, 14],
     ["SKILL.md bytes", Buffer.byteLength(readSkill("SKILL.md")), 6800],
     // Every run reads `hostRules` at its start.
@@ -113,7 +112,7 @@ test("reference prose lines stay within the line byte cap", () => {
 const HELP_SECTION_CEILING = 6750;
 
 test("every help section stays within the section ceiling", () => {
-  const text = stripGeneratedMarkers(readSkill("references/toolkit.md"));
+  const text = readSkill("references/toolkit.md");
 
   const over = text
     .split(/\r?\n/u)
@@ -121,7 +120,7 @@ test("every help section stays within the section ceiling", () => {
     .flatMap((line) => {
       const heading = line.slice("### ".length);
 
-      const bytes = Buffer.byteLength(defined(helpSection(text, heading)).text);
+      const bytes = Buffer.byteLength(defined(helpSection(text, heading)));
 
       return bytes > HELP_SECTION_CEILING ? [`### ${heading}: ${bytes} B`] : [];
     });

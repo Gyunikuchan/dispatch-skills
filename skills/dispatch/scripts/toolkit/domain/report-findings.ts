@@ -1,15 +1,48 @@
-import { bySeverity } from "./diagnostics-types.ts";
-import type {
-  Category,
-  Finding,
-  FindingValues,
-  Stake,
-} from "./diagnostics-types.ts";
 import { midOf, sumCostValues } from "./report-values.ts";
+import type { CostValue } from "./report-values.ts";
+import { CATEGORIES } from "./retro-notes.ts";
+import type { Category } from "./retro-notes.ts";
 import { sum } from "./usage-math.ts";
 
-export const findingValuesOf = (f: Finding): FindingValues => ({
+/** The record a heuristic reads with no report row. */
+export type RecordKind = "toolkit refusals" | "writer launches" | "host usage";
+
+interface SourceRef {
+  run: number;
+  id: string;
+}
+
+/** `notRecorded` is a retro finding. */
+export type FindingSources =
+  | { state: "notRecorded" }
+  | {
+      state: "listed";
+      reviews: SourceRef[];
+      attempts: SourceRef[];
+      agents?: SourceRef[];
+      recordKind?: RecordKind;
+    };
+
+export type Stake = CostValue | { ms: number };
+
+/** `source` is a heuristic id (`H1`…) or `retro`. */
+export interface Finding {
+  source: string;
+  run?: number;
+  id?: string;
+  category: Category;
+  component: string;
+  rule?: string;
+  stake: Stake;
+  evidence: string;
+  impact: string;
+  proposedFix: string;
+  sources: FindingSources;
+}
+
+export const findingValuesOf = (f: Finding) => ({
   ...f,
+  /** The heuristic id, or the id of the retro note. */
   code: f.source === "retro" ? (f.id ?? f.source) : f.source,
 });
 
@@ -18,6 +51,11 @@ export interface PrintedFinding {
   stake: Stake;
   causes: [Finding, ...Finding[]];
 }
+
+const RANK = Object.keys(CATEGORIES);
+
+const bySeverity = (a: PrintedFinding, b: PrintedFinding) =>
+  RANK.indexOf(a.category) - RANK.indexOf(b.category);
 
 const stakeSumOf = (causes: readonly Finding[]): Stake => {
   const cost = sumCostValues(
@@ -68,13 +106,13 @@ export const printedFindingsOf = (
     }
   }
 
-  return bySeverity(
-    [...groups.values()].map((causes) => ({
+  return [...groups.values()]
+    .map((causes) => ({
       category: causes[0].category,
       stake: stakeSumOf(causes),
       causes,
     }))
-  )
+    .toSorted(bySeverity)
     .toSorted(byStake)
     .toSorted((a, b) => Number(isNote(b)) - Number(isNote(a)));
 };

@@ -5,6 +5,7 @@ import { test } from "node:test";
 
 import { appendRecords } from "../../../skills/dispatch/scripts/toolkit/ledger-append.ts";
 import { appendOne } from "../../helpers/append-one.ts";
+import { gitId } from "../../helpers/git-id.ts";
 import {
   defined,
   jsonObject,
@@ -130,11 +131,11 @@ test("a code round names the head range and equal heads state no change", async 
   const f = await fixture();
 
   reviewConfig(f, { code: { rounds: 6 } });
-  const state = { feature: "feature-1" };
+  const state = { feature: gitId("feature-1") };
   rangeGit(f, state, {
-    "main-id..feature-1": ["src/a.ts"],
-    "main-id..feature-2": ["src/b.ts"],
-    "feature-1..feature-2": ["src/b.ts"],
+    [`${gitId("main-id")}..${gitId("feature-1")}`]: ["src/a.ts"],
+    [`${gitId("main-id")}..${gitId("feature-2")}`]: ["src/b.ts"],
+    [`${gitId("feature-1")}..${gitId("feature-2")}`]: ["src/b.ts"],
   });
   scriptDelegate(f, () =>
     report("src/a.ts:L3", "Retries never stop", "SHOULD")
@@ -147,7 +148,7 @@ test("a code round names the head range and equal heads state no change", async 
     fix: "proposed",
     rationale: "Fixed",
   });
-  state.feature = "feature-2";
+  state.feature = gitId("feature-2");
   const launched = f.launches.length;
   const second = await f.call("code", "main..feature", "low");
   assert.equal(second.exit, 0, JSON.stringify(second.output));
@@ -163,7 +164,7 @@ test("a code round names the head range and equal heads state no change", async 
     );
 
   assert.deepEqual(roundOf(2).interRound, {
-    diff: "`git diff feature-1 feature-2`",
+    diff: `\`git diff ${gitId("feature-1")} ${gitId("feature-2")}\``,
     accepted: [{ id: "R1-F001", locus: "src/a.ts:L3" }],
   });
 
@@ -175,8 +176,9 @@ test("a code round names the head range and equal heads state no change", async 
     assert.doesNotMatch(prompt, /Changed citations|Citation check/u);
     assert.doesNotMatch(prompt, /Fixes that differ|Fix choice:/u);
     assert.ok(
-      prompt.includes(`${sinceStandard("`git diff feature-1 feature-2`")}\n`) &&
-        prompt.includes("— accepted (new)"),
+      prompt.includes(
+        `${sinceStandard(`\`git diff ${gitId("feature-1")} ${gitId("feature-2")}\``)}\n`
+      ) && prompt.includes("— accepted (new)"),
       prompt
     );
   }
@@ -652,15 +654,16 @@ const renamed = (argv: string[], old: string, now: string) =>
 test("a code round lists both paths of a rename in its range and since the previous round", async () => {
   const f = await fixture();
 
-  const state = { feature: "feature-1" };
+  const state = { feature: gitId("feature-1") };
 
   f.deps.run = (argv) => {
     let stdout = "";
 
     if (argv[1] === "rev-parse") {
-      stdout = argv.at(-1) === "feature^{commit}" ? state.feature : "main-id";
+      stdout =
+        argv.at(-1) === "feature^{commit}" ? state.feature : gitId("main-id");
     } else if (argv[1] === "diff" && argv.includes("--name-only")) {
-      stdout = argv.includes("main-id")
+      stdout = argv.includes(gitId("main-id"))
         ? renamed(argv, "src/old.ts", "src/new.ts")
         : renamed(argv, "src/new.ts", "src/newer.ts");
     }
@@ -684,7 +687,7 @@ test("a code round lists both paths of a rename in its range and since the previ
   scriptDelegate(f, () => CLEAN);
   assert.match(await scopeOf(), /changed paths: src\/old\.ts, src\/new\.ts;/u);
 
-  state.feature = "feature-2";
+  state.feature = gitId("feature-2");
   assert.match(await scopeOf(), /src\/new\.ts, src\/newer\.ts/u);
 });
 

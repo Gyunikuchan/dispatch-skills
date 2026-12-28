@@ -1,4 +1,5 @@
 import { DASH } from "./format.ts";
+import { REVIEW_KINDS, reviewStageOf } from "./ids.ts";
 
 export const STAGE_ORDER = [
   "spec",
@@ -16,6 +17,10 @@ export const STAGE_ORDER = [
 ] as const;
 
 export type HostStage = (typeof STAGE_ORDER)[number];
+
+export const REVIEW_STAGES = STAGE_ORDER.filter((stage) =>
+  REVIEW_KINDS.some((kind) => reviewStageOf(kind) === stage)
+);
 
 /** One phase for the cost of every dropped follow-up; its name is no stage, so the cost stays unattributed. */
 export const DROPPED_PHASE = {

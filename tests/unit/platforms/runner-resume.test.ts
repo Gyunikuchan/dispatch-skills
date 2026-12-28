@@ -29,11 +29,11 @@ import {
   idleReq,
   idleStop,
   makeNudgeSpec,
-  nudgeOutcome,
   ok,
   posix,
   req,
   windows,
+  rejectsEffort,
   withReport,
 } from "./helpers/runner-harness.ts";
 
@@ -46,18 +46,7 @@ const noop = () => {};
 test("Copilot retry clears only the rejected per-attempt configured effort", async () => {
   const h = harness(posix);
 
-  const spec = withReport(copilot, {
-    outcome: (out: ProcessResult, launch) =>
-      // eslint-disable-next-line typescript/strict-boolean-expressions -- test predicate intentionally checks fixture value truthiness.
-      launch.effort
-        ? {
-            status: "fail" as const,
-            cls: "config" as const,
-            detail: "effort unsupported",
-            retryWithoutEffort: true,
-          }
-        : copilot.report(out.stdout).outcome(out, launch),
-  });
+  const spec = withReport(copilot, { fault: rejectsEffort });
 
   const pending = launchDelegate(
     spec,
@@ -323,15 +312,8 @@ test("resume: capacity waits out the hint, then resumes with the continue prompt
   const h = harness(posix);
 
   const spec = withReport(makeNudgeSpec("sess1"), {
-    outcome: (out: ProcessResult) =>
-      out.stdout.includes("FINAL")
-        ? nudgeOutcome(out)
-        : {
-            status: "fail",
-            cls: "capacity",
-            detail: "at capacity",
-            retryAfterMs: 30_000,
-          },
+    fault: (out) =>
+      out.exit === 0 ? null : { cls: "capacity", retryAfterMs: 30_000 },
   });
 
   const run = launchDelegate(
@@ -677,9 +659,21 @@ test("an OpenCode run whose POSIX group is not settled fails after success, fail
   }
 });
 
-test("a stopped launch without teardown confirmation whose exit never settles ends as a timeout and starts no resume", async () => {
+test("a stopped launch without teardown confirmation whose exit never settles ends as a timeout with its own duration and starts no resume", async () => {
   const h = harness(posix);
-  const run = launchDelegate(makeNudgeSpec("sess1"), idleReq, "cli", h.ports);
+  const rows: Invocation[] = [];
+
+  const run = launchDelegate(
+    makeNudgeSpec("sess1"),
+    {
+      ...idleReq,
+      onInvocation: (row) => {
+        rows.push(row);
+      },
+    },
+    "cli",
+    h.ports
+  );
 
   await flush();
   h.clock.advance(IDLE_TIMEOUT_MS);
@@ -695,6 +689,11 @@ test("a stopped launch without teardown confirmation whose exit never settles en
     /^timeout: .*owned process tree 50 exit was not confirmed/u
   );
   assert.equal(h.launches.length, 1);
+  assert.deepEqual(
+    rows.map((row) => row.durationMs),
+    [IDLE_TIMEOUT_MS + 3 * KILL_ESCALATION_MS],
+    "the request deadline is far later"
+  );
 });
 
 test("a stopped launch without teardown confirmation that exits does not settle its POSIX group", async () => {
@@ -1089,10 +1088,7 @@ test("step-phase silence budgets stop idle launches and reset on activity", asyn
 });
 
 test("a run names the session its launch reported, else the one it resumed, whether it succeeds or fails", async () => {
-  for (const outcome of [
-    { status: "ok", text: "R" },
-    { status: "fail", cls: "quota", detail: "quota" },
-  ] as const) {
+  for (const status of ["ok", "fail"] as const) {
     for (const [reported, resume, named] of [
       ["sess-a", null, { sessionId: "sess-a" }],
       [null, "sess-b", { sessionId: "sess-b" }],
@@ -1101,16 +1097,23 @@ test("a run names the session its launch reported, else the one it resumed, whet
       const h = harness(posix);
 
       const pending = launchDelegate(
-        withReport(makeNudgeSpec(reported), { outcome: () => outcome }),
+        makeNudgeSpec(reported),
         { ...req, resume },
         "cli",
         h.ports
       );
 
       await flush();
-      h.finish(ok());
-      const done = await pending;
-      assert.deepEqual(done.outcome, { ...outcome, ...named });
+      h.finish(
+        status === "ok"
+          ? ok({ stdout: "FINAL" })
+          : ok({ exit: 1, stderrTail: "quota" })
+      );
+      const { outcome } = await pending;
+      const { sessionId } = outcome;
+
+      assert.equal(outcome.status, status);
+      assert.deepEqual(sessionId === undefined ? {} : { sessionId }, named);
     }
   }
 });

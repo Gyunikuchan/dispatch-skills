@@ -31,7 +31,7 @@ import {
 import { lineTotal } from "./delivered-diff.ts";
 import { earlierRuns } from "./diagnostics-compare.ts";
 import type { HostWindow } from "./diagnostics-host-read.ts";
-import type { HostPorts, HostReadLog } from "./diagnostics-hosts.ts";
+import type { HostPorts, HostReadLog, HostReads } from "./diagnostics-hosts.ts";
 import { readHosts, rowsInSeveralRuns } from "./diagnostics-hosts.ts";
 import {
   detachDropped,
@@ -80,7 +80,7 @@ import {
   userWaitsOf,
   workingTimeOf,
 } from "./domain/stages.ts";
-import type { Milestone, PhaseMilestone } from "./domain/stages.ts";
+import type { Milestone } from "./domain/stages.ts";
 import type { CliDeps, HandlerContext } from "./handler.ts";
 import { diagnosticsOn } from "./host-config.ts";
 import { droppedSpans, foldLedger } from "./ledger.ts";
@@ -232,38 +232,6 @@ const scopedLaunchesOf = (capture: StoredCapture): ScopedLaunch[] =>
     ...opt("stage", launchStageOf(capture, launch.role)),
   }));
 
-/** A read failure leaves the record unavailable and never gates rendering. */
-const hostsOf = (
-  session: string,
-  fold: Fold,
-  captures: readonly StoredCapture[],
-  phases: readonly PhaseMilestone[],
-  roundPhases: readonly PhaseMilestone[],
-  renders: readonly StoredCapture[],
-  followUps: ReturnType<typeof followUpsOf>,
-  stages: readonly Milestone[],
-  context: HostRenderContext
-) => {
-  const { manifest, host, deps, excludeWindows } = context;
-
-  return readHosts(session, captures, {
-    host,
-    deps,
-    startMs: Date.parse(manifest.createdAt),
-    stages,
-    followUps,
-    phases,
-    launches: {
-      sessionName: path.basename(session),
-      launches: [...captures, ...renders].flatMap(scopedLaunchesOf),
-    },
-    renderMarks: renderMarksOf(renders),
-    parentLaunches: designScopeOf(fold, context),
-    excludeWindows,
-    roundPhases,
-  });
-};
-
 const verificationOf = (
   cycles: ReturnType<typeof verificationCycles>
 ): NonNullable<RunFacts["verification"]> => {
@@ -329,9 +297,6 @@ const provenanceOf = (captures: readonly StoredCapture[]) => {
     .map(([, snapshot]) => snapshot);
 };
 
-const modelsOf = (model: string | readonly string[] | undefined) =>
-  [model ?? []].flat();
-
 const settingOf = ({ models, effort }: LaunchEntry) => ({
   models: [...models],
   ...opt("effort", effort ?? undefined),
@@ -358,8 +323,7 @@ const settingsOf = (
 
             return {
               platform,
-              models: modelsOf(target?.model),
-              ...opt("effort", target?.effort),
+              ...settingOf(target ?? { models: [], effort: null }),
             };
           })
     ),
@@ -386,7 +350,7 @@ const runSettingsOf = (
 };
 
 /** No host session is unknown or unread. */
-const allHostsRead = ({ unread, usages }: ReturnType<typeof hostsOf>) =>
+const allHostsRead = ({ unread, usages }: HostReads) =>
   unread === 0 &&
   usages.length > 0 &&
   usages.every((usage) => usage.unavailable === undefined);
@@ -395,7 +359,7 @@ const allHostsRead = ({ unread, usages }: ReturnType<typeof hostsOf>) =>
 const splitOf = (
   span: RunFacts["captureSpan"],
   stages: readonly Milestone[],
-  hosts: ReturnType<typeof hostsOf>,
+  hosts: HostReads,
   invocations: RunFacts["invocations"],
   toolkit: readonly { start: number; end: number }[]
 ): RunFacts["workingTime"] => {
@@ -438,7 +402,6 @@ const phasesOf = (
     ])
   );
 
-  const milestones: PhaseMilestone[] = [];
   const starts = new Map<string, number>();
 
   for (const capture of captures) {
@@ -469,18 +432,13 @@ const phasesOf = (
       ...opt("outcome", aggregateOutcome([previous?.outcome, result.outcome])),
       wallMs: (previous?.wallMs ?? 0) + Math.max(0, result.end - start),
     });
-
-    milestones.push({ phase: key, atMs: start });
   }
 
-  return {
-    phases: [...phases.values()].toSorted(
-      (a, b) =>
-        (starts.get(a.key) ?? Infinity) - (starts.get(b.key) ?? Infinity) ||
-        a.key.localeCompare(b.key)
-    ),
-    milestones,
-  };
+  return [...phases.values()].toSorted(
+    (a, b) =>
+      (starts.get(a.key) ?? Infinity) - (starts.get(b.key) ?? Infinity) ||
+      a.key.localeCompare(b.key)
+  );
 };
 
 const readRun = (
@@ -517,7 +475,7 @@ const readRun = (
     dropped
   );
 
-  const { phases, milestones } = phasesOf(captures, rounds, places);
+  const phases = phasesOf(captures, rounds, places);
   const windows = roundWindows(captures, places, fold.records);
   const followUps = followUpsOf(fold);
   const createdMs = Date.parse(hostContext.manifest.createdAt);
@@ -528,17 +486,24 @@ const readRun = (
 
   const captureSpan = captureSpanOf(captures);
 
-  const hosts = hostsOf(
-    session,
-    fold,
-    captures,
-    milestones,
-    roundMilestones(windows),
-    stored.filter(isRender),
-    followUps,
+  const renders = stored.filter(isRender);
+
+  // A read failure leaves the record unavailable and never gates rendering.
+  const hosts = readHosts(session, captures, {
+    host: hostContext.host,
+    deps: hostContext.deps,
+    startMs: createdMs,
     stages,
-    hostContext
-  );
+    followUps,
+    launches: {
+      sessionName: path.basename(session),
+      launches: [...captures, ...renders].flatMap(scopedLaunchesOf),
+    },
+    renderMarks: renderMarksOf(renders),
+    parentLaunches: designScopeOf(fold, hostContext),
+    excludeWindows: hostContext.excludeWindows,
+    roundPhases: roundMilestones(windows),
+  });
 
   const invocations = withNativeSpans(
     session,
@@ -687,9 +652,6 @@ const readRun = (
   return { facts, hostLog: hosts.log };
 };
 
-export const sessionFacts = (...run: Parameters<typeof readRun>) =>
-  readRun(...run).facts;
-
 const windowsOf = (runs: readonly RunRead[]) =>
   runs.flatMap(({ hostLog }) => hostLog.map(({ window }) => window));
 
@@ -719,7 +681,7 @@ const comparisonOf = (session: string, runs: readonly RunFacts[]) => {
 };
 
 /** Writes the report and its JSON from one render, which comes first so that a failed one loses nothing; the earlier JSON goes before the report changes, so it never describes another report. */
-export const writeDiagnosticsPair = (
+const writeDiagnosticsPair = (
   session: string,
   runs: readonly RunFacts[],
   pricer?: Pricer
@@ -819,7 +781,7 @@ export const writeMeasured = (
   }
 };
 
-export const optionalDiagnostics = (...run: Parameters<typeof measureRun>) =>
+const optionalDiagnostics = (...run: Parameters<typeof measureRun>) =>
   writeMeasured(run[0], measureRun(...run));
 
 const incrementRuns = (

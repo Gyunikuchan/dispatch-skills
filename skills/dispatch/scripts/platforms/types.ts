@@ -242,12 +242,30 @@ export interface StdoutUsage {
   attributed?: true;
 }
 
-/** The vendor's own fields stay behind the two functions. */
+/** What failed, in the words of one CLI; `launchOutcome` adds the shown text. */
+export interface Fault {
+  cls: FailureClass;
+  /** Goes before the shown text. */
+  cause?: string;
+  retryAfterMs?: number;
+  retryWithoutEffort?: true;
+}
+
+/** Facts only; `launchOutcome` decides from them whether the launch succeeded. The vendor's own fields stay behind the functions. */
 export interface StdoutReport {
   usage?: StdoutUsage | undefined;
   /** The launch's session id as the CLI wrote it when stdout or `ids` show that the session exists, else null; read it through `reportedSession`. */
   session: (ids: AttemptIds) => string | null;
-  outcome: (out: ProcessResult, req: LaunchRequest) => RunOutcome;
+  /** Empty when the report itself states an error. */
+  answer: string;
+  /** The text that `classifyFailure` may read, without an answer that can quote an error. */
+  diagnostics: (out: ProcessResult) => string;
+  /** The text that a failure shows; absent takes `stderrTail`. */
+  shown?: (out: ProcessResult) => string;
+  /** A failure that comes before an answer at exit 0 and before the shared words. */
+  fault?: (out: ProcessResult, req: LaunchRequest) => Fault | null;
+  /** A failure that the shared words do not name; absent or null takes `empty-output`. */
+  unnamed?: (out: ProcessResult, req: LaunchRequest) => Fault | null;
 }
 
 /** Checks and reserves what one launch needs before `deadline` (epoch ms). */
@@ -331,6 +349,8 @@ export interface ProcessPort {
       logPath?: string;
       capBytes: number;
       onActivity?: () => void;
+      /** Called once, when stdout first exceeds `capBytes`; the child still runs. */
+      onCap?: () => void;
       onLine?: (line: string, fragment?: boolean) => void;
     }
   ) => {

@@ -5,7 +5,6 @@ import {
   parseRisk,
 } from "./document-lint.ts";
 import type { LintDefect } from "./document-lint.ts";
-import { parseGlance } from "./glance.ts";
 import {
   CODE_SPAN,
   isDetailWrapper,
@@ -74,9 +73,7 @@ export const parsePlan = (source: string): PlanResult => {
   lintTaskSections(sections, out);
   lintTasks(tasks, changes, criteria, out);
 
-  const glance = parseGlance(lines);
-
-  if (glance === null) {
+  if (sectionsNamed(lines, PLAN_HEADINGS.glance).length === 0) {
     out.push(
       lint("missing-section", null, "Plan has no ## At a Glance section.")
     );
@@ -108,7 +105,6 @@ export const parsePlan = (source: string): PlanResult => {
     title: header.title,
     parent: parentPin(header),
     risk: parseRisk(header),
-    glance,
     criteria,
     tasks,
     changes,

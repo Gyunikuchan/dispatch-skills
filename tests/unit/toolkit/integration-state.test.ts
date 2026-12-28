@@ -7,12 +7,12 @@ import {
   landedDelivery,
   openFollowUp,
   openingFixes,
-  owedSyncReview,
   pendingMove,
   unlandedWrite,
   workHistory,
 } from "../../../skills/dispatch/scripts/toolkit/integration-state.ts";
 import { foldRows } from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
+import { owedSyncReview } from "../../../skills/dispatch/scripts/toolkit/lite-debt.ts";
 import { rowsOf } from "../../../skills/dispatch/scripts/toolkit/records.ts";
 import type { Fold } from "../../../skills/dispatch/scripts/toolkit/records.ts";
 import {
@@ -201,27 +201,6 @@ test("late fix fold keeps a fix unaddressed when the unaffected ruling precedes 
   ]);
 });
 
-test("late fix fold leaves a fix unaddressed after a ruling with another value and warns once", () => {
-  const { fixes, warnings } = lateFixes(
-    ledger(
-      opened(),
-      verification("proved", 1),
-      fix(A),
-      ruling(`late-fix:${A}`, "accepted"),
-      ruling(`late-fix:${A}`, "accepted")
-    )
-  );
-
-  assert.deepEqual(
-    fixes.map((row) => row.state),
-    ["unaddressed"]
-  );
-
-  assert.deepEqual(warnings.integration, [
-    `late-fix ruling accepted on late-fix:${A} is not unaffected`,
-  ]);
-});
-
 test("late fix fold keeps a fix unaddressed after a later record that does not list it", () => {
   assert.deepEqual(
     states(
@@ -343,7 +322,7 @@ test("late fix fold warns once per case and stays silent for matched entries", (
       ruling(`late-fix:${A}`, "unaffected"),
       ruling(`late-fix:${B}`, "unaffected"),
       ruling(`late-fix:${B}`, "unaffected"),
-      ruling(`late-fix:${C}`, "rejected")
+      ruling(`late-fix:${C}`, "unaffected")
     )
   );
 
@@ -352,7 +331,6 @@ test("late fix fold warns once per case and stays silent for matched entries", (
     `covers ${C} in cycle 2 matches no late fix`,
     `late-fix subject late-fix:${B} matches no late fix`,
     `late-fix subject late-fix:${C} matches no late fix`,
-    `late-fix ruling rejected on late-fix:${C} is not unaffected`,
   ]);
 });
 
@@ -711,16 +689,6 @@ test("re-check closes through unaffected rulings only for a non-empty set with n
 
   assert.equal(
     closed(withRulings(ruling(`late-fix:${B}`, "unaffected"))),
-    false
-  );
-
-  assert.equal(
-    closed(
-      withRulings(
-        ruling(`late-fix:${B}`, "unaffected"),
-        ruling(`late-fix:${C}`, "other")
-      )
-    ),
     false
   );
 

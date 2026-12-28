@@ -14,7 +14,7 @@ import {
 import { flag } from "./flags.ts";
 import {
   effectiveOpencodeSettings,
-  launchErrorClass,
+  LaunchError,
   readNativeOpencodeConfig,
   nodePreparePorts,
   STANDALONE_UPGRADE,
@@ -24,13 +24,13 @@ import {
 import type { PreparePorts } from "./opencode-runtime.ts";
 import { osDirname, osJoin } from "./os-path.ts";
 import { PROXY_KEYS } from "./process-policy.ts";
-import { classifyFailure, exitDetail, failOutcome } from "./response.ts";
+import { failOutcome } from "./response.ts";
 import type {
+  Fault,
   LaunchRequest,
   Prelaunch,
   ProbeOutput,
   ProcessResult,
-  RunOutcome,
   SpecOf,
 } from "./types.ts";
 
@@ -38,7 +38,7 @@ interface ProxyEnv {
   [name: string]: string;
 }
 
-export const PROXY_TRAP = "http://127.0.0.1:0";
+const PROXY_TRAP = "http://127.0.0.1:0";
 
 const VARIANT_UNAVAILABLE = /Variant unavailable/iu;
 const MODEL_UNAVAILABLE = /Model unavailable/iu;
@@ -161,16 +161,23 @@ const parseEvents = (raw: string) => {
     capacity,
     auth,
     counters: measurable ? counters : undefined,
-    ...(retryAfterMs !== undefined && { retryAfterMs }),
+    retryAfterMs,
   };
 };
 
-const eventFailure = (events: { capacity: boolean; auth: boolean }) => {
-  if (events.capacity) {
-    return "capacity";
+const eventFault = ({
+  capacity,
+  auth,
+  retryAfterMs,
+}: ReturnType<typeof parseEvents>): Fault | null => {
+  if (capacity) {
+    return {
+      cls: "capacity",
+      ...(retryAfterMs !== undefined && { retryAfterMs }),
+    };
   }
 
-  return events.auth ? "auth" : "empty-output";
+  return auth ? { cls: "auth" } : null;
 };
 
 /** Loopback hosts only: a LAN or remote host is not "local" for the WAN trap. */
@@ -338,51 +345,30 @@ const hasAllBindSources = (
   return true;
 };
 
-const opencodeOutcome = (
-  out: ProcessResult,
-  req: LaunchRequest,
-  events: ReturnType<typeof parseEvents>
-): RunOutcome => {
-  const diagnostics = [out.stderrTail, ...events.errors].join("\n").trim();
-
-  if (out.exit === 0 && !events.errors.length && events.text) {
+const opencodeFault = (
+  diagnostics: string,
+  { effort, model }: LaunchRequest
+): Fault | null => {
+  if (unsupportedStandaloneDiagnostic(diagnostics)) {
     return {
-      status: "ok",
-      text: events.text,
+      cls: "config",
+      cause: `${STANDALONE_UPGRADE}. Shared-service fallback is disabled`,
     };
   }
 
-  const detail = exitDetail("opencode", out.exit, diagnostics);
-
-  if (unsupportedStandaloneDiagnostic(diagnostics)) {
-    return failOutcome(
-      "config",
-      `${STANDALONE_UPGRADE}. Shared-service fallback is disabled.`
-    );
-  }
-
   // The model exists; only the configured effort variant does not, so this is a config fault, not model-not-found.
-  if (VARIANT_UNAVAILABLE.test(diagnostics) && hasText(req.effort)) {
+  if (VARIANT_UNAVAILABLE.test(diagnostics) && hasText(effort)) {
     return {
-      status: "fail",
       cls: "config",
-      detail: `effort variant "${req.effort}" unavailable for ${req.model ?? "model"}; ${detail}`,
+      cause: `effort variant "${effort}" unavailable for ${model ?? "model"}`,
       retryWithoutEffort: true,
     };
   }
 
   // The provider no longer offers the model: resuming the session cannot help, so the next configured model runs.
-  if (MODEL_UNAVAILABLE.test(diagnostics)) {
-    return failOutcome("model-not-found", detail);
-  }
-
-  const cls = classifyFailure(diagnostics) ?? eventFailure(events);
-
-  if (cls === "capacity" && events.retryAfterMs !== undefined) {
-    return { status: "fail", cls, detail, retryAfterMs: events.retryAfterMs };
-  }
-
-  return failOutcome(cls, detail);
+  return MODEL_UNAVAILABLE.test(diagnostics)
+    ? { cls: "model-not-found" }
+    : null;
 };
 
 export const opencode: SpecOf<"opencode"> = {
@@ -411,7 +397,7 @@ export const opencode: SpecOf<"opencode"> = {
       return {
         kind: "fail",
         outcome: failOutcome(
-          launchErrorClass(error) ?? "config",
+          error instanceof LaunchError ? error.cls : "config",
           String(error)
         ),
       };
@@ -481,6 +467,10 @@ export const opencode: SpecOf<"opencode"> = {
   },
   report(stdout) {
     const events = parseEvents(stdout);
+    const answer = events.errors.length > 0 ? "" : events.text;
+
+    const diagnostics = ({ stderrTail }: ProcessResult) =>
+      [stderrTail, ...events.errors].join("\n").trim();
 
     return {
       usage: events.counters && {
@@ -489,7 +479,15 @@ export const opencode: SpecOf<"opencode"> = {
         observed: true,
       },
       session: () => events.sessionId,
-      outcome: (out, req) => opencodeOutcome(out, req, events),
+      answer,
+      diagnostics,
+      shown: diagnostics,
+      // At exit 0 beside an answer, these words are only a log line.
+      fault: (out, req) =>
+        out.exit === 0 && answer !== ""
+          ? null
+          : opencodeFault(diagnostics(out), req),
+      unnamed: () => eventFault(events),
     };
   },
 };

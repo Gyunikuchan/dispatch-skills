@@ -3,19 +3,21 @@ import path from "node:path";
 
 import {
   dirtyPaths,
-  entriesBetween,
   moveTree,
   pathsEqualTo,
   strayStaged,
 } from "./caller-tree.ts";
-import type { CallerTree, TreeEntry } from "./caller-tree.ts";
+import type { CallerTree } from "./caller-tree.ts";
+import { atOrBelow } from "./domain/plan-paths.ts";
 import {
   diffPaths,
+  entriesBetween,
   gitCommonDir,
   isAncestor,
   isSparseCheckout,
   refCommit,
 } from "./git.ts";
+import type { TreeEntry } from "./git.ts";
 import type { CliDeps } from "./handler.ts";
 import type { IntegrateRow } from "./integration-state.ts";
 import type { LedgerTransaction } from "./ledger-append.ts";
@@ -53,8 +55,7 @@ export interface TreeWrite {
   entries: TreeEntry[];
 }
 
-const overlaps = (p: string, q: string) =>
-  p === q || p.startsWith(`${q}/`) || q.startsWith(`${p}/`);
+const overlaps = (p: string, q: string) => atOrBelow(p, q) || atOrBelow(q, p);
 
 export const blockedRecovery = (message: string): never =>
   refuse(
@@ -64,14 +65,16 @@ export const blockedRecovery = (message: string): never =>
     }; preserve session refs and worktrees and inspect the recovery evidence`
   );
 
-export const callerPlace = (branch: string | null) =>
-  `Caller is ${branch === null ? "detached" : `on ${branch}`}`;
-
-/** Null when the caller is on the recorded branch. */
+/** Null when the caller is on the recorded branch. `why` ends before "on branch", and `action` names the worktree command to rerun. */
 export const offBranch = (
   { branch }: { branch: string | null },
-  recorded: string
-) => (branch === recorded ? null : callerPlace(branch));
+  recorded: string,
+  why: string,
+  action: "deliver" | "drop" | "reopen" | "squash"
+) =>
+  branch === recorded
+    ? null
+    : `Caller is ${branch === null ? "detached" : `on ${branch}`}; ${why} on branch ${recorded}; ask the user to run git switch ${recorded}, then rerun worktree ${action}`;
 
 /** The commit that `ref` keeps, all zeros for none; the ref follows `source` to a descendant only, because any other move would drop the preserved copy. */
 export const retainedAt = async (

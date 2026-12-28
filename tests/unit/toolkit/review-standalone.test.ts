@@ -5,6 +5,7 @@ import { test } from "node:test";
 
 import { isRecord } from "../../../skills/dispatch/scripts/lib/json.ts";
 import { SUMMARY_MAX_BYTES } from "../../../skills/dispatch/scripts/toolkit/output.ts";
+import { gitId } from "../../helpers/git-id.ts";
 import {
   anything,
   defined,
@@ -103,12 +104,12 @@ test("standalone review targets accept spec overrides and stable Git snapshots",
   f.caller.host = "codex";
   const calls: { argv: string[]; env: NodeJS.ProcessEnv | undefined }[] = [];
 
-  let feature = "feature-id";
+  let feature = gitId("feature-id");
   let missing = false;
   let tree = "tree-one";
   let unrelated = false;
   let heads: string[] = [];
-  let head = "head-id";
+  let head = gitId("head-id");
 
   f.deps.run = (argv, options) => {
     calls.push({ argv, env: options.env });
@@ -123,7 +124,7 @@ test("standalone review targets accept spec overrides and stable Git snapshots",
       } else if (rev === "feature^{commit}") {
         stdout = feature;
       } else {
-        stdout = "main-id";
+        stdout = gitId("main-id");
       }
 
       return Promise.resolve({
@@ -136,7 +137,7 @@ test("standalone review targets accept spec overrides and stable Git snapshots",
     if (op === "merge-base") {
       return Promise.resolve({
         exit: unrelated ? 1 : 0,
-        stdout: "ancestor-id",
+        stdout: gitId("ancestor-id"),
         stderr: "no common ancestor",
       });
     }
@@ -146,7 +147,7 @@ test("standalone review targets accept spec overrides and stable Git snapshots",
     if (op === "write-tree") {
       stdout = tree;
     } else if (op === "commit-tree") {
-      stdout = `snapshot-${tree}`;
+      stdout = gitId(`snapshot-${tree}`);
     } else if (op === "diff") {
       stdout = "src.ts\0";
     } else {
@@ -250,7 +251,7 @@ test("standalone review targets accept spec overrides and stable Git snapshots",
   assert.deepEqual(commit.argv.slice(2), [
     "tree-one",
     "-p",
-    "head-id",
+    gitId("head-id"),
     "-m",
     "dispatch review snapshot",
   ]);
@@ -269,7 +270,7 @@ test("standalone review targets accept spec overrides and stable Git snapshots",
 
   assert.ok(
     calls.some(
-      (row) => row.argv[1] === "read-tree" && row.argv[2] === "head-id"
+      (row) => row.argv[1] === "read-tree" && row.argv[2] === gitId("head-id")
     )
   );
   assert.ok(
@@ -304,16 +305,16 @@ test("standalone review targets accept spec overrides and stable Git snapshots",
   );
 
   assert.deepEqual(moved.target, {
-    base: "head-id",
-    head: "snapshot-tree-three",
+    base: gitId("head-id"),
+    head: gitId("snapshot-tree-three"),
   });
   assert.equal(moved.generation, 2);
-  heads = ["fresh-head"];
-  head = "moved-head";
+  heads = [gitId("fresh-head")];
+  head = gitId("moved-head");
   const callResult4 = await call("code", "worktree");
 
   assert.equal(callResult4.output.reason, "target-moved");
-  head = "head-id";
+  head = gitId("head-id");
 
   for (const target of ["feat/x", "feat-x", "main..feature", "main"]) {
     const callResult5 = await call("code", target);
@@ -321,7 +322,7 @@ test("standalone review targets accept spec overrides and stable Git snapshots",
     assert.equal(callResult5.output.reason, "native-pending");
   }
 
-  feature = "moved-feature";
+  feature = gitId("moved-feature");
   const callResult6 = await call("code", "main..feature");
 
   assert.equal(callResult6.output.reason, "native-pending");
@@ -337,7 +338,10 @@ test("standalone review targets accept spec overrides and stable Git snapshots",
     SavedRound
   );
 
-  assert.deepEqual(range.target, { base: "main-id", head: "moved-feature" });
+  assert.deepEqual(range.target, {
+    base: gitId("main-id"),
+    head: gitId("moved-feature"),
+  });
   assert.equal(range.generation, 2);
 
   const dirs = fs
@@ -365,7 +369,7 @@ test("standalone review targets accept spec overrides and stable Git snapshots",
       path.join(f.session, ".state/reviews", rootDir, "round-1/round.json"),
       SavedRound
     ).target,
-    { base: "ancestor-id", head: "head-id" }
+    { base: gitId("ancestor-id"), head: gitId("head-id") }
   );
   const unresolved = await call("code", "T1");
   assert.equal(unresolved.output.reason, "invalid-input");
@@ -437,11 +441,11 @@ test("standalone Git reviews survive invalid or missing bound plans", async () =
     if (command === "diff") {
       stdout = "src.ts\0";
     } else if (command === "write-tree") {
-      stdout = "tree-id";
+      stdout = gitId("tree-id");
     } else if (command === "commit-tree") {
-      stdout = "snapshot-id";
+      stdout = gitId("snapshot-id");
     } else {
-      stdout = "commit-id";
+      stdout = gitId("commit-id");
     }
 
     return Promise.resolve({

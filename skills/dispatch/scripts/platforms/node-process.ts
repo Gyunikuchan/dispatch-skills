@@ -4,13 +4,7 @@ import fs from "node:fs";
 import { setTimeout as delay } from "node:timers/promises";
 
 import { nodeErrorCode } from "../lib/fs-ext.ts";
-import {
-  KILL_ESCALATION_MS,
-  TREE_KILL_HOLD_MS,
-  killChildTree,
-  signalGroup,
-  spawnTree,
-} from "./process-policy.ts";
+import { signalGroup, spawnTree } from "./process-policy.ts";
 import type { Clock, ProcessPort, ProcessResult, RunnerFs } from "./types.ts";
 
 export const nodeClock: Clock = {
@@ -138,85 +132,27 @@ export const nodeProcess: ProcessPort = {
     let written = 0;
     let truncated = false;
     let stderr = "";
-    let capTimer: ReturnType<typeof setTimeout> | undefined;
-    let gaveUp = false;
     let settled = false;
-
-    const closePipes = () => {
-      child.stdout.destroy();
-      child.stderr.destroy();
-    };
-
-    const cancelCap = () => {
-      if (capTimer) {
-        return;
-      }
-
-      const killer = killChildTree(child);
-
-      const giveUp = () => {
-        if (gaveUp || settled) {
-          return;
-        }
-
-        gaveUp = true;
-        closePipes();
-        child.kill("SIGKILL");
-      };
-
-      if (killer) {
-        // NOTE: `finish` leaves this hold in place, because the child can end by itself while the killer hangs.
-        const hold = setTimeout(() => {
-          killer.unref();
-          giveUp();
-        }, TREE_KILL_HOLD_MS);
-
-        const endHold = () => {
-          clearTimeout(hold);
-        };
-
-        killer.once("exit", endHold);
-        // A killer that failed to start emits no 'exit'.
-        killer.once("error", endHold);
-      }
-
-      capTimer = setTimeout(() => {
-        // taskkill cannot find the descendants of a parent that already died; a killer that failed to start has an exit code.
-        if (killer?.exitCode === null && killer.signalCode === null) {
-          killer.once("exit", giveUp);
-        } else {
-          giveUp();
-        }
-      }, KILL_ESCALATION_MS);
-    };
 
     child.stdout.on("data", (chunk: Buffer) => {
       io.onActivity?.();
       lines?.write(chunk);
       const room = io.capBytes - written;
 
-      if (room <= 0) {
+      if (room > 0) {
+        const piece = chunk.subarray(0, room);
+
+        if (log !== null) {
+          fs.writeSync(log, piece);
+        }
+
+        chunks.push(piece);
+        written += piece.length;
+      }
+
+      if (chunk.length > room && !truncated) {
         truncated = true;
-        cancelCap();
-
-        return;
-      }
-
-      const piece = chunk.length > room ? chunk.subarray(0, room) : chunk;
-
-      if (piece.length < chunk.length) {
-        truncated = true;
-      }
-
-      if (log !== null) {
-        fs.writeSync(log, piece);
-      }
-
-      chunks.push(piece);
-      written += piece.length;
-
-      if (truncated) {
-        cancelCap();
+        io.onCap?.();
       }
     });
     child.stderr.on("data", (chunk: Buffer) => {
@@ -233,10 +169,6 @@ export const nodeProcess: ProcessPort = {
         }
 
         settled = true;
-
-        if (capTimer !== undefined) {
-          clearTimeout(capTimer);
-        }
 
         lines?.end();
 
@@ -265,7 +197,8 @@ export const nodeProcess: ProcessPort = {
       pid: child.pid ?? -1,
       done,
       release: () => {
-        closePipes();
+        child.stdout.destroy();
+        child.stderr.destroy();
         child.unref();
       },
     };

@@ -1,19 +1,23 @@
-import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 
 import { errorMessage, toPosixPath, within } from "../lib/fs-ext.ts";
 import { writeAtomic } from "../lib/node-fs-ext.ts";
-import { statePath } from "../lib/session-paths.ts";
 import { ToolError } from "../lib/tool-error.ts";
 import { artifactHash } from "./artifacts.ts";
 import { governedText } from "./domain/document-lint.ts";
-import { isArtifactReviewKind } from "./domain/ids.ts";
 import { literalSpec } from "./domain/pathspec.ts";
 import { taskMarkdown } from "./domain/plan-views.ts";
 import { specIntent } from "./domain/spec.ts";
 import type { ReviewKind } from "./domain/types.ts";
-import { diffPaths, git, gitOk, withTempIndex, headCommit } from "./git.ts";
+import {
+  commitOf,
+  diffPaths,
+  gitOk,
+  headCommit,
+  mergeBase,
+  withSessionIndex,
+} from "./git.ts";
 import type { GitDeps } from "./git.ts";
 import type { SessionScope } from "./handler.ts";
 import {
@@ -22,9 +26,10 @@ import {
   integrationRecord,
 } from "./integration-state.ts";
 import { currentHashes, foldLedger } from "./ledger.ts";
+import { refuse } from "./output.ts";
 import { loadPlan, plannedBrief, requireBoundPlan } from "./plan-view.ts";
 import { binding } from "./records.ts";
-import type { Fold } from "./records.ts";
+import type { Fold, Hashes } from "./records.ts";
 import {
   reviewerInputPath,
   specSnapshotFile,
@@ -33,7 +38,7 @@ import {
 import type { ReviewSnapshot } from "./review-state.ts";
 import { latestFinishedLaunch } from "./writer-state.ts";
 
-export const CODE_TARGETS =
+const CODE_TARGETS =
   "code targets are integration, a bound-plan task ID, worktree, <a>..<b> or <rev>";
 
 export type CodeTarget =
@@ -63,20 +68,35 @@ export const classifyCodeTarget = (
 export const isGitTarget = (target: CodeTarget | undefined) =>
   target === "worktree" || target === "range" || target === "revision";
 
-export type Capture = ReviewSnapshot & {
-  specSource?: string;
-  source?: string;
+interface CaptureBase {
+  spec: ReviewSnapshot["spec"];
   taskSummary: string;
   cwd: string;
-  changed: string[];
-};
+}
 
-// NOTE: fix-review-lite reads the reviewed spec text from this snapshot; a failed write only leaves that text unavailable, so it never refuses the round.
+interface DocumentCapture extends CaptureBase {
+  kind: "document";
+  artifactPath: string;
+  source: string;
+  specSource: string;
+  target: string;
+}
+
+interface CodeCapture extends CaptureBase {
+  kind: "code";
+  target: { base: string; head: string };
+  changed: string[];
+  /** The bound artifacts; absent for a Git target. */
+  artifacts?: Hashes;
+}
+
+export type Capture = DocumentCapture | CodeCapture;
+
 const writeSpecSnapshot = (file: string, text: string) => {
   try {
     writeAtomic(file, text);
   } catch {
-    void 0;
+    // Only the lite brief reads this text, and it says so when the text is unavailable.
   }
 };
 
@@ -99,23 +119,21 @@ export const writeReviewerInput = (
 
 export const writeRoundSnapshots = (
   dir: string,
-  kind: ReviewKind,
-  captured: Capture
+  { source, specSource }: DocumentCapture
 ) => {
-  if (captured.source !== undefined) {
-    fs.writeFileSync(targetSnapshotFile(dir), captured.source);
-  }
-
-  if (isArtifactReviewKind(kind) && captured.specSource !== undefined) {
-    writeSpecSnapshot(specSnapshotFile(dir), captured.specSource);
-  }
+  fs.writeFileSync(targetSnapshotFile(dir), source);
+  writeSpecSnapshot(specSnapshotFile(dir), specSource);
 };
 
 /** The review spec, `named` or else bound: its real path, text and hash. No spec refuses `lint-errors`; an unreadable one refuses `invalid-input`. */
-export const resolveSpec = (named: unknown, fold: Fold, root: string) => {
+export const resolveSpec = (
+  named: string | undefined,
+  fold: Fold,
+  root: string
+) => {
   const input = named ?? binding(fold)?.spec;
 
-  if (typeof input !== "string") {
+  if (input === undefined) {
     throw new ToolError("lint-errors", "Review needs --spec or a bound spec");
   }
 
@@ -138,21 +156,16 @@ export const resolveRevision = async (
   cwd: string,
   ref: string
 ) => {
-  const result = await git(deps, cwd, [
-    "rev-parse",
-    "--verify",
-    "--end-of-options",
-    `${ref}^{commit}`,
-  ]);
+  const commit = await commitOf(deps, cwd, ref);
 
-  if (result.exit) {
+  if (commit === undefined) {
     throw new ToolError(
       "invalid-input",
       `Cannot resolve revision ${ref}; ${CODE_TARGETS}`
     );
   }
 
-  return result.stdout.trim();
+  return commit;
 };
 
 /** The session folder is left out; the temporary index leaves the repository index untouched. */
@@ -168,9 +181,7 @@ export const worktreeSnapshot = async (
   const relative = toPosixPath(path.relative(checkout, own));
   const inside = within(checkout, own);
 
-  const index = statePath(session, "tmp", `${crypto.randomUUID()}.index`);
-
-  const head = await withTempIndex(index, async (env) => {
+  const head = await withSessionIndex(session, async (env) => {
     await gitOk(deps, cwd, ["read-tree", base], env);
 
     if (!inside || relative) {
@@ -213,13 +224,13 @@ interface CaptureRequest {
   readonly requested: string;
   readonly target: CodeTarget | undefined;
   /** The `--spec` value; the bound spec serves without one. */
-  readonly spec?: unknown;
+  readonly spec?: string | undefined;
 }
 
 export const captureReviewTarget = async (
   { session, manifest, deps }: SessionScope,
   { kind, artifact, requested, target, spec: named }: CaptureRequest
-) => {
+): Promise<Capture> => {
   const current = foldLedger(session);
   const bound = binding(current);
 
@@ -237,6 +248,7 @@ export const captureReviewTarget = async (
     const source = fs.readFileSync(artifact, "utf-8");
 
     return {
+      kind: "document",
       artifactPath: fs.realpathSync.native(artifact),
       spec,
       specSource: specText,
@@ -244,7 +256,6 @@ export const captureReviewTarget = async (
       source,
       taskSummary: intent,
       cwd: manifest.repositoryRoot,
-      changed: [],
     };
   }
 
@@ -315,16 +326,13 @@ export const captureReviewTarget = async (
     } else {
       const ref = await revision(requested);
       head = await revision("HEAD");
-      const result = await git(deps, cwd, ["merge-base", ref, head]);
 
-      if (result.exit) {
-        throw new ToolError(
+      base =
+        (await mergeBase(deps, cwd, ref, head)) ??
+        refuse(
           "invalid-input",
           `Revision ${requested} has no common ancestor with HEAD`
         );
-      }
-
-      base = result.stdout.trim();
     }
 
     summary = `Changes ${base.slice(0, 12)}..${head.slice(0, 12)}`;
@@ -343,6 +351,7 @@ export const captureReviewTarget = async (
   }
 
   return {
+    kind: "code",
     ...(!isGitTarget(target) &&
       bound && {
         artifacts: {

@@ -33,8 +33,11 @@ export type SlotFile =
   | StoredFields<{ readonly slot: string; readonly state?: string }>;
 
 export interface StoredRound {
-  /** Fields of `round.json` over the defaults: the first generation of a full round with cap 2 and no roster. */
-  metadata?: StoredFields<{ readonly generation?: number }>;
+  /** Fields of `round.json` over the defaults: the first generation of a full round at medium with cap 2, no roster, and a spec and target that name nothing real. */
+  metadata?: StoredFields<{
+    readonly generation?: number;
+    readonly roster?: readonly JsonObject[];
+  }>;
   /** The rejections that a confirmation round asks about. */
   requests?: readonly object[] | undefined;
   slots?: readonly SlotFile[];
@@ -54,7 +57,10 @@ export const slotPath = (dir: string, slot: string, generation = 1) =>
   slotFile(reviewGenerationDirectory(dir, generation), slot);
 
 export const saveSlot = (dir: string, outcome: SlotFile, generation = 1) => {
-  writeJson(slotPath(dir, outcome.slot, generation), outcome);
+  writeJson(slotPath(dir, outcome.slot, generation), {
+    ...(outcome.state === "native" && { models: [] }),
+    ...outcome,
+  });
 };
 
 export const saveAttempts = (
@@ -81,14 +87,24 @@ export const saveRound = (
 ) => {
   const dir = roundDirectory(session, review, round);
 
-  const { generation, ...fields } = { generation: 1, ...metadata };
+  const { generation, roster, ...fields } = {
+    generation: 1,
+    roster: [],
+    ...metadata,
+  };
 
   writeJson(reviewRoundFile(dir), {
     round,
     generation,
     mode: "full",
     cap: 2,
-    roster: [],
+    level: "medium",
+    startSeq: 0,
+    spec: { path: "unnamed.spec.md", hash: "unnamed" },
+    ...(review.startsWith("code-")
+      ? { target: { base: "0".repeat(40), head: "1".repeat(40) } }
+      : { target: "unnamed", artifactPath: "unnamed.md" }),
+    roster: roster.map((slot) => ({ models: [], ...slot })),
     ...fields,
     ...(requests && { requests }),
   });

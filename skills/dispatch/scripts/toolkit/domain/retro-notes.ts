@@ -1,10 +1,27 @@
 import { isRecord } from "../../lib/json.ts";
 import { COMPONENTS } from "./components.ts";
 import { opt } from "./defined.ts";
-import { ITEM_ID_FORM, itemId, gatedLine } from "./diagnostics-gates.ts";
-import { CATEGORIES, DIAGNOSTIC_LIMITS } from "./diagnostics-types.ts";
-import type { Category } from "./diagnostics-types.ts";
+import {
+  FIELD_BYTES,
+  ITEM_ID_FORM,
+  itemId,
+  gatedLine,
+} from "./diagnostics-gates.ts";
 import { headingSlug, sectionOf } from "./markdown-structure.ts";
+
+/** Key order is severity order. Hosts send the keys; the report renders the labels. */
+export const CATEGORIES = {
+  correctness: "Correctness / protocol",
+  "token-economy": "Token economy",
+  speed: "Speed",
+  "review-convergence": "Review convergence",
+  "instruction-clarity": "Instruction clarity",
+  "information-access": "Information access",
+} as const;
+
+export type Category = keyof typeof CATEGORIES;
+
+export const MAX_OBSERVATIONS = 20;
 
 interface RetroObservation {
   id: string;
@@ -95,8 +112,6 @@ const categoryOf = (v: unknown) =>
 
 /** Each rejection counts once under the first rule it breaks. */
 export const retroObservations = (value: unknown) => {
-  const rejectedBy: Partial<Record<RetroRejection, number>> = {};
-
   /** `position` counts from 1. */
   const rejections: {
     position: number;
@@ -105,7 +120,7 @@ export const retroObservations = (value: unknown) => {
   }[] = [];
 
   if (!Array.isArray(value)) {
-    return { values: [], rejected: 0, rejectedBy, rejections };
+    return { values: [], rejections };
   }
 
   const items: unknown[] = value;
@@ -117,7 +132,6 @@ export const retroObservations = (value: unknown) => {
 
     const reject = (reason: RetroRejection) => {
       rejections.push({ position: index + 1, ...opt("id", id), reason });
-      rejectedBy[reason] = (rejectedBy[reason] ?? 0) + 1;
     };
 
     const component = componentOf(row["component"]);
@@ -126,7 +140,7 @@ export const retroObservations = (value: unknown) => {
     const impact = gatedLine(row["impact"]);
     const proposedFix = gatedLine(row["proposedFix"]);
 
-    if (index >= DIAGNOSTIC_LIMITS.observations) {
+    if (index >= MAX_OBSERVATIONS) {
       reject("over cap");
     } else if (id === undefined) {
       reject("invalid id");
@@ -155,13 +169,10 @@ export const retroObservations = (value: unknown) => {
     }
   }
 
-  return {
-    values,
-    rejected: rejections.length,
-    rejectedBy,
-    rejections,
-  };
+  return { values, rejections };
 };
+
+export type RetroNotes = ReturnType<typeof retroObservations>;
 
 /** `undefined` for a friction note. */
 export const groundingPhaseOf = ({ id }: { id: string }) =>
@@ -169,11 +180,11 @@ export const groundingPhaseOf = ({ id }: { id: string }) =>
 
 /** What the gate accepts for each rejection reason, for a repair message. */
 export const RETRO_FORMS: Record<RetroRejection, string> = {
-  "over cap": `at most ${DIAGNOSTIC_LIMITS.observations} notes`,
+  "over cap": `at most ${MAX_OBSERVATIONS} notes`,
   "invalid id": ITEM_ID_FORM,
   "duplicate id": "each id used once",
   "unknown component":
     "a shipped Dispatch file, relative to the skill root, such as SKILL.md",
   "unknown category": Object.keys(CATEGORIES).join(", "),
-  "invalid text": `evidence, impact and proposedFix each non-empty, at most ${DIAGNOSTIC_LIMITS.fieldBytes} bytes, with no absolute path, URL, email, UUID or secret`,
+  "invalid text": `evidence, impact and proposedFix each non-empty, at most ${FIELD_BYTES} bytes, with no absolute path, URL, email, UUID or secret`,
 };

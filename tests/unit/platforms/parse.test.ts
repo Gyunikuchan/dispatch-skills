@@ -3,13 +3,17 @@ import { test } from "node:test";
 
 import type { PlatformId } from "../../../skills/dispatch/scripts/lib/platform-registry.ts";
 import { SPECS } from "../../../skills/dispatch/scripts/platforms/index.ts";
-import { reportedSession } from "../../../skills/dispatch/scripts/platforms/response.ts";
+import {
+  launchOutcome,
+  reportedSession,
+} from "../../../skills/dispatch/scripts/platforms/response.ts";
 import { launchDelegate } from "../../../skills/dispatch/scripts/platforms/runner.ts";
 import type {
   AttemptIds,
   LaunchRequest,
   ProcessResult,
   RunOutcome,
+  StdoutReport,
 } from "../../../skills/dispatch/scripts/platforms/types.ts";
 import { immediatePorts, posix } from "./helpers/runner-harness.ts";
 
@@ -62,7 +66,11 @@ const parse = (
   id: PlatformId,
   result: ProcessResult,
   over: Partial<LaunchRequest> = {}
-) => SPECS[id].report(result.stdout).outcome(result, { ...req, ...over });
+) =>
+  launchOutcome(id, SPECS[id].report(result.stdout), result, {
+    ...req,
+    ...over,
+  });
 
 const attempt = (
   id: PlatformId,
@@ -85,6 +93,56 @@ const COPILOT_UNSUPPORTED_HOST_WARNING =
 // GitHub/Copilot CLI issue #4652 reports this v1.0.81 warning; both streams are covered because its stream is unspecified.
 const COPILOT_INVALID_EFFORT =
   "error: invalid value 'invalid' for '--reasoning-effort <level>'\n  [possible values: none, minimal, low, medium, high, xhigh, max]\n\n  tip: a similar value exists: 'minimal'\n\nFor more information, try '--help'.\n";
+
+const fault: StdoutReport["fault"] = () => ({ cls: "config", cause: "C" });
+
+const unnamed: StdoutReport["unnamed"] = () => ({
+  cls: "capacity",
+  retryAfterMs: 5,
+});
+
+test("one rule orders a report's facts into the outcome of every platform", () => {
+  const facts: StdoutReport = {
+    session: () => null,
+    answer: "R",
+    diagnostics: ({ stderrTail }) => stderrTail,
+  };
+
+  const outcomeOf = (over: Partial<StdoutReport>, result: ProcessResult) =>
+    launchOutcome("cli", { ...facts, ...over }, result, req);
+
+  assert.deepEqual(outcomeOf({ unnamed }, out("", 0, "quota")), {
+    status: "ok",
+    text: "R",
+  });
+  assert.deepEqual(outcomeOf({ fault, unnamed }, out("", 0, "quota")), {
+    status: "fail",
+    cls: "config",
+    detail: "C; cli exit 0: quota",
+  });
+  assert.deepEqual(outcomeOf({ unnamed }, out("", 1, " quota ")), {
+    status: "fail",
+    cls: "quota",
+    detail: "cli exit 1: quota",
+  });
+  assert.deepEqual(
+    outcomeOf(
+      { answer: "", shown: ({ stdout }) => stdout, unnamed },
+      out("s", null, "x")
+    ),
+    {
+      status: "fail",
+      cls: "capacity",
+      retryAfterMs: 5,
+      detail: "cli exit null: s",
+    }
+  );
+  assert.deepEqual(outcomeOf({ answer: "" }, out("", 0, "x")), {
+    status: "fail",
+    cls: "empty-output",
+    detail: "cli exit 0: x",
+  });
+});
 
 test("recorded successes yield text and session id per platform", () => {
   assert.deepEqual(

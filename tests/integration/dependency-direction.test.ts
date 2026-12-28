@@ -31,7 +31,6 @@ const POLICY_SHARED = new Set([
   `${SCRIPTS}lib/platform-registry.ts`,
   `${SCRIPTS}lib/level.ts`,
   `${SCRIPTS}lib/failure-class.ts`,
-  `${SCRIPTS}lib/quota-record.ts`,
 ]);
 
 const isPure = (layer: Layer, file: string) =>

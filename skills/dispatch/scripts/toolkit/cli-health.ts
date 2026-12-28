@@ -1,17 +1,12 @@
-import { quotaKeyTuple } from "../lib/quota-record.ts";
+import { quotaDocKey } from "../lib/quota-store.ts";
 import type {
-  DeadCliEntry,
+  DeadCliFailure,
   DeadCliKey,
   EmptyOutputKey,
-  QuotaGeneration,
   QuotaKey,
-} from "../lib/quota-record.ts";
-import type { QuotaStore } from "../lib/quota-store.ts";
-import {
-  deadCliFailures,
-  emptyOutputBreakerOpen,
-  quotaCooling,
-} from "../policy/quota.ts";
+  QuotaStore,
+} from "../lib/quota-store.ts";
+import { emptyOutputBreakerOpen, quotaCooling } from "../policy/quota.ts";
 
 const failOpen = <T>(work: () => T, fallback: T) => {
   try {
@@ -25,23 +20,18 @@ const failOpen = <T>(work: () => T, fallback: T) => {
 export const cliHealth = (store: QuotaStore) => {
   const quotas = new Map<
     string,
-    { marker: QuotaGeneration; cooling: boolean } | null
+    { generation: number; cooling: boolean } | null
   >();
 
   const quotaOf = (key: QuotaKey, now: number) => {
-    const id = quotaKeyTuple(key);
+    const id = quotaDocKey(key);
     let known = quotas.get(id);
 
     if (known === undefined) {
       known = failOpen(() => {
-        const marker = store.generation(key);
+        const { generation, failedAt } = store.quota(key);
 
-        const observations = failOpen(
-          () => store.observations(marker, now),
-          []
-        );
-
-        return { marker, cooling: quotaCooling(observations, now) };
+        return { generation, cooling: quotaCooling(failedAt, now) };
       }, null);
       quotas.set(id, known);
     }
@@ -56,46 +46,32 @@ export const cliHealth = (store: QuotaStore) => {
 
     /** Records against the generation that admitted the launch, so a reprobe during it wins. */
     quotaFailed: (key: QuotaKey, now: number) => {
-      const marker = quotaOf(key, now)?.marker;
+      const admitted = quotaOf(key, now);
 
-      if (marker !== undefined) {
-        failOpen(() => store.observe(marker, now), false);
+      if (admitted) {
+        failOpen(() => {
+          store.quotaFailed(key, admitted.generation, now);
+        }, undefined);
       }
     },
 
     emptyOutputOpen: (key: EmptyOutputKey) =>
-      emptyOutputBreakerOpen(failOpen(() => store.emptyOutputs(key), [])),
+      emptyOutputBreakerOpen(failOpen(() => store.emptyOutputStreak(key), 0)),
 
-    settleEmptyOutput: (key: EmptyOutputKey, failed: boolean, now: number) => {
-      failOpen(
-        () =>
-          store.appendEmptyOutput(
-            key,
-            failed ? "empty-output-failure" : "empty-output-reset",
-            now
-          ),
-        null
-      );
+    settleEmptyOutput: (key: EmptyOutputKey, emptyOutput: boolean) => {
+      failOpen(() => {
+        store.settleEmptyOutput(key, emptyOutput);
+      }, undefined);
     },
 
     /** Newest first. */
     deadCliFailures: (key: DeadCliKey) =>
-      deadCliFailures(failOpen(() => store.deadClis(key), [])),
+      failOpen(() => store.deadCliFailures(key), []),
 
-    settleDeadCli: (key: DeadCliKey, entry: DeadCliEntry, now: number) => {
-      failOpen(() => store.appendDeadCli(key, entry, now), null);
+    settleDeadCli: (key: DeadCliKey, failure: DeadCliFailure | null) => {
+      failOpen(() => {
+        store.settleDeadCli(key, failure);
+      }, undefined);
     },
   };
-};
-
-/** The user's explicit retry, so a store fault surfaces. */
-export const reprobeCli = (store: QuotaStore, key: QuotaKey, now: number) => {
-  store.renewGeneration(key);
-  store.appendEmptyOutput(key, "empty-output-reset", now);
-
-  for (const row of store.latestDeadClis()) {
-    if (row.platform === key.platform) {
-      store.appendDeadCli(row, { kind: "round-reset", reason: "reprobe" }, now);
-    }
-  }
 };

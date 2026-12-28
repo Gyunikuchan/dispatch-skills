@@ -2,11 +2,11 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import {
-  bandOf,
   boundModels,
   foldRows,
 } from "../../../../skills/dispatch/scripts/lib/usage/bands.ts";
 import type { UsageRow } from "../../../../skills/dispatch/scripts/toolkit/domain/host-calls.ts";
+import { defined } from "../../../helpers/guards.ts";
 
 const row = (over: Partial<UsageRow> = {}) => ({
   model: "claude-sonnet-4-5",
@@ -20,29 +20,27 @@ const row = (over: Partial<UsageRow> = {}) => ({
 });
 
 test("band fold: prompt-size edges take lower band and split fields stay out of totals", () => {
-  assert.equal(bandOf({ input: 0, output: 1 }), "le100k");
-  assert.equal(
-    bandOf({
-      input: 60_000,
-      cacheRead: 30_000,
-      cacheWrite: 10_000,
-      output: 500,
-    }),
-    "le100k"
-  );
-  assert.equal(
-    bandOf({
-      input: 60_001,
-      cacheRead: 30_000,
-      cacheWrite: 10_000,
-      output: 500,
-    }),
-    "le200k"
-  );
-  assert.equal(bandOf({ input: 200_000, output: 1 }), "le200k");
-  assert.equal(bandOf({ input: 200_001, output: 1 }), "le272k");
-  assert.equal(bandOf({ input: 272_000, output: 1 }), "le272k");
-  assert.equal(bandOf({ input: 272_001, output: 1 }), "gt272k");
+  const edges: [counters: Partial<UsageRow>, band: string][] = [
+    [{ input: 0 }, "le100k"],
+    [{ input: 60_000, cacheRead: 30_000, cacheWrite: 10_000 }, "le100k"],
+    [{ input: 60_001, cacheRead: 30_000, cacheWrite: 10_000 }, "le200k"],
+    [{ input: 200_000 }, "le200k"],
+    [{ input: 200_001 }, "le272k"],
+    [{ input: 272_000 }, "le272k"],
+    [{ input: 272_001 }, "gt272k"],
+  ];
+
+  for (const [counters, band] of edges) {
+    const { bands } = defined(
+      foldRows([row(counters)]).models["claude-sonnet-4-5#high"]
+    );
+
+    assert.deepEqual(
+      Object.keys(defined(bands)),
+      [band],
+      JSON.stringify(counters)
+    );
+  }
 
   const folded = foldRows([
     row({

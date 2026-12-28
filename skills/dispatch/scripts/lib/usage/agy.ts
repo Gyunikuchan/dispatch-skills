@@ -4,20 +4,23 @@ import { types } from "node:util";
 
 import { hasText, isCount, row } from "../json.ts";
 import { LEVELS, isLevel } from "../level.ts";
-import { storeEnv } from "../platform-registry.ts";
 import { turnWith } from "./counters.ts";
+import type { Counters } from "./counters.ts";
 import {
   MAX_DESCENDANTS,
   MAX_FILE_BYTES,
   fitsBudget,
+  isLiveChild,
+  mapCounters,
   note,
   readErrorReason,
   readRoleTranscript,
   recordTime,
   spendBudget,
+  storeRoot,
   transcriptRows,
 } from "./read.ts";
-import type { RecordTime } from "./read.ts";
+import type { FieldMap, RecordTime } from "./read.ts";
 import { readGap } from "./store.ts";
 import type {
   Generation,
@@ -57,10 +60,11 @@ const generationBlobs = (db: DatabaseSync) =>
 export const agyProfileRoot = (home: string, profile: string) =>
   path.join(home, ".gemini", profile);
 
-const agyStoreRoot = (home: string, env: StoreQuery["env"]) => {
-  const envData = env(storeEnv("agy"));
-
-  return hasText(envData) ? envData : agyProfileRoot(home, "antigravity");
+/** agy reports cache reads beside `input_tokens`, so input is uncached; it has no cache-write counter. */
+export const AGY_FIELDS: FieldMap = {
+  input: "input_tokens",
+  output: "output_tokens",
+  cacheRead: "cache_read_tokens",
 };
 
 /* oxlint-disable eslint/complexity -- Agy JSONL folding mirrors the on-disk transcript schema; refactor deferred to avoid behavior drift. */
@@ -79,9 +83,11 @@ const readAgyStore = (query: StoreQuery, fsPort: HostUsageFs): StoreRead => {
     return { ...result, unavailable: "invalid host id" };
   }
 
-  const root = hasText(query.storeDir)
-    ? query.storeDir
-    : agyStoreRoot(query.home, query.env);
+  const root = storeRoot(
+    query,
+    "agy",
+    agyProfileRoot(query.home, "antigravity")
+  );
 
   const hostTranscriptFile = transcriptPath(root, query.sessionId);
 
@@ -272,44 +278,27 @@ const readAgyStore = (query: StoreQuery, fsPort: HostUsageFs): StoreRead => {
 
       if (entry["type"] === "PLANNER_RESPONSE") {
         const stepIndex = entry["step_index"];
-        const input = entry["input_tokens"];
-        const output = entry["output_tokens"];
+        const counters = mapCounters(entry, AGY_FIELDS);
         const rawModel = entry["model"];
-        const cacheRead = entry["cache_read_tokens"];
         const rawCalls = entry["tool_calls"];
 
         const toolCalls: readonly unknown[] = Array.isArray(rawCalls)
           ? rawCalls
           : [];
 
-        if (
-          !isCount(stepIndex) ||
-          !time ||
-          !isCount(input) ||
-          !isCount(output) ||
-          (cacheRead !== undefined && !isCount(cacheRead))
-        ) {
+        if (!isCount(stepIndex) || !time || !counters) {
           note(notes, role, "unparsed lines");
           continue;
         }
 
-        const parsed: ParsedStep = {
-          step_index: stepIndex,
+        steps.push({
+          stepIndex,
           time,
-          input_tokens: input,
-          output_tokens: output,
+          counters,
           toolCalls: toolCalls.length,
-        };
-
-        if (typeof rawModel === "string" && hasText(rawModel)) {
-          parsed.model = rawModel;
-        }
-
-        if (cacheRead !== undefined) {
-          parsed.cache_read_tokens = cacheRead;
-        }
-
-        steps.push(parsed);
+          ...(typeof rawModel === "string" &&
+            hasText(rawModel) && { model: rawModel }),
+        });
 
         for (const rawCall of toolCalls) {
           const call = row(rawCall);
@@ -365,7 +354,8 @@ const readAgyStore = (query: StoreQuery, fsPort: HostUsageFs): StoreRead => {
 
     if (rows.length > 0) {
       const countedRows = rows.filter(
-        (r) => r.input !== undefined || r.output !== undefined
+        ({ counters: { input, output } }) =>
+          input !== undefined || output !== undefined
       );
 
       let stepIdx = 0;
@@ -377,9 +367,9 @@ const readAgyStore = (query: StoreQuery, fsPort: HostUsageFs): StoreRead => {
         gen?.lastStepIndex !== undefined &&
         (lastMatchedStepIndex === undefined ||
           gen.lastStepIndex >= lastMatchedStepIndex) &&
-        gen.lastStepIndex < step.step_index &&
-        gen.input === step.input_tokens &&
-        gen.output === step.output_tokens &&
+        gen.lastStepIndex < step.stepIndex &&
+        gen.counters.input === step.counters.input &&
+        gen.counters.output === step.counters.output &&
         gen.model !== null;
 
       // A step without a row, or a row without a step, skips ahead instead of dropping every later pair.
@@ -389,7 +379,7 @@ const readAgyStore = (query: StoreQuery, fsPort: HostUsageFs): StoreRead => {
 
         if (step && gen && fits(step, gen)) {
           matched.set(stepIdx, gen);
-          lastMatchedStepIndex = step.step_index;
+          lastMatchedStepIndex = step.stepIndex;
           stepIdx += 1;
           rowIdx += 1;
           continue;
@@ -421,8 +411,8 @@ const readAgyStore = (query: StoreQuery, fsPort: HostUsageFs): StoreRead => {
     const seenSteps = new Set<number>();
 
     for (const [i, step] of steps.entries()) {
-      const repeated = seenSteps.has(step.step_index);
-      seenSteps.add(step.step_index);
+      const repeated = seenSteps.has(step.stepIndex);
+      seenSteps.add(step.stepIndex);
       const generation = matched.get(i);
 
       const normalizedStep = hasText(step.model)
@@ -435,12 +425,12 @@ const readAgyStore = (query: StoreQuery, fsPort: HostUsageFs): StoreRead => {
       >;
 
       if (hasText(generation?.model)) {
+        const { reasoning } = generation.counters;
+
         modelFields = {
           model: generation.model,
           effort: generation.effort,
-          ...(generation.reasoning !== undefined && {
-            reasoning: generation.reasoning,
-          }),
+          ...(reasoning !== undefined && { reasoning }),
         };
       } else if (hasText(normalizedStep?.model)) {
         modelFields = {
@@ -461,11 +451,7 @@ const readAgyStore = (query: StoreQuery, fsPort: HostUsageFs): StoreRead => {
         depth,
         ...step.time,
         ...(repeated ? { skip: "repeat" as const } : turnWith(step.toolCalls)),
-        input: step.input_tokens,
-        output: step.output_tokens,
-        ...(step.cache_read_tokens !== undefined && {
-          cacheRead: step.cache_read_tokens,
-        }),
+        ...step.counters,
         responseActor: id,
         ...(hasText(parentActor) && { parentActor }),
       });
@@ -542,23 +528,7 @@ const readAgyStore = (query: StoreQuery, fsPort: HostUsageFs): StoreRead => {
     const eligibleThisLevel: string[] = [];
 
     for (const childId of currentQueue) {
-      const transcriptFile = transcriptPath(root, childId);
-
-      let stat: { size: number; mtimeMs: number } | null;
-
-      try {
-        stat = fsPort.stat(transcriptFile);
-      } catch {
-        note(notes, "subagent", "unreadable files");
-        continue;
-      }
-
-      if (!stat) {
-        note(notes, "subagent", "unreadable files");
-        continue;
-      }
-
-      if (stat.mtimeMs < query.startMs) {
+      if (!isLiveChild(fsPort, transcriptPath(root, childId), query, notes)) {
         continue;
       }
 
@@ -694,15 +664,12 @@ export const normalizeAgyModelEffort = (
 };
 
 // oxlint-disable-next-line eslint/complexity -- protobuf field walk has one branch per wire type; refactor deferred.
-export const decodeAgyGenMetadata = (data: Uint8Array) => {
+const decodeAgyGenMetadata = (data: Uint8Array): GenMetadata => {
   try {
     let tag19: string | null = null;
     let tag21: string | null = null;
     let lastStepIndex: number | undefined;
-    let input: number | undefined;
-    let output: number | undefined;
-    let cacheRead: number | undefined;
-    let reasoning: number | undefined;
+    const counters: Partial<Counters> = {};
 
     const cur: [number] = [0];
 
@@ -734,17 +701,10 @@ export const decodeAgyGenMetadata = (data: Uint8Array) => {
 
               if (w4 === 0) {
                 const val = readVarint(s4, c4);
+                const counter = COUNTER_TAGS.get(f4);
 
-                if (isCount(val)) {
-                  if (f4 === 2) {
-                    input = val;
-                  } else if (f4 === 3) {
-                    output = val;
-                  } else if (f4 === 5) {
-                    cacheRead = val;
-                  } else if (f4 === 9) {
-                    reasoning = val;
-                  }
+                if (counter && isCount(val)) {
+                  counters[counter] = val;
                 }
               } else {
                 skipField(w4, s4, c4);
@@ -804,69 +764,36 @@ export const decodeAgyGenMetadata = (data: Uint8Array) => {
     }
 
     const { model, effort } = normalizeAgyModelEffort(tag19, null, tag21);
-    const result: AgyTurnMetadata = { model, effort };
 
-    if (hasText(tag21)) {
-      result.hasDisplayName = true;
-    }
-
-    if (lastStepIndex !== undefined) {
-      result.lastStepIndex = lastStepIndex;
-    }
-
-    if (input !== undefined) {
-      result.input = input;
-    }
-
-    if (output !== undefined) {
-      result.output = output;
-    }
-
-    if (cacheRead !== undefined) {
-      result.cacheRead = cacheRead;
-    }
-
-    if (reasoning !== undefined) {
-      result.reasoning = reasoning;
-    }
-
-    return result;
+    return {
+      model,
+      effort,
+      ...(hasText(tag21) && { hasDisplayName: true }),
+      ...(lastStepIndex !== undefined && { lastStepIndex }),
+      counters,
+    };
   } catch {
-    return { model: null, effort: null };
+    return { model: null, effort: null, counters: {} };
   }
 };
-
-type GenMetadata = ReturnType<typeof decodeAgyGenMetadata>;
 
 const generationOf = ({
   model,
   effort,
   hasDisplayName,
-  input,
-  output,
-  cacheRead,
-  reasoning,
+  counters: { input, output, ...others },
 }: GenMetadata): Generation => ({
   model,
   ...((effort !== null || hasDisplayName === true) && { effort }),
   ...(input !== undefined &&
-    output !== undefined && {
-      counters: {
-        input,
-        output,
-        ...(cacheRead !== undefined && { cacheRead }),
-        ...(reasoning !== undefined && { reasoning }),
-      },
-    }),
+    output !== undefined && { counters: { input, output, ...others } }),
 });
 
 interface ParsedStep {
-  step_index: number;
+  stepIndex: number;
   time: RecordTime;
   model?: string;
-  input_tokens: number;
-  output_tokens: number;
-  cache_read_tokens?: number;
+  counters: Counters;
   toolCalls: number;
 }
 
@@ -874,16 +801,21 @@ export const agy: HostUsageAdapter = {
   read: readAgyStore,
 };
 
-interface AgyTurnMetadata {
+interface GenMetadata {
   model: string | null;
   effort: string | null;
   hasDisplayName?: boolean;
   lastStepIndex?: number;
-  input?: number;
-  output?: number;
-  cacheRead?: number;
-  reasoning?: number;
+  counters: Partial<Counters>;
 }
+
+/** The field numbers of the counters in the usage message. */
+const COUNTER_TAGS: ReadonlyMap<number, keyof Counters> = new Map([
+  [2, "input"],
+  [3, "output"],
+  [5, "cacheRead"],
+  [9, "reasoning"],
+]);
 
 const BACKEND_SUFFIXES = /-(?<rg1>trial|tiered|control|n)$/iu;
 const EFFORT_SUFFIX = new RegExp(`-(?<rg1>${LEVELS.join("|")})$`, "iu");

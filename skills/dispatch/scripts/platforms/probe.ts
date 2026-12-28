@@ -2,7 +2,6 @@ import { nodeErrorCode } from "../lib/fs-ext.ts";
 import { hasText } from "../lib/json.ts";
 import type { PlatformId } from "../lib/platform-registry.ts";
 import type { OsEnv } from "../lib/platform.ts";
-import { settleBounded } from "../lib/settle-bounded.ts";
 import type { Discovery } from "./discovery.ts";
 import { SPECS } from "./index.ts";
 import {
@@ -14,9 +13,7 @@ import {
 } from "./process-policy.ts";
 import type { PlatformSpec, ProbeOutput } from "./types.ts";
 
-const CONCURRENCY = 4;
 const PROBE_MS = 10_000;
-const GLOBAL_MS = 15_000;
 const STREAM_BYTES = 64 * 1024;
 
 interface ProbeTarget {
@@ -228,13 +225,11 @@ const numericVersion = (stdout: string) => {
 
 // oxlint-disable-next-line eslint/complexity -- probe outcome table enumerates every platform mode; refactor deferred to avoid behavior drift.
 const probePlatform = async (
-  target: ProbeTarget,
-  deps: ProbeDeps,
-  globalDeadline: number
+  { platform, sandboxRequired }: ProbeTarget,
+  deps: ProbeDeps
 ) => {
-  const { platform, sandboxRequired } = target;
   const { discovery, osEnv, now, cwd, exists } = deps;
-  const probeDeadline = now() + PROBE_MS;
+  const deadline = now() + PROBE_MS;
   const baseline = initialSandbox(platform, osEnv);
   let binaryFound = false;
   let version: string | null = null;
@@ -254,14 +249,13 @@ const probePlatform = async (
   });
 
   const timeout = () => row("error", baseline, "timeout");
-  const remaining = () => Math.min(probeDeadline, globalDeadline) - now();
 
   const run = async (
     binary: string,
     args: readonly string[],
     stdoutCapBytes = STREAM_BYTES
   ) => {
-    const timeoutMs = remaining();
+    const timeoutMs = deadline - now();
 
     if (timeoutMs <= 0) {
       return { exit: null, stdout: "", stderr: "", timedOut: true };
@@ -278,10 +272,6 @@ const probePlatform = async (
       };
     }
   };
-
-  if (remaining() <= 0) {
-    return timeout();
-  }
 
   let binary: string | null = null;
 
@@ -392,12 +382,8 @@ export const probePlatforms = async (
   targets: readonly ProbeTarget[],
   deps: ProbeDeps
 ) => {
-  const globalDeadline = deps.now() + GLOBAL_MS;
-
-  const probes: PlatformProbeResult[] = await settleBounded(
-    targets,
-    CONCURRENCY,
-    async (target) => await probePlatform(target, deps, globalDeadline)
+  const probes = await Promise.all(
+    targets.map(async (target) => await probePlatform(target, deps))
   );
 
   const probeSummary: ProbeSummary = {

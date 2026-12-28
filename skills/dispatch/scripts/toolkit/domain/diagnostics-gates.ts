@@ -1,15 +1,12 @@
 import { isCount, isNonBlank, isIsoDate } from "../../lib/json.ts";
 import { validSessionId } from "../../lib/session-id.ts";
-import { MAX_RESPONSE_AGENTS } from "../../lib/usage/folds.ts";
-import { HOST_ROLES } from "../../lib/usage/store.ts";
+import { isActorId } from "../../lib/usage/folds.ts";
+import { hostRoleOf, STORED_DELEGATE_ID } from "./agent-ids.ts";
 import {
-  DELEGATE_AGENT,
-  isActorAgent,
   REVIEW_KEY,
   YIELD_ISSUE_KEY,
   SUBJECT_ID,
 } from "./diagnostic-events.ts";
-import { DIAGNOSTIC_LIMITS } from "./diagnostics-types.ts";
 import type { Gate } from "./gate.ts";
 
 // Host text may name dispatch files and slash commands, never machine, network, or identity locators.
@@ -84,24 +81,15 @@ const match =
 export const hostId: Gate<string> = (v) =>
   typeof v === "string" ? (validSessionId(v) ?? undefined) : undefined;
 
-const RESPONSE_AGENT = /^(?<role>[a-z]+)-(?<serial>[1-9]\d*)$/u;
-
-// Producer: `host-usage.ts` numbers agents `<role>-<serial>` up to `MAX_RESPONSE_AGENTS`.
-export const responseAgent: Gate<string> = (v) => {
-  const text = typeof v === "string" ? v : "";
-  const { role, serial } = RESPONSE_AGENT.exec(text)?.groups ?? {};
-
-  return HOST_ROLES.some((r) => r === role) &&
-    Number(serial) <= MAX_RESPONSE_AGENTS &&
-    locatorFree(text)
-    ? text
+export const responseAgent: Gate<string> = (v) =>
+  typeof v === "string" && hostRoleOf(v) !== undefined && locatorFree(v)
+    ? v
     : undefined;
-};
 
 export const actorAgent: Gate<string> = (v) =>
-  typeof v === "string" && isActorAgent(v) && locatorFree(v) ? v : undefined;
+  typeof v === "string" && isActorId(v) && locatorFree(v) ? v : undefined;
 
-export const delegateAgent = match(DELEGATE_AGENT);
+export const delegateAgent = match(STORED_DELEGATE_ID);
 export const subjectId = match(SUBJECT_ID);
 export const reviewId = match(REVIEW_KEY);
 export const itemId = match(/^[A-Za-z0-9_-]{1,48}$/u);
@@ -188,9 +176,9 @@ export const isoInstant: Gate<string> = (v) => {
     : undefined;
 };
 
+export const FIELD_BYTES = 512;
+
 export const gatedLine = (v: unknown) =>
-  isNonBlank(v) &&
-  Buffer.byteLength(v) <= DIAGNOSTIC_LIMITS.fieldBytes &&
-  locatorFree(v)
+  isNonBlank(v) && Buffer.byteLength(v) <= FIELD_BYTES && locatorFree(v)
     ? v.replaceAll(/\s+/gu, " ").trim()
     : undefined;

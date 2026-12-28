@@ -1,12 +1,13 @@
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
+import { isDeepStrictEqual } from "node:util";
 
 import { errorMessage, nodeErrorCode } from "../lib/fs-ext.ts";
 import { isRecord } from "../lib/json.ts";
 import { writeJsonAtomic } from "../lib/node-fs-ext.ts";
 import { readFanoutState } from "./fanout/store.ts";
-import { diffPaths, git, splitPaths } from "./git.ts";
+import { diffPaths, gitRaw, headCommit, splitPaths } from "./git.ts";
 import type { GitDeps } from "./git.ts";
 import { foldLedger } from "./ledger.ts";
 import type { CodeTarget } from "./review-capture.ts";
@@ -17,11 +18,17 @@ import type {
   RepositoryComparison,
 } from "./review-state.ts";
 import { sessionScope } from "./session-scope.ts";
-import type { SessionScope } from "./session-scope.ts";
 import { readStored } from "./stored-file.ts";
 import { latestFinishedLaunch } from "./writer-state.ts";
 
-type CheckoutEntryMap = Record<string, string>;
+interface CheckoutEntry {
+  /** The porcelain v2 status record; empty for a path that only an index flag names. */
+  status: string;
+  exec: string;
+  fingerprint: string;
+}
+
+type CheckoutEntryMap = Record<string, CheckoutEntry>;
 
 interface CheckoutState {
   cwd: string;
@@ -39,16 +46,6 @@ type BaselineRead =
   | RepositoryCheckState
   | { state: "absent" };
 
-interface Fingerprint {
-  exec: string;
-  fingerprint: string;
-}
-
-interface StoredEntry {
-  raw: string;
-  fingerprint: string;
-}
-
 export interface CheckoutCheck {
   deps: GitDeps;
   session: string;
@@ -56,12 +53,18 @@ export interface CheckoutCheck {
   dirs: readonly string[];
 }
 
+const isCheckoutEntry = (value: unknown): value is CheckoutEntry =>
+  isRecord(value) &&
+  typeof value["status"] === "string" &&
+  typeof value["exec"] === "string" &&
+  typeof value["fingerprint"] === "string";
+
 const isCheckoutState = (value: unknown): value is CheckoutState =>
   isRecord(value) &&
   typeof value["cwd"] === "string" &&
   typeof value["head"] === "string" &&
   isRecord(value["entries"]) &&
-  Object.values(value["entries"]).every((entry) => typeof entry === "string");
+  Object.values(value["entries"]).every(isCheckoutEntry);
 
 const isCheckState = (value: unknown): value is RepositoryCheckState =>
   isRecord(value) &&
@@ -99,7 +102,6 @@ const hashFileContents = (full: string) => {
     try {
       fs.closeSync(fd);
     } catch {
-      void 0;
       /* the content hash already settled; a close failure carries no fingerprint */
     }
   }
@@ -108,7 +110,10 @@ const hashFileContents = (full: string) => {
 };
 
 // Git's status record alone misses a second edit of a dirty path and the executable bit of an untracked or index-flagged file.
-const fingerprintFor = (cwd: string, rel: string): Fingerprint => {
+const fingerprintFor = (
+  cwd: string,
+  rel: string
+): Omit<CheckoutEntry, "status"> => {
   const full = path.join(cwd, ...rel.split("/"));
   let stat: fs.Stats;
 
@@ -190,20 +195,15 @@ const parseFlagged = (raw: string) =>
     .filter((entry) => /^[a-zS] /u.test(entry))
     .map((entry) => entry.slice(2));
 
-const isGitlinkDirty = (statusRaw: string, fingerprint: string) => {
-  if (fingerprint !== "directory") {
+const isGitlinkDirty = ({ status, fingerprint }: CheckoutEntry) => {
+  if (fingerprint !== "directory" || !status.startsWith("1 ")) {
     return false;
   }
 
-  if (!statusRaw.startsWith("1 ")) {
-    return false;
-  }
-
-  const parts = statusRaw.split(" ");
   // Porcelain v2 marks a submodule `S<c><m><u>`; only `M` (modified) and `U` (untracked) mean a dirty worktree.
-  const subm = parts[2] ?? "";
+  const submodule = status.split(" ")[2] ?? "";
 
-  return subm.includes("M") || subm.includes("U");
+  return submodule.includes("M") || submodule.includes("U");
 };
 
 const captureCheckouts = async (
@@ -218,23 +218,11 @@ const captureCheckouts = async (
       throw new Error(`Absent checkout ${cwd}`);
     }
 
-    // oxlint-disable-next-line eslint/no-await-in-loop -- iterations share mutable orchestration state and control flow; sequential execution is by design.
-    const headResult = await git(deps, cwd, [
-      "rev-parse",
-      "--verify",
-      "--end-of-options",
-      "HEAD^{commit}",
-    ]);
+    // oxlint-disable-next-line eslint/no-await-in-loop -- one Git process at a time.
+    const head = await headCommit(deps, cwd);
 
-    if (headResult.exit) {
-      throw new Error(`Cannot resolve HEAD in ${cwd}`);
-    }
-
-    const head = headResult.stdout.trim();
-
-    // oxlint-disable-next-line eslint/no-await-in-loop -- iterations share mutable orchestration state and control flow; sequential execution is by design.
-    const statusResult = await git(deps, cwd, [
-      "--no-optional-locks",
+    // oxlint-disable-next-line eslint/no-await-in-loop -- one Git process at a time.
+    const status = await gitRaw(deps, cwd, [
       "status",
       "--porcelain=v2",
       "-z",
@@ -243,19 +231,11 @@ const captureCheckouts = async (
       "--ignore-submodules=none",
     ]);
 
-    if (statusResult.exit) {
-      throw new Error(`Cannot capture status in ${cwd}`);
-    }
+    // oxlint-disable-next-line eslint/no-await-in-loop -- one Git process at a time.
+    const listed = await gitRaw(deps, cwd, ["ls-files", "-v", "-z"]);
 
-    // oxlint-disable-next-line eslint/no-await-in-loop -- iterations share mutable orchestration state and control flow; sequential execution is by design.
-    const flaggedResult = await git(deps, cwd, ["ls-files", "-v", "-z"]);
-
-    if (flaggedResult.exit) {
-      throw new Error(`Cannot list index flags in ${cwd}`);
-    }
-
-    const statusMap = parseStatus(statusResult.stdout);
-    const flagged = parseFlagged(flaggedResult.stdout);
+    const statusMap = parseStatus(status);
+    const flagged = parseFlagged(listed);
     const scope = sessionScope(cwd, session);
     const names = new Set([...statusMap.keys(), ...flagged]);
     // A repository path may be named `__proto__`.
@@ -267,9 +247,10 @@ const captureCheckouts = async (
         continue;
       }
 
-      const statusRaw = statusMap.get(name) ?? "";
-      const { exec, fingerprint } = fingerprintFor(path.resolve(cwd), name);
-      entries[name] = `${statusRaw} ${exec} ${fingerprint}`;
+      entries[name] = {
+        status: statusMap.get(name) ?? "",
+        ...fingerprintFor(path.resolve(cwd), name),
+      };
     }
 
     checkouts.push({ cwd: path.resolve(cwd), head, entries });
@@ -278,44 +259,15 @@ const captureCheckouts = async (
   return { checkouts };
 };
 
-const diffEntries = (
-  baseline: CheckoutEntryMap,
-  current: CheckoutEntryMap,
-  scope: SessionScope
-) => {
-  const changed: string[] = [];
+// A repository path may be named `__proto__`, which every plain object inherits.
+const entryOf = (entries: CheckoutEntryMap, name: string) =>
+  Object.hasOwn(entries, name) ? entries[name] : undefined;
 
-  for (const name of new Set([
-    ...Object.keys(baseline),
-    ...Object.keys(current),
-  ])) {
-    // A repository path may be named `__proto__`, which every plain object inherits.
-    const left = Object.hasOwn(baseline, name) ? baseline[name] : undefined;
-    const right = Object.hasOwn(current, name) ? current[name] : undefined;
-
-    // A stored baseline can hold session paths that its capture did not exclude.
-    if (left !== right && !scope.inSessions(name)) {
-      changed.push(name);
-    }
-  }
-
-  return changed.toSorted();
-};
-
-// A stored entry ends with ` <exec> <fingerprint>`. A symlink target with spaces splits wrongly, but only a dirty submodule reads the parts.
-const splitStored = (stored: string | undefined): StoredEntry => {
-  if (stored === undefined) {
-    return { raw: "", fingerprint: "" };
-  }
-
-  const last = stored.lastIndexOf(" ");
-  const fingerprint = last === -1 ? "" : stored.slice(last + 1);
-  const rest = last === -1 ? "" : stored.slice(0, last);
-  const second = rest.lastIndexOf(" ");
-  const raw = second === -1 ? "" : rest.slice(0, second);
-
-  return { raw, fingerprint };
-};
+const diffEntries = (baseline: CheckoutEntryMap, current: CheckoutEntryMap) =>
+  [...new Set([...Object.keys(baseline), ...Object.keys(current)])].filter(
+    (name) =>
+      !isDeepStrictEqual(entryOf(baseline, name), entryOf(current, name))
+  );
 
 const compareCheckouts = async (
   deps: GitDeps,
@@ -340,17 +292,18 @@ const compareCheckouts = async (
     }
 
     const paths = new Set<string>();
-    const scope = sessionScope(key, session);
 
     if (prev.head !== next.head) {
       let moved: string[];
 
       try {
-        // oxlint-disable-next-line eslint/no-await-in-loop -- iterations share mutable orchestration state and control flow; sequential execution is by design.
+        // oxlint-disable-next-line eslint/no-await-in-loop -- one Git process at a time.
         moved = await diffPaths(deps, key, { from: prev.head, to: next.head });
       } catch {
         return { repositoryCheck: UNAVAILABLE(`Cannot compare ${key}`) };
       }
+
+      const scope = sessionScope(key, session);
 
       for (const name of moved) {
         if (!scope.inSessions(name)) {
@@ -360,25 +313,17 @@ const compareCheckouts = async (
     }
 
     // A submodule that is dirty in both snapshots has the same record in both, so an edit between them cannot be seen.
-    for (const name of Object.keys(prev.entries)) {
-      if (!Object.hasOwn(next.entries, name)) {
-        continue;
-      }
+    for (const [name, entry] of Object.entries(prev.entries)) {
+      const after = entryOf(next.entries, name);
 
-      const prevParts = splitStored(prev.entries[name]);
-      const nextParts = splitStored(next.entries[name]);
-
-      if (
-        isGitlinkDirty(prevParts.raw, prevParts.fingerprint) &&
-        isGitlinkDirty(nextParts.raw, nextParts.fingerprint)
-      ) {
+      if (after && isGitlinkDirty(entry) && isGitlinkDirty(after)) {
         return {
           repositoryCheck: UNAVAILABLE(`Dirty submodule re-edited in ${key}`),
         };
       }
     }
 
-    for (const name of diffEntries(prev.entries, next.entries, scope)) {
+    for (const name of diffEntries(prev.entries, next.entries)) {
       paths.add(name);
     }
 
@@ -546,7 +491,6 @@ export const carryCheckoutBaseline = (
     try {
       carry(UNAVAILABLE(`baseline carry-over failed: ${errorMessage(error)}`));
     } catch {
-      void 0;
       /* the start still publishes the generation */
     }
   }

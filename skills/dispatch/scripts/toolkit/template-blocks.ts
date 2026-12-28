@@ -19,41 +19,60 @@ const assertNoRelativeLink = (label: string, text: string) => {
   }
 };
 
-const selectBlock = (text: string, marker: string, keep: boolean) =>
-  keep
-    ? text.replaceAll(
-        new RegExp(`<!--\\s*/?${marker}\\s*-->\\r?\\n?`, "gu"),
-        ""
-      )
-    : text.replaceAll(
-        new RegExp(
-          `<!--\\s*${marker}\\s*-->[\\s\\S]*?<!--\\s*/${marker}\\s*-->\\r?\\n?`,
-          "gu"
-        ),
-        ""
-      );
+const MARKER = String.raw`<!-- (?<name>[\w-]+(?:: \w+)?) -->`;
 
-/** `marker` is a regex fragment; blocks apply in list order. */
-type Block = readonly [marker: string, keep: boolean];
+const BLOCK = new RegExp(
+  String.raw`${MARKER}(?:\r?\n)?(?<body>[\s\S]*?)<!-- \/\k<name> -->(?:\r?\n)?`,
+  "gu"
+);
 
-/** A `{{token}}` or a link inside a value is quoted text and stays. */
+const SLOT = /\{\{(?<name>\w+)\}\}/gu;
+
+const namesOf = (text: string, form: RegExp) =>
+  new Set(
+    [...text.matchAll(form)].map((match) => match.groups?.["name"] ?? "")
+  );
+
+const keptText = (text: string, keeps: (name: string) => boolean): string =>
+  text.replaceAll(BLOCK, (_, name: string, body: string) =>
+    keeps(name) ? keptText(body, keeps) : ""
+  );
+
+/** A marked block stays when the slot of its name is filled, else when `blocks` says so. A `{{token}}` or a link inside a value is quoted text and stays. */
 export const renderTemplate = (
   label: string,
   text: string,
   {
-    blocks = [],
     slots,
-  }: { blocks?: readonly Block[]; slots: Record<string, string> }
+    blocks = {},
+  }: { slots: Record<string, string>; blocks?: Record<string, boolean> }
 ) => {
-  let selected = text;
+  const slotNames = namesOf(text, SLOT);
+  const blockNames = namesOf(text, new RegExp(MARKER, "gu"));
 
-  for (const [marker, keep] of blocks) {
-    selected = selectBlock(selected, marker, keep);
+  const faults = [
+    ...[...blockNames].flatMap((name) =>
+      Object.hasOwn({ ...slots, ...blocks }, name)
+        ? []
+        : [`the template block ${name} has no condition`]
+    ),
+    ...Object.keys(blocks)
+      .filter((name) => !blockNames.has(name))
+      .map((name) => `the template has no block ${name}`),
+    ...Object.keys(slots)
+      .filter((name) => !slotNames.has(name))
+      .map((name) => `the template has no slot ${name}`),
+  ];
+
+  if (faults.length > 0) {
+    throw new Error(`The ${label} brief: ${faults.join("; ")}`);
   }
 
-  assertNoRelativeLink(label, selected);
+  const kept = keptText(text, (name) => blocks[name] ?? slots[name] !== "");
 
-  return selected.replaceAll(/\{\{(?<name>\w+)\}\}/gu, (_, name: string) => {
+  assertNoRelativeLink(label, kept);
+
+  return kept.replaceAll(SLOT, (_, name: string) => {
     if (!Object.hasOwn(slots, name)) {
       throw new Error(`Unknown ${label} brief slot ${name}`);
     }

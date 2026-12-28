@@ -10,7 +10,6 @@ import { coverageDecision, isQuotedByUser, rowsOf } from "./records.ts";
 import type { Fold } from "./records.ts";
 import { roundApplies } from "./review-binding.ts";
 import {
-  isBoundRound,
   isWholeTargetRound,
   reviewDirectory,
   reviewGenerationDirectory,
@@ -63,7 +62,7 @@ const coverageRounds = (session: string, fold: Fold, review: string) => {
       continue;
     }
 
-    if (round.state !== "ok" || !isBoundRound(round.value)) {
+    if (round.state !== "ok") {
       return unreadable(round.file);
     }
 

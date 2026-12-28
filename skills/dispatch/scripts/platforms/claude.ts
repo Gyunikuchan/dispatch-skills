@@ -4,31 +4,19 @@ import { hasText, isCount, isRecord, parseJson, row } from "../lib/json.ts";
 import type { JsonObject, JsonValue } from "../lib/json.ts";
 import type { OsEnv } from "../lib/platform.ts";
 import { validSessionId } from "../lib/session-id.ts";
-import { boundModels } from "../lib/usage/bands.ts";
 import {
   claudeCacheSplit,
   claudeCounters,
   ownCacheSplit,
 } from "../lib/usage/claude.ts";
 import { addCounters, pickCounters } from "../lib/usage/counters.ts";
-import { MAX_ACTUAL_MODELS } from "../lib/usage/launch-usage.ts";
 import type { MeasuredUsage } from "../lib/usage/launch-usage.ts";
 import { cacheSplit, mapCounters } from "../lib/usage/read.ts";
 import type { FieldMap } from "../lib/usage/read.ts";
 import { flag, sessionFlags } from "./flags.ts";
 import { inEditorExtensions, osJoin } from "./os-path.ts";
-import {
-  classifyFailure,
-  exitDetail,
-  failOutcome,
-  isSandboxUnsupported,
-} from "./response.ts";
-import type {
-  ProcessResult,
-  RunOutcome,
-  SpecOf,
-  StdoutUsage,
-} from "./types.ts";
+import { classifyFailure, isSandboxUnsupported } from "./response.ts";
+import type { Fault, ProcessResult, SpecOf, StdoutUsage } from "./types.ts";
 
 const SANDBOX_SETTINGS = JSON.stringify({ sandbox: { enabled: true } });
 
@@ -142,18 +130,15 @@ const sessionUsage = (
     output: 0,
     cacheRead: 0,
     cacheWrite: 0,
-    actualModels: names.slice(0, MAX_ACTUAL_MODELS),
+    actualModels: names,
+    models: Object.fromEntries(
+      parts.map(({ name, part }) => [name, pickCounters(part)])
+    ),
   };
 
   for (const { part } of parts) {
     addCounters(total, part);
   }
-
-  total.models = boundModels(
-    Object.fromEntries(
-      parts.map(({ name, part }) => [name, pickCounters(part)])
-    )
-  );
 
   return Object.values(total).some((v) => typeof v === "number" && !isCount(v))
     ? undefined
@@ -223,68 +208,49 @@ const parseEnvelope = (stdout: string) => {
   };
 };
 
-const earlyClaudeFailure = (diagnostics: string) =>
-  isSandboxUnsupported(diagnostics, SANDBOX_FLAGS, OPTION_REJECTED)
-    ? "sandbox-unsupported"
-    : null;
+type Envelope = ReturnType<typeof parseEnvelope>;
 
-const claudeSuccess = (
-  out: ProcessResult,
-  envelope: ReturnType<typeof parseEnvelope>
-): RunOutcome => {
-  const early =
-    classifyFailure(out.stderrTail) ??
-    earlyClaudeFailure(out.stderrTail.replaceAll(ADVISORY, ""));
+const claudeFailed = (out: ProcessResult, envelope: Envelope) =>
+  out.exit !== 0 || envelope?.isError === true;
 
-  if (early !== null) {
-    return failOutcome(early, `claude: ${out.stderrTail.trim().slice(0, 300)}`);
+const claudeDiagnostics = (out: ProcessResult, envelope: Envelope) =>
+  claudeFailed(out, envelope)
+    ? `${out.stderrTail}\n${out.stdout}`
+    : out.stderrTail;
+
+const claudeFault = (out: ProcessResult, envelope: Envelope): Fault | null => {
+  const failed = claudeFailed(out, envelope);
+  const diagnostics = claudeDiagnostics(out, envelope);
+  const cls = failed ? null : classifyFailure(diagnostics);
+
+  if (cls !== null) {
+    return { cls };
   }
 
-  const text = envelope ? envelope.text : out.stdout.trim();
-
-  if (text === "") {
-    return failOutcome("empty-output", "claude exited 0 with no response text");
+  if (
+    isSandboxUnsupported(
+      out.stderrTail.replaceAll(ADVISORY, ""),
+      SANDBOX_FLAGS,
+      failed ? undefined : OPTION_REJECTED
+    )
+  ) {
+    return { cls: "sandbox-unsupported" };
   }
 
-  return {
-    status: "ok",
-    text,
-  };
-};
-
-const claudeOutcome = (
-  out: ProcessResult,
-  envelope: ReturnType<typeof parseEnvelope>
-): RunOutcome => {
-  const diagnostics = out.stderrTail.replaceAll(ADVISORY, "");
-  const both = `${out.stderrTail}\n${out.stdout}`;
-
-  if (out.exit === 0 && envelope?.isError !== true) {
-    return claudeSuccess(out, envelope);
-  }
-
-  const detail = exitDetail(
-    "claude",
-    out.exit,
-    hasText(envelope?.text) ? envelope.text : out.stderrTail
-  );
-
-  if (isSandboxUnsupported(diagnostics, SANDBOX_FLAGS)) {
-    return failOutcome("sandbox-unsupported", detail);
+  if (!failed) {
+    return null;
   }
 
   if (
     envelope?.code === "claude_code_version_too_old" ||
-    CLI_OUTDATED.test(both)
+    CLI_OUTDATED.test(diagnostics)
   ) {
-    return failOutcome("cli-outdated", detail);
+    return { cls: "cli-outdated" };
   }
 
-  if (envelope?.status === 404 || MODEL_NOT_FOUND.test(both)) {
-    return failOutcome("model-not-found", detail);
-  }
-
-  return failOutcome(classifyFailure(both) ?? "empty-output", detail);
+  return envelope?.status === 404 || MODEL_NOT_FOUND.test(diagnostics)
+    ? { cls: "model-not-found" }
+    : null;
 };
 
 export const claude: SpecOf<"claude"> = {
@@ -323,7 +289,6 @@ export const claude: SpecOf<"claude"> = {
   },
   modeCascadeOn: [],
 
-  // `--output-format json` prints one envelope at exit.
   silentUntilExit: true,
 
   // NOTE: claude never idle-stops, so a stopped launch resumes the preset session id.
@@ -354,7 +319,14 @@ export const claude: SpecOf<"claude"> = {
       session: (ids) =>
         validSessionId(envelope?.sessionId) ??
         (ids.stoppedEarly === true ? (ids.sessionPreset ?? null) : null),
-      outcome: (out) => claudeOutcome(out, envelope),
+      answer:
+        envelope?.isError === true ? "" : (envelope?.text ?? stdout.trim()),
+      diagnostics: (out) => claudeDiagnostics(out, envelope),
+      shown: (out) =>
+        claudeFailed(out, envelope) && hasText(envelope?.text)
+          ? envelope.text
+          : out.stderrTail,
+      fault: (out) => claudeFault(out, envelope),
     };
   },
 };

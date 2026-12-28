@@ -6,10 +6,8 @@ import type {
   RunFacts,
 } from "../../skills/dispatch/scripts/toolkit/domain/diagnostics-facts.ts";
 import { heuristics } from "../../skills/dispatch/scripts/toolkit/domain/diagnostics-heuristics.ts";
-import type {
-  CATEGORIES,
-  Finding,
-} from "../../skills/dispatch/scripts/toolkit/domain/diagnostics-types.ts";
+import type { Finding } from "../../skills/dispatch/scripts/toolkit/domain/report-findings.ts";
+import type { Category } from "../../skills/dispatch/scripts/toolkit/domain/retro-notes.ts";
 
 export const EMPTY_RUN: RunFacts = {
   phases: [],
@@ -62,7 +60,6 @@ export const reviewRow = (
   duplicate: 0,
   deferred: 0,
   open: 0,
-  recurring: 0,
   raised: { MUST: 0, SHOULD: row.accepted + row.rejected, CONSIDER: 0 },
   ...row,
 });
@@ -98,6 +95,7 @@ export const unpricedFindings = (run: RunFacts) =>
     total: { priced: false, reasons: new Set() },
     groups: [],
     agents: [],
+    nameOf: (id) => id,
   });
 
 export const only = (findings: readonly Finding[], source: string) =>
@@ -105,7 +103,7 @@ export const only = (findings: readonly Finding[], source: string) =>
 
 export const assertStructure = (
   found: Finding | undefined,
-  category: keyof typeof CATEGORIES
+  category: Category
 ) => {
   assert.ok(found, "finding expected");
   assert.equal(found.category, category);

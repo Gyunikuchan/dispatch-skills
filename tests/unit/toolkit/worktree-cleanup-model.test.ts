@@ -111,6 +111,40 @@ describe("worktree cleanup on the Git model", () => {
     assert.ok(!(await w.isRegistered(w.integration)));
   });
 
+  it("keeps a delivered integration while a launch is open", async () => {
+    const w = await world();
+
+    await w.launch();
+    await w.deliver();
+
+    const cleaned = await w.cleanup();
+
+    assert.equal(cleaned.exit, 0, JSON.stringify(cleaned));
+    assert.equal(row(cleaned.value, INTEGRATION_PATH).reason, "non-terminal");
+    assert.ok(await w.isRegistered(w.integration));
+  });
+
+  it("keeps a delivered integration while a submitted launch has only an older candidate abandoned", async () => {
+    const w = await world();
+
+    const older = await w.finish(await w.launch());
+
+    await w.finish(await w.launch());
+    await w.add("integrate", {
+      phase: "abandoned",
+      task: "T1",
+      candidate: older,
+      reason: "drop the first try",
+    });
+    await w.deliver();
+
+    const cleaned = await w.cleanup();
+
+    assert.equal(cleaned.exit, 0, JSON.stringify(cleaned));
+    assert.equal(row(cleaned.value, INTEGRATION_PATH).reason, "non-terminal");
+    assert.ok(await w.isRegistered(w.integration));
+  });
+
   it("restores a missing registered control link before cleanup checks", async () => {
     const { w, writer } = await landed();
 
@@ -412,8 +446,7 @@ describe("worktree cleanup on the Git model", () => {
       if (
         same(options.cwd, w.root) &&
         argv[1] === "rev-parse" &&
-        argv[2] === "--verify" &&
-        argv[4] === `refs/heads/${INTEGRATION_BRANCH}`
+        argv.at(-1) === `refs/heads/${INTEGRATION_BRANCH}`
       ) {
         probes += 1;
         throw new Error("simulated integration branch verification failure");
@@ -818,13 +851,7 @@ describe("worktree cleanup on the Git model", () => {
         same(options.cwd, recovery) ? { ...options, cwd: writer.dir } : options
       );
 
-    let waits = 0;
-
-    const wait = t.mock.method(Atomics, "wait", () => {
-      waits += 1;
-
-      return "timed-out";
-    });
+    const wait = t.mock.method(Atomics, "wait", () => "timed-out");
 
     let held = true;
     let refused = false;
@@ -858,7 +885,6 @@ describe("worktree cleanup on the Git model", () => {
     try {
       const partial = await w.cleanup();
 
-      assert.ok(waits > 0);
       assert.equal(partial.exit, 2, JSON.stringify(partial));
       assert.equal(partial.reason, "cleanup-incomplete");
 

@@ -131,60 +131,6 @@ test("design-led milestones enter plan after the last design review and implemen
   );
 });
 
-test("host usage rows carry the phase of interleaved review subjects", () => {
-  const f = sessionFixture({ memory: true });
-
-  for (const review of ["code-a", "code-b"]) {
-    saveRound(f.session, review, 1);
-  }
-
-  for (const [start, review] of [
-    [1000, "code-a"],
-    [2000, "code-b"],
-    [3000, "code-a"],
-  ] as const) {
-    workloadCapture(
-      f.session,
-      `c${start}`,
-      { start, end: start + 500 },
-      "review-run-code",
-      [reviewRun(roundSubject(f.session, review, 1))]
-    );
-  }
-
-  const facts = sessionFacts(
-    f.session,
-    { records: [], lastSeq: 0 },
-    "complete",
-    {
-      manifest: {
-        ...readManifest(f.session),
-        createdAt: new Date(100).toISOString(),
-      },
-      host: "claude",
-      deps: claudeHostDeps(f, {
-        clock: 4000,
-        main: [500, 1200, 2200, 3200].map((at, index) =>
-          usageLine(`m${index}`, at, 10, 1)
-        ),
-      }),
-    }
-  );
-
-  const [first, second] = facts.invocations.map(({ phase }) => phase);
-  assert.notEqual(first, second);
-
-  // Rows sort by phase key, a hash of the session path, so the test fixes no order.
-  assert.deepEqual(
-    new Map(facts.hostUsages?.[0]?.rows.map((row) => [row.phase, row.input])),
-    new Map([
-      [undefined, 10],
-      [first, 20],
-      [second, 10],
-    ])
-  );
-});
-
 test("session facts hold the first start day and each host once", () => {
   const f = sessionFixture({ memory: true });
 
@@ -1009,8 +955,6 @@ test("reviewers and a verifier lead count to the stage they serve, stage times s
     [facts],
     resolvePricing(PRICES, undefined)
   );
-
-  assert.ok(!model.truncated);
 
   const walkthrough = defined(
     model.stages.find((row) => row.stage === "walkthrough")

@@ -1,34 +1,44 @@
-import { formatCost } from "../../lib/cost.ts";
-import type { CostRange } from "../../lib/cost.ts";
 import type { Pricer } from "../../lib/pricing.ts";
-import { agentNameText } from "./agent-names.ts";
+import { runPrefixOf } from "./agent-names.ts";
 import { spenderText } from "./agent-spends.ts";
-import type { Spender } from "./agent-spends.ts";
+import type { Spender } from "./cost-drivers.ts";
 import type { RunFacts } from "./diagnostics-facts.ts";
 import { reportData, reportModel } from "./diagnostics-model.ts";
-import type { ReportData } from "./diagnostics-model.ts";
-import { EARLIER_RUNS_NEEDED } from "./diagnostics-types.ts";
-import type {
-  ComparisonValues,
-  CostValue,
-  CountValue,
-  Finding,
-  ReportModel,
-  RoundTimingRowValues,
-  Stake,
-  SummaryValues,
-} from "./diagnostics-types.ts";
+import type { ReportData, ReportModel } from "./diagnostics-model.ts";
+import {
+  costText,
+  countText,
+  cutRows,
+  inline,
+  partialText,
+  restLine,
+  table,
+  timeText,
+  tokensText,
+} from "./digest-cells.ts";
 import { DASH, formatDuration, num, pct } from "./format.ts";
-import type { ContextRow } from "./host-context.ts";
-import type { PrintedFinding } from "./report-findings.ts";
+import { medianText } from "./report-comparison.ts";
+import type { ComparisonValues } from "./report-comparison.ts";
+import { contextLines, contextSummaryLines } from "./report-context.ts";
+import { deliveredLines } from "./report-delivery.ts";
+import type { Finding, PrintedFinding, Stake } from "./report-findings.ts";
+import { followUpLines } from "./report-follow-ups.ts";
+import { groundingLines } from "./report-grounding.ts";
+import { ALL_PHASES } from "./report-sections.ts";
+import type { RoundTimingRow } from "./report-sections.ts";
+import { slotRecoveryLines } from "./report-slot-recovery.ts";
 import {
   countOf,
   midOrNone,
+  numberOf,
   plainText,
   sumCostValues,
 } from "./report-values.ts";
+import type { CountValue } from "./report-values.ts";
+import { verificationLines } from "./report-verification.ts";
 import { WORK_NAMES, modelNameOf } from "./report-vocabulary.ts";
 import { warningsOf } from "./report-warnings.ts";
+import { workingTimeLines } from "./report-working-time.ts";
 import { plural } from "./sanitize.ts";
 import { namedStage } from "./stages.ts";
 import { sum } from "./usage-math.ts";
@@ -38,138 +48,16 @@ import { sum } from "./usage-math.ts";
 /** The rows that a section prints at most, and the share of its total that a row needs. */
 const CUTS = {
   agents: { rows: 15, share: 0.02 },
-  context: { rows: 12, share: 0.01 },
   rounds: 20,
   actions: { rows: 10, ms: 60_000 },
 } as const;
 
-/** Free text on one line that no table, list or heading reads as markup; a `<` escapes only where it could open a tag. */
-const inline = (text: string) =>
-  text
-    .replaceAll(/\s+/gu, " ")
-    .replaceAll(/<(?=[A-Za-z/!?])/gu, "&lt;")
-    .trim();
-
-const row = (cells: readonly string[]) =>
-  `|${cells.map((c) => inline(c).replaceAll("|", String.raw`\|`)).join("|")}|`;
-
-type Column<R> = readonly [head: string, cellOf: (value: R) => string];
-
-/** A column that is empty or unmeasured in every row is left out. */
-const table = <R>(rows: readonly R[], columns: readonly Column<R>[]) => {
-  if (rows.length === 0) {
-    return [];
-  }
-
-  const kept = columns.filter(([, cellOf]) =>
-    rows.some((value) => !["", DASH].includes(cellOf(value)))
-  );
-
-  return [
-    row(kept.map(([head]) => head)),
-    `|${"-|".repeat(kept.length)}`,
-    ...rows.map((value) => row(kept.map(([, cellOf]) => cellOf(value)))),
-  ];
-};
-
 const section = (title: string, keys: string, body: readonly string[]) =>
   body.length === 0 ? [] : [`## ${title} [${keys}]`, "", ...body, ""];
 
-/** The head says that costs are estimates, so no cost carries the estimate mark. */
-const costText = (cost: CostValue | CostRange) =>
-  "low" in cost ? formatCost(cost).replace("~", "") : DASH;
-
-const partialText = (cost: CostValue, partial: boolean) =>
-  `${costText(cost)}${partial && "low" in cost ? " (partial)" : ""}`;
-
-const measuredValue = (count: CountValue) =>
-  count.state === "exact" || count.state === "lowerBound"
-    ? count.value
-    : undefined;
-
-const boundText = (count: CountValue, textOf: (value: number) => string) => {
-  if (count.state === "exact") {
-    return textOf(count.value);
-  }
-
-  if (count.state === "lowerBound") {
-    return `≥${textOf(count.value)}`;
-  }
-
-  return count.state === "unavailable" ? DASH : "n/a";
-};
-
-const countText = (count: CountValue) => boundText(count, num);
-
-const timeText = (span: CountValue) => boundText(span, formatDuration);
-
 /** The total time of the rows that a cut leaves out; an unmeasured row makes it a lower bound. */
 const restTimeText = (rows: readonly { wallMs: CountValue }[]) =>
-  timeText(countOf(rows.map(({ wallMs }) => measuredValue(wallMs))));
-
-const tokensText = (n: number) => {
-  if (n >= 1_000_000) {
-    return `${(n / 1_000_000).toFixed(2)}M`;
-  }
-
-  if (n >= 1000) {
-    return `${(n / 1000).toFixed(n >= 100_000 ? 0 : 1)}k`;
-  }
-
-  return num(n);
-};
-
-interface Ranked {
-  cost: CostValue;
-  tokens: number;
-}
-
-/** The rows that a section prints, by cost and then by tokens, and the others. A row needs `share` of `total` when that is measured. */
-const cutRows = <R extends Ranked>(
-  rows: readonly R[],
-  total: number | undefined,
-  { rows: cap, share }: { rows: number; share: number }
-) => {
-  const ranked = rows.toSorted(
-    (a, b) =>
-      (midOrNone(b.cost) ?? -1) - (midOrNone(a.cost) ?? -1) ||
-      b.tokens - a.tokens
-  );
-
-  const kept = ranked
-    .filter((value) => {
-      const mid = midOrNone(value.cost);
-
-      return total === undefined || mid === undefined || mid >= total * share;
-    })
-    .slice(0, cap);
-
-  return { kept, rest: ranked.filter((value) => !kept.includes(value)) };
-};
-
-/** The one line that follows a cut. */
-const restLine = (
-  rest: readonly Ranked[],
-  noun: string,
-  priced: boolean
-): string[] => {
-  if (rest.length === 0) {
-    return [];
-  }
-
-  const unpriced = rest.filter(({ cost }) => !("low" in cost)).length;
-
-  if (!priced) {
-    return ["", `${plural(rest.length, `more ${noun}`)}, cost not measured.`];
-  }
-
-  const cost = costText(sumCostValues(rest.map((r) => r.cost)));
-
-  return [
-    "",
-    `${plural(rest.length, `more ${noun}`)}: ${cost}${unpriced > 0 ? `, ${unpriced} of them unpriced` : ""}.`,
-  ];
-};
+  timeText(countOf(rows.map(({ wallMs }) => numberOf(wallMs))));
 
 // SECTION: head and summary
 
@@ -245,28 +133,19 @@ const configLines = ({ provenance: { settings } }: ReportModel) => {
     : ["", `Config [provenance.settings]: ${parts.join(" · ")}.`];
 };
 
-const medianText = ({ comparison, verb }: SummaryValues) => {
-  if (comparison.state === "compared") {
-    const partial =
-      comparison.partial > 0 ? `, ${comparison.partial} partial` : "";
-
-    return `, median of ${plural(comparison.count, `earlier ${plainText(verb)} run`)} ${costText(comparison.cost)}${partial}`;
-  }
-
-  return comparison.state === "too few"
-    ? `, no earlier median (${comparison.count} of ${EARLIER_RUNS_NEEDED} reports)`
-    : "";
-};
-
-const clockText = ({ runs, captureSpanMs, userWaitMs }: SummaryValues) => {
-  const span = measuredValue(captureSpanMs);
+const clockText = ({
+  runs,
+  captureSpanMs,
+  userWaitMs,
+}: ReportModel["summary"]) => {
+  const span = numberOf(captureSpanMs);
 
   if (span === undefined) {
     return "time not measured";
   }
 
   const bound = captureSpanMs.state === "lowerBound" ? "≥" : "";
-  const waited = measuredValue(userWaitMs);
+  const waited = numberOf(userWaitMs);
 
   if (runs > 1) {
     return `${bound}${formatDuration(span)} from first to last record (holds time between runs)${waited === undefined ? "" : `, ${formatDuration(waited)} waiting for the user`}`;
@@ -281,7 +160,7 @@ const wasteLine = ({ summary, recovery }: ReportModel) => {
   const { count, cost, longestWaitMs, partial } = summary.cacheRebuilds;
   const { waste } = summary;
   const churn = recovery.reviewChurn;
-  const rebuilds = measuredValue(count);
+  const rebuilds = numberOf(count);
 
   const parts = [
     ...(rebuilds !== undefined && rebuilds > 0
@@ -308,41 +187,19 @@ const wasteLine = ({ summary, recovery }: ReportModel) => {
 /** The warnings that no gap of the summary states. */
 const warningLines = (data: ReportData) =>
   warningsOf(data)
-    .filter(
-      ({ line, detail }) => !detail && !line.includes("rate table unavailable")
-    )
+    .filter(({ detail }) => !detail)
     .map(({ line }) => line);
-
-/** Each part prints in whole seconds, so the last one takes what rounding drops from the others. */
-const workingTimeLines = ({
-  workingTime: { agentsMs, toolkitMs, mainMs },
-}: SummaryValues) => {
-  const agents = measuredValue(agentsMs);
-  const toolkit = measuredValue(toolkitMs);
-  const main = measuredValue(mainMs);
-
-  if (agents === undefined || toolkit === undefined || main === undefined) {
-    return [];
-  }
-
-  const rest = main + (agents % 1000) + (toolkit % 1000);
-  const bound = mainMs.state === "lowerBound" ? "≥" : "";
-
-  return [
-    `- Working time: ${timeText(agentsMs)} with a subagent or delegate running · ${timeText(toolkitMs)} in toolkit calls only · ${bound}${formatDuration(rest)} main agent alone`,
-  ];
-};
 
 const summaryLines = (
   data: ReportData,
   model: ReportModel,
   warnings: readonly string[]
 ) => {
-  const { summary, contextSources: context } = model;
-  const { delivered, cacheHit, llmTurns, gaps } = summary;
+  const { summary, contextSources } = model;
+  const { delivered, workingTime, cacheHit, llmTurns, gaps } = summary;
 
   const cost = data.pricer
-    ? `${partialText(summary.cost, summary.costPartial)}${medianText(summary)}`
+    ? `${partialText(summary.cost, summary.costPartial)}${medianText(summary.comparison, plainText(summary.verb))}`
     : "not estimated";
 
   const hit =
@@ -350,23 +207,11 @@ const summaryLines = (
       ? ` · cache hit ${pct(cacheHit.value)}${cacheHit.partial ? " (partial)" : ""}`
       : "";
 
-  const files = measuredValue(delivered.files);
-
   return [
     `- Cost ${cost} · ${clockText(summary)} · ${countText(llmTurns)} turns${hit}`,
-    ...(files === undefined
-      ? []
-      : [
-          `- Delivered ${plural(files, "file")}, +${countText(delivered.added)} −${countText(delivered.removed)}${"low" in delivered.costPer100Lines ? `: ${costText(delivered.costPer100Lines)} per 100 changed lines` : ""}`,
-        ]),
-    ...(context.state === "measured" &&
-    typeof context.averageContext === "number" &&
-    typeof context.largestContext === "number"
-      ? [
-          `- Main agent: ${tokensText(context.averageContext)} tokens of context per turn on average, ${tokensText(context.largestContext)} at most, ${plural(context.compactions, "compaction")} · ${context.singleCallTurns} of ${context.toolTurns} tool turns made one call${context.partial ? " (one host session gives no context data)" : ""}`,
-        ]
-      : []),
-    ...workingTimeLines(summary),
+    ...deliveredLines(delivered),
+    ...contextSummaryLines(contextSources),
+    ...workingTimeLines(workingTime),
     ...wasteLine(model),
     ...(gaps.length > 0
       ? [
@@ -440,17 +285,15 @@ const stageLines = ({ stages, summary }: ReportModel) => {
   const medians = comparison.state === "compared" ? comparison.stages : [];
 
   const workedOf = ({ timeMs, userWaitMs }: (typeof stages)[number]) => {
-    const time = measuredValue(timeMs);
-    const wait = measuredValue(userWaitMs);
+    const time = numberOf(timeMs);
+    const wait = numberOf(userWaitMs);
 
     return time === undefined || wait === undefined
       ? DASH
       : `${timeMs.state === "lowerBound" ? "≥" : ""}${formatDuration(time - wait)}`;
   };
 
-  const measuredWait = stages.some(
-    (s) => measuredValue(s.userWaitMs) !== undefined
-  );
+  const measuredWait = stages.some((s) => numberOf(s.userWaitMs) !== undefined);
 
   return [
     ...table(stages, [
@@ -486,10 +329,6 @@ const stageLines = ({ stages, summary }: ReportModel) => {
 
 /** A driver without a label shares its name with every other, so its role names it. */
 const spenderName = (spender: Spender, role: keyof typeof WORK_NAMES) => {
-  if (spender.kind === "agent") {
-    return agentNameText(spender.name);
-  }
-
   if (spender.kind !== "unlabelled") {
     return spenderText(spender);
   }
@@ -501,15 +340,9 @@ const spenderName = (spender: Spender, role: keyof typeof WORK_NAMES) => {
 
 /** One row per agent and stage. */
 const agentRows = (data: ReportData, model: ReportModel) => {
-  const spenders = data.drivers?.rows.map((r) => r.spender) ?? [];
-
-  const entries = model.costDrivers.flatMap((driver, index) => {
-    const spender = spenders[index];
-
-    return spender === undefined
-      ? []
-      : driver.groups.map((group) => ({ group, spender }));
-  });
+  const entries = data.drivers.flatMap(({ value, spender }) =>
+    value.groups.map((group) => ({ group, spender }))
+  );
 
   const merged = Map.groupBy(entries, ({ group, spender }) =>
     JSON.stringify([
@@ -553,8 +386,8 @@ const agentRows = (data: ReportData, model: ReportModel) => {
               ].join(", "),
         stage,
         cost: sumCostValues(groups.map((g) => g.cost)),
-        tokens: sum(groups.map((g) => measuredValue(g.tokens))) ?? 0,
-        turns: countOf(groups.map((g) => measuredValue(g.llmTurns))),
+        tokens: sum(groups.map((g) => numberOf(g.tokens))) ?? 0,
+        turns: countOf(groups.map((g) => numberOf(g.llmTurns))),
         newContext:
           response?.newInputPerTurn.state === "exact"
             ? tokensText(response.newInputPerTurn.value)
@@ -586,73 +419,6 @@ const agentLines = (data: ReportData, model: ReportModel) => {
       ["Cache hit", (a) => a.cacheHit],
     ]),
     ...restLine(rest, "agent row", total !== undefined),
-  ];
-};
-
-// SECTION: context
-
-const GROUP_NAMES = {
-  "dispatch-rules": "rules",
-  "toolkit-results": "toolkit",
-  "other-tool-results": "tool output",
-  "agent-replies": "agent replies",
-  "user-messages": "user and system text",
-  "own-output": "own output",
-  "mixed-or-unknown": "mixed or unknown",
-} as const satisfies Record<ContextRow["group"], string>;
-
-const sourceName = ({ group, name }: ContextRow) => {
-  if (name === undefined) {
-    return GROUP_NAMES[group];
-  }
-
-  if (group !== "other-tool-results") {
-    return `${GROUP_NAMES[group]}: ${name}`;
-  }
-
-  return name === "shell" ? "shell output" : name;
-};
-
-const contextLines = ({ contextSources: sources }: ReportModel) => {
-  if (sources.state !== "measured" || sources.rows.length === 0) {
-    return [];
-  }
-
-  const { input, cacheWrite, cacheRead, output } = sources.costByClass;
-  const main = sumCostValues([input, cacheWrite, cacheRead, output]);
-  const total = midOrNone(main);
-  const { kept, rest } = cutRows(sources.rows, total, CUTS.context);
-  const sourced = sumCostValues(sources.rows.map((r) => r.cost));
-
-  const unsourced =
-    "low" in main && "low" in sourced
-      ? {
-          low: Math.max(0, main.low - sourced.low),
-          high: Math.max(0, main.high - sourced.high, main.low - sourced.low),
-        }
-      : undefined;
-
-  return [
-    ...(total === undefined
-      ? []
-      : [
-          `Main agent cost: cache writes ${costText(cacheWrite)}, cache reads ${costText(cacheRead)}, output ${costText(output)}, input ${costText(input)}. A source's cost is its first write plus each later re-read until a compaction, an estimate.`,
-          "",
-        ]),
-    ...table(kept, [
-      ["Source", sourceName],
-      ["Cost", (r) => costText(r.cost)],
-      ["New tokens", (r) => tokensText(r.tokens)],
-      ["Calls", (r) => num(r.calls)],
-      ["Re-read tokens", (r) => tokensText(r.rereadTokens)],
-    ]),
-    ...restLine(rest, "source", total !== undefined),
-    ...(unsourced === undefined
-      ? []
-      : [
-          "",
-          `Without a source: ${costText(unsourced)} (output generation, uncached input, advisor calls, rewrites of expired cache, what a compaction kept, and context held from before the run, such as the fixed prompt and tool definitions).`,
-        ]),
   ];
 };
 
@@ -702,7 +468,7 @@ const reviewerLines = ({ reviewHealth }: ReportModel) => {
 };
 
 /** The critical slot of a round and how far it ran past the next one. */
-const slowestText = (slots: readonly RoundTimingRowValues[]) => {
+const slowestText = (slots: readonly RoundTimingRow[]) => {
   const slowest = slots.find((slot) => slot.critical);
 
   if (slowest === undefined) {
@@ -710,7 +476,7 @@ const slowestText = (slots: readonly RoundTimingRowValues[]) => {
   }
 
   const next = slots.filter((slot) => slot !== slowest);
-  const slack = next.flatMap((slot) => measuredValue(slot.slackMs) ?? []);
+  const slack = next.flatMap((slot) => numberOf(slot.slackMs) ?? []);
 
   const ahead =
     slack.length > 0 ? ` (+${formatDuration(Math.min(...slack))})` : "";
@@ -725,12 +491,11 @@ const roundLines = ({
   reviewHealth,
   roundTiming,
   roundWorkload,
+  summary,
 }: ReportModel) => {
   const { roundRows, pastCap, choices, kinds } = reviewHealth;
   const accepted = kinds.filter((k) => k.accepted > 0);
-  const multiRun = new Set(roundRows.map((r) => r.run)).size > 1;
-
-  const runText = (run: number) => (multiRun ? `run ${run} ` : "");
+  const runText = (run: number) => runPrefixOf(run, summary.runs);
 
   const notes = [
     ...(accepted.length > 0
@@ -751,10 +516,7 @@ const roundLines = ({
 
   const longest = new Set(
     roundRows
-      .toSorted(
-        (a, b) =>
-          (measuredValue(b.wallMs) ?? 0) - (measuredValue(a.wallMs) ?? 0)
-      )
+      .toSorted((a, b) => (numberOf(b.wallMs) ?? 0) - (numberOf(a.wallMs) ?? 0))
       .slice(0, CUTS.rounds)
   );
 
@@ -828,7 +590,7 @@ const roundLines = ({
   return section("Review rounds", keys.join(", "), body);
 };
 
-// SECTION: recovery, follow-ups, verification, actions and grounding
+// SECTION: recovery and slow actions
 
 const recoveryLines = ({
   recovery,
@@ -844,10 +606,10 @@ const recoveryLines = ({
   ] as const;
 
   const other = counts.flatMap(([label, count]) =>
-    (measuredValue(count) ?? 0) > 0 ? [`${label} ${countText(count)}`] : []
+    (numberOf(count) ?? 0) > 0 ? [`${label} ${countText(count)}`] : []
   );
 
-  const failed = measuredValue(recovery.failedAttempts);
+  const failed = numberOf(recovery.failedAttempts);
   const { quotaRefusals } = reviewHealth.yieldTotal;
 
   return [
@@ -866,51 +628,13 @@ const recoveryLines = ({
           `- ${plural(quotaRefusals, "quota refusal")} before any response, counted as $0`,
         ]
       : []),
-    ...reviewRecovery.map(
-      ({ round, generation, executions }) =>
-        `- Explicit review recovery, code integration R${round} g${generation}: ${executions.map((e) => `reused ${countText(e.reused)}, launched ${countText(e.launched)}, unresolved ${countText(e.unresolved)}`).join("; ") || "execution not measured"}`
-    ),
-  ];
-};
-
-const followUpLines = ({ followUps, summary }: ReportModel) =>
-  followUps.length === 0
-    ? []
-    : table(followUps, [
-        [
-          "Follow-up",
-          (f) => `${summary.runs > 1 ? `run ${f.run} ` : ""}${f.followUp}`,
-        ],
-        ["State", (f) => f.state],
-        ["Cost", (f) => costText(f.cost)],
-        [
-          "Share",
-          (f) => (f.share.state === "exact" ? `${f.share.value}%` : DASH),
-        ],
-        ["Turns", (f) => countText(f.llmTurns)],
-        [
-          "Request to commit",
-          ({ requestToCommitMs: span }) =>
-            span.state === "notApplicable" ? "no commit" : timeText(span),
-        ],
-      ]);
-
-const verificationLines = ({ verification }: ReportModel) => {
-  if (verification.state === "unavailable") {
-    return [];
-  }
-
-  const { cycles, durationMs, verifiers, untimed } = verification;
-
-  return [
-    `${plural(cycles, "cycle")}, ${formatDuration(durationMs)}, ${plural(verifiers, "report")} returned${untimed ? ` (${untimed} without a recorded start)` : ""}.`,
+    ...slotRecoveryLines(reviewRecovery),
   ];
 };
 
 const actionLines = ({ phases, summary }: ReportModel) => {
-  // `all phases` is the sum of the other rows of its run.
-  const actions = phases.filter((p) => p.phase !== "all phases");
-  const msOf = (p: (typeof actions)[number]) => measuredValue(p.wallMs) ?? 0;
+  const actions = phases.filter((p) => p.phase !== ALL_PHASES);
+  const msOf = (p: (typeof actions)[number]) => numberOf(p.wallMs) ?? 0;
 
   const slow = actions
     .filter((p) => msOf(p) > CUTS.actions.ms)
@@ -926,20 +650,13 @@ const actionLines = ({ phases, summary }: ReportModel) => {
   return [
     ...slow.map(
       (p) =>
-        `- ${summary.runs > 1 ? `run ${p.run} ` : ""}${inline(p.phase)}: ${timeText(p.wallMs)}, ${plainText(p.outcome)}`
+        `- ${runPrefixOf(p.run, summary.runs)}${inline(p.phase)}: ${timeText(p.wallMs)}, ${plainText(p.outcome)}`
     ),
     ...(rest.length === 0
       ? []
       : ["", `${plural(rest.length, "more action")}: ${restTimeText(rest)}.`]),
   ];
 };
-
-const groundingLines = ({ grounding, summary }: ReportModel) =>
-  grounding.flatMap((g) => [
-    `- ${summary.runs > 1 ? `run ${g.run} ` : ""}${inline(g.phase)}: ${inline(g.evidence)}`,
-    `  - Assessment: ${inline(g.assessment)}`,
-    `  - Proposed: ${inline(g.proposedChange)}`,
-  ]);
 
 /** The digest of one or more runs, and the whole model that `diagnostics.json` holds. */
 export const renderDiagnostics = (
@@ -949,7 +666,7 @@ export const renderDiagnostics = (
 ) => {
   const data = reportData(input, pricer, comparison);
   const model = reportModel(data);
-  const multiRun = data.runs.length > 1;
+  const runCount = data.runs.length;
 
   const warnings = warningLines(data);
 
@@ -972,7 +689,7 @@ export const renderDiagnostics = (
     ...section(
       "Findings",
       "findings",
-      data.findings.flatMap((f, i) => findingLines(f, i, multiRun))
+      data.findings.flatMap((f, i) => findingLines(f, i, runCount > 1))
     ),
     ...section("Stages", "stages", stageLines(model)),
     ...section(
@@ -983,7 +700,7 @@ export const renderDiagnostics = (
     ...section(
       "Main agent context by source",
       "contextSources",
-      contextLines(model)
+      contextLines(model.contextSources)
     ),
     ...section("Reviewers", "reviewHealth.yields", reviewerLines(model)),
     ...roundLines(model),
@@ -992,10 +709,22 @@ export const renderDiagnostics = (
       "recovery, reviewRecovery",
       recoveryLines(model)
     ),
-    ...section("Follow-ups", "followUps", followUpLines(model)),
-    ...section("Verification", "verification", verificationLines(model)),
+    ...section(
+      "Follow-ups",
+      "followUps",
+      followUpLines(model.followUps, runCount)
+    ),
+    ...section(
+      "Verification",
+      "verification",
+      verificationLines(model.verification)
+    ),
     ...section("Slow toolkit actions", "phases", actionLines(model)),
-    ...section("Grounding", "grounding", groundingLines(model)),
+    ...section(
+      "Grounding",
+      "grounding",
+      groundingLines(model.grounding, runCount)
+    ),
   ].join("\n");
 
   return { text, model };

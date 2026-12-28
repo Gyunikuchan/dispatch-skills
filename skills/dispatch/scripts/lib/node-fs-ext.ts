@@ -24,6 +24,15 @@ export const readTextIfPresent = (file: string) => {
   }
 };
 
+/** A missing, irregular or unreadable file reads as `null`. */
+export const readRegularFile = (file: string) => {
+  try {
+    return fs.statSync(file).isFile() ? fs.readFileSync(file, "utf-8") : null;
+  } catch {
+    return null;
+  }
+};
+
 const writeSynced = (file: string, text: string) => {
   fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
   const fd = fs.openSync(file, "wx", 0o600);

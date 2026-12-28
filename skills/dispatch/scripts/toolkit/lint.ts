@@ -2,7 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 
 import { toPosixPath } from "../lib/fs-ext.ts";
-import { writeAtomic } from "../lib/node-fs-ext.ts";
+import { readRegularFile, writeAtomic } from "../lib/node-fs-ext.ts";
 import { ToolError } from "../lib/tool-error.ts";
 import { artifactHash, artifactKind, DOCUMENT_SUFFIXES } from "./artifacts.ts";
 import type { ArtifactKind } from "./artifacts.ts";
@@ -32,7 +32,7 @@ import {
 } from "./domain/plan-trace.ts";
 import { parseSpec } from "./domain/spec.ts";
 import type { GoverningPin, ParsedPlan } from "./domain/types.ts";
-import { diffPaths, gitPaths, refCommit } from "./git.ts";
+import { commitOf, diffPaths, gitPaths } from "./git.ts";
 import type { GitDeps } from "./git.ts";
 import type { BoundPaths } from "./records.ts";
 
@@ -116,16 +116,7 @@ const incrementPlanFindings = (
   design: Governing
 ): LintDefect[] => {
   if (design.text === null) {
-    // NOTE: an unreadable pin warns; a silent skip would look like a pass.
-    return [
-      design.bound
-        ? unreadable(design)
-        : lint(
-            "outside-increment",
-            null,
-            `Pinned design increment ${id} in ${design.path} cannot be read; plan paths are unchecked.`
-          ),
-    ];
+    return [unreadable(design)];
   }
 
   const resolved = resolveIncrement(design.text, id);
@@ -133,7 +124,7 @@ const incrementPlanFindings = (
   const paths = increment ? increment.paths : resolved.paths;
 
   const outside = paths
-    ? outsideIncrementFindings(plan.changes, id, paths, design.bound)
+    ? outsideIncrementFindings(plan.changes, id, paths, governingLint(design))
     : [];
 
   if (increment === undefined) {
@@ -199,20 +190,12 @@ const planFindings = (
   ];
 };
 
-const readCallerFile = (file: string) => {
-  try {
-    return fs.statSync(file).isFile() ? fs.readFileSync(file, "utf-8") : null;
-  } catch {
-    return null;
-  }
-};
-
 const refuse = (message: string): never => {
   throw new ToolError("invalid-input", message);
 };
 
 const readArtifact = (file: string) =>
-  readCallerFile(file) ?? refuse(`artifact is missing or unreadable: ${file}`);
+  readRegularFile(file) ?? refuse(`artifact is missing or unreadable: ${file}`);
 
 const governingFindings = (
   result: ReturnType<typeof parsePlan> | ReturnType<typeof parseDesign>,
@@ -343,7 +326,7 @@ export const lintContextMapFile = async (
     return lintWith(new Map());
   }
 
-  const sha = await refCommit(deps, repositoryRoot, `${commit}^{commit}`);
+  const sha = await commitOf(deps, repositoryRoot, commit);
   const cited = citedPaths(map);
 
   if (sha === undefined || cited.length === 0) {

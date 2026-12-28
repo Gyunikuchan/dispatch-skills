@@ -13,12 +13,11 @@ import { reactivateSession, readManifest } from "../lib/session.ts";
 import { ToolError } from "../lib/tool-error.ts";
 import { containedSessionPath } from "./contained-path.ts";
 import { doctorReport } from "./doctor.ts";
-import { isGitObjectId } from "./domain/ids.ts";
 import {
+  commitOf,
   gitOk,
   gitRaw,
   isIgnored,
-  refCommit,
   splitPaths,
   withTempIndex,
 } from "./git.ts";
@@ -32,20 +31,13 @@ const REGULAR_MODES = new Set(["100644", "100755"]);
 const refusal = (message: string) => new ToolError("fault", message);
 
 const resolveCommit = async (deps: GitDeps, root: string, ref: string) => {
-  // NOTE: a leading `-` would read as a Git option.
-  const unresolved = new ToolError(
-    "invalid-input",
-    `--ref ${ref} does not resolve to a commit`
-  );
+  const commit = await commitOf(deps, root, ref);
 
-  if (ref.startsWith("-")) {
-    throw unresolved;
-  }
-
-  const commit = await refCommit(deps, root, `${ref}^{commit}`);
-
-  if (commit === undefined || !isGitObjectId(commit)) {
-    throw unresolved;
+  if (commit === undefined) {
+    throw new ToolError(
+      "invalid-input",
+      `--ref ${ref} does not resolve to a commit`
+    );
   }
 
   return commit;

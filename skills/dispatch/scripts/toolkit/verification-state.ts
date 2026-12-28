@@ -135,10 +135,7 @@ const coversOf = (row: VerificationRow) => row.data.covers ?? [];
 
 const unaffectedRuling = (fold: Fold, commit: string, seq: number) =>
   rowsOf(fold, "ruling").findLast(
-    (row) =>
-      row.seq > seq &&
-      row.data.subject === lateFixSubject(commit) &&
-      row.data.ruling === "unaffected"
+    (row) => row.seq > seq && row.data.subject === lateFixSubject(commit)
   );
 
 /** Fix commits and included commits after the head that the first proof of the integration tested. */
@@ -226,18 +223,11 @@ export const lateFixes = (fold: Fold): LateFixes => {
   }
 
   for (const { seq, data } of rowsOf(fold, "ruling")) {
-    const { subject, ruling } = data;
+    const { subject } = data;
+    const commit = LATE_FIX_SUBJECT.parse(subject)?.["commit"];
 
-    if (seq <= opening.seq || !LATE_FIX_SUBJECT.has(subject)) {
-      continue;
-    }
-
-    if (!isLate(subject.slice(LATE_FIX_SUBJECT.prefix.length), seq)) {
+    if (seq > opening.seq && commit !== undefined && !isLate(commit, seq)) {
       warnings.add(`late-fix subject ${subject} matches no late fix`);
-    }
-
-    if (ruling !== "unaffected") {
-      warnings.add(`late-fix ruling ${ruling} on ${subject} is not unaffected`);
     }
   }
 

@@ -1,12 +1,5 @@
 import { sha256 } from "../lib/hash.ts";
 import { containedSessionPath } from "./contained-path.ts";
-import { parseCommitNote } from "./domain/fix-review-lite.ts";
-import {
-  INTEGRATION_REVIEW,
-  parseLiteNoteKey,
-  SYNC_REVIEW_KEY,
-} from "./domain/ids.ts";
-import type { ParsedPlan } from "./domain/types.ts";
 import { textValue } from "./narrow.ts";
 import { allRows, isPhase, rowsOf } from "./records.ts";
 import type { Fold, LedgerRecord, PhaseOf, ReviewFix } from "./records.ts";
@@ -169,7 +162,6 @@ export interface OpeningFix {
   included: boolean;
 }
 
-/** The fix commits and the included commits of the open integration, in order. */
 export const openingFixes = (fold: Fold) =>
   openingRows(fold, "fix", "reopened").flatMap(
     ({ seq, data }): OpeningFix[] => {
@@ -311,86 +303,10 @@ export const currentBase = (fold: Fold) =>
     baseMoves(fold).at(-1)?.data.to ?? integrationRecord(fold)?.data.base
   );
 
-/** Every caller commit that the integration has held as its base. */
 export const openingBases = (fold: Fold) => [
   textValue(integrationRecord(fold)?.data.base),
   ...baseMoves(fold).map((row) => row.data.to),
 ];
-
-export const generatedPaths = (plan: ParsedPlan | undefined) =>
-  new Set(
-    plan?.changes
-      .filter((change) => change.action === "GENERATED")
-      .map((change) => change.path)
-  );
-
-export interface OwedSyncReview {
-  merge: string;
-  /** Hand-resolved paths of the sync: a `resolved` path that the plan does not mark `[GENERATED]`. */
-  paths: string[];
-  /** Owed repair commits made after the sync and before the next one. */
-  repairs: string[];
-}
-
-/** A fix commit without review-fix metadata whose last base move is a sync: it repairs the merged content. */
-export const isSyncRepair = (fold: Fold, fix: OpeningFix) =>
-  !fix.included &&
-  fix.reviewFix === undefined &&
-  baseMoves(fold).findLast((row) => row.seq < fix.seq)?.data.phase === "synced";
-
-const integrationNoteKind = (key: string) => {
-  if (parseLiteNoteKey(key)?.review === INTEGRATION_REVIEW) {
-    return "code";
-  }
-
-  return SYNC_REVIEW_KEY.parse(key) === null ? undefined : "sync";
-};
-
-export const liteCoveredCommits = (fold: Fold) =>
-  new Set(
-    rowsOf(fold, "note").flatMap((row) => {
-      const note = parseCommitNote(row.data.text);
-
-      return note && note.kind === integrationNoteKind(row.key)
-        ? note.commits
-        : [];
-    })
-  );
-
-/** A later sync never clears an owed review; `reviewedSeq` is the last full round, which reads earlier repairs. */
-export const owedSyncReview = (
-  fold: Fold,
-  generated: ReadonlySet<string>,
-  reviewedSeq: number
-): OwedSyncReview | undefined => {
-  const synced = openingRows(fold, "synced");
-  const covered = liteCoveredCommits(fold);
-
-  for (const [index, sync] of synced.entries()) {
-    const end = synced[index + 1]?.seq ?? Number.POSITIVE_INFINITY;
-    const { merge, resolved = [] } = sync.data;
-
-    const paths = covered.has(merge)
-      ? []
-      : resolved.filter((file) => !generated.has(file));
-
-    const repairs = openingFixes(fold)
-      .filter(
-        (fix) =>
-          fix.seq > Math.max(sync.seq, reviewedSeq) &&
-          fix.seq < end &&
-          isSyncRepair(fold, fix)
-      )
-      .map(({ commit }) => commit)
-      .filter((commit) => !covered.has(commit));
-
-    if (paths.length > 0 || repairs.length > 0) {
-      return { merge, paths, repairs };
-    }
-  }
-
-  return undefined;
-};
 
 export const pendingSync = (fold: Fold) => {
   const started = openingRows(fold, "sync-started").at(-1);

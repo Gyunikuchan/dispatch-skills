@@ -2,17 +2,12 @@ import { hasText } from "../lib/json.ts";
 import type { OsEnv } from "../lib/platform.ts";
 import { flag, sessionFlags } from "./flags.ts";
 import { osJoin } from "./os-path.ts";
-import {
-  classifyFailure,
-  exitDetail,
-  failOutcome,
-  isSandboxUnsupported,
-} from "./response.ts";
+import { classifyFailure, isSandboxUnsupported } from "./response.ts";
 import type {
   AttemptIds,
+  Fault,
   LaunchRequest,
   ProcessResult,
-  RunOutcome,
   SpecOf,
 } from "./types.ts";
 
@@ -93,7 +88,10 @@ const copilotSession = (stdout: string, ids: AttemptIds) => {
   return null;
 };
 
-const copilotOutcome = (out: ProcessResult, req: LaunchRequest): RunOutcome => {
+const copilotDiagnostics = (out: ProcessResult) =>
+  out.exit === 0 ? out.stderrTail : `${out.stderrTail}\n${out.stdout}`;
+
+const copilotFault = (out: ProcessResult): Fault | null => {
   // Only the line-anchored CLI startup warning can classify exit-0 output as sandbox failure.
   const sandboxUnsupported =
     UNSUPPORTED_HOST_WARNING.test(out.stdout.trimStart()) ||
@@ -102,42 +100,23 @@ const copilotOutcome = (out: ProcessResult, req: LaunchRequest): RunOutcome => {
         out.stderrTail.trimStart()
       ));
 
-  const diagnostics =
-    out.exit === 0 ? out.stderrTail : `${out.stderrTail}\n${out.stdout}`;
-
   const cls = sandboxUnsupported
     ? "sandbox-unsupported"
-    : classify(diagnostics, out.exit !== 0);
+    : classify(copilotDiagnostics(out), out.exit !== 0);
 
-  const text = out.stdout.trim();
-
-  if (out.exit === 0 && !cls && text) {
-    return {
-      status: "ok",
-      text,
-    };
-  }
-
-  const detail = exitDetail("copilot", out.exit, out.stderrTail);
-
-  if (cls) {
-    return failOutcome(cls, detail);
-  }
-
-  if (
-    out.exit !== 0 &&
-    out.exit !== null &&
-    hasText(req.effort) &&
-    EFFORT_REJECTION.test(out.stderrTail)
-  ) {
-    return {
-      ...failOutcome("empty-output", detail),
-      retryWithoutEffort: true,
-    };
-  }
-
-  return failOutcome("empty-output", detail);
+  return cls && { cls };
 };
+
+const effortFault = (
+  { exit, stderrTail }: ProcessResult,
+  { effort }: LaunchRequest
+): Fault | null =>
+  exit !== 0 &&
+  exit !== null &&
+  hasText(effort) &&
+  EFFORT_REJECTION.test(stderrTail)
+    ? { cls: "empty-output", retryWithoutEffort: true }
+    : null;
 
 export const copilot: SpecOf<"copilot"> = {
   id: "copilot",
@@ -182,6 +161,9 @@ export const copilot: SpecOf<"copilot"> = {
   ],
   report: (stdout) => ({
     session: (ids) => copilotSession(stdout, ids),
-    outcome: copilotOutcome,
+    answer: stdout.trim(),
+    diagnostics: copilotDiagnostics,
+    fault: copilotFault,
+    unnamed: effortFault,
   }),
 };

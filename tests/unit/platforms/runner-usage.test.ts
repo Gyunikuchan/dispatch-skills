@@ -12,7 +12,6 @@ import type { RunnerPorts } from "../../../skills/dispatch/scripts/platforms/run
 import type {
   DelegateRequest,
   PlatformSpec,
-  RunOutcome,
   Invocation,
   StdoutUsage,
 } from "../../../skills/dispatch/scripts/platforms/types.ts";
@@ -22,17 +21,18 @@ import { agyDb, opencodeDb } from "../../helpers/usage-db.ts";
 import type { OpencodeStore } from "../../helpers/usage-db.ts";
 import {
   withSettings,
+  finalAnswer,
   flush,
   harness,
   idleReq,
   idleStop,
   makeNudgeSpec,
   memUsageFs,
-  nudgeOutcome,
   ok,
   posix,
   req,
   storeOf,
+  rejectsEffort,
   withReport,
 } from "./helpers/runner-harness.ts";
 
@@ -113,7 +113,7 @@ const windows = async (firstMs: number, pauseMs: number) => {
   const pending = launchDelegate(
     withReport(withSettings(opencode), {
       session: () => "sess1",
-      outcome: nudgeOutcome,
+      answer: finalAnswer,
     }),
     {
       ...req,
@@ -816,15 +816,7 @@ test("usage baseline: a fresh relaunch without effort counts its own session rep
   const h = harness(posix);
 
   const spec = withReport(makeNudgeSpec("sess1"), {
-    outcome: (out, launch) =>
-      launch.effort === null
-        ? nudgeOutcome(out)
-        : {
-            status: "fail",
-            cls: "config",
-            detail: "unsupported effort",
-            retryWithoutEffort: true,
-          },
+    fault: rejectsEffort,
     usage: (stdout) =>
       stdout.includes("FINAL") ? ofSession({ input: 9, output: 3 }) : undefined,
   });
@@ -1002,12 +994,6 @@ const CLAUDE_CUMULATIVE_STDOUT = claudeResult({
 
 const PRIOR_USAGE = { input: 50, output: 5 };
 
-const OK_OUTCOME: RunOutcome = {
-  status: "ok",
-  text: "FINAL",
-  sessionId: INTERRUPTED_SESSION,
-};
-
 interface ContinueOptions {
   files?: Record<string, string>;
   usageFs?: Partial<HostUsageFs>;
@@ -1047,7 +1033,7 @@ const continueInterrupted = async (
   };
 
   const pending = launchDelegate(
-    withReport(spec, { outcome: () => OK_OUTCOME }),
+    withReport(spec, { answer: () => "FINAL" }),
     {
       ...req,
       collectDiagnostics: true,
@@ -1430,7 +1416,7 @@ test("Codex resumed stdout fallback records the delta of the cumulative thread t
   h.ports.readSession = storeOf(memUsageFs({}));
 
   const pending = launchDelegate(
-    withReport(codex, { outcome: () => OK_OUTCOME }),
+    withReport(codex, { answer: () => "FINAL" }),
     {
       ...req,
       collectDiagnostics: true,

@@ -3,7 +3,6 @@ import path from "node:path";
 import {
   briefRenders,
   renderAll,
-  reviewRender,
   toolkitValues,
   withBriefFixture,
 } from "./brief-fixture.ts";
@@ -58,14 +57,9 @@ export const PACK_CEILINGS: readonly Pack[] = [
   },
   { label: "verifier brief", limit: 8800, render: "verifier" },
   { label: "fix-review-lite brief", limit: 3750, render: "fix-review-lite" },
-  { label: "review prompt (code)", limit: 13_700, render: "review-code" },
-  { label: "review prompt (plan)", limit: 13_350, render: "review-plan" },
-  {
-    label: "review prompt (plan, native slot)",
-    limit: 13_200,
-    render: "review-plan-native",
-  },
-  { label: "review prompt (design)", limit: 11_730, render: "review-design" },
+  { label: "review prompt (code)", limit: 13_550, render: "review-code" },
+  { label: "review prompt (plan)", limit: 13_100, render: "review-plan" },
+  { label: "review prompt (design)", limit: 11_580, render: "review-design" },
   { label: "cold-read brief", limit: 535, render: "cold-read" },
   { label: "delegate prompt", render: "delegate" },
 ];
@@ -110,10 +104,6 @@ const packRenders = (fixture: BriefFixture): BriefRender[] => {
           ...toolkitValues({ objective, questions }),
           "--solo",
         ]),
-    },
-    {
-      ...reviewRender(fixture, "plan", layout.planPath, { native: true }),
-      name: "review-plan-native",
     },
   ];
 };

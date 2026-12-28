@@ -348,6 +348,22 @@ export const authoredText = (lines: readonly StructuralLine[]) =>
 export const sectionText = ({ heading, body }: Section) =>
   authoredText([heading, ...body]).trimEnd();
 
+/** `source` cut around one of its sections, line endings kept; `text` starts with the heading line. */
+export const sectionLines = (
+  source: string,
+  { heading, body }: Pick<Section, "heading" | "body">
+) => {
+  const lines = source.split(/(?<=\n)/u);
+  const start = heading.line - 1;
+  const end = heading.line + body.length;
+
+  return {
+    before: lines.slice(0, start).join(""),
+    text: lines.slice(start, end).join(""),
+    after: lines.slice(end).join(""),
+  };
+};
+
 /** GitHub-style heading anchor. */
 export const headingSlug = (heading: string) =>
   heading
@@ -371,9 +387,7 @@ export const helpSection = (text: string, heading: string) => {
     ({ level, title }) => level > 1 && key !== "" && title.toLowerCase() === key
   );
 
-  return section
-    ? { heading: section.title, text: sectionText(section) }
-    : null;
+  return section ? sectionText(section) : null;
 };
 
 export const sectionBodies = (source: string) =>

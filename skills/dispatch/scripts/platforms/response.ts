@@ -1,13 +1,17 @@
 import type { FailureClass } from "../lib/failure-class.ts";
 import { validSessionId } from "../lib/session-id.ts";
-import type { AttemptIds, RunOutcome, StdoutReport } from "./types.ts";
+import type {
+  AttemptIds,
+  Fault,
+  LaunchRequest,
+  ProcessResult,
+  RunOutcome,
+  StdoutReport,
+} from "./types.ts";
 
 /** The session that a launch's report names; null for none and for an id that is unsafe on argv. */
 export const reportedSession = (report: StdoutReport, ids: AttemptIds) =>
   validSessionId(report.session(ids));
-
-export const exitDetail = (id: string, exit: number | null, text: string) =>
-  `${id} exit ${String(exit)}: ${text.trim().slice(0, 300)}`;
 
 export const classifyFailure = (text: string): FailureClass | null => {
   if (!text) {
@@ -102,3 +106,39 @@ export const failOutcome = (cls: FailureClass, detail: string) =>
     cls,
     detail,
   }) satisfies Extract<RunOutcome, { status: "fail" }>;
+
+const faultOf = (
+  report: StdoutReport,
+  out: ProcessResult,
+  req: LaunchRequest
+): Fault => {
+  const cls = classifyFailure(report.diagnostics(out));
+
+  return cls === null
+    ? (report.unnamed?.(out, req) ?? { cls: "empty-output" })
+    : { cls };
+};
+
+/** The one rule for every platform of what counts as success, for a launch that ended by itself. */
+export const launchOutcome = (
+  id: string,
+  report: StdoutReport,
+  out: ProcessResult,
+  req: LaunchRequest
+): RunOutcome => {
+  const early = report.fault?.(out, req) ?? null;
+
+  if (early === null && out.exit === 0 && report.answer !== "") {
+    return { status: "ok", text: report.answer };
+  }
+
+  const { cause, ...fault } = early ?? faultOf(report, out, req);
+  const shown = report.shown?.(out) ?? out.stderrTail;
+  const detail = `${id} exit ${String(out.exit)}: ${shown.trim().slice(0, 300)}`;
+
+  return {
+    status: "fail",
+    ...fault,
+    detail: cause === undefined ? detail : `${cause}; ${detail}`,
+  };
+};

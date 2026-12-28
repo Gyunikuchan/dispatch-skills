@@ -1,6 +1,6 @@
 import type { JsonObject } from "../lib/json.ts";
-import type { AcceptedFix } from "./domain/prompt.ts";
 import { line, safeText } from "./domain/sanitize.ts";
+import type { AcceptedFix } from "./domain/settled.ts";
 import { acceptedFindings, currentSeverity } from "./domain/severity.ts";
 import { strings, textValue } from "./narrow.ts";
 import { clipBytes } from "./output.ts";

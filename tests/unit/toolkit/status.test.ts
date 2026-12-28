@@ -20,14 +20,12 @@ import {
 } from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
 import { textValue } from "../../../skills/dispatch/scripts/toolkit/narrow.ts";
 import { VALUE_MAX_BYTES } from "../../../skills/dispatch/scripts/toolkit/output.ts";
-import {
-  checks as planChecks,
-  loadPlan,
-} from "../../../skills/dispatch/scripts/toolkit/plan-view.ts";
+import { loadPlan } from "../../../skills/dispatch/scripts/toolkit/plan-view.ts";
 import { binding } from "../../../skills/dispatch/scripts/toolkit/records.ts";
 import { appendOne } from "../../helpers/append-one.ts";
 import { cleanSpec, planOf } from "../../helpers/artifacts.ts";
 import { writeJson } from "../../helpers/files.ts";
+import { gitId } from "../../helpers/git-id.ts";
 import {
   defined,
   jsonObject,
@@ -290,12 +288,7 @@ test("status opens every criterion when the Git tree reads fail", async () => {
     })
   );
 
-  assert.deepEqual(
-    fallback.criteria,
-    planChecks(loadPlan(foldLedger(f.session), readManifest(f.session))).map(
-      (check) => check.criterion
-    )
-  );
+  assert.deepEqual(fallback.criteria, ["SC1", "SC2", "contract"]);
   assert.deepEqual(fallback.criterionStatuses, []);
 });
 
@@ -385,7 +378,7 @@ test("status show still answers with the review budget when a round's coverage i
       startSeq: 0,
       rulingSnapshot: "[]",
       spec: { path: "/spec.md", hash: `sha256:${"a".repeat(64)}` },
-      target: { base: "b", head: "h" },
+      target: { base: gitId("base"), head: gitId("head") },
       roster: [{ slot: "codex[0]", platform: "codex", reserve: false }],
     },
     slots: [failedSlot("codex[0]")],
@@ -747,7 +740,7 @@ const NATIVE_PENDING = {
 
 const ACTIVE_ROUND_CASES: readonly [
   name: string,
-  seed: (active: ActiveRound) => void,
+  seed: (active: ActiveRound) => void | Promise<void>,
   expected: JsonObject,
 ][] = [
   [
@@ -820,7 +813,62 @@ const ACTIVE_ROUND_CASES: readonly [
       next: "inspect",
       reason: "gate-blocked",
       action: "status show",
-      evidence: "level",
+      evidence: "level-unapproved",
+    },
+  ],
+  [
+    "whose confirmed spec is gone is gate-blocked",
+    ({ f }) => {
+      fs.rmSync(path.join(f.root, "mission.spec.md"));
+    },
+    {
+      next: "inspect",
+      reason: "gate-blocked",
+      action: "status show",
+      evidence: "missing-confirmation",
+    },
+  ],
+  [
+    "whose integrated commits change nothing is gate-blocked",
+    ({ f }) => {
+      f.deps.run = ([, ...args]) =>
+        Promise.resolve({
+          exit: 0,
+          stdout: args[0] === "rev-parse" ? "b".repeat(40) : "",
+          stderr: "",
+        });
+    },
+    {
+      next: "inspect",
+      reason: "gate-blocked",
+      action: "status show",
+      evidence:
+        "nothing-to-review: No changes between aaaaaaaaaaaa..bbbbbbbbbbbb",
+    },
+  ],
+  [
+    "beside a pick that stopped before its `done` record names the task of that pick",
+    async ({ f }) => {
+      await appendRecords(
+        f.session,
+        [
+          {
+            kind: "integrate",
+            by: "tool",
+            data: {
+              phase: "started",
+              task: "T1",
+              candidate: "c".repeat(40),
+            },
+          },
+        ],
+        f.deps
+      );
+    },
+    {
+      next: "continue",
+      reason: "candidate-ready",
+      action: "worktree land T1",
     },
   ],
   [
@@ -870,7 +918,7 @@ for (const [name, seed, expected] of ACTIVE_ROUND_CASES) {
   test(`resume: an active code round ${name}`, async () => {
     const active = await activeRound(sessionFixture({ memory: true }));
 
-    seed(active);
+    await seed(active);
     assert.partialDeepStrictEqual(await resumeShown(active.f), expected);
   });
 }
@@ -1055,7 +1103,7 @@ test("a delivered session is complete once its completion is recorded, and a lat
   assert.deepEqual(await resumeCompact(f), complete);
 });
 
-test("compact status reports approval-pending until the user approves, then baseline-pending", async () => {
+test("compact status asks for the confirmation, then for the approval, then for the baseline", async () => {
   const f = sessionFixture({ memory: true });
 
   await bindPlan(f);
@@ -1063,8 +1111,9 @@ test("compact status reports approval-pending until the user approves, then base
 
   assert.deepEqual(await resumeCompact(f), {
     next: "inspect",
-    reason: "approval-pending",
-    action: "approval",
+    reason: "gate-blocked",
+    action: "status show",
+    evidence: "missing-confirmation",
   });
 
   await recordConfirmed(f);
@@ -1072,6 +1121,7 @@ test("compact status reports approval-pending until the user approves, then base
     next: "inspect",
     reason: "approval-pending",
     action: "approval",
+    evidence: "missing-approval",
   });
 
   await recordApproved(f);
@@ -1319,7 +1369,7 @@ test("compact status reports gate-blocked in open integration before review roun
     next: "inspect",
     reason: "gate-blocked",
     action: "status show",
-    evidence: "approval",
+    evidence: "unrecorded-change: plan",
   });
 });
 
@@ -3172,15 +3222,13 @@ interface RoundSeed {
   target: string | null | undefined;
   specHash?: string | null | undefined;
   findings?: JsonObject[] | undefined;
-  /** Drops the spec entry that every applicable round records. */
-  noSpec?: boolean | undefined;
 }
 
 /** Saves round `number` of `review`; `findings` marks it finished. */
 const seedRound = (
   f: ReturnType<typeof sessionFixture>,
   number: number,
-  { review, artifact, target, specHash, findings, noSpec }: RoundSeed
+  { review, artifact, target, specHash, findings }: RoundSeed
 ) =>
   saveRound(f.session, review, number, {
     metadata: {
@@ -3196,12 +3244,10 @@ const seedRound = (
           reserve: false,
         },
       ],
-      ...(noSpec !== true && {
-        spec: {
-          path: fs.realpathSync.native(path.join(f.root, "mission.spec.md")),
-          hash: specHash,
-        },
-      }),
+      spec: {
+        path: fs.realpathSync.native(path.join(f.root, "mission.spec.md")),
+        hash: specHash,
+      },
       artifactPath: fs.realpathSync.native(path.join(f.root, artifact)),
     },
     findings,
@@ -3213,11 +3259,9 @@ const seedDesignRound = (
   {
     target = d.hashes().design,
     findings,
-    noSpec,
   }: {
     target?: string | null | undefined;
     findings?: JsonObject[];
-    noSpec?: boolean;
   } = {}
 ) =>
   seedRound(d.f, number, {
@@ -3226,7 +3270,6 @@ const seedDesignRound = (
     target,
     specHash: d.hashes().spec,
     findings,
-    noSpec,
   });
 
 const ruleFinding = async (
@@ -3356,13 +3399,6 @@ const DESIGN_REVIEW_CASES: readonly {
     expected: reviewStep("target-moved", { round: ROUND_FILE }),
   },
   {
-    name: "a round without a spec path is skipped, so design-approval-pending stays",
-    seed: (d) => {
-      seedDesignRound(d, 1, { findings: [], noSpec: true });
-    },
-    expected: reviewStep("design-approval-pending"),
-  },
-  {
     name: "a settled round at the current design keeps design-approval-pending",
     seed: async (d) => {
       seedDesignRound(d, 1, {
@@ -3481,18 +3517,16 @@ const seedLiteRound = async (
   f: ReturnType<typeof sessionFixture>,
   review: string,
   artifact: string,
-  { accepted = true, spec = true, severity = "SHOULD" } = {}
+  { accepted = true, spec = "mission.spec.md", severity = "SHOULD" } = {}
 ) => {
   saveRound(f.session, review, 1, {
     metadata: {
       cap: 1,
       artifactPath: fs.realpathSync.native(path.join(f.root, artifact)),
-      ...(spec && {
-        spec: {
-          path: fs.realpathSync.native(path.join(f.root, "mission.spec.md")),
-          hash: artifactHash("spec", "mission"),
-        },
-      }),
+      spec: {
+        path: path.join(fs.realpathSync.native(f.root), spec),
+        hash: artifactHash("spec", "mission"),
+      },
     },
     findings: [
       {
@@ -3592,12 +3626,16 @@ test("a plan round the brief cannot render routes approval-pending and the statu
   const f = sessionFixture({ memory: true });
 
   await bindPlan(f);
-  await seedLiteRound(f, "plan-work.plan", "work.plan.md", { spec: false });
+  await recordConfirmed(f);
+  await seedLiteRound(f, "plan-work.plan", "work.plan.md", {
+    spec: "removed.spec.md",
+  });
 
   assert.deepEqual(await resumeCompact(f), {
     next: "inspect",
     reason: "approval-pending",
     action: "approval",
+    evidence: "missing-approval",
   });
 
   const { value } = await expectCall(f, 0, ["status", "show"]);
@@ -3608,10 +3646,13 @@ test("a plan round the brief cannot render routes approval-pending and the statu
   );
 
   assert.equal(report.owedLite, undefined);
-  assert.equal(report.warnings.length, 1);
-  assert.match(
-    defined(report.warnings[0]),
-    /round 1 of plan-work\.plan.*Round records no spec path and hash/u
+  assert.equal(
+    report.warnings.filter((warning) =>
+      /round 1 of plan-work\.plan.*Cannot read spec .*removed\.spec\.md/u.test(
+        warning
+      )
+    ).length,
+    1
   );
 });
 
@@ -3720,6 +3761,7 @@ test("an intent edit of an approved plan returns the review step and, once that 
     next: "inspect",
     reason: "approval-pending",
     action: "approval",
+    evidence: "unrecorded-change: plan",
   });
 });
 

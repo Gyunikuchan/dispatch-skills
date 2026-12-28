@@ -1,6 +1,8 @@
 import { nodeErrorCode } from "../fs-ext.ts";
 import type { JsonObject, JsonValue } from "../json.ts";
-import { isCount, parseJson, row } from "../json.ts";
+import { hasText, isCount, parseJson, row } from "../json.ts";
+import { storeEnv } from "../platform-registry.ts";
+import type { PlatformId } from "../platform-registry.ts";
 import { BASE_COUNTER_KEYS, BASE_OPTIONAL_COUNTER_KEYS } from "./counters.ts";
 import type { Counters } from "./counters.ts";
 import type {
@@ -10,8 +12,21 @@ import type {
   HostUnavailable,
   HostUsageFs,
   ReadBudget,
+  StoreQuery,
   StoreRead,
 } from "./store.ts";
+
+/** `fallback` is the store's folder when neither the launch nor its variable moves it. */
+export const storeRoot = (
+  { storeDir, env }: StoreQuery,
+  platform: PlatformId,
+  fallback: string
+) => {
+  const variable = storeEnv(platform);
+  const moved = variable === null ? undefined : env(variable);
+
+  return [storeDir, moved].find(hasText) ?? fallback;
+};
 
 export const readErrorReason = (error: unknown) => {
   const code = nodeErrorCode(error);
@@ -38,9 +53,12 @@ export const note = (
 /** A counter without a name is not read. */
 export type FieldMap = { input: string; output: string } & Partial<
   Record<(typeof BASE_OPTIONAL_COUNTER_KEYS)[number], string>
->;
+> & {
+    /** The counters that the store also counts in its input; `mapCounters` takes them out, because `input` is uncached on every platform. */
+    inputHolds?: readonly ("cacheRead" | "cacheWrite")[];
+  };
 
-/** Undefined when a mapped counter is no count. */
+/** Undefined when a mapped counter is no count, or when the input is smaller than what it holds. */
 export const mapCounters = (
   value: unknown,
   names: FieldMap
@@ -70,7 +88,11 @@ export const mapCounters = (
     out[key] = n;
   }
 
-  return out;
+  for (const key of names.inputHolds ?? []) {
+    out.input -= out[key] ?? 0;
+  }
+
+  return out.input < 0 ? undefined : out;
 };
 
 /** For a store that gives null for a counter that it leaves out. */
@@ -323,6 +345,30 @@ export const readRoleTranscript = (
   return text;
 };
 
+/** Whether a subagent's file changed since the window started; a file that cannot be checked is noted. */
+export const isLiveChild = (
+  fs: HostUsageFs,
+  file: string,
+  { startMs }: StoreQuery,
+  notes: HostNotes
+) => {
+  let stat: ReturnType<HostUsageFs["stat"]> = null;
+
+  try {
+    stat = fs.stat(file);
+  } catch {
+    // The missing stat below names the file as unreadable.
+  }
+
+  if (!stat) {
+    note(notes, "subagent", "unreadable files");
+
+    return false;
+  }
+
+  return stat.mtimeMs >= startMs;
+};
+
 const READ_ERROR_CODES = [
   "ENOENT",
   "EACCES",
@@ -332,7 +378,7 @@ const READ_ERROR_CODES = [
 ] as const;
 
 /** A record that already names its counters as Dispatch does. */
-export const COUNTER_FIELDS: Required<FieldMap> = {
+export const COUNTER_FIELDS: FieldMap = {
   input: "input",
   output: "output",
   cacheRead: "cacheRead",

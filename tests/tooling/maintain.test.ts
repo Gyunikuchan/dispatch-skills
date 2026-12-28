@@ -7,9 +7,8 @@ import { test } from "node:test";
 import {
   maintain,
   qualityBarCopy,
-  renderContractRegions,
+  renderContracts,
 } from "../../scripts/maintain.ts";
-import { stripGeneratedMarkers } from "../../skills/dispatch/scripts/toolkit/contracts.ts";
 import { defined } from "../helpers/guards.ts";
 import { copySkill } from "../helpers/skill-copy.ts";
 import { readOverlay } from "../integration/scan.ts";
@@ -28,8 +27,8 @@ test("maintain detects contract block drift without writing", () => {
       .replaceAll(/\r?\n/gu, "\r\n");
 
     const current = original.replace(
-      "<!-- GENERATED: action:delegate-run -->`delegate run",
-      "<!-- GENERATED: action:delegate-run -->`stale run"
+      "Arguments: `delegate run",
+      "Arguments: `stale run"
     );
 
     fs.writeFileSync(toolkitFile, current);
@@ -54,61 +53,43 @@ test("maintain detects contract block drift without writing", () => {
   }
 });
 
-test("contract regeneration preserves surrounding prose and fails closed on misplaced or invalid delimiters", () => {
+test("contract regeneration preserves surrounding prose and reports a heading or signature that it cannot find", () => {
   const original = readOverlay(`${root}references/toolkit.md`);
-
-  assert.equal(
-    stripGeneratedMarkers(
-      "A\r\n\r\n<!-- GENERATED: call-table -->\r\n\r\n" +
-        "before<!-- END GENERATED: call-table -->after\n<!-- authored -->\n<!-- GENERATED:keep -->"
-    ),
-    "A\r\n\r\n\r\nbeforeafter\n<!-- authored -->\n<!-- GENERATED:keep -->"
-  );
-  const opening = "<!-- GENERATED: action:delegate-run -->";
-  const closing = "<!-- END GENERATED: action:delegate-run -->";
+  const signature = "Arguments: `delegate run";
 
   const customized = original.replace(
-    `${closing}. Use UTF-8`,
-    `${closing} and keep this authored note. Use UTF-8`
+    ". Use UTF-8 for files",
+    " and keep this authored note. Use UTF-8 for files"
   );
 
+  assert.notEqual(customized, original);
+
   const stale = customized
-    .replace(`${opening}\`delegate run`, `${opening}\`old run`)
+    .replace(signature, "Arguments: `old run")
+    .replace("`session list [--limit <n>]` lists", "`session list` lists")
     .replace(
       "| Type | Heading | Arguments |",
       "| Type | Obsolete | Arguments |"
     );
 
-  const rendered = renderContractRegions(stale);
+  const rendered = renderContracts(stale);
   assert.equal(rendered.text, customized);
   assert.deepEqual(rendered.errors, []);
-  assert.equal(rendered.drift.length, 2, rendered.drift.join("\n"));
-  assert.match(rendered.drift.join("\n"), /call table[\s\S]*delegate run/u);
+  assert.equal(rendered.drift.length, 3, rendered.drift.join("\n"));
+  assert.match(
+    rendered.drift.join("\n"),
+    /call table[\s\S]*delegate run[\s\S]*session list/u
+  );
 
-  for (const [broken, error] of [
-    [original.replace(opening, ""), /missing opening marker/u],
-    [original.replace(closing, ""), /opening marker before closing marker/u],
-    [original.replace(opening, opening + opening), /duplicate opening marker/u],
-    [original.replace(closing, closing + closing), /unmatched closing marker/u],
-    [
-      `${original}\n<!-- GENERATED: extra -->\n<!-- END GENERATED: extra -->\n`,
-      /unknown generated marker/u,
-    ],
-    [
-      original.replace(`Arguments: ${opening}`, `${opening}Arguments: `),
-      /wrong boundary/u,
-    ],
-    [
-      original.replace(
-        "<!-- GENERATED: session:init -->\n",
-        "<!-- GENERATED: session:init -->"
-      ),
-      /wrong boundary/u,
-    ],
+  for (const [from, to] of [
+    ["### delegate run\n", "### delegate runs\n"],
+    [signature, `It takes ${signature}`],
   ] as const) {
-    const result = renderContractRegions(broken);
+    const broken = original.replace(from, to);
+    const result = renderContracts(broken);
     assert.equal(result.text, broken);
-    assert.match(result.errors.join("\n"), error);
+    assert.equal(result.errors.length, 1, result.errors.join("\n"));
+    assert.match(result.errors.join("\n"), /### delegate run:/u);
   }
 });
 
@@ -118,7 +99,7 @@ test("quality bar copy drops comment lines with their blank line, keeps inline t
     "",
     "<!-- Maintainers: edit the source. -->",
     "",
-    "## shared",
+    "## code",
     "",
     "<!-- for: all -->",
     "",
@@ -136,7 +117,7 @@ test("quality bar copy drops comment lines with their blank line, keeps inline t
     [
       "# Quality bar",
       "",
-      "## shared",
+      "## code",
       "",
       "- Evidence: claim stays.",
       "- Layers: see [layers](spec-stage.md#readers-and-document-layers) and [settled](templates/review-severity.md#grounding).",
@@ -168,6 +149,9 @@ test("quality bar copy omits strictly writer-only bullets while keeping author, 
     "## code",
     "",
     "- Untagged section stays.",
+    "<!-- for: writer -->",
+    "- Writer-only.",
+    "- Untagged after writer-only stays.",
     "",
     "## testing",
     "",
@@ -200,6 +184,7 @@ test("quality bar copy omits strictly writer-only bullets while keeping author, 
       "## code",
       "",
       "- Untagged section stays.",
+      "- Untagged after writer-only stays.",
       "",
       "## testing",
       "",

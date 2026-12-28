@@ -1,7 +1,7 @@
 import crypto from "node:crypto";
 import path from "node:path";
 
-import { isRecord, sortedJson } from "../lib/json.ts";
+import { sortedJson } from "../lib/json.ts";
 import type { PlatformId } from "../lib/platform-registry.ts";
 import {
   getDoc,
@@ -133,8 +133,6 @@ export const CAPTURE_PREFIX = `${STATE_DIR}/diagnostics/`;
 const CAPTURE = ".json";
 const FAILURE = ".json.failure.json";
 
-const MAX_CAPTURE_BYTES = 128 * 1024;
-
 /** A failed save keeps the stored row and leaves a marker that counts the losses. */
 export const captureWriter = (session: string) => {
   const ref = crypto.randomUUID();
@@ -174,17 +172,12 @@ export const captureWriter = (session: string) => {
   };
 };
 
-export const readCapture = (session: string, ref: string) => {
-  const body = readDb(session, (db) =>
-    getDoc(db, STORE, `${CAPTURE_PREFIX}${ref}${CAPTURE}`)
+export const readCapture = (session: string, ref: string) =>
+  captureRecord(
+    readDb(session, (db) =>
+      getDoc(db, STORE, `${CAPTURE_PREFIX}${ref}${CAPTURE}`)
+    )
   );
-
-  // NOTE: re-serializing the parsed body reproduces the stored text byte for byte.
-  return isRecord(body) &&
-    Buffer.byteLength(JSON.stringify(body)) <= MAX_CAPTURE_BYTES
-    ? captureRecord(body)
-    : undefined;
-};
 
 const contentOf = (capture: StoredCapture) =>
   sortedJson({ ...capture, ref: "" });
@@ -194,7 +187,6 @@ export const readCaptures = (session: string) => {
   const captures: StoredCapture[] = [];
   const failures = new Map<string, number>();
   let corrupt = 0;
-  let markers = 0;
 
   const raise = (ref: string, lost: number) => {
     failures.set(ref, Math.max(failures.get(ref) ?? 0, lost));
@@ -205,7 +197,6 @@ export const readCaptures = (session: string) => {
   )) {
     if (key.endsWith(FAILURE)) {
       const marker = failureMarker(body);
-      markers += 1;
 
       if (marker) {
         raise(key.slice(CAPTURE_PREFIX.length, -FAILURE.length), marker.count);
@@ -232,7 +223,6 @@ export const readCaptures = (session: string) => {
       (a, b) => a.start - b.start || contentOf(a).localeCompare(contentOf(b))
     ),
     corrupt,
-    markers,
     storageFailed: [...failures.values()].reduce((sum, n) => sum + n, 0),
   };
 };

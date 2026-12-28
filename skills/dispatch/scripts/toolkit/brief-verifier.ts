@@ -298,15 +298,11 @@ const unrecordedClaims = (session: string, fold: Fold, cycle: number) => {
 // SECTION: Revision and credited checks
 
 const revisionOf = async (ctx: HandlerContext, cwd: string) => {
-  let revision: string | undefined;
-
   try {
-    revision = await headCommit(ctx.deps, cwd);
+    return await headCommit(ctx.deps, cwd);
   } catch {
-    // An unreadable HEAD leaves the revision unnamed.
+    return "";
   }
-
-  return revision;
 };
 
 /** A plan or Git read that fails credits none and warns, so the lead runs the checks once. */
@@ -409,24 +405,12 @@ export const renderVerifierBrief = async (ctx: HandlerContext) => {
   const dispatchRules = dispatchRulesFor(ctx, "verifier-lead", resolved);
 
   const text = renderBriefTemplate(ctx.deps.skillRoot, "verifier", {
-    blocks: [
-      ["dispatch-rules", dispatchRules !== ""],
-      ["revision", revision !== undefined],
-      ["no-revision", revision === undefined],
-      // NOTE: `constraints` applies before `scope`; applied later, its close marker would take the newline that dropping `scope` leaves after the header.
-      ["constraints", constraints !== undefined],
-      ["scope", scope.reqs !== undefined],
-      ["credited", credit.credited.length > 0],
-      ["no-credited", credit.credited.length === 0],
-      ["carried", carried.rows.length > 0],
-      ["continuation", run > 1 || carried.rows.length > 0],
-      ["limits", carried.limits.length > 0],
-      ["retired", carried.retired.length > 0],
-      ["recheckIncluded", included.length > 0],
-      ["recheckTests", recheck.files.length > 0],
-      ["recheckLimit", recheck.limited],
-      ["contextLimit", resolved.utility !== undefined],
-    ],
+    blocks: {
+      "no-revision": revision === "",
+      "no-credited": credit.credited.length === 0,
+      continuation: run > 1 || carried.rows.length > 0,
+      recheckLimit: recheck.limited,
+    },
     slots: {
       ...values,
       constraints: constraints ?? "",
@@ -435,7 +419,7 @@ export const renderVerifierBrief = async (ctx: HandlerContext) => {
       contextLimit: resolved.utility
         ? readingBudget(resolved.utility.contextLimit)
         : "",
-      revision: revision ?? "",
+      revision,
       scopeReqs: (scope.reqs ?? []).map((id) => `\`${id}\``).join(", "),
       credited: credit.credited.join("; "),
       carried: carried.rows
@@ -464,7 +448,7 @@ export const renderVerifierBrief = async (ctx: HandlerContext) => {
 
   const warnings = [
     ...(scope.warning === undefined ? [] : [scope.warning]),
-    ...(revision === undefined
+    ...(revision === ""
       ? [`HEAD of ${values.checkoutPath} cannot be read; revision not named`]
       : []),
     ...credit.warnings,

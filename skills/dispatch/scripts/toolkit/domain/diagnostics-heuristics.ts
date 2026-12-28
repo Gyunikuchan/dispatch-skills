@@ -7,23 +7,22 @@ import { MAX_RESUMES } from "../../platforms/types.ts";
 import { defined } from "./defined.ts";
 import type { InvocationFacts, RunFacts } from "./diagnostics-facts.ts";
 import { REFUSAL_REDACTED } from "./diagnostics-gates.ts";
-import type {
-  AgentRow,
-  CostValue,
-  CountValue,
-  Finding,
-  FindingSources,
-  RecordKind,
-  RoleLabel,
-  Stake,
-} from "./diagnostics-types.ts";
+import type { RoleLabel } from "./dispatch-role.ts";
 import { DASH, formatDuration, pct, num } from "./format.ts";
 import type { HostUsageFacts } from "./host-usage.ts";
 import { attemptIdOf } from "./invocation-rows.ts";
 import { isLaunchedCli, isQuotaRefusal, measured } from "./launch-facts.ts";
-import { phaseName, reviewSubjectKey } from "./phase-names.ts";
+import { phaseName } from "./phase-names.ts";
 import { reviewCapOf } from "./recovery.ts";
-import { costValueOf, countCell, midOf } from "./report-values.ts";
+import type {
+  Finding,
+  FindingSources,
+  RecordKind,
+  Stake,
+} from "./report-findings.ts";
+import { costValueOf, midOf } from "./report-values.ts";
+import type { CostValue } from "./report-values.ts";
+import type { AgentRow } from "./response-rows.ts";
 import { plural } from "./sanitize.ts";
 import { cacheReadsOf, uncached, sum } from "./usage-math.ts";
 
@@ -52,7 +51,6 @@ interface DraftSources {
   attempts?: readonly string[];
   agents?: readonly string[];
   recordKind?: RecordKind;
-  omitted?: CountValue;
 }
 
 type FindingDraft = Omit<Finding, "run" | "sources" | "stake"> & {
@@ -75,12 +73,6 @@ const tally = (values: readonly string[]) =>
   [...new Set(values)]
     .map((v) => `${v} ×${values.filter((x) => x === v).length}`)
     .join(", ");
-
-/** The `reviews` source of a review key: the review name cites its round rows only when the key is a subject key. */
-const reviewSourcesOf = (run: RunFacts, key: string): DraftSources =>
-  reviewSubjectKey(key) === undefined
-    ? { omitted: countCell(1) }
-    : { reviews: [phaseName(run, key)] };
 
 const PREFLIGHT = [
   "scripts/toolkit/doctor.ts",
@@ -369,7 +361,7 @@ const h2Reviews = (run: RunFacts, add: AddFinding) => {
       evidence: `${phaseName(run, key)}: ${detail.join("; ")}.`,
       impact: "Each extra round adds voice launches and a host ruling turn.",
       proposedFix: fixes.join(" "),
-      sources: reviewSourcesOf(run, key),
+      sources: { reviews: [phaseName(run, key)] },
     });
   }
 };
@@ -393,7 +385,7 @@ const h3Rejections = (run: RunFacts, add: AddFinding) => {
         "Rejected findings cost reviewer tokens and host ruling time without changing the artifact.",
       proposedFix:
         "Where reviewers misread scope or criteria, state that boundary in the artifact the review prompt cites; if the misread is unclear, ask the user for the rejection rulings.",
-      sources: reviewSourcesOf(run, r.phase),
+      sources: { reviews: [phaseName(run, r.phase)] },
     });
   }
 };
@@ -608,13 +600,7 @@ const h9Relaunches = (run: RunFacts, add: AddFinding) => {
 };
 
 const listedSources = (
-  {
-    reviews = [],
-    attempts = [],
-    agents = [],
-    recordKind,
-    omitted = countCell(0),
-  }: DraftSources,
+  { reviews = [], attempts = [], agents = [], recordKind }: DraftSources,
   run: number
 ): FindingSources => ({
   state: "listed",
@@ -623,7 +609,6 @@ const listedSources = (
   // NOTE: the key order is the diagnostics JSON key order.
   ...(agents.length > 0 && { agents: agents.map((id) => ({ run, id })) }),
   ...(recordKind !== undefined && { recordKind }),
-  omitted,
 });
 
 interface CostGroup {
@@ -642,7 +627,7 @@ export interface CostContext {
   groups: readonly CostGroup[];
   agents: readonly AgentRow[];
   /** The work name of an agent of this run; no name for one without a label. */
-  nameOf?: (id: string | undefined) => string | undefined;
+  nameOf: (id: string | undefined) => string | undefined;
   rebuild?: {
     cost: PricedCost;
     agent: {
@@ -697,7 +682,7 @@ const h11CostHotspots = (costs: CostContext, add: AddFinding) => {
 
   const heavyAgents = heavy(costs.agents);
 
-  const nameOf = (a: AgentRow) => costs.nameOf?.(a.id) ?? UNLABELLED_AGENT;
+  const nameOf = (a: AgentRow) => costs.nameOf(a.id) ?? UNLABELLED_AGENT;
 
   const merged = new Set<AgentRow>();
 
@@ -818,7 +803,7 @@ const h13CacheRebuilds = (
     category: "token-economy",
     component: "references/templates/dispatch-rules.md",
     stake: costValueOf(rebuild.cost),
-    evidence: `Cache rebuilds: ${formatCost(rebuild.cost)} of ${formatCost(total)} priced run cost (${pct(share)}); most in ${nameOf?.(agent.id) ?? UNLABELLED_AGENT}: ${formatCost(agent.cost)}, ${plural(agent.count, "rebuild")}, longest wait ${formatDuration(agent.longestWaitMs)}.`,
+    evidence: `Cache rebuilds: ${formatCost(rebuild.cost)} of ${formatCost(total)} priced run cost (${pct(share)}); most in ${nameOf(agent.id) ?? UNLABELLED_AGENT}: ${formatCost(agent.cost)}, ${plural(agent.count, "rebuild")}, longest wait ${formatDuration(agent.longestWaitMs)}.`,
     impact:
       "Prompt content that was already cached is written again at the cache-write price.",
     proposedFix:

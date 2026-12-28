@@ -4,7 +4,9 @@ import { errorMessage } from "../../lib/fs-ext.ts";
 import { isNonBlank, isRecord } from "../../lib/json.ts";
 import type { JsonObject } from "../../lib/json.ts";
 import {
+  CONTRACT_CRITERION,
   CRITERION_ID_SOURCE,
+  CYCLE_ENTRY_SOURCE,
   DEC_ID_SOURCE,
   DESIGN_DECISION_ID_SOURCE,
   FINDING_ID_SOURCE,
@@ -119,7 +121,7 @@ export const excerptRows = (
 };
 
 export const criterionName = (row: ProofRecords["criteria"][number]) =>
-  row.criterion === "contract"
+  row.criterion === CONTRACT_CRITERION
     ? "The project checks"
     : (row.title ?? row.criterion);
 
@@ -183,8 +185,7 @@ export const internalIdPattern = (runIds: readonly string[]) => {
     DESIGN_DECISION_ID_SOURCE,
     CRITERION_ID_SOURCE,
     FINDING_ID_SOURCE,
-    // An issue or concern under its cycle.
-    "[1-9][0-9]*:[CV][1-9][0-9]*",
+    CYCLE_ENTRY_SOURCE,
     // The longer of two IDs with one start must be tried first.
     ...runIds.toSorted((a, b) => b.length - a.length).map(escapeRegExp),
   ].join("|");

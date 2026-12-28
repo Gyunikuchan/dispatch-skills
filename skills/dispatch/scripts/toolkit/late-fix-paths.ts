@@ -1,24 +1,17 @@
-import { toPosixPath } from "../lib/fs-ext.ts";
-import { isTestPath, TEST_SUPPORT_PATH } from "./domain/plan-paths.ts";
+import {
+  atOrBelow,
+  isTestPath,
+  TEST_SUPPORT_PATH,
+} from "./domain/plan-paths.ts";
 import { skipsToolEvidence } from "./domain/types.ts";
 import type { PlanCriterion, PlanTask } from "./domain/types.ts";
 
-const normalizePath = (value: string) =>
-  toPosixPath(value).replace(/^\.\//u, "").replace(/\/+$/u, "");
-
-const matchesDeclared = (diffPath: string, declared: readonly string[]) => {
-  const target = normalizePath(diffPath);
-
-  return declared.some((entry) => {
-    const base = normalizePath(entry);
-
-    return !!base && (target === base || target.startsWith(`${base}/`));
-  });
-};
+const matchesDeclared = (file: string, declared: readonly string[]) =>
+  declared.some((entry) => atOrBelow(file, entry));
 
 const DOC_PATH = /\.(?:md|mdx|txt|rst|adoc)$/iu;
 
-export const isDocPath = (file: string) => DOC_PATH.test(normalizePath(file));
+export const isDocPath = (file: string) => DOC_PATH.test(file);
 
 /** `pinned` also holds the files of each task that owns a `check` criterion, because tests run against them. */
 export interface LateFixScope {
@@ -52,15 +45,10 @@ export const lateFixScope = (plan: {
   };
 };
 
-const isTestOwned = (file: string, scope: LateFixScope) => {
-  const target = normalizePath(file);
-
-  return (
-    isTestPath(target) ||
-    TEST_SUPPORT_PATH.test(target) ||
-    matchesDeclared(target, scope.testPaths)
-  );
-};
+const isTestOwned = (file: string, scope: LateFixScope) =>
+  isTestPath(file) ||
+  TEST_SUPPORT_PATH.test(file) ||
+  matchesDeclared(file, scope.testPaths);
 
 export const testTouchedPaths = (
   paths: readonly string[],

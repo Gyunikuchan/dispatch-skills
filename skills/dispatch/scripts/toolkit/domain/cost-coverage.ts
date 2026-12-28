@@ -2,11 +2,10 @@ import { sumCost } from "../../lib/cost.ts";
 import type { Pricer } from "../../lib/pricing.ts";
 import type { HostRole } from "../../lib/usage/store.ts";
 import type { InvocationFacts, RunFacts } from "./diagnostics-facts.ts";
-import type { RoleCoverageValues } from "./diagnostics-types.ts";
 import { DASH } from "./format.ts";
 import type { HostUsageFacts } from "./host-usage.ts";
 import { couldSpend, measured } from "./launch-facts.ts";
-import { NOT_APPLICABLE_COUNT } from "./report-values.ts";
+import { NOT_APPLICABLE_COUNT, countCell } from "./report-values.ts";
 import { ROLE_KEYS } from "./report-vocabulary.ts";
 import { sum } from "./usage-math.ts";
 import {
@@ -28,7 +27,7 @@ const byText = (a: string | null, b: string | null) => {
   return left < right ? -1 : 1;
 };
 
-export const basesOf = (units: readonly Unit[]) =>
+const basesOf = (units: readonly Unit[]) =>
   costsOf(units).flatMap((cost) =>
     cost.priced && cost.rateBasis ? [cost.rateBasis] : []
   );
@@ -85,18 +84,17 @@ export const coverageCountsOf = (
   units: readonly Unit[],
   delegatesOnly: boolean,
   launches: readonly InvocationFacts[] | undefined
-): RoleCoverageValues => {
+) => {
   const observed = units.filter((u) => u.usage);
 
   return {
     usageGroups: delegatesOnly
       ? NOT_APPLICABLE_COUNT
-      : {
-          state: "exact",
-          value: observed.filter((u) => u.role !== "delegate").length,
-        },
+      : countCell(observed.filter((u) => u.role !== "delegate").length),
     unpricedUnits: observed.filter((u) => u.cost?.priced === false).length,
-    sources: launches ? sourcesOf(launches) : { state: "notApplicable" },
+    sources: launches
+      ? sourcesOf(launches)
+      : { state: "notApplicable" as const },
   };
 };
 
@@ -218,6 +216,25 @@ export const isLowerBound = (
   ((role === "host" || role === "subagent") &&
     hostGapsOf(role, runs).length > 0);
 
+/** `isLowerBound` of each role among `units`. */
+export const roleLowerBoundsOf = (
+  units: readonly Unit[],
+  runs: readonly RunFacts[]
+) => {
+  const boundOf = (role: (typeof ROLE_KEYS)[number]) =>
+    isLowerBound(
+      role,
+      units.filter((u) => u.role === role),
+      runs
+    );
+
+  return {
+    host: boundOf("host"),
+    subagent: boundOf("subagent"),
+    delegate: boundOf("delegate"),
+  };
+};
+
 export const costCoverage = (
   priced: readonly PricedRun[],
   pricer: Pricer | undefined
@@ -229,8 +246,6 @@ export const costCoverage = (
   const total = sumCost(costs);
 
   const delegates = runs.flatMap((run) => run.invocations.filter(couldSpend));
-
-  const sources = sourcesOf(delegates);
 
   const pricedUnits = costs.filter((c) => c.priced).length;
 
@@ -272,9 +287,6 @@ export const costCoverage = (
 
   const bases = basesOf(units);
   const days = [...new Set(bases.map((b) => b.effectiveDay))].toSorted(byText);
-  const origins = [...new Set(bases.map((b) => b.origin))].toSorted();
-  const matches = [...new Set(bases.map((b) => b.match))].toSorted();
-  const periods = [...new Set(bases.map((b) => b.periodFrom))].toSorted(byText);
   const originCounts = { shipped: 0, override: 0 };
   const matchCounts = { qualified: 0, wildcard: 0, generic: 0 };
 
@@ -286,9 +298,6 @@ export const costCoverage = (
   const rateBasis = {
     tableAsOf: pricer?.meta.asOf ?? null,
     effectiveDays: days,
-    origins,
-    matches,
-    periods,
     originCounts,
     matchCounts,
   };
@@ -301,7 +310,6 @@ export const costCoverage = (
       partial: gaps.length > 0 || unpriced > 0,
       reasons: [...reasons].toSorted(),
       gaps: [...texts].toSorted(),
-      sources,
     },
     rateBasis,
     roles,

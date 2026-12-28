@@ -1,4 +1,3 @@
-import { ToolError } from "../lib/tool-error.ts";
 import type { RefusalReason } from "../lib/tool-error.ts";
 import { boundRejections } from "./confirmations.ts";
 import type { RejectionState } from "./confirmations.ts";
@@ -11,27 +10,26 @@ import {
   rejectionSettles,
 } from "./domain/severity.ts";
 import type { CriterionStatus } from "./domain/types.ts";
-import { criterionStatuses, currentTree, owedProof } from "./evidence.ts";
+import { currentTree, owedProof } from "./evidence.ts";
 import { codeReviewOwed } from "./gates.ts";
 import { headCommit, isAncestor, listCommits } from "./git.ts";
 import type { HandlerContext } from "./handler.ts";
 import { phasesOf } from "./host-config.ts";
-import { preservedInspections } from "./inspection-sync.ts";
+import { criteriaOn } from "./inspection-sync.ts";
 import { openFollowUp, openingFixes } from "./integration-state.ts";
-import type { OwedSyncReview } from "./integration-state.ts";
 import { lateFixScope } from "./late-fix-paths.ts";
 import { nextOwedLite } from "./lite-debt.ts";
-import type { OwedLite } from "./lite-debt.ts";
+import type { OwedLite, OwedSyncReview } from "./lite-debt.ts";
 import { present } from "./narrow.ts";
 import { checks, loadPlan } from "./plan-view.ts";
-import { openEscalations, rowsOf } from "./records.ts";
+import { openEscalations, recordedHead, rowsOf } from "./records.ts";
 import type { Fold } from "./records.ts";
 import { admission } from "./review-admission.ts";
 import { roundApplies } from "./review-binding.ts";
 import { coverageBreakerNote } from "./review-notices.ts";
 import { completedReviewRounds, reviewedRound } from "./review-state.ts";
 import type { CompletedRound } from "./review-state.ts";
-import { storyState, workState } from "./story-state.ts";
+import { storyRefusal, storyState, workState } from "./story-state.ts";
 import {
   currentRuntimeVerification,
   openRechecks,
@@ -183,9 +181,7 @@ const unsettledMust = (
 
 const unrecordedCommit = (fold: Fold, commits: readonly string[]) => {
   const recorded = new Set(
-    rowsOf(fold, "integrate", "fix", "synced", "reopened").map(({ data }) =>
-      data.phase === "fix" ? data.commit : data.merge
-    )
+    rowsOf(fold, "integrate", "fix", "synced", "reopened").map(recordedHead)
   );
 
   return commits.find((commit) => !recorded.has(commit));
@@ -325,14 +321,10 @@ const missingCriteria = async (
   planChecks: ReturnType<typeof checks>,
   cwd: string
 ) => {
-  const current = await currentTree(ctx.deps, ctx.session, cwd);
+  const tree = await currentTree(ctx.deps, ctx.session, cwd);
+  const rows = await criteriaOn(ctx.deps, cwd, fold, planChecks, tree);
 
-  return criterionStatuses(
-    fold,
-    planChecks,
-    current,
-    await preservedInspections(ctx.deps, cwd, fold, planChecks, current)
-  ).filter((row) => row.state === "missing");
+  return rows.filter((row) => row.state === "missing");
 };
 
 const checksBlock = (
@@ -402,35 +394,6 @@ const owedCodeBlock = (
   owedLite: owed,
   message: `Fixes after review round ${owed.round} need a lite review; run brief fix-review-lite, rule its claims, append the skeleton that the brief returns, then rerun worktree deliver; owed for ${owed.commits.join(", ")}`,
 });
-
-// SECTION: story
-
-/** `report render` returns all problems. */
-const PROBLEMS_SHOWN = 3;
-
-type Story = Pick<
-  Awaited<ReturnType<typeof storyState>>,
-  "path" | "state" | "problems"
->;
-
-export const storyCause = ({ state, problems }: Story) => {
-  const rest = problems.length - PROBLEMS_SHOWN;
-
-  return state === "missing"
-    ? "the file is missing"
-    : `${problems
-        .slice(0, PROBLEMS_SHOWN)
-        .map(({ part, message }) => `${part}: ${message}`)
-        .join("; ")}${rest > 0 ? `; and ${rest} more` : ""}`;
-};
-
-export const storyRefusal = (story: Story) =>
-  story.state === "valid"
-    ? null
-    : new ToolError(
-        "story-required",
-        `No valid story at ${story.path}: ${storyCause(story)}; write it by the walkthrough template and check it with report render`
-      );
 
 // SECTION: predicate
 

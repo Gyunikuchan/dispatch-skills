@@ -7,6 +7,7 @@ import {
   isTestPath,
   normalizePlanPath,
 } from "../../../../skills/dispatch/scripts/toolkit/domain/plan-paths.ts";
+import { lint } from "../../../../skills/dispatch/scripts/toolkit/domain/plan-schema.ts";
 import { outsideIncrementFindings } from "../../../../skills/dispatch/scripts/toolkit/domain/plan-trace.ts";
 import {
   writerPlanContext,
@@ -285,28 +286,6 @@ test("readable plan syntax: unsafe paths, malformed nesting, aliases and fake au
   );
 });
 
-test("readable plan syntax: invariant-only notes stay single and unlabeled details retain all continuations", () => {
-  const source = readable().replace(
-    "  - Changes: add a retry counter to fetchWithRetry.",
-    "  - Notes: Optional background.\n  - Invariants: Keep API.\n    - Exception: Keep flag."
-  );
-
-  assert.equal(
-    parsed(source).changes[0]?.note,
-    "Invariants: Keep API.\n  - Exception: Keep flag."
-  );
-
-  const continued = readable().replace(
-    "  - Changes: add a retry counter to fetchWithRetry.",
-    "  - Changes:\n    - Add the counter.\n      Preserve callback order.\n    - Bound the attempts."
-  );
-
-  assert.equal(
-    parsed(continued).changes[0]?.note,
-    "  - Add the counter.\n    Preserve callback order.\n  - Bound the attempts."
-  );
-});
-
 // SECTION: Plan parsing and validation
 
 test("parsePlan extracts box, criteria, changes, verification, traceability", () => {
@@ -344,36 +323,31 @@ test("parsePlan extracts box, criteria, changes, verification, traceability", ()
   assert.deepEqual(plan.traceability, { "Approved revision": "none" });
 });
 
-test("a path outside the increment is found on its change line: a defect when the design is bound, a warning when only pinned", () => {
+test("a path outside the increment is found on its change line", () => {
   const result = parsePlan(PLAN);
   assert.ok(result.ok, JSON.stringify(result));
   const { changes } = result.plan;
 
   const lineOf = (heading: string) => PLAN.split("\n").indexOf(heading) + 1;
 
-  for (const [bound, code, severity] of [
-    [true, "design-traceability", "defect"],
-    [false, "outside-increment", "warning"],
-  ] as const) {
-    assert.deepEqual(
-      outsideIncrementFindings(changes, "I01", ["src/fetch.ts"], bound),
-      [
-        {
-          code,
-          severity,
-          line: lineOf("#### [NEW] tests/fetch.test.ts"),
-          message:
-            "Plan path tests/fetch.test.ts is outside increment I01 Paths.",
-        },
-        {
-          code,
-          severity,
-          line: lineOf("#### [GENERATED] docs/api.md"),
-          message: "Plan path docs/api.md is outside increment I01 Paths.",
-        },
-      ]
-    );
-  }
+  assert.deepEqual(
+    outsideIncrementFindings(changes, "I01", ["src/fetch.ts"], lint),
+    [
+      {
+        code: "design-traceability",
+        severity: "defect",
+        line: lineOf("#### [NEW] tests/fetch.test.ts"),
+        message:
+          "Plan path tests/fetch.test.ts is outside increment I01 Paths.",
+      },
+      {
+        code: "design-traceability",
+        severity: "defect",
+        line: lineOf("#### [GENERATED] docs/api.md"),
+        message: "Plan path docs/api.md is outside increment I01 Paths.",
+      },
+    ]
+  );
 });
 
 test("a section that must hold the contract blocks when it is missing, repeated or empty", () => {
@@ -1253,6 +1227,69 @@ test("a file heading with text after its last path is refused", () => {
   }
 });
 
+const withOverlap = (list: string) =>
+  PLAN.replace(
+    "### T1 — Cap fetch retries\n",
+    `### T1 — Cap fetch retries\n- Overlap: ${list} — shared\n`
+  ).replace("#### [MODIFY] src/fetch.ts", "#### [MODIFY] `my - dir/a,b.ts`");
+
+test("every path list of a plan keeps a backticked path with a space or a comma whole and reports the text that it does not read", () => {
+  const readers = {
+    heading: {
+      code: "change-heading",
+      source: (list: string) => withDelete(list),
+      paths: (source: string) =>
+        parsed(source)
+          .changes.filter(({ action }) => action === "DELETE")
+          .map(({ path }) => path),
+    },
+    Inputs: {
+      code: "generated-inputs",
+      source: (list: string) =>
+        PLAN.replace("- Inputs: src/fetch.ts", `- Inputs: ${list}`),
+      paths: (source: string) =>
+        parsed(source).changes.find(({ action }) => action === "GENERATED")
+          ?.inputs,
+    },
+    "Test paths": {
+      code: "test-paths",
+      source: (list: string) => withSeams(`- Test paths: ${list}\n`),
+      paths: (source: string) => parsed(source).testPaths,
+    },
+  };
+
+  for (const [name, { code, source, paths }] of Object.entries(readers)) {
+    const listed = source("`my dir/x.ts`, `a,b.ts`, src/c.ts");
+
+    assert.deepEqual(defectsOf(listed, code), [], name);
+    assert.deepEqual(
+      paths(listed),
+      ["my dir/x.ts", "a,b.ts", "src/c.ts"],
+      name
+    );
+
+    const [unread, ...more] = defectsOf(source("src/a.ts src/b.ts"), code);
+
+    assert.ok(defined(unread).message.includes('"src/b.ts"'), name);
+    assert.deepEqual(more, [], name);
+  }
+
+  assert.deepEqual(
+    parsed(withOverlap("`my - dir/a,b.ts`")).tasks[0]?.overlaps.map(
+      ({ path, reason }) => [path, reason]
+    ),
+    [["my - dir/a,b.ts", "shared"]]
+  );
+
+  for (const list of ["src/a.ts, src/b.ts", "src/a.ts src/b.ts"]) {
+    assert.match(
+      defectsOf(withOverlap(list), "task-overlap")[0]?.message ?? "",
+      /requires/u,
+      list
+    );
+  }
+});
+
 test("grouped modify headings own each path exactly like single-path headings", () => {
   const grouped = PLAN.replace(
     "#### [MODIFY] src/fetch.ts\n- Changes: add a retry counter to fetchWithRetry.",
@@ -1624,6 +1661,20 @@ test("Test paths declares safe relative test paths, flags an unsafe one at its l
       source.split("\n").findIndex((row) => row.startsWith("- Test paths:")) + 1
     );
     assert.match(found[0]?.message ?? "", /^Invalid test path: /u);
+  }
+});
+
+test("a note, a stray comma or an unclosed backtick in Test paths warns, keeps the other paths and leaves the plan readable", () => {
+  for (const [list, paths] of [
+    ["`a.test.ts` (unit), `b.test.ts` (e2e)", ["a.test.ts", "b.test.ts"]],
+    ["`a.test.ts` — unit", ["a.test.ts"]],
+    ["a.test.ts, , b.test.ts,", ["a.test.ts", "b.test.ts"]],
+    ["a.test.ts, `b.test.ts, c.test.ts", ["a.test.ts", "c.test.ts"]],
+  ] as const) {
+    const source = withSeams(`- Test paths: ${list}\n`);
+
+    assert.deepEqual(parsed(source).testPaths, paths, list);
+    assert.ok(defectsOf(source, "test-paths").length > 0, list);
   }
 });
 
@@ -2043,65 +2094,13 @@ const stripLines = (value: unknown) =>
     jsonValue
   );
 
-test("At a Glance parses What with its continuation lines, its visuals verbatim and an absent section as null", () => {
+test("a plan without At a Glance warns", () => {
   assert.ok(findings(PLAN).includes("warning missing-section"));
-
-  const glanceSource = PLAN.replace(
-    "## Task Map",
-    [
-      "## At a Glance",
-      "- **What:** Fetch stops after three attempts.",
-      "  Callers receive the final error.",
-      "- **How it works:** Count attempts before sending.",
-      "  Stop after the final retry.",
-      "",
-      "## Task Map",
-    ].join("\n")
+  assert.ok(
+    !findings(
+      PLAN.replace("## Task Map", "## At a Glance\n- Result.\n\n## Task Map")
+    ).includes("warning missing-section")
   );
-
-  const glance = parsePlan(glanceSource);
-  assert.ok(glance.ok, JSON.stringify(glance));
-  assert.deepEqual(glance.plan.glance, {
-    what: "Fetch stops after three attempts.\nCallers receive the final error.",
-    visuals: "",
-  });
-
-  const visuals = [
-    "- Text summary: The map shows the request boundary.",
-    "",
-    "| Component | Role |",
-    "| --- | --- |",
-    "| Gateway | Accepts requests |",
-    "",
-    "```mermaid",
-    "flowchart LR",
-    "  Gateway --> Store",
-    "```",
-    "",
-    "<details>",
-    "<summary>Diagram notes</summary>",
-    "",
-    "The note stays with the visual.",
-    "</details>",
-  ].join("\n");
-
-  const visualResult = parsePlan(
-    glanceSource.replace("\n\n## Task Map", `\n${visuals}\n\n## Task Map`)
-  );
-
-  assert.ok(visualResult.ok, JSON.stringify(visualResult));
-  assert.equal(visualResult.plan.glance?.visuals, visuals);
-
-  const empty = parsePlan(
-    PLAN.replace(
-      "## Task Map",
-      "## At a Glance\n- **Audience:** maintainers.\n\n## Task Map"
-    )
-  );
-
-  assert.ok(empty.ok, JSON.stringify(empty));
-  assert.deepEqual(empty.plan.glance, { what: "", visuals: "" });
-  assert.equal(parsed(PLAN).glance, null);
 });
 
 test("open folds and callouts leave the parsed contract unchanged", () => {

@@ -4,11 +4,12 @@ import path from "node:path";
 import { SESSION_DB } from "../lib/session-db.ts";
 import { ToolError } from "../lib/tool-error.ts";
 import { loadRejections } from "./confirmations.ts";
-import { repositoryFile } from "./contained-path.ts";
+import { canonical, repositoryFile } from "./contained-path.ts";
 import { reviewId } from "./domain/ids.ts";
 import {
   findingRulings,
   gatingSeverity,
+  isSeverity,
   rejectionSettles,
 } from "./domain/severity.ts";
 import {
@@ -21,7 +22,15 @@ import { lintArtifact } from "./lint.ts";
 import { present } from "./narrow.ts";
 import { openEscalations, rowsOf } from "./records.ts";
 import type { BoundPaths, Fold, Hashes, RecordInput } from "./records.ts";
-import { finishedPlanRound } from "./review-state.ts";
+import {
+  finishedRounds,
+  latestReview,
+  recordsArtifact,
+  reviewDirectory,
+  reviewFindingsFile,
+  savedRounds,
+} from "./review-state.ts";
+import { corruptReview } from "./stored-file.ts";
 
 const delegationRefusal = (why: string) =>
   new ToolError("invalid-record", `delegated approval refused: ${why}`);
@@ -42,17 +51,32 @@ const planReviewGap = (
   plan: string,
   planHash: string | null | undefined
 ) => {
-  const round = finishedPlanRound(
-    session,
-    plan,
-    (reviewed) => approvalChain(fold, "plan", reviewed, planHash).allowed
+  const review = reviewId("plan", plan);
+  const real = canonical(plan);
+
+  const rounds = finishedRounds(
+    savedRounds(reviewDirectory(session, review))
+  ).filter(
+    ({ metadata }) =>
+      recordsArtifact(metadata, real) &&
+      typeof metadata.target === "string" &&
+      approvalChain(fold, "plan", metadata.target, planHash).allowed
   );
 
-  if (round === undefined) {
-    return "no finished plan review round covers the bound plan";
+  const malformed = rounds.find(
+    ({ findings }) =>
+      !findings.findings.every(({ severity }) => isSeverity(severity))
+  );
+
+  if (malformed) {
+    corruptReview(reviewFindingsFile(malformed.dir));
   }
 
-  const review = reviewId("plan", plan);
+  const reviewed = latestReview(rounds);
+
+  if (reviewed === undefined) {
+    return "no finished plan review round covers the bound plan";
+  }
 
   const confirmed = new Set(
     loadRejections(session, fold, review)
@@ -62,7 +86,7 @@ const planReviewGap = (
 
   const rulings = rowsOf(fold, "ruling");
 
-  const open = round.findings.find((finding) => {
+  const open = reviewed.findings.find((finding) => {
     const history = findingRulings(rulings, review, finding.id);
     const ruling = history.at(-1);
 
@@ -77,7 +101,7 @@ const planReviewGap = (
 
   return open === undefined
     ? undefined
-    : `MUST finding ${open.id} of plan review round ${round.number} is not settled`;
+    : `MUST finding ${open.id} of the plan review is not settled`;
 };
 
 /** A delegated child plan approval needs the user's own `allIncrements` approval with the same quote, a clean plan, no open escalation and a settled plan review. */

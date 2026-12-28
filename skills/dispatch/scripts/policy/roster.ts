@@ -14,7 +14,8 @@ import type { PlatformId } from "../lib/platform-registry.ts";
 export interface RosterSlot {
   slot: string;
   platform: PlatformId;
-  model?: string | readonly string[];
+  /** Empty leaves the choice to the platform. */
+  models: readonly string[];
   effort?: string;
   sandbox?: boolean;
   native: boolean;
@@ -206,12 +207,22 @@ const candidates = (input: RosterInput) => {
   return platformEntries(input.reasoning).flatMap(([platform, delegate]) =>
     only && !only.includes(platform)
       ? []
-      : delegate.targets.map((map): Candidate => ({
-          platform,
-          native: delegate.nativeSubagentsOnly,
-          ...resolveLevel(map, input.level),
-          ...(delegate.sandbox !== undefined && { sandbox: delegate.sandbox }),
-        }))
+      : delegate.targets.map((map): Candidate => {
+          const { models, effort } = resolveLevel(map, input.level) ?? {
+            models: [],
+            effort: null,
+          };
+
+          return {
+            platform,
+            native: delegate.nativeSubagentsOnly,
+            models,
+            ...(effort !== null && { effort }),
+            ...(delegate.sandbox !== undefined && {
+              sandbox: delegate.sandbox,
+            }),
+          };
+        })
   );
 };
 
@@ -271,7 +282,7 @@ const collapse = (
     const next: Candidate = { ...item };
 
     if (overrides.model !== undefined) {
-      next.model = overrides.model;
+      next.models = [overrides.model];
     }
 
     if (overrides.effort !== undefined) {

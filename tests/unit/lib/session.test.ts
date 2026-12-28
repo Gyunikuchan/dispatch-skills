@@ -16,10 +16,7 @@ import { SESSION_ROOT } from "../../../skills/dispatch/scripts/lib/session-paths
 import {
   canonicalRepositoryRoot,
   findRepoRoot,
-  folderName,
-  FOLDER_NAME,
   initSession,
-  isManifestError,
   readManifest,
   reactivateSession,
   recordHost,
@@ -101,12 +98,21 @@ const refusalOf = (action: () => unknown) => {
 
 // SECTION: Session directory and lifecycle
 
-test("timestamp-slug format without session ID", () => {
+test("a new session folder is named by its UTC minute and title slug, without the session ID", (t) => {
+  const { root } = repo(t);
+
+  const created = initSession({
+    repositoryRoot: root,
+    sessionId: "s1",
+    sessionTitle: "Rewrite Dispatch As!",
+    objective: "demo",
+    now,
+  });
+
   assert.equal(
-    folderName(now, "Rewrite Dispatch As!"),
+    path.basename(created.path),
     "20260929T1754Z-rewrite-dispatch-as"
   );
-  assert.match(folderName(now, "x"), FOLDER_NAME);
 });
 
 test("repository root: ancestor Git metadata identifies the root; absence returns null", () => {
@@ -351,12 +357,12 @@ test("a folder with a legacy file and no database refuses legacy-session and a f
   const empty = legacyFolder(root, {});
   const missing = refusalOf(() => readManifest(empty));
 
-  assert.ok(isManifestError(missing));
-  assert.ok(!(missing instanceof ToolError));
+  assert.ok(missing instanceof ToolError);
+  assert.equal(missing.reason, "usage");
   assert.deepEqual(fs.readdirSync(empty), []);
 });
 
-test("a manifest row whose body is not JSON keeps the manifest error", (t) => {
+test("a manifest row whose body is not JSON refuses as a missing one does", (t) => {
   const root = memoryRoot(t);
   const dir = sessionFolder(root, "20260929T1754Z-demo", "s1");
 
@@ -366,8 +372,8 @@ test("a manifest row whose body is not JSON keeps the manifest error", (t) => {
 
   const refusal = refusalOf(() => readManifest(dir));
 
-  assert.ok(isManifestError(refusal));
-  assert.ok(!(refusal instanceof ToolError));
+  assert.ok(refusal instanceof ToolError);
+  assert.equal(refusal.reason, "usage");
   assert.match(refusal.message, /missing or invalid/u);
   assert.ok(refusal.message.endsWith(path.join(dir, "session.db")));
 });

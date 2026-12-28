@@ -1,6 +1,4 @@
-import path from "node:path";
-
-import { errorMessage, toPosixPath } from "../lib/fs-ext.ts";
+import { errorMessage } from "../lib/fs-ext.ts";
 import { isRecord } from "../lib/json.ts";
 import {
   readTextIfPresent,
@@ -8,43 +6,24 @@ import {
   writeAtomic,
   writeJsonAtomic,
 } from "../lib/node-fs-ext.ts";
-import { ToolError } from "../lib/tool-error.ts";
+import { rejectionEscalations } from "./confirmations.ts";
 import { enclosingSymbol } from "./domain/code-symbol.ts";
-import {
-  isUnresolvedLocus,
-  parseCodeLocus,
-} from "./domain/finding-identity.ts";
-import { isArtifactReviewKind, INTEGRATION_REVIEW } from "./domain/ids.ts";
-import { SEVERITIES } from "./domain/severity.ts";
-import { fallbackNote, underfillNote } from "./fanout/launch.ts";
-import { fallbacksOf, wrapUpsOf } from "./fanout/store.ts";
+import { parseCodeLocus } from "./domain/finding-identity.ts";
+import { INTEGRATION_REVIEW } from "./domain/ids.ts";
+import { wrapUpsOf } from "./fanout/store.ts";
 import type { SlotOutcome } from "./fanout/store.ts";
 import { collectReplies, finalizeRound } from "./findings.ts";
-import type { Finalized, IntegrationMoves } from "./findings.ts";
-import { diffPaths, git, readOnlyEnv } from "./git.ts";
+import type { IntegrationMoves } from "./findings.ts";
+import { diffPaths, git } from "./git.ts";
 import type { CliDeps } from "./handler.ts";
 import { withLedger } from "./ledger-append.ts";
-import type { OwedRoundResult } from "./lite-debt.ts";
-import { clipBytes, summaryWithItems, SUMMARY_MAX_BYTES } from "./output.ts";
 import { loadPlan, ownedPaths } from "./plan-view.ts";
 import { rowsOf } from "./records.ts";
-import {
-  repositoryNotice,
-  writeRepositoryReport,
-} from "./repository-reports.ts";
-import { admission, renderBudget } from "./review-admission.ts";
+import type { RecordInput } from "./records.ts";
+import { writeRepositoryReport } from "./repository-reports.ts";
 import type { Capture } from "./review-capture.ts";
 import { compareForRound } from "./review-checkout.ts";
-import {
-  refreshFindingsSection,
-  renderFindingsFile,
-  rulingsTemplate,
-} from "./review-findings.ts";
-import {
-  blockedReport,
-  breakerNote,
-  hotUnitsNotice,
-} from "./review-notices.ts";
+import { renderFindingsFile, rulingsTemplate } from "./review-findings.ts";
 import { refuseIfMoved } from "./review-round-plan.ts";
 import { checkoutCheck, rulingRows } from "./review-round-view.ts";
 import type { RoundView } from "./review-round-view.ts";
@@ -53,44 +32,30 @@ import {
   label,
   isFinalizedFindings,
   readRound,
+  reviewFindingsDocument,
   reviewFindingsFile,
+  reviewPointer,
+  reviewRulingsFile,
   reviewGenerationDirectory,
   reviewerInputPath,
   reviewRoundDirectory,
 } from "./review-state.ts";
-import type { ReviewTarget, Round, RoundFinding } from "./review-state.ts";
+import type {
+  FindingsValue,
+  RepositoryReport,
+  ReviewTarget,
+  Round,
+  RoundFinding,
+} from "./review-state.ts";
 import { readStoredAs, valueOrRefuse } from "./stored-file.ts";
 
-export interface RoundNotice {
-  prefix: string;
-  value: { warning?: string; lintWarnings?: string[] };
-}
-
-export const roundNotice = (
-  warnings: readonly string[],
-  lintWarnings: string[]
-): RoundNotice => {
-  const warning = warnings.join("; ");
-  const lintCount = lintWarnings.length;
-
-  const lintNotice = lintCount
-    ? `${summaryWithItems(
-        `${lintCount} lint warning${lintCount === 1 ? "" : "s"}`,
-        lintWarnings
-      )}; `
-    : "";
-
-  return {
-    prefix: `${warning ? `warning: ${warning}; ` : ""}${lintNotice}`,
-    value: {
-      ...(warning && { warning }),
-      ...(lintCount > 0 && { lintWarnings }),
-    },
-  };
+/** The findings of a round that is not published yet, with the escalations to append first. */
+export type PendingRound = FindingsValue & {
+  escalations: RecordInput<"escalation">[];
 };
 
 // `settleRound` is the only writer of pending.json; the guard proves the fields that publishing keys on.
-const isPending = (value: unknown): value is Finalized =>
+const isPending = (value: unknown): value is PendingRound =>
   isFinalizedFindings(value) &&
   isRecord(value) &&
   Array.isArray(value["escalations"]);
@@ -112,12 +77,7 @@ const withSymbols = async (
 
   const read = async (file: string) => {
     try {
-      const shown = await git(
-        deps,
-        cwd,
-        ["show", `${head}:${file}`],
-        readOnlyEnv()
-      );
+      const shown = await git(deps, cwd, ["show", `${head}:${file}`]);
 
       return shown.exit === 0 ? shown.stdout : null;
     } catch {
@@ -174,31 +134,27 @@ const roundInputs = (
 
 // SECTION: Settle and finalize
 
+/** A round that no voice answered, so it stays open. */
+export interface AllFailed {
+  checkout: RepositoryReport;
+  /** Why the checkout report could not be saved. */
+  unwritten?: string;
+}
+
 export const settleRound = async (
   view: RoundView,
   round: Round,
-  {
-    replies,
-    captured,
-    ignoredReports,
-    skipped,
-  }: {
-    replies: readonly SlotOutcome[];
-    captured: Capture;
-    ignoredReports: readonly string[];
-    skipped: readonly string[];
-  }
-) => {
+  { replies, captured }: { replies: readonly SlotOutcome[]; captured: Capture }
+): Promise<{ pending: PendingRound } | { allFailed: AllFailed }> => {
   const {
     ctx: { manifest, deps },
     kind,
     review,
     target,
-    directory,
     cache,
   } = view.env;
 
-  const { n, dir, earlier, pendingFile } = view;
+  const { dir, earlier, pendingFile } = view;
 
   // A failed compare never blocks finalization, because that would lose the replies.
   const checkout = {
@@ -215,26 +171,13 @@ export const settleRound = async (
     round.coverage !== "open" &&
     !(review === INTEGRATION_REVIEW && round.mode === "narrowed")
   ) {
-    const { notice } = blockedReport(directory, n);
-
-    const ignoredSuffix = ignoredReports.length
-      ? `; ignored reports: ${ignoredReports.join(", ")}`
-      : "";
-
-    const failedSummary = `${
-      notice ? `${notice}; ` : ""
-    }Every review slot failed${breakerNote(reviewGenerationDirectory(dir, round.generation), skipped)}${underfillNote(round)}${repositoryNotice(checkout, "; ")}${ignoredSuffix}`;
-
     try {
       writeRepositoryReport(dir, round.generation, checkout);
     } catch (error) {
-      throw new ToolError(
-        "review-failed",
-        `${failedSummary}; checkout report unavailable: ${errorMessage(error)}`
-      );
+      return { allFailed: { checkout, unwritten: errorMessage(error) } };
     }
 
-    throw new ToolError("review-failed", failedSummary);
+    return { allFailed: { checkout } };
   }
 
   let moves: IntegrationMoves | undefined;
@@ -266,40 +209,47 @@ export const settleRound = async (
       ? await withSymbols(deps, captured.cwd, round.target, reported.findings)
       : reported.findings;
 
-  const pending = finalizeRound({
-    review,
-    kind,
-    round,
-    earlier,
-    replies,
-    reported: { ...reported, findings },
-    rulings: rulingRows(view.env),
-    escalations: rowsOf(cache.fold(), "escalation"),
-    moves,
-    inputs: roundInputs(view, round),
-    report: checkout,
-    wrapUps: wrapUpsOf(reviewGenerationDirectory(dir, round.generation)),
-  });
+  const rulings = rulingRows(view.env);
+
+  const pending: PendingRound = {
+    ...finalizeRound({
+      review,
+      kind,
+      round,
+      earlier,
+      replies,
+      reported: { ...reported, findings },
+      rulings,
+      moves,
+      inputs: roundInputs(view, round),
+      report: checkout,
+      wrapUps: wrapUpsOf(reviewGenerationDirectory(dir, round.generation)),
+    }),
+    escalations: rejectionEscalations(
+      { review, round, earlier, replies },
+      rulings,
+      rowsOf(cache.fold(), "escalation")
+    ),
+  };
 
   try {
     writeRepositoryReport(dir, round.generation, checkout);
   } catch {
-    void 0;
     // Best effort; findings.json already carries the report.
   }
 
   writeJsonAtomic(pendingFile, pending);
   await deps.hook?.("review:after-pending");
 
-  return pending;
+  return { pending };
 };
 
-// SECTION: Publish and summary
+// SECTION: Publish
 
 export const publishRound = async (
   view: RoundView,
   round: Round,
-  pending: Finalized
+  pending: PendingRound
 ) => {
   const {
     ctx: { session, deps },
@@ -319,10 +269,6 @@ export const publishRound = async (
   });
   await deps.hook?.("review:after-append");
 
-  const relativeDir = toPosixPath(path.relative(session, dir));
-
-  const findingsFile = `${relativeDir}/findings.md`;
-
   const rulings = rulingsTemplate(
     review,
     n,
@@ -330,191 +276,24 @@ export const publishRound = async (
     pending.stepBack
   );
 
-  const rulingsFile = rulings.length
-    ? `${relativeDir}/rulings.json`
-    : undefined;
+  const findingsFile = reviewFindingsDocument(dir);
+  const rulingsFile = rulings.length ? reviewRulingsFile(dir) : undefined;
 
-  writeAtomic(
-    path.join(session, findingsFile),
-    renderFindingsFile(pending.findings)
-  );
+  writeAtomic(findingsFile, renderFindingsFile(pending.findings));
 
   if (rulingsFile !== undefined) {
-    writeJsonAtomic(path.join(session, rulingsFile), rulings);
+    writeJsonAtomic(rulingsFile, rulings);
   }
 
   cache.writeRound(() => {
     renameRetrying(pendingFile, reviewFindingsFile(dir));
   });
 
-  return { findingsFile, rulingsFile };
-};
-
-// The owed round is an earlier one (the new round has no rulings yet), so its notice only warns. The lite brief selects the newest completed round, so only a note can explain the skipped one.
-const owedLiteNotice = ({ owed, warning }: OwedRoundResult) =>
-  [
-    ...(owed
-      ? [
-          `fix-review-lite skipped for ${owed.review} round ${owed.round}; record a note explaining the skip`,
-        ]
-      : []),
-    ...(warning === undefined ? [] : [warning]),
-  ].join("; ");
-
-const countSuffix = (count: number, name: string) =>
-  count ? `, ${count} ${name}` : "";
-
-// oxlint-disable-next-line eslint/complexity -- the summary adds one optional field or suffix per round outcome.
-export const roundResult = (
-  view: RoundView,
-  {
-    round,
-    notice,
-    pending,
-    ignoredReports,
-    published: { findingsFile, rulingsFile },
-    skipped,
-  }: {
-    skipped: readonly string[];
-    round: Round;
-    notice: RoundNotice;
-    pending: Finalized;
-    ignoredReports: readonly string[];
-    published: Awaited<ReturnType<typeof publishRound>>;
-  }
-) => {
-  const { ctx, cache, kind, review, directory, lite } = view.env;
-  const { session, manifest } = ctx;
-  const { n, dir } = view;
-
-  const countOf = (severity: string) =>
-    pending.findings.filter((finding) => finding.severity === severity).length;
-
-  const recurrences = pending.findings.filter(
-    (finding) => finding.recurrence
-  ).length;
-
-  const fixInduced = pending.findings.filter(
-    (finding) => finding.origin === "fix-induced"
-  ).length;
-
-  const replyWarnings = pending.warnings ?? [];
-
-  const refreshed = isArtifactReviewKind(kind)
-    ? refreshFindingsSection(session, manifest, review)
-    : undefined;
-
-  const blocked = blockedReport(directory, n);
-
-  const fallbacks = fallbacksOf(
-    reviewGenerationDirectory(dir, round.generation)
-  );
-
-  const breaker = breakerNote(
-    reviewGenerationDirectory(dir, round.generation),
-    skipped
-  );
-
-  const bySeverity = SEVERITIES.flatMap((severity) =>
-    pending.findings.filter((finding) => finding.severity === severity)
-  );
-
-  const unresolved = bySeverity.filter((finding) =>
-    isUnresolvedLocus(finding.locus)
-  );
-
-  const { budget } = admission(session, cache.fold(), review, {
-    rejections: cache.rejections(),
-  });
-
-  const severities = SEVERITIES.map((name) => `${countOf(name)} ${name}`);
-  const omitted = countSuffix(pending.omitted?.length ?? 0, "omitted");
-  const loci = countSuffix(unresolved.length, "unresolved loci");
-  const induced = countSuffix(fixInduced, "fix-induced");
-
-  const rulingsNote =
-    rulingsFile === undefined ? "" : `; rulings ${rulingsFile}`;
-
-  const roundCounts = `${severities.join(", ")}, ${recurrences} recurrences${omitted}, ${renderBudget(budget)}, ${pending.failed.length} failed slots${loci}${induced}`;
-  const countsAndFiles = ` round ${n}/${round.cap}: ${roundCounts}; findings ${findingsFile}${rulingsNote}`;
-
-  const summaryReview =
-    Buffer.byteLength(
-      `${notice.prefix}review ${review}${countsAndFiles}${breaker}`,
-      "utf-8"
-    ) >
-    SUMMARY_MAX_BYTES - Buffer.byteLength("…", "utf-8")
-      ? clipBytes(review, 40)
-      : review;
-
-  const countsHead = `${notice.prefix}review ${summaryReview}${
-    countsAndFiles
-  }${breaker}${blocked.notice ? `; ${blocked.notice}` : ""}${fallbackNote(fallbacks)}${underfillNote(round)}${
-    replyWarnings.length ? `; warnings: ${replyWarnings.join("; ")}` : ""
-  }`;
-
-  const suffixes = repositoryNotice(pending, ", ");
-
-  const units = hotUnitsNotice(
-    pending.units,
-    Buffer.byteLength(countsHead + suffixes, "utf-8"),
-    pending.stepBack
-  );
-
-  const summaryHead = countsHead + units + suffixes;
-
-  const summary = summaryWithItems(summaryHead, [
-    ...unresolved.map(
-      (finding) =>
-        `${finding.id} ${finding.severity}: ${finding.locus} — ${finding.defect}`
-    ),
-    ...bySeverity.flatMap((finding) =>
-      isUnresolvedLocus(finding.locus)
-        ? []
-        : [`${finding.id} ${finding.severity}: ${finding.defect}`]
-    ),
-  ]);
-
-  const liteNotice = owedLiteNotice(lite);
-  const noted = `warning: ${liteNotice}; ${summary}`;
-
   return {
-    ok: true as const,
-    value: {
-      review,
-      round: n,
-      budget,
-      counts: `${roundCounts}${breaker}${units}`,
-      findingsFile,
-      findingsCount: pending.findings.length,
-      stepBackDue: pending.stepBack !== undefined,
-      ...(rulingsFile !== undefined && { rulingsFile }),
-      ...notice.value,
-      ...(replyWarnings.length > 0 && { warnings: replyWarnings }),
-      ...(ignoredReports.length && { ignoredFailureReports: ignoredReports }),
-      ...(pending.repositoryChanges && {
-        repositoryChanges: pending.repositoryChanges,
-      }),
-      ...(pending.repositoryCheck && {
-        repositoryCheck: pending.repositoryCheck,
-      }),
-      ...refreshed,
-      ...blocked.fields,
-      ...(fallbacks.length && { fallbacks }),
-      ...(round.underfill && { underfill: round.underfill }),
-      // The summary is bounded, so only this list names every marked finding.
-      ...(unresolved.length && {
-        unresolvedLoci: unresolved.map(({ id, locus }) => ({ id, locus })),
-      }),
-      ...(lite.owed && { owedLite: lite.owed }),
-      ...(liteNotice !== "" && {
-        warning: [notice.value.warning, liteNotice].filter(Boolean).join("; "),
-      }),
-    },
-    summary:
-      liteNotice !== "" &&
-      Buffer.byteLength(noted, "utf-8") <= SUMMARY_MAX_BYTES
-        ? noted
-        : summary,
+    findingsFile: reviewPointer(session, findingsFile),
+    rulingsFile:
+      rulingsFile === undefined
+        ? undefined
+        : reviewPointer(session, rulingsFile),
   };
 };

@@ -7,7 +7,8 @@ import {
   splitSections,
 } from "./markdown-structure.ts";
 import type { StructuralLine } from "./markdown-structure.ts";
-import { normalizePlanPath, planPathKey } from "./plan-paths.ts";
+import { fieldPaths, planPathKey, planPathList } from "./plan-paths.ts";
+import type { normalizePlanPath } from "./plan-paths.ts";
 import { lint, PLAN_HEADINGS, TASK_HEADING } from "./plan-schema.ts";
 import { CHANGE_ACTIONS } from "./types.ts";
 import type {
@@ -33,41 +34,24 @@ const HEADER_FIELD =
 
 const MAP_FIELD = /^[-*+]\s+(?<cap1>Outcome|Prerequisites|Criteria):/iu;
 
-const LISTED_PATH = /^(?<cap1>`[^`]+`|[^\s,`]+)\s*,\s*/u;
-
 // SECTION: Change entries
 
 const headingPaths = (action: ChangeAction, text: string) => {
-  const parts: string[] = [];
-  let rest = text.trim();
+  const { listed, unread } = planPathList(text);
 
-  for (
-    let match = LISTED_PATH.exec(rest);
-    match;
-    match = LISTED_PATH.exec(rest)
-  ) {
-    parts.push(match[1] ?? "");
-    rest = rest.slice(match[0].length);
-  }
-
-  parts.push(rest);
-
-  if (parts.length > 1 && action !== "DELETE" && action !== "MODIFY") {
+  if (listed.length > 1 && action !== "DELETE" && action !== "MODIFY") {
     return {
       error: `List one path per [${action}] heading; only [DELETE] and [MODIFY] may group comma-separated paths. Split "${text.trim()}".`,
     };
   }
 
-  // Only the path is read, so a second path in the text after it would be lost.
-  const unread = rest.replace(/^(?:`[^`]+`|[^\s`,]*)/u, "").trim();
-
   if (unread !== "") {
     return {
-      error: `Text after the last path is not read: "${unread}". Separate paths with commas, backtick a path that holds a space, and put a note in the entry's fields.`,
+      error: `Text after a path is not read: "${unread}". Separate paths with commas, backtick a path that holds a space, and put a note in the entry's fields.`,
     };
   }
 
-  return { paths: parts.map((part) => normalizePlanPath(part)) };
+  return { paths: listed };
 };
 
 const lintMarkers = (entry: StructuralLine, out: LintDefect[]) => {
@@ -160,22 +144,10 @@ const generatedInputs = (
     return [];
   }
 
-  return value.split(",").flatMap((item) => {
-    const { path, reason } = normalizePlanPath(item.replaceAll("`", ""));
-
-    if (path !== null) {
-      return [path];
-    }
-
+  return fieldPaths(value, (fault) => {
     out.push(
-      lint(
-        "generated-inputs",
-        line,
-        `Invalid generated input "${item.trim()}": ${reason}.`
-      )
+      lint("generated-inputs", line, `Invalid generated input: ${fault}.`)
     );
-
-    return [];
   });
 };
 
@@ -322,11 +294,15 @@ const readOverlap = (
   line: number,
   out: LintDefect[]
 ) => {
-  const parts = /^(?<cap1>.+?)\s+[—–-]\s+(?<cap2>\S.*)$/u.exec(value);
-  const { path } = normalizePlanPath(parts?.[1] ?? "");
+  const parts = /^(?<cap1>(?:`[^`]*`|[^`])+?)\s+[—–-]\s+(?<cap2>\S.*)$/u.exec(
+    value
+  );
+
+  const { listed, unread } = planPathList(parts?.[1] ?? "");
+  const path = listed.length === 1 && unread === "" ? listed[0]?.path : null;
   const reason = parts?.[2]?.trim();
 
-  if (reason === undefined || path === null) {
+  if (reason === undefined || typeof path !== "string") {
     out.push(
       lint(
         "task-overlap",

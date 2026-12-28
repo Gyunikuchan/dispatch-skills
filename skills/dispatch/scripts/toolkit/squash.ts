@@ -7,7 +7,6 @@ import {
   gitRaw,
   headState,
   isAncestor,
-  readOnlyEnv,
   refCommit,
   treeOf,
 } from "./git.ts";
@@ -83,19 +82,21 @@ export const squashState = async (deps: CliDeps, root: string, fold: Fold) => {
     .data.dest;
 
   const caller = await headState(deps, root);
-  const off = offBranch(caller, branch);
+
+  const off = offBranch(
+    caller,
+    branch,
+    "the commits of this work are",
+    "squash"
+  );
 
   if (off !== null) {
-    return blocked(
-      `${off}; the commits of this work are on branch ${branch}; ask the user to run git switch ${branch}, then rerun worktree squash`,
-      "caller-moved"
-    );
+    return blocked(off, "caller-moved");
   }
 
   const own = new Set(workHistory(fold).commits);
 
-  const read = async (...args: string[]) =>
-    await gitOk(deps, root, args, readOnlyEnv());
+  const read = async (...args: string[]) => await gitOk(deps, root, args);
 
   const count = String(own.size);
   const listed = await read("rev-list", "--parents", "-n", count, caller.head);

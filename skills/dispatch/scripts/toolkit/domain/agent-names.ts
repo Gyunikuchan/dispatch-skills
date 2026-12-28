@@ -1,4 +1,5 @@
-import type { RoleLabel } from "./diagnostics-types.ts";
+import { parseAgentId } from "./agent-ids.ts";
+import type { RoleLabel } from "./dispatch-role.ts";
 import { WORK_NAMES } from "./report-vocabulary.ts";
 
 /** A labelled agent; the source numbers its labels per run. */
@@ -32,8 +33,6 @@ export const agentNameText = (
     ...(place === undefined ? [] : [place]),
   ].join(" ");
 
-const AGENT_ID = /^(?<kind>[a-z-]+)-(?<ordinal>\d+)$/u;
-
 export const agentKeyOf = ({ run, id }: AgentRef) => `${run} ${id}`;
 
 /** Names each labelled agent by its role and its place among the agents of that role, in label order; the first entry of an agent names it. */
@@ -45,17 +44,17 @@ export const agentNamesOf = (
   const places = new Map<string, number>();
 
   const parsed = agents.flatMap((agent) => {
-    const [, kind, ordinal] = AGENT_ID.exec(agent.id) ?? [];
+    const id = parseAgentId(agent.id);
 
-    return kind === undefined
-      ? []
-      : [
+    return id
+      ? [
           {
             ...agent,
-            delegate: kind.startsWith("delegate"),
-            ordinal: Number(ordinal),
+            delegate: id.hostRole === undefined,
+            ordinal: id.ordinal,
           },
-        ];
+        ]
+      : [];
   });
 
   for (const agent of parsed.toSorted((a, b) => a.ordinal - b.ordinal)) {

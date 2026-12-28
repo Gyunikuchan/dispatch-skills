@@ -1,9 +1,8 @@
 import { sha256 } from "../lib/hash.ts";
-import { ToolError } from "../lib/tool-error.ts";
 import { planGate, requireGate } from "./gates.ts";
 import {
   git,
-  gitDetail,
+  gitFault,
   gitOk,
   gitRaw,
   headCommit,
@@ -19,10 +18,7 @@ import type { LedgerTransaction } from "./ledger-append.ts";
 import { foldLedger } from "./ledger.ts";
 import { present } from "./narrow.ts";
 import { refuse, result } from "./output.ts";
-import {
-  refuseIntegrationPending,
-  refuseSyncPending,
-} from "./pending-guards.ts";
+import { refuseHeld, stopsEveryTask } from "./pending-guards.ts";
 import { loadPlan, taskSection } from "./plan-view.ts";
 import { abandonedRef } from "./refs.ts";
 import { requireClean, uncommittedMessage } from "./session-checkout.ts";
@@ -130,8 +126,7 @@ const conflicts = async (
 export const integrate = async (ctx: HandlerContext, id: string) =>
   await withPostFold(ctx.session, ctx.deps, async (tx) => {
     requireGate(planGate(ctx, tx.fold));
-    refuseIntegrationPending(tx.fold, id);
-    refuseSyncPending(tx.fold);
+    refuseHeld(tx.fold, (hold) => hold.state !== "pick" || hold.task !== id);
 
     const launch = candidate(tx.fold, id);
 
@@ -174,7 +169,7 @@ export const integrate = async (ctx: HandlerContext, id: string) =>
     ) {
       const ack = ctx.values["ack-stale"];
 
-      if (typeof ack !== "string") {
+      if (ack === undefined) {
         refuse("stale-candidate");
       }
 
@@ -198,7 +193,8 @@ export const integrate = async (ctx: HandlerContext, id: string) =>
       });
     }
 
-    const picked = await git(ctx.deps, cwd, ["cherry-pick", "-x", hash]);
+    const args = ["cherry-pick", "-x", hash];
+    const picked = await git(ctx.deps, cwd, args);
 
     if (picked.exit) {
       const unmerged = await unmergedPaths(ctx.deps, cwd);
@@ -207,7 +203,7 @@ export const integrate = async (ctx: HandlerContext, id: string) =>
         return await conflicts(tx, id, unmerged);
       }
 
-      throw new ToolError("fault", gitDetail(picked));
+      throw gitFault(args, cwd, picked);
     }
 
     await ctx.deps.hook?.("integrate:after-pick");
@@ -220,6 +216,8 @@ export const continueIntegration = async (ctx: HandlerContext) => {
 
   return await withPostFold(ctx.session, ctx.deps, async (tx) => {
     requireGate(planGate(ctx, tx.fold));
+    refuseHeld(tx.fold, stopsEveryTask);
+
     const active = pendingIntegration(tx.fold);
     const cwd = await ensureIntegration(tx, ctx);
 
@@ -267,7 +265,7 @@ export const continueIntegration = async (ctx: HandlerContext) => {
 
 export const abort = async (ctx: HandlerContext) => {
   const id = plannedTask(ctx);
-  const why = String(ctx.values["reason"]);
+  const why = present(ctx.values.reason, "--reason");
 
   return await withPostFold(ctx.session, ctx.deps, async (tx) => {
     const owned = pendingIntegration(tx.fold)?.data.task === id;

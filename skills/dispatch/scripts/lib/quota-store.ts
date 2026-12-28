@@ -1,277 +1,156 @@
-import crypto from "node:crypto";
-import path from "node:path";
-import type { DatabaseSync } from "node:sqlite";
+// What a session remembers about failing CLIs: one doc per key holds its current state.
+import { isSlotSkipClass } from "./failure-class.ts";
+import type { SlotSkipClass } from "./failure-class.ts";
+import { isCount, isRecord } from "./json.ts";
+import { getDoc, listDocs, putDoc, readDb, writeDb } from "./session-db.ts";
 
-import { sha256 } from "./hash.ts";
-import { isNonBlank } from "./json.ts";
-import type {
-  DeadCliEntry,
-  DeadCliKey,
-  DeadCliRecord,
-  EmptyOutputKey,
-  EmptyOutputRecord,
-  QuotaGeneration,
-  QuotaKey,
-  QuotaObservation,
-} from "./quota-record.ts";
-import {
-  isDeadCliRecord,
-  isEmptyOutputRecord,
-  isQuotaGeneration,
-  isQuotaObservation,
-  keyTuple,
-  quotaBucket,
-} from "./quota-record.ts";
-import {
-  getDoc,
-  listDocs,
-  putDoc,
-  putDocOnce,
-  readDb,
-  writeDb,
-} from "./session-db.ts";
-import type { DocStore } from "./session-db.ts";
-import { STATE_DIR } from "./session-paths.ts";
-import { ToolError } from "./tool-error.ts";
-
-/** Docs keys keep the session-relative name each record had as a file. */
-const QUOTA_ROOT = `${STATE_DIR}/quota/`;
-const EMPTY_OUTPUT_ROOT = `${QUOTA_ROOT}empty-output-`;
-const DEAD_CLI_ROOT = `${QUOTA_ROOT}dead-cli/`;
-
-const KEY_LIMIT = 2048;
-const RECORD_LIMIT = 4096;
-
-/** The hash keeps a slot id such as `codex[0]` out of the key. */
-const baseOf = (root: string, ...parts: readonly (string | null)[]) => {
-  const tuple = keyTuple(...parts);
-
-  if (
-    parts.some((part) => part !== null && !isNonBlank(part)) ||
-    Buffer.byteLength(tuple) > KEY_LIMIT
-  ) {
-    throw new ToolError("usage", "Invalid quota key");
-  }
-
-  return `${root}${sha256(tuple)}`;
-};
-
-const quotaBase = (key: QuotaKey) =>
-  baseOf(QUOTA_ROOT, key.platform, key.model, key.mode);
-
-const freshGeneration = ({
-  platform,
-  model,
-  mode,
-}: QuotaKey): QuotaGeneration => ({
-  schemaVersion: 2,
-  key: { platform, model, mode },
-  generation: crypto.randomUUID(),
-});
-
-const withinLimit = (body: unknown) =>
-  Buffer.byteLength(JSON.stringify(body)) <= RECORD_LIMIT;
-
-// SECTION: Sequence stores
-
-interface SequenceRow {
-  seq: number;
-  body: unknown;
+export interface QuotaKey {
+  platform: string;
+  model: string | null;
+  mode: string;
 }
 
-/** Newest first by numeric `seq`: `10.json` sorts before `9.json` as text. */
-const sequenceGroups = (db: DatabaseSync, store: DocStore, prefix: string) => {
-  const groups = new Map<string, SequenceRow[]>();
+export type EmptyOutputKey = Pick<QuotaKey, "platform" | "model">;
 
-  for (const { key, body } of listDocs(db, store, prefix)) {
-    const match = /^(?:(?<group>[^/]+)\/)?(?<seq>[1-9]\d*)\.json$/u.exec(
-      key.slice(prefix.length)
-    );
+export interface DeadCliKey {
+  platform: string;
+  slot: string;
+}
 
-    const seq = Number(match?.groups?.["seq"]);
+export interface DeadCliFailure {
+  review: string;
+  round: number;
+  cls: SlotSkipClass;
+}
 
-    if (match !== null && Number.isSafeInteger(seq)) {
-      const group = match.groups?.["group"] ?? "";
-      const rows = groups.get(group) ?? [];
+const docKey = (...parts: readonly (string | null)[]) => JSON.stringify(parts);
 
-      rows.push({ seq, body });
-      groups.set(group, rows);
-    }
+export const quotaDocKey = ({ platform, model, mode }: QuotaKey) =>
+  docKey(platform, model, mode);
+
+// SECTION: Guards
+// An absent or malformed doc reads as healthy, so that a damaged one never skips a launch.
+
+interface QuotaState {
+  /** Counts the reprobes of the key. */
+  generation: number;
+  failedAt: number | null;
+}
+
+const quotaState = (value: unknown): QuotaState => {
+  const healthy = { generation: 0, failedAt: null };
+
+  if (!isRecord(value)) {
+    return healthy;
   }
 
-  for (const rows of groups.values()) {
-    rows.sort((a, b) => b.seq - a.seq);
-  }
+  const { generation, failedAt } = value;
 
-  return groups;
+  return isCount(generation) && (failedAt === null || isCount(failedAt))
+    ? { generation, failedAt }
+    : healthy;
 };
 
-const keyRows = (db: DatabaseSync, store: DocStore, base: string) =>
-  sequenceGroups(db, store, `${base}/`).get("") ?? [];
+const streakOf = (value: unknown) =>
+  isRecord(value) && isCount(value["streak"]) ? value["streak"] : 0;
 
-/** `null` stands for a malformed row, so a reader can tell a gap from a short history. */
-const wellFormed = <T>(
-  rows: readonly SequenceRow[],
-  is: (body: unknown, seq: number) => body is T
-) =>
-  rows.map(({ seq, body }) =>
-    withinLimit(body) && is(body, seq) ? body : null
-  );
+const isDeadCliFailure = (value: unknown): value is DeadCliFailure =>
+  isRecord(value) &&
+  typeof value["review"] === "string" &&
+  isCount(value["round"]) &&
+  isSlotSkipClass(value["cls"]);
 
-/** The write transaction covers the read, so concurrent writers never share a seq. */
-const appendRow = <T extends { seq: number }>(
-  session: string,
-  store: DocStore,
-  base: string,
-  record: (seq: number) => T
-): T =>
-  writeDb(session, (tx) => {
-    const row = record((keyRows(tx, store, base)[0]?.seq ?? 0) + 1);
-
-    putDoc(tx, store, `${base}/${row.seq}.json`, row);
-
-    return row;
-  });
+const failuresOf = (value: unknown): readonly DeadCliFailure[] =>
+  Array.isArray(value) && value.every(isDeadCliFailure) ? value : [];
 
 // SECTION: Handle
 
 /** Every call throws on a store fault. */
-export const quotaStore = (sessionDir: string) => {
-  const session = path.resolve(sessionDir);
+export const quotaStore = (session: string) => ({
+  quota: (key: QuotaKey) =>
+    quotaState(readDb(session, (db) => getDoc(db, "quota", quotaDocKey(key)))),
 
-  return {
-    /** The first reader claims a fresh marker, and every racer adopts the stored winner. */
-    generation: (key: QuotaKey): QuotaGeneration => {
-      const markerKey = `${quotaBase(key)}/generation.json`;
+  /** Does nothing after a reprobe that followed the read of `generation`. */
+  quotaFailed: (key: QuotaKey, generation: number, failedAt: number) => {
+    const id = quotaDocKey(key);
 
-      const value =
-        readDb(session, (db) => getDoc(db, "quota", markerKey)) ??
-        writeDb(
-          session,
-          (tx) => putDocOnce(tx, "quota", markerKey, freshGeneration(key)).body
-        );
-
-      if (!withinLimit(value) || !isQuotaGeneration(value, key)) {
-        throw new Error("Invalid quota generation");
+    writeDb(session, (tx) => {
+      if (quotaState(getDoc(tx, "quota", id)).generation === generation) {
+        putDoc(tx, "quota", id, { generation, failedAt });
       }
+    });
+  },
 
-      return value;
-    },
-
-    /** No stored observation applies to the new generation; the last committed one wins. */
-    renewGeneration: (key: QuotaKey) => {
-      const markerKey = `${quotaBase(key)}/generation.json`;
-      const generation = freshGeneration(key);
-
-      writeDb(session, (tx) => {
-        putDoc(tx, "quota", markerKey, generation);
-      });
-
-      return generation;
-    },
-
-    /** Reads the two buckets that can hold a failure still cooling at `now`. */
-    observations: (marker: QuotaGeneration, now: number) => {
-      const base = quotaBase(marker.key);
-      const newest = quotaBucket(now);
-
-      return readDb(session, (db) =>
-        [newest, newest - 1].flatMap((bucket): QuotaObservation[] => {
-          const value = getDoc(
-            db,
-            "quota",
-            `${base}/${marker.generation}.${bucket}.json`
-          );
-
-          return value !== undefined &&
-            withinLimit(value) &&
-            isQuotaObservation(value, marker, bucket)
-            ? [value]
-            : [];
-        })
-      );
-    },
-
-    /** True for the first observation of a bucket. It never changes a marker, so a late completion cannot revive its generation. */
-    observe: (marker: QuotaGeneration, observedAt: number) => {
-      const bucket = quotaBucket(observedAt);
-      const row: QuotaObservation = { ...marker, bucket, observedAt };
-      const docKey = `${quotaBase(marker.key)}/${marker.generation}.${bucket}.json`;
-
-      return writeDb(
-        session,
-        (tx) => putDocOnce(tx, "quota", docKey, row).inserted
-      );
-    },
-
-    emptyOutputs: (key: EmptyOutputKey) =>
-      wellFormed(
-        readDb(session, (db) =>
-          keyRows(
-            db,
-            "empty_output",
-            baseOf(EMPTY_OUTPUT_ROOT, key.platform, key.model)
-          )
-        ),
-        (body, seq) => isEmptyOutputRecord(body, key, seq)
-      ),
-
-    appendEmptyOutput: (
-      { platform, model }: EmptyOutputKey,
-      kind: EmptyOutputRecord["kind"],
-      observedAt: number
-    ) =>
-      appendRow(
-        session,
-        "empty_output",
-        baseOf(EMPTY_OUTPUT_ROOT, platform, model),
-        (seq): EmptyOutputRecord => ({
-          schemaVersion: 2,
-          kind,
-          platform,
-          model,
-          seq,
-          observedAt,
-        })
-      ),
-
-    deadClis: (key: DeadCliKey) =>
-      wellFormed(
-        readDb(session, (db) =>
-          keyRows(db, "dead_cli", baseOf(DEAD_CLI_ROOT, key.platform, key.slot))
-        ),
-        isDeadCliRecord
-      ),
-
-    latestDeadClis: () =>
+  emptyOutputStreak: ({ platform, model }: EmptyOutputKey) =>
+    streakOf(
       readDb(session, (db) =>
-        [...sequenceGroups(db, "dead_cli", DEAD_CLI_ROOT).values()].flatMap(
-          (rows) =>
-            wellFormed(rows.slice(0, 1), isDeadCliRecord).filter(
-              (row) => row !== null
-            )
-        )
-      ),
+        getDoc(db, "empty_output", docKey(platform, model))
+      )
+    ),
 
-    appendDeadCli: (
-      { platform, slot }: DeadCliKey,
-      entry: DeadCliEntry,
-      observedAt: number
-    ) =>
-      appendRow(
-        session,
+  settleEmptyOutput: (
+    { platform, model }: EmptyOutputKey,
+    emptyOutput: boolean
+  ) => {
+    const id = docKey(platform, model);
+
+    writeDb(session, (tx) => {
+      const current = streakOf(getDoc(tx, "empty_output", id));
+      const streak = emptyOutput ? current + 1 : 0;
+
+      if (streak !== current) {
+        putDoc(tx, "empty_output", id, { streak });
+      }
+    });
+  },
+
+  /** The failed rounds since the last round that the CLI did not fail, newest first. */
+  deadCliFailures: ({ platform, slot }: DeadCliKey) =>
+    failuresOf(
+      readDb(session, (db) => getDoc(db, "dead_cli", docKey(platform, slot)))
+    ),
+
+  /** `failure` is null for a round that the CLI did not fail. */
+  settleDeadCli: (
+    { platform, slot }: DeadCliKey,
+    failure: DeadCliFailure | null
+  ) => {
+    const id = docKey(platform, slot);
+
+    writeDb(session, (tx) => {
+      const failures = failuresOf(getDoc(tx, "dead_cli", id));
+
+      if (failure !== null || failures.length > 0) {
+        putDoc(
+          tx,
+          "dead_cli",
+          id,
+          failure === null ? [] : [failure, ...failures]
+        );
+      }
+    });
+  },
+
+  /** Reopens the quota key, its empty-output breaker and every dead-CLI slot of its platform. */
+  reprobe: (key: QuotaKey) => {
+    const { platform, model } = key;
+    const id = quotaDocKey(key);
+
+    writeDb(session, (tx) => {
+      const { generation } = quotaState(getDoc(tx, "quota", id));
+
+      putDoc(tx, "quota", id, { generation: generation + 1, failedAt: null });
+      putDoc(tx, "empty_output", docKey(platform, model), { streak: 0 });
+
+      for (const slot of listDocs(
+        tx,
         "dead_cli",
-        baseOf(DEAD_CLI_ROOT, platform, slot),
-        (seq): DeadCliRecord => ({
-          schemaVersion: 2,
-          ...entry,
-          platform,
-          slot,
-          seq,
-          observedAt,
-        })
-      ),
-  };
-};
+        `[${JSON.stringify(platform)},`
+      )) {
+        putDoc(tx, "dead_cli", slot.key, []);
+      }
+    });
+  },
+});
 
 export type QuotaStore = ReturnType<typeof quotaStore>;

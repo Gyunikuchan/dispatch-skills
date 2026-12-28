@@ -13,12 +13,14 @@ import { isUserLevel, LEVELS } from "../lib/level.ts";
 import { ToolError } from "../lib/tool-error.ts";
 import { ARTIFACT_KINDS, isArtifactKind } from "./artifacts.ts";
 import type { ArtifactKind } from "./artifacts.ts";
+import type { Concern, LimitEntry } from "./claim-table.ts";
 import {
   isLiteNoteKey,
   unfilledPlaceholder,
 } from "./domain/fix-review-lite.ts";
 import {
   CEILING_ID,
+  CONTRACT_CRITERION,
   ceilingReview,
   CONCERN_SUBJECT,
   isConcernId,
@@ -28,6 +30,7 @@ import {
   INSPECTION_SUBJECT,
   isIncrementId,
   isIssueId,
+  LATE_FIX_SUBJECT,
   REPOSITORY_CHANGES_KEY,
   REPOSITORY_RERUN_KEY,
   REVIEW_SUBJECT,
@@ -49,6 +52,7 @@ import {
   TRIGGERS,
 } from "./domain/severity.ts";
 import { GRADES, STEP_BACK_OUTCOMES } from "./domain/types.ts";
+import type { ClaimRow } from "./domain/types.ts";
 import { textValue } from "./narrow.ts";
 import { clipBytes, SUMMARY_MAX_BYTES } from "./output.ts";
 
@@ -353,6 +357,10 @@ export const coverageDecision = (
 };
 
 // SECTION: Verification stored fields
+
+/** Names every field of `T`, because a stored field without a rule makes the ledger unreadable. */
+type StoredShape<T> = Record<keyof T, Rule<unknown>>;
+
 // Stored rows validate by shape only: a carried `failed` row keeps the issue ID of its own earlier cycle.
 const storedRows = listOf(
   nested({
@@ -367,12 +375,12 @@ const storedRows = listOf(
     observed: optional(text),
     reason: optional(text),
     issue: optional(text),
-  }),
+  } satisfies StoredShape<ClaimRow>),
   "an array of claim rows"
 );
 
 const storedLimits = listOf(
-  nested({ cycle: positive, text }),
+  nested({ cycle: positive, text } satisfies StoredShape<LimitEntry>),
   "an array of {cycle, text} limits"
 );
 
@@ -384,7 +392,7 @@ const storedConcerns = listOf(
     evidence: text,
     alternative: text,
     reported: optional(text),
-  }),
+  } satisfies StoredShape<Concern>),
   "an array of concerns"
 );
 
@@ -451,7 +459,7 @@ export const ceilingOptions = (review: string) =>
     decision === "grant" || isArtifactReview(review) ? [option] : []
   );
 
-/** The subject families whose outcomes are closed. A `late-fix:` ruling stores any outcome; its reader warns. */
+/** The subject families whose outcomes are closed. */
 const RULING_FAMILIES = [
   { subject: VERIFICATION_SUBJECT, outcomes: RULINGS },
   { subject: REVIEW_SUBJECT, outcomes: RULINGS },
@@ -460,6 +468,7 @@ const RULING_FAMILIES = [
   { subject: STEP_BACK_SUBJECT, outcomes: STEP_BACK_OUTCOMES },
   { subject: DEVIATION_SUBJECT, outcomes: ["accepted"] },
   { subject: INSPECTION_SUBJECT, outcomes: ["met"] },
+  { subject: LATE_FIX_SUBJECT, outcomes: ["unaffected"] },
 ] as const;
 
 // SECTION: Cross-field rules
@@ -491,7 +500,7 @@ const checkWaiver = (data: JsonObject) => {
     );
   }
 
-  if (data["criterion"] === "contract") {
+  if (data["criterion"] === CONTRACT_CRITERION) {
     invalid(
       "data.criterion",
       "an inspect or review criterion; to excuse a failing plan command, name its exact text in data.command"
@@ -501,7 +510,7 @@ const checkWaiver = (data: JsonObject) => {
 
 /** A `manual-complete` on `contract` would excuse commands that it names none of, so the ledger refuses one. */
 const checkManualComplete = (data: JsonObject) => {
-  if (data["criterion"] === "contract") {
+  if (data["criterion"] === CONTRACT_CRITERION) {
     invalid(
       "data.criterion",
       "a criterion ID; to excuse a failing plan command, record a waiver that names its exact text in data.command"

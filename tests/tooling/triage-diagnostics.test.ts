@@ -360,7 +360,7 @@ test("triage lists skipped sessions with reasons", () => {
   assert.match(skipped[3]?.[1] ?? "", /^malformed: /u);
   assert.equal(
     skipped[4]?.[1],
-    "schema version 4, not 7; render it again to read it"
+    `schema version 4, not ${schemaVersion}; render it again to read it`
   );
 
   assert.equal(main(["--dir", "root"], ports), 0);
@@ -613,7 +613,7 @@ test("triage --section reads the context sources and the stage split of a render
     return parsed[0]?.section;
   };
 
-  assert.deepEqual(section("context"), { state: "notMeasured" });
+  assert.deepEqual(section("contextSources"), { state: "notMeasured" });
   assert.deepEqual(section("stage-split"), [
     {
       stage: "code review",
@@ -634,7 +634,7 @@ test("triage --section exits non-zero for an unknown key and lists the keys", ()
   assert.equal(main(["--dir", "root", "--section", "nope"], ports), 2);
   assert.match(
     err.join(""),
-    /section keys: yield, drivers, timing, context, stage-split; top-level keys: .*costDrivers.*reconcile/u
+    /section keys: yield, stage-split; top-level keys: .*costDrivers.*reconcile/u
   );
 });
 
@@ -691,13 +691,13 @@ const measuredRun = runReport(
       count: { state: "exact", value: 6 },
       partial: true,
     },
+    gaps: ["host usage unavailable"],
   },
   {
     tiers: [
       { tier: "host", cost: dollars(9) },
       { tier: "orchestrator", cost: { low: 1, high: 2 } },
     ],
-    warnings: ["- Coverage warning: partial (host usage unavailable)"],
     reviewHealth: { rounds: 3, yieldTotal: { accepted: 4 } },
   }
 );

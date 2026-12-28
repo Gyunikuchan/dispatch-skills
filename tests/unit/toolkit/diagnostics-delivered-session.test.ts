@@ -163,7 +163,8 @@ const capture = (
   name: string,
   start: number,
   end: number,
-  launches: { role: string; file: string }[]
+  launches: { role: string; file: string }[],
+  hostId = HOST
 ) => {
   writeCapture(
     session,
@@ -172,8 +173,8 @@ const capture = (
       start,
       end,
       host: "claude",
-      hostId: HOST,
-      hostThread: hostThreadOf("claude", HOST, session),
+      hostId,
+      hostThread: hostThreadOf("claude", hostId, session),
       launches,
     })
   );
@@ -181,8 +182,11 @@ const capture = (
 
 const posix = (file: string) => file.split(path.sep).join("/");
 
-/** A design session and one completed increment session per window, all captured on one Claude host session. */
-const designWithIncrements = async (windows: [number, number][]) => {
+/** A design session and one completed increment session per window, all captured on one Claude host session unless the increments name their own. */
+const designWithIncrements = async (
+  windows: [number, number][],
+  incrementHost = HOST
+) => {
   const f = diagnosedSession();
 
   const design = f.session;
@@ -231,9 +235,14 @@ const designWithIncrements = async (windows: [number, number][]) => {
       { kind: "bind", key: "bind", by: "tool", data: bind },
       f.deps
     );
-    capture(dir, "increment", start, end, [
-      { role: "writer", file: launchDigest(".state/briefs/writer-1.md") },
-    ]);
+    capture(
+      dir,
+      "increment",
+      start,
+      end,
+      [{ role: "writer", file: launchDigest(".state/briefs/writer-1.md") }],
+      incrementHost
+    );
     await appendRecords(
       design,
       {
@@ -404,4 +413,42 @@ test("parallel increments with overlapping windows count a shared row once", asy
   // All six host rows count once: 11 + 22 + 33 + 44 + 99 + 55.
   assert.equal(stageTokens(combined), 264);
   assert.equal(combined.summary?.runs, 3);
+});
+
+/** The reconcile warnings of a design report whose increment ran on its own host session with one subagent. */
+const reconcileWarnings = async (incrementAgent: string) => {
+  const { f, render } = await designWithIncrements(
+    [[3000, 4000]],
+    "increment-host"
+  );
+
+  const files = Object.fromEntries(
+    [
+      [HOST, "design-agent"],
+      ["increment-host", incrementAgent],
+    ].flatMap(([host = "", agent]) => [
+      [path.join(CLAUDE_DIR, `${host}.jsonl`), assistant(host, 3400, 10, 1)],
+      [
+        path.join(CLAUDE_DIR, host, "subagents", `agent-${agent}.jsonl`),
+        assistant("shared", 3500, 30, 3),
+      ],
+    ])
+  );
+
+  const report = await render(f.session, files, {
+    CLAUDE_CODE_SESSION_ID: HOST,
+  });
+
+  // Both runs hold their host row and their subagent row.
+  assert.equal(stageTokens(report), 88);
+
+  return report.warnings?.filter((line) => line.includes("reconcile "));
+};
+
+test("a usage row that two host sessions hold warns that the runs counted it twice, and rows of two subagents do not", async () => {
+  // One shared row, counted by each of the two runs.
+  assert.deepEqual(await reconcileWarnings("design-agent"), [
+    "- Coverage warning: reconcile usage-counted-once: 2 != 0",
+  ]);
+  assert.deepEqual(await reconcileWarnings("increment-agent"), []);
 });

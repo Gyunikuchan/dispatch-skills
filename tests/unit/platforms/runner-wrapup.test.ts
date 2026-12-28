@@ -14,20 +14,23 @@ import type {
 } from "../../../skills/dispatch/scripts/platforms/types.ts";
 import {
   withSettings,
+  finalAnswer,
   flush,
   harness,
   idleStop,
   makeNudgeSpec,
-  nudgeOutcome,
   ok,
   posix,
   req,
   windows,
   withNudgeArgv,
+  rejectsEffort,
   withReport,
 } from "./helpers/runner-harness.ts";
 
-test("fresh and resumed launches state the same run deadline", async () => {
+const DEADLINE_RULE = /return your final answer before it/u;
+
+test("fresh and resumed launches state the same run deadline and only the fresh one explains it", async () => {
   const h = harness(posix);
 
   const run = launchDelegate(
@@ -47,6 +50,7 @@ test("fresh and resumed launches state the same run deadline", async () => {
     ),
     `unexpected deadline notice in: ${prompt}`
   );
+  assert.match(prompt, DEADLINE_RULE);
   h.finish(
     ok({
       stdout: JSON.stringify({
@@ -76,6 +80,7 @@ test("fresh and resumed launches state the same run deadline", async () => {
     assert.ok((resumed.launches[0]?.argv[2] ?? "").includes("[DEADLINE]:"));
     assert.ok((resumed.launches[0]?.argv[2] ?? "").includes(iso));
     assert.ok((resumed.launches[1]?.argv[2] ?? "").includes("[DEADLINE]:"));
+    assert.doesNotMatch(resumed.launches[1]?.argv[2] ?? "", DEADLINE_RULE);
     assert.ok((resumed.launches[1]?.argv[2] ?? "").includes(iso));
     resumed.finish(ok({ stdout: "FINAL" }));
     await resumedRun;
@@ -300,7 +305,7 @@ test("wrap-up stop: a stall-resumed Antigravity run is never stopped for wrap-up
 
   const spec = withReport(withNudgeArgv(agy), {
     session: (stdout) => (stdout === "empty one" ? "conv-stall-1" : null),
-    outcome: nudgeOutcome,
+    answer: finalAnswer,
   });
 
   const run = launchDelegate(
@@ -311,7 +316,7 @@ test("wrap-up stop: a stall-resumed Antigravity run is never stopped for wrap-up
   );
 
   await flush();
-  h.finish(ok({ exit: 1, stdout: "empty one" }));
+  h.finish(ok({ stdout: "empty one" }));
   await flush();
   await flush();
   assert.equal(h.launches.length, 2);
@@ -335,7 +340,7 @@ test("wrap-up stop: stall-resumed launch reuses resume id when partial log names
 
   const spec = withReport(withNudgeArgv(codex), {
     session: (stdout) => (stdout === "empty one" ? "sess-stall-1" : null),
-    outcome: nudgeOutcome,
+    answer: finalAnswer,
   });
 
   const run = launchDelegate(
@@ -423,10 +428,7 @@ test("wrap-up fallback failures return timeout with the partial path", async () 
 
     const spec = withReport(withNudgeArgv(claude), {
       session: () => "sess1",
-      outcome: (_out, r) =>
-        r.resume === null
-          ? { status: "fail", cls: "config", detail: "first config" }
-          : { status: "fail", cls: "empty-output", detail: "resume empty" },
+      fault: (_out, r) => (r.resume === null ? { cls: "config" } : null),
     });
 
     const run = launchDelegate(
@@ -474,7 +476,7 @@ test("wrap-up fallback failures return timeout with the partial path", async () 
 
   const base = withReport(withNudgeArgv(claude), {
     session: () => "sess1",
-    outcome: () => ({ status: "fail", cls: "config", detail: "first config" }),
+    fault: () => ({ cls: "config" }),
   });
 
   const argvSpec: PlatformSpec = {
@@ -623,17 +625,7 @@ test("deadline notice: effort retry draws a fresh preset id and resumes send non
   let n = 0;
   h.ports.nonce = () => `preset-${(n += 1)}`;
 
-  const spec = withReport(claude, {
-    outcome: (out, launch) =>
-      launch.effort === null
-        ? claude.report(out.stdout).outcome(out, launch)
-        : {
-            status: "fail",
-            cls: "config",
-            detail: "effort unsupported",
-            retryWithoutEffort: true,
-          },
-  });
+  const spec = withReport(claude, { fault: rejectsEffort });
 
   const run = launchDelegate(
     spec,
@@ -947,15 +939,7 @@ test("early stop: a time already past fires at once", async () => {
 test("early stop: an unnameable Antigravity launch reports a skip and keeps running", async () => {
   const signal = earlyStop();
 
-  const spec: PlatformSpec = withReport(agy, {
-    outcome: () => ({
-      status: "ok" as const,
-      text: "FINAL",
-      sessionId: null,
-    }),
-  });
-
-  const { h, run } = await startEarly(spec, signal);
+  const { h, run } = await startEarly(agy, signal);
   h.fs.writeText("/r/log", "");
   signal.arm(8 * MINUTE);
   h.clock.advance(8 * MINUTE);
@@ -1016,18 +1000,7 @@ test("early stop: a launch that exits first unsubscribes and ignores a later tim
 test("early stop: a skipped stop is reported once, and the effort retry arms no second stop", async () => {
   const signal = earlyStop();
 
-  const spec: PlatformSpec = withReport(agy, {
-    outcome: (_out, launch) =>
-      // eslint-disable-next-line typescript/strict-boolean-expressions -- test predicate intentionally checks fixture value truthiness.
-      launch.effort
-        ? {
-            status: "fail" as const,
-            cls: "config" as const,
-            detail: "effort unsupported",
-            retryWithoutEffort: true,
-          }
-        : { status: "ok" as const, text: "FINAL", sessionId: null },
-  });
+  const spec = withReport(agy, { fault: rejectsEffort });
 
   const { h, run } = await startEarly(spec, signal, { effort: "high" });
   h.fs.writeText("/r/log", "");

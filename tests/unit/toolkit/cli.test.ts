@@ -7,9 +7,10 @@ import {
   writeDb,
   writeManifestBody,
 } from "../../../skills/dispatch/scripts/lib/session-db.ts";
+import { statePath } from "../../../skills/dispatch/scripts/lib/session-paths.ts";
 import { readManifest } from "../../../skills/dispatch/scripts/lib/session.ts";
 import { ToolError } from "../../../skills/dispatch/scripts/lib/tool-error.ts";
-import { actionContract } from "../../../skills/dispatch/scripts/toolkit/contracts.ts";
+import { USAGE } from "../../../skills/dispatch/scripts/toolkit/domain/tool-actions.ts";
 import {
   formatFixCommit,
   parseFixCommit,
@@ -63,6 +64,13 @@ import { listCaptures, patchManifest } from "./helpers/session.ts";
 const valueOfBytes = (size: number) => ({
   pad: "x".repeat(size - Buffer.byteLength(JSON.stringify({ pad: "" }))),
 });
+
+/** A file where the folder of the result files belongs makes every write of one fail. */
+const blockResults = (session: string) => {
+  const folder = statePath(session, "results");
+  fs.mkdirSync(path.dirname(folder), { recursive: true });
+  fs.writeFileSync(folder, "");
+};
 
 const note = (key: string) => ({
   kind: "note",
@@ -296,7 +304,11 @@ describe("toolkit CLI contract", () => {
       ],
       [[], undefined, "Missing action; tools:"],
       [["lint", "run"], "lint run", "--session is required"],
-      [["lint", "run", "--session", f.root], "lint run", ""],
+      [
+        ["lint", "run", "--session", f.root],
+        "lint run",
+        "<artifact> is required",
+      ],
       [[...query, "--bogus"], "ledger query", "Unknown option --bogus"],
       [[...query, "--since"], "ledger query", "--since requires a value"],
     ] as const) {
@@ -310,9 +322,7 @@ describe("toolkit CLI contract", () => {
       if (action === undefined) {
         assert.doesNotMatch(summary, /Usage:/u);
       } else {
-        const { arguments: synopsis } = defined(actionContract(action));
-
-        assert.ok(summary.endsWith(`\nUsage: ${synopsis}`), label);
+        assert.ok(summary.endsWith(`\nUsage: ${USAGE[action]}`), label);
       }
     }
   });
@@ -333,7 +343,7 @@ describe("toolkit CLI contract", () => {
       [output.reason, output.summary],
       [
         "usage",
-        `Unknown option --knd, did you mean --kind; --brief is only for worktree create and session seed-increment; --session is required\nUsage: ${defined(actionContract("ledger query")).arguments}`,
+        `Unknown option --knd, did you mean --kind; --brief is only for worktree create and session seed-increment; --session is required\nUsage: ${USAGE["ledger query"]}`,
       ]
     );
     assert.deepEqual(fs.readdirSync(f.session, { recursive: true }), before);
@@ -393,6 +403,7 @@ describe("toolkit CLI contract", () => {
   });
   test("output write failure reports fault without a path", async () => {
     const f = sessionFixture({ memory: true });
+    blockResults(f.session);
 
     const { output } = await expectCall(f, 2, ["lint", "run", "spec.md"], {
       handler: async () => ({
@@ -401,9 +412,6 @@ describe("toolkit CLI contract", () => {
         value: valueOfBytes(VALUE_MAX_BYTES + 1),
         exit: 0,
       }),
-      writeResult: () => {
-        throw new Error("disk full");
-      },
     });
 
     assert.equal(output.reason, "fault");
@@ -919,6 +927,7 @@ const boom = () => {
 
 test("a refusal names the section to read, and an answer or a pending native run names none", async () => {
   const f = sessionFixture({ memory: true });
+  blockResults(f.session);
 
   const pending = answers({
     ok: false,
@@ -941,7 +950,6 @@ test("a refusal names the section to read, and an answer or a pending native run
           ok: true,
           value: valueOfBytes(VALUE_MAX_BYTES + 1),
         }),
-        writeResult: boom,
       },
       "status show",
     ],

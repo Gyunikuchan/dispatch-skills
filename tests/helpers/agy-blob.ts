@@ -32,7 +32,7 @@ const encodeLengthDelimited = (
   return [...encodeTag(fieldNum, 2), ...encodeVarint(buf.length), ...buf];
 };
 
-/** One agy `gen_metadata` blob: counters under field 4 (input 2, output 3, cache read 5, reasoning 9), model slug 19, `last_step_index` key-value 20, display name 21; `unknownField` adds a fixed64 field 99 the decoder must skip. */
+/** One agy `gen_metadata` blob: counters under field 4 (input 2, output 3, cache read 5, reasoning 9), model slug 19, `last_step_index` key-value 20, display name 21; `unknownField` puts first a fixed64 field 99 that the decoder must skip to read the rest. */
 export const buildGenMetadataBlob = (options: {
   input?: number;
   output?: number;
@@ -45,6 +45,10 @@ export const buildGenMetadataBlob = (options: {
 }) => {
   const tag1Fields: number[] = [];
   const counters: number[] = [];
+
+  if (options.unknownField === true) {
+    tag1Fields.push(...encodeTag(99, 1), 1, 2, 3, 4, 5, 6, 7, 8);
+  }
 
   if (options.input !== undefined) {
     counters.push(...encodeTag(2, 0), ...encodeVarint(options.input));
@@ -81,10 +85,6 @@ export const buildGenMetadataBlob = (options: {
 
   if (options.displayName !== undefined) {
     tag1Fields.push(...encodeLengthDelimited(21, options.displayName));
-  }
-
-  if (options.unknownField === true) {
-    tag1Fields.push(...encodeTag(99, 1), 1, 2, 3, 4, 5, 6, 7, 8);
   }
 
   return new Uint8Array(encodeLengthDelimited(1, tag1Fields));

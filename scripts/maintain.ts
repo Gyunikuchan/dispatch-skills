@@ -2,16 +2,19 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
+import { escapeRegExp } from "../skills/dispatch/scripts/lib/escape-regexp.ts";
 import { errorMessage } from "../skills/dispatch/scripts/lib/fs-ext.ts";
 import { generateSkillHashes } from "../skills/dispatch/scripts/lib/integrity.ts";
 import { isEntry } from "../skills/dispatch/scripts/lib/node-fs-ext.ts";
 import {
   ACTION_CONTRACTS,
-  GENERATED_MARKER,
-  SESSION_CONTRACTS,
   renderCallTable,
 } from "../skills/dispatch/scripts/toolkit/contracts.ts";
-import { headingSlug } from "../skills/dispatch/scripts/toolkit/domain/markdown-structure.ts";
+import { filterBullets } from "../skills/dispatch/scripts/toolkit/domain/quality-bar.ts";
+import {
+  isToolAction,
+  USAGE,
+} from "../skills/dispatch/scripts/toolkit/domain/tool-actions.ts";
 import { briefGolden } from "./brief-golden.ts";
 import { rebaseLinks, TOOLKIT } from "./doc-links.ts";
 
@@ -20,198 +23,55 @@ const COMPONENTS = "scripts/toolkit/domain/components.ts";
 const QUALITY_BAR = "references/templates/quality-bar.md";
 const QUALITY_BAR_COPY = "references/quality-bar.md";
 const COMMENT_ONLY_LINE = /^<!--(?:(?!-->).)*-->$/u;
-const FOR_TAG = /^\s*<!--\s*for:\s*(?<audiences>[^>]+?)\s*-->\s*$/u;
 const INLINE_COMMENT = /<!--.*?-->/gu;
 
-const TABLE_HEADING = "### call table";
-const COMMAND_PREFIX = /^(?:\r?\n)*/u;
+const SIGNATURE = /`[^`\r\n]+`/u;
+const TO_NEXT_HEADING = /[\s\S]*?(?=^#{1,3} )/u;
 
-interface ContractRegion {
-  heading: string;
-  text: string;
-  prefix: string;
-}
+/** Per heading of toolkit.md: what stands before its generated text, the form of that text, and the text itself. */
+const contractTexts = () => [
+  {
+    heading: "call table",
+    prefix: "",
+    form: TO_NEXT_HEADING,
+    text: `${renderCallTable().replace("### call table\n", "")}\n`,
+  },
+  ...Object.entries(USAGE).map(([heading, usageLine]) => ({
+    heading,
+    prefix: isToolAction(heading) ? "Arguments: " : "",
+    form: SIGNATURE,
+    text: `\`${usageLine}\``,
+  })),
+];
 
-const contractRegions = () => {
-  const regions = new Map<string, ContractRegion>([
-    [
-      "call-table",
-      {
-        heading: TABLE_HEADING,
-        text: renderCallTable().slice(TABLE_HEADING.length + 1),
-        prefix: "",
-      },
-    ],
-  ]);
-
-  for (const [heading, { arguments: args }] of Object.entries(
-    ACTION_CONTRACTS
-  )) {
-    regions.set(`action:${headingSlug(heading)}`, {
-      heading: `### ${heading}`,
-      text: `\`${args}\``,
-      prefix: "Arguments: ",
-    });
-  }
-
-  for (const [action, { arguments: args }] of Object.entries(
-    SESSION_CONTRACTS
-  )) {
-    regions.set(`session:${action}`, {
-      heading: `### session ${action}`,
-      text: `\`${args}\``,
-      prefix: "",
-    });
-  }
-
-  return regions;
-};
-
-export const renderContractRegions = (markdown: string) => {
-  const regions = contractRegions();
-
+export const renderContracts = (markdown: string) => {
+  const eol = markdown.includes("\r\n") ? "\r\n" : "\n";
   const errors: string[] = [];
   const drift: string[] = [];
+  let text = markdown;
 
-  const headings = [
-    ...markdown.matchAll(/^(?<heading>#{1,3} [^\r\n]+)\r?\n/gmu),
-  ];
+  for (const contract of contractTexts()) {
+    const label = `${TOOLKIT}: ### ${contract.heading}`;
+    const expected = contract.text.replaceAll("\n", eol);
 
-  const seen = new Set<string>();
-  let open: { id: string; index: number; end: number } | undefined;
+    const place = new RegExp(
+      `(?<=^### ${escapeRegExp(contract.heading)}(?:\\r?\\n)+${contract.prefix})${contract.form.source}`,
+      "mu"
+    );
 
-  let cursor = 0;
-  let text = "";
+    const current = place.exec(text)?.[0];
 
-  for (const marker of markdown.matchAll(GENERATED_MARKER)) {
-    // The id group is mandatory in GENERATED_MARKER; the default only satisfies the indexed type.
-    const [token, closing, id = ""] = marker;
-    const { index } = marker;
-    const end = index + token.length;
-    const region = regions.get(id);
-    const label = `${TOOLKIT}: ${region?.heading ?? id}`;
-
-    if (region === undefined) {
-      errors.push(`${label}: unknown generated marker`);
-    }
-
-    if (closing === undefined || closing === "") {
-      if (seen.has(id)) {
-        errors.push(`${label}: duplicate opening marker`);
-      }
-
-      seen.add(id);
-
-      if (open !== undefined) {
-        errors.push(
-          `${TOOLKIT}: ${open.id}: opening marker before closing marker`
-        );
-      }
-
-      open = { id, index, end };
-      continue;
-    }
-
-    if (open?.id !== id) {
-      errors.push(`${label}: unmatched closing marker`);
-      continue;
-    }
-
-    if (region !== undefined && open !== undefined) {
-      const placement = resolvePlacement(
-        markdown,
-        headings,
-        region,
-        open,
-        index,
-        end,
-        id
+    if (current === undefined) {
+      errors.push(
+        `${label}: heading missing, or its text does not start with the generated content`
       );
-
-      if (placement.correct) {
-        if (placement.current !== placement.expected) {
-          drift.push(`${label}: generated content differs`);
-        }
-
-        text +=
-          markdown.slice(cursor, placement.bodyStart) + placement.expected;
-        cursor = index;
-      } else {
-        errors.push(`${label}: generated markers at the wrong boundary`);
-      }
-    }
-
-    open = undefined;
-  }
-
-  if (open !== undefined) {
-    errors.push(`${TOOLKIT}: ${open.id}: missing closing marker`);
-  }
-
-  for (const [id, { heading }] of regions) {
-    if (!seen.has(id)) {
-      errors.push(`${TOOLKIT}: ${heading}: missing opening marker`);
+    } else if (current !== expected) {
+      drift.push(`${label}: generated content differs`);
+      text = text.replace(place, () => expected);
     }
   }
 
-  return {
-    text: errors.length ? markdown : text + markdown.slice(cursor),
-    errors,
-    drift,
-  };
-};
-
-const resolvePlacement = (
-  markdown: string,
-  headings: RegExpMatchArray[],
-  region: ContractRegion,
-  open: { id: string; index: number; end: number },
-  index: number,
-  end: number,
-  id: string
-) => {
-  const headingIndex = headings.findIndex(
-    (heading) => heading[1] === region.heading
-  );
-
-  const heading = headings[headingIndex];
-
-  const sectionStart =
-    heading === undefined || heading.index === undefined
-      ? -1
-      : heading.index + heading[0].length;
-
-  const sectionEnd = headings[headingIndex + 1]?.index ?? markdown.length;
-  const table = id === "call-table";
-  // A session opener needs its own line so Markdown parses the command paragraph.
-  const standalone = table || id.startsWith("session:");
-
-  const delimiterNewline = standalone
-    ? (/^\r?\n/u.exec(markdown.slice(open.end))?.[0] ?? "")
-    : "";
-
-  const bodyStart = open.end + delimiterNewline.length;
-  const before = markdown.slice(sectionStart, open.index);
-  const current = markdown.slice(bodyStart, index);
-
-  const correct =
-    sectionStart >= 0 &&
-    open.index >= sectionStart &&
-    index < sectionEnd &&
-    (!standalone || delimiterNewline !== "") &&
-    (table
-      ? before === "" &&
-        (current === "" || current.endsWith("\n")) &&
-        /^(?:\r?\n)+$/u.test(markdown.slice(end, sectionEnd))
-      : before.replace(COMMAND_PREFIX, "") === region.prefix &&
-        /^`[^`\r\n]+`$/u.test(current));
-
-  const expected =
-    delimiterNewline === "\r\n"
-      ? region.text.replaceAll("\n", "\r\n")
-      : region.text;
-
-  return { bodyStart, current, expected, correct };
+  return { text, errors, drift };
 };
 
 const toolModules = async (toolkitDir: string) => {
@@ -339,58 +199,22 @@ const refreshComponents = (skillDir: string, check: boolean) =>
     check
   );
 
-const isWriterOnlyTag = (line: string) => {
-  const audiences = FOR_TAG.exec(line)?.groups?.["audiences"];
-
-  if (audiences === undefined) {
-    return null;
-  }
-
-  const list = audiences
-    .split(",")
-    .map((part) => part.trim())
-    .filter((part) => part !== "");
-
-  return list.length === 1 && list[0] === "writer";
-};
-
 export const qualityBarCopy = (source: string) => {
   const kept: string[] = [];
-  const lines = source.split(/\r?\n/u);
-  let skipWriterOnly = false;
+
+  const lines = filterBullets(
+    source,
+    (audiences) => audiences.length !== 1 || audiences[0] !== "writer"
+  ).split("\n");
 
   for (let index = 0; index < lines.length; index += 1) {
     const line = lines[index] ?? "";
 
-    if (/^#{1,6}\s/u.test(line)) {
-      skipWriterOnly = false;
+    if (!COMMENT_ONLY_LINE.test(line)) {
+      kept.push(line.replaceAll(INLINE_COMMENT, ""));
+    } else if (lines[index + 1]?.trim() === "") {
+      index += 1;
     }
-
-    const writerOnly = isWriterOnlyTag(line);
-
-    if (writerOnly !== null) {
-      skipWriterOnly = writerOnly;
-
-      if (lines[index + 1]?.trim() === "") {
-        index += 1;
-      }
-
-      continue;
-    }
-
-    if (COMMENT_ONLY_LINE.test(line)) {
-      if (lines[index + 1]?.trim() === "") {
-        index += 1;
-      }
-
-      continue;
-    }
-
-    if (skipWriterOnly) {
-      continue;
-    }
-
-    kept.push(line.replaceAll(INLINE_COMMENT, ""));
   }
 
   return rebaseLinks(
@@ -431,7 +255,7 @@ export const maintain = (skillDir: string, check: boolean) => {
 
   const file = path.join(skillDir, TOOLKIT);
   const markdown = fs.readFileSync(file, "utf-8");
-  const { text, errors, drift } = renderContractRegions(markdown);
+  const { text, errors, drift } = renderContracts(markdown);
 
   if (!check && text !== markdown) {
     fs.writeFileSync(file, text);

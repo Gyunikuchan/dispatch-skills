@@ -120,6 +120,43 @@ describe("plan view", () => {
     assert.throws(() => ownedPaths(plan, "T99"), /unknown task/iu);
   });
 
+  test("task identity tracks each line under Changes and Invariants, and ignores a Notes line", () => {
+    const fields = [
+      "- Changes:",
+      "  - Add the counter.",
+      "    Preserve callback order.",
+      "- Invariants: Keep API.",
+      "  - Exception: Keep flag.",
+      "- Notes: Optional background.",
+    ].join("\n");
+
+    const identity = (from = "", to = "") => {
+      assert.ok(fields.includes(from), from);
+
+      return taskSection(
+        parsed(
+          PLAN.replace(
+            "- Purpose: implements behavior.",
+            fields.replace(from, to)
+          )
+        ),
+        "T1"
+      );
+    };
+
+    for (const [from, to] of [
+      ["Preserve callback order.", "Reverse callback order."],
+      ["Exception: Keep flag.", "Exception: Drop flag."],
+    ] as const) {
+      assert.notEqual(identity(from, to), identity(), from);
+    }
+
+    assert.equal(
+      identity("Optional background.", "Other background."),
+      identity()
+    );
+  });
+
   test("every command-run row holds the plan commands, and an inspect or review row holds none", () => {
     const commands = [
       'node -e "process.exit(0)"',

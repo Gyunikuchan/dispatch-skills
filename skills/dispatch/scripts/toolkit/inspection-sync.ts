@@ -1,9 +1,14 @@
 import path from "node:path";
 
+import { atOrBelow } from "./domain/plan-paths.ts";
 import { safeRelativePath } from "./domain/relative-path.ts";
-import { inspectionRuling, isCleanTree } from "./evidence.ts";
+import {
+  criterionStatuses,
+  inspectionRuling,
+  isCleanTree,
+} from "./evidence.ts";
 import type { CurrentTree } from "./evidence.ts";
-import { gitRaw, readOnlyEnv, treeOf } from "./git.ts";
+import { gitRaw, treeOf } from "./git.ts";
 import type { GitDeps } from "./git.ts";
 import { baseMoves } from "./integration-state.ts";
 import type { Check, InspectPaths } from "./plan-view.ts";
@@ -70,12 +75,7 @@ const namedPathsHold = async (
   const [ruled, current] = await Promise.all(
     trees.map(
       async (tree) =>
-        await gitRaw(
-          deps,
-          cwd,
-          ["ls-tree", "-r", "-z", tree, "--", ...paths],
-          readOnlyEnv()
-        )
+        await gitRaw(deps, cwd, ["ls-tree", "-r", "-z", tree, "--", ...paths])
     )
   );
 
@@ -90,10 +90,7 @@ const namedPathsHold = async (
   const exists = (token: string) => {
     const named = normalizedPath(token);
 
-    return (
-      named !== undefined &&
-      files.some((file) => file === named || file.startsWith(`${named}/`))
-    );
+    return named !== undefined && files.some((file) => atOrBelow(file, named));
   };
 
   const absentPath = (token: string) =>
@@ -170,3 +167,18 @@ export const preservedInspections = async (
 
   return new Set(kept.flat());
 };
+
+/** The criterion states on the checkout `cwd`, whose trees are `tree`. */
+export const criteriaOn = async (
+  deps: GitDeps,
+  cwd: string,
+  fold: Fold,
+  planChecks: readonly Check[],
+  tree: CurrentTree
+) =>
+  criterionStatuses(
+    fold,
+    planChecks,
+    tree,
+    await preservedInspections(deps, cwd, fold, planChecks, tree)
+  );

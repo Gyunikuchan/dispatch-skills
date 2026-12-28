@@ -1,5 +1,5 @@
 import type { StoredCapture } from "./capture-store.ts";
-import { callStageOf, callKeyOf, isCall } from "./capture-store.ts";
+import { callStageOf, isCall } from "./capture-store.ts";
 import type { HostReads } from "./diagnostics-hosts.ts";
 import type {
   ReviewedRound,
@@ -13,13 +13,11 @@ import type { RoundWorkload } from "./domain/diagnostics-facts.ts";
 import { isLiteNoteKey, parseLiteNote } from "./domain/fix-review-lite.ts";
 import {
   liteNoteKeyPrefix,
-  REVIEW_KINDS,
   REVIEW_SUBJECT,
-  reviewStageOf,
   reviewSubjectPrefix,
 } from "./domain/ids.ts";
 import { couldSpend } from "./domain/launch-facts.ts";
-import { stageAt, STAGE_ORDER } from "./domain/stages.ts";
+import { REVIEW_STAGES, stageAt } from "./domain/stages.ts";
 import type { HostStage, Milestone, PhaseMilestone } from "./domain/stages.ts";
 import { launchActivityOf } from "./domain/usage-units.ts";
 import { followUpLandings } from "./integration-state.ts";
@@ -27,10 +25,6 @@ import { droppedSpans } from "./ledger.ts";
 import type { Fold } from "./records.ts";
 import { allRows, rowsOf, isPhase } from "./records.ts";
 import { prefixFold, verificationCycles } from "./verification-state.ts";
-
-const REVIEW_STAGES = STAGE_ORDER.filter((stage) =>
-  REVIEW_KINDS.some((kind) => reviewStageOf(kind) === stage)
-);
 
 interface StageInterval {
   stage: HostStage;
@@ -69,10 +63,7 @@ const baseMilestones = (
   const callsOf = (name: HostStage) =>
     finished.filter(({ stage }) => stage === name);
 
-  const [confirm] = rowsOf(fold, "confirm")
-    .map((r) => Date.parse(r.at))
-    .filter(Number.isFinite)
-    .toSorted((a, b) => a - b);
+  const [confirm] = timesOf(rowsOf(fold, "confirm")).toSorted((a, b) => a - b);
 
   if (confirm === undefined) {
     const first = finished.find(
@@ -564,23 +555,6 @@ const reviewerTurnsOf = (
   };
 };
 
-const callsOf = (captures: readonly StoredCapture[]) => {
-  const counts = new Map<string, number>();
-
-  for (const capture of captures) {
-    if (capture.result || capture.invocations.length > 0) {
-      const key = callKeyOf(capture);
-      counts.set(key, (counts.get(key) ?? 0) + 1);
-    }
-  }
-
-  const phases = [...counts]
-    .map(([key, count]) => ({ key, count }))
-    .toSorted((a, b) => b.count - a.count || a.key.localeCompare(b.key));
-
-  return { total: phases.reduce((sum, p) => sum + p.count, 0), phases };
-};
-
 export const roundWorkloadOf = (
   rounds: readonly ReviewedRound[],
   windows: readonly RoundWindow[],
@@ -596,7 +570,10 @@ export const roundWorkloadOf = (
       round: round.round,
       ...reviewerTurnsOf(round, runOf, hosts.usages),
       ...(window && {
-        calls: callsOf(window.captures),
+        calls: window.captures.filter(
+          ({ result, invocations }) =>
+            result !== undefined || invocations.length > 0
+        ).length,
         ...hosts.tokensOf(window.captures, roundPhase(round)),
       }),
     };
