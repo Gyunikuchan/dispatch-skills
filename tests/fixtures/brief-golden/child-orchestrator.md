@@ -63,12 +63,12 @@ Two task writers never share a worktree: each lands as one change.
 
 ## Write boundaries
 
-Keep temporary files (scripts, data, backups) in `<session>/.state/scratch/`, and assign that folder to utility workers you brief.
+Keep temporary files (scripts, data, backups) in `<session>/.state/scratch/`, and assign it to utility workers you brief.
 
-Each role writes only inside its boundary; no role you launch runs Git write commands ([Git boundary](<<skill-root>/references/quality-bar.md#shared>)). You launch:
+Each role writes only inside its boundary; no role you launch runs Git writes ([Git boundary](<<skill-root>/references/quality-bar.md#shared>)). You launch:
 
 - Utility worker (Utility): launches nothing; writes assigned paths only; runs only the toolkit commands its brief assigns (e.g., `lint run` on an assigned map), never one that appends to the live session's ledger.
-- Writer (Coding or Utility): writes assigned task paths, or the integration worktree for a review or verification fix.
+- Writer (Coding or Utility): writes task paths and the tests its change needs, or the integration worktree for a review or verification fix.
 - Reviewer or voice (Reasoning): launches nothing and reads directly; writes `replyPath` only.
 - Explorer lead or explorer, map or research (Utility): each writes its assigned map only, partial maps included, and replies inline (research).
 - Verifier lead (Utility): may launch verifiers; writes only under the session verification directory.

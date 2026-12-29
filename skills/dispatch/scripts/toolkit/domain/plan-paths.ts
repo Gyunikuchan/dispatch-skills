@@ -93,5 +93,9 @@ const TEST_PATH =
 
 export const isTestPath = (value: string) => TEST_PATH.test(value);
 
+/** `testPaths` are the plan's `Test paths:` entries. */
+export const isTestFile = (file: string, testPaths: readonly string[]) =>
+  isTestPath(file) || testPaths.some((entry) => atOrBelow(file, entry));
+
 // Paths under these segments are test support files, which the late-fix rules treat like test files.
 export const TEST_SUPPORT_PATH = /(?:^|\/)(?:fixtures|helpers|mocks)\//iu;

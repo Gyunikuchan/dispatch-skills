@@ -862,7 +862,14 @@ test("report complete refuses lint-errors without a bound plan, also with a reco
 });
 
 test("report complete lists the integration changes against the current base after a sync and names the unplanned path", async () => {
-  const f = await fixture(1);
+  const f = await fixture(
+    2,
+    undefined,
+    reportPlan(2).replace(
+      "### Checks & Seams\n",
+      "### Checks & Seams\n- Test paths: checks\n"
+    )
+  );
 
   const repo = await openIntegration(f);
   f.artifact("caller.txt", "caller\n");
@@ -871,6 +878,7 @@ test("report complete lists the integration changes against the current base aft
   const merge = await repo.commit({
     "caller.txt": "caller\n",
     "src/unplanned.ts": "extra\n",
+    "checks/undeclared.check.ts": "test\n",
   });
 
   await recordPlanChecks(f, merge.tree);
@@ -919,9 +927,17 @@ test("report complete lists the integration changes against the current base aft
     "utf-8"
   );
 
-  assert.match(page, /2 files changed/u);
+  assert.match(page, /3 files changed/u);
   assert.ok(page.includes("src/task-1.ts"));
-  assert.ok(page.includes("src/unplanned.ts"));
+  assert.ok(page.includes("File outside the plan: src/unplanned.ts"));
+  assert.ok(
+    !page.includes("File outside the plan: checks/undeclared.check.ts")
+  );
+
+  const [, others] = page.split("Other changes");
+
+  assert.ok(defined(others).includes("src/unplanned.ts"));
+  assert.ok(defined(others).includes("checks/undeclared.check.ts"));
 });
 
 /** Completes a session with three commits of the work; returns how many of them the report offers to squash. */

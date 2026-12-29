@@ -29,7 +29,7 @@ Read the plan, its named files and tests needed to verify a claim. Report needle
 
 ## severity
 
-A gap that the plan's checks would surface deterministically in implementation (a fixture update, a test assertion) is `degrades`.
+A gap that a plan check would surface deterministically (a fixture update) is `degrades`.
 
 ## locus
 

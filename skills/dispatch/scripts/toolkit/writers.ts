@@ -3,6 +3,9 @@ import path from "node:path";
 
 import { SESSION_WORKTREES } from "../lib/session-paths.ts";
 import { ToolError } from "../lib/tool-error.ts";
+import { isTestFile, planPathKey } from "./domain/plan-paths.ts";
+import { prerequisiteGraph } from "./domain/prerequisite-graph.ts";
+import type { ParsedPlan } from "./domain/types.ts";
 import { currentTree, isCleanTree } from "./evidence.ts";
 import {
   changedPaths,
@@ -37,7 +40,7 @@ import type { Launch } from "./writer-state.ts";
 
 const plannedTask = (ctx: HandlerContext, id: string) => {
   const plan = loadPlan(foldLedger(ctx.session), ctx.manifest);
-  const paths = ownedPaths(plan, id);
+  const section = taskSection(plan, id);
 
   const planned = present(
     plan.tasks.find((task) => task.id === id),
@@ -45,8 +48,8 @@ const plannedTask = (ctx: HandlerContext, id: string) => {
   );
 
   return {
-    paths,
-    section: taskSection(plan, id),
+    plan,
+    section,
     prerequisites: planned.prerequisites,
     tier: planned.tier,
   };
@@ -306,6 +309,49 @@ export const create = async (
   return { ...result(value), postFold };
 };
 
+/** The changed paths that refuse a submit: each one that the task does not list, except a test that no unordered task lists. */
+const blockingPaths = (
+  plan: ParsedPlan,
+  id: string,
+  changed: readonly string[]
+) => {
+  const paths = ownedPaths(plan, id);
+
+  const { ancestors } = prerequisiteGraph(
+    new Map(plan.tasks.map((task) => [task.id, task.prerequisites]))
+  );
+
+  // Two tasks with no prerequisite order may be written at the same time.
+  const unordered = plan.tasks.filter(
+    (task) =>
+      task.id !== id &&
+      ancestors.get(id)?.has(task.id) !== true &&
+      ancestors.get(task.id)?.has(id) !== true
+  );
+
+  return changed.flatMap((file) => {
+    if (paths.includes(file)) {
+      return [];
+    }
+
+    if (!isTestFile(file, plan.testPaths ?? [])) {
+      return [file];
+    }
+
+    const key = planPathKey(file);
+
+    const owners = unordered
+      .filter((task) =>
+        task.paths.some((listed) => planPathKey(listed) === key)
+      )
+      .map((task) => task.id);
+
+    return owners.length > 0
+      ? [`${file} (listed by ${owners.join(", ")})`]
+      : [];
+  });
+};
+
 // The array stops the diagnostics word filter, so no file name enters a report.
 const refuseOutOfScope = (paths: readonly string[]) =>
   refuse(
@@ -315,7 +361,7 @@ const refuseOutOfScope = (paths: readonly string[]) =>
 
 /** A rerun records a commit made before its record. */
 export const submit = async (ctx: HandlerContext, id: string) => {
-  const { paths } = plannedTask(ctx, id);
+  const { plan } = plannedTask(ctx, id);
 
   return await withPostFold(ctx.session, ctx.deps, async (tx) => {
     const launch = openLaunch(tx.fold, id);
@@ -327,7 +373,7 @@ export const submit = async (ctx: HandlerContext, id: string) => {
 
     if (head === base) {
       const changed = await changedPaths(ctx.deps, cwd, base);
-      const outside = changed.filter((p) => !paths.includes(p));
+      const outside = blockingPaths(plan, id, changed);
 
       if (outside.length) {
         refuseOutOfScope(outside);
@@ -361,7 +407,7 @@ export const submit = async (ctx: HandlerContext, id: string) => {
 
       const diff = await diffPaths(ctx.deps, cwd, { from: base, to: head });
 
-      const outside = diff.filter((p) => !paths.includes(p));
+      const outside = blockingPaths(plan, id, diff);
 
       if (outside.length) {
         await gitOk(ctx.deps, cwd, ["reset", "--soft", base]);

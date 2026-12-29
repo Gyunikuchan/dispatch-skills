@@ -3,7 +3,14 @@ import fs from "node:fs";
 import path from "node:path";
 import { describe, it } from "node:test";
 
-import { defined, narrow, text, withFields } from "../../helpers/guards.ts";
+import { planOf } from "../../helpers/artifacts.ts";
+import {
+  defined,
+  listOf,
+  narrow,
+  text,
+  withFields,
+} from "../../helpers/guards.ts";
 import { checkRepo } from "./helpers/check-fixture.ts";
 import type { CheckRepo } from "./helpers/check-fixture.ts";
 import {
@@ -41,6 +48,14 @@ const writeTo = async (
 
 const checksOf = (value: unknown) =>
   narrow(defined(value), landValue).check?.checks;
+
+const undeclaredOf = (value: unknown) =>
+  narrow(
+    defined(value),
+    withFields({
+      tasks: listOf(withFields({ task: text, undeclaredTests: listOf(text) })),
+    })
+  ).tasks.map((row) => [row.task, row.undeclaredTests]);
 
 const PLAN_COMMANDS = [
   'node -e "process.exit(0)"',
@@ -94,6 +109,81 @@ describe("worktree land across tasks", () => {
         .map((row) => row.data.command),
       PLAN_COMMANDS
     );
+  });
+
+  it("lists the undeclared tests of each task, on a first run and on a rerun", async () => {
+    const r = await checkRepo(
+      independentTasks.replace(
+        "### Checks & Seams\n",
+        "### Checks & Seams\n- Test paths: checks\n"
+      )
+    );
+
+    skipLowApproval(r);
+    await r.level();
+    assert.equal(await exited(r, ["check", "run"]), 0);
+    await writeTo(r, "T1", "checks/added.check.ts", "one\n");
+    await writeTo(r, "T2", "src/other.ts", "two\n");
+
+    for (let run = 0; run < 2; run += 1) {
+      // oxlint-disable-next-line eslint/no-await-in-loop -- the second run reruns the first.
+      const reply = await r.run(["worktree", "land", "T1,T2"]);
+
+      assert.equal(reply.exit, 0, JSON.stringify(reply));
+      assert.deepEqual(undeclaredOf(reply.value), [
+        ["T1", ["checks/added.check.ts"]],
+        ["T2", []],
+      ]);
+    }
+  });
+
+  it("lands a test that another task lists when prerequisites order the two, even through a third task", async () => {
+    const r = await checkRepo(
+      planOf([
+        {
+          id: "T1",
+          title: "First",
+          criteria: ["SC1"],
+          files: ["[NEW] tests/first.test.ts"],
+        },
+        {
+          id: "T2",
+          title: "Second",
+          prerequisites: "T1",
+          criteria: ["SC2"],
+          files: ["[NEW] src/second.ts"],
+        },
+        {
+          id: "T3",
+          title: "Third",
+          prerequisites: "T2",
+          criteria: ["SC3"],
+          files: ["[NEW] tests/third.test.ts"],
+        },
+      ])
+    );
+
+    skipLowApproval(r);
+    await r.level();
+    assert.equal(await exited(r, ["check", "run"]), 0);
+
+    const landWith = async (task: string, file: string) => {
+      await writeTo(r, task, file, `${task}\n`);
+
+      const reply = await r.run(["worktree", "land", task, "--no-check"]);
+
+      assert.equal(reply.exit, 0, JSON.stringify(reply));
+
+      return undeclaredOf(reply.value);
+    };
+
+    assert.deepEqual(await landWith("T1", "tests/third.test.ts"), [
+      ["T1", ["tests/third.test.ts"]],
+    ]);
+    await landWith("T2", "src/second.ts");
+    assert.deepEqual(await landWith("T3", "tests/first.test.ts"), [
+      ["T3", ["tests/first.test.ts"]],
+    ]);
   });
 
   it("keeps earlier tasks landed when a later task conflicts and resumes on rerun", async () => {

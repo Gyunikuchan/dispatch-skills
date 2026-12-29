@@ -30,6 +30,7 @@ import {
   jsonObject,
   listOf,
   optional,
+  parseJson,
   text,
   withFields,
 } from "../../helpers/guards.ts";
@@ -592,6 +593,73 @@ describe("toolkit writer worktrees with a brief", () => {
       records(r).filter((record) => record.data.phase === "finished").length,
       0
     );
+  });
+
+  it("lands undeclared tests and refuses other unlisted paths, before and after the commit", async () => {
+    const r = await readyRepo(
+      twoTaskPlan("none").replace(
+        "#### [MODIFY] other",
+        "#### [MODIFY] tests/other.test.ts"
+      ),
+      {
+        "tests/old.test.ts": "old\n",
+        "tests/gone.test.ts": "gone\n",
+        "tests/other.test.ts": "other\n",
+      }
+    );
+
+    await r.run(["worktree", "create", "T1"]);
+
+    const cwd = launchPath(r);
+    const base = await r.gitOut(["rev-parse", "HEAD"], cwd);
+
+    const put = (file: string) => {
+      fs.mkdirSync(path.dirname(path.join(cwd, file)), { recursive: true });
+      fs.writeFileSync(path.join(cwd, file), "changed\n");
+    };
+
+    const blocked = async () => {
+      const refused = await submitStep(r);
+
+      assert.equal(refused.output.reason, "out-of-scope");
+
+      const { message } = narrow(refused.value, isMessage);
+      const [listed] = defined(/\[.*\]/u.exec(message), message);
+
+      return parseJson(listed, listOf(text)).toSorted();
+    };
+
+    const expected = [
+      "src/helpers/load.ts",
+      "tests/other.test.ts (listed by T2)",
+    ];
+
+    put("tests/new.test.ts");
+    put("tests/old.test.ts");
+    fs.unlinkSync(path.join(cwd, "tests/gone.test.ts"));
+    put("tests/other.test.ts");
+    put("src/helpers/load.ts");
+
+    assert.deepEqual(await blocked(), expected);
+    assert.equal(await r.gitOut(["rev-parse", "HEAD"], cwd), base);
+
+    fs.unlinkSync(path.join(cwd, "src/helpers/load.ts"));
+    fs.writeFileSync(path.join(cwd, "tests/other.test.ts"), "other\n");
+
+    await submitStep(r, crash("submit:after-commit"));
+    put("tests/other.test.ts");
+    put("src/helpers/load.ts");
+    await r.gitOut(["add", "-A"], cwd);
+    await r.gitOut(["commit", "--amend", "--no-edit"], cwd);
+
+    assert.deepEqual(await blocked(), expected);
+
+    fs.unlinkSync(path.join(cwd, "src/helpers/load.ts"));
+    fs.writeFileSync(path.join(cwd, "tests/other.test.ts"), "other\n");
+
+    const landed = await submitStep(r);
+
+    assert.equal(landed.exit, 0, JSON.stringify(landed));
   });
 
   it("renders the brief of an open launch that has none on a briefed relaunch", async () => {

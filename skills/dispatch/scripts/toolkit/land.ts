@@ -3,6 +3,9 @@ import path from "node:path";
 import { toPosixPath } from "../lib/fs-ext.ts";
 import { ToolError } from "../lib/tool-error.ts";
 import { checkRun } from "./check.ts";
+import { isTestFile } from "./domain/plan-paths.ts";
+import type { ParsedPlan } from "./domain/types.ts";
+import { diffPaths } from "./git.ts";
 import type { HandlerContext, RefusedReply } from "./handler.ts";
 import { integrate } from "./integrate.ts";
 import { foldLedger } from "./ledger.ts";
@@ -10,6 +13,7 @@ import { present } from "./narrow.ts";
 import { inStep, steppedSummary } from "./output.ts";
 import { loadPlan, ownedPaths } from "./plan-view.ts";
 import { launches } from "./writer-state.ts";
+import type { Launch } from "./writer-state.ts";
 import { submit } from "./writers.ts";
 
 const landFailure = (
@@ -43,10 +47,35 @@ interface LandedTask {
   launch: number;
   steps: { submit: string; integrate: string };
   commit: string;
+  undeclaredTests: string[];
 }
+
+// Read from the launch's own commits, so a rerun that skips both steps lists the same files.
+const undeclaredTests = async (
+  { deps, manifest }: HandlerContext,
+  plan: ParsedPlan,
+  launch: Launch
+) => {
+  const { candidate } = present(
+    "finished" in launch ? launch.finished.data : undefined,
+    "the finished launch"
+  );
+
+  const changed = await diffPaths(deps, manifest.repositoryRoot, {
+    from: launch.record.data.base.commit,
+    to: candidate,
+  });
+
+  const listed = ownedPaths(plan, launch.task);
+
+  return changed.filter(
+    (file) => !listed.includes(file) && isTestFile(file, plan.testPaths ?? [])
+  );
+};
 
 const landTask = async (
   ctx: HandlerContext,
+  plan: ParsedPlan,
   id: string,
   label: string | undefined
 ): Promise<{ failure: RefusedReply } | { landed: LandedTask }> => {
@@ -84,6 +113,7 @@ const landTask = async (
         launch: launch.launch,
         steps: { ...steps, integrate: "skipped" },
         commit: launch.commit,
+        undeclaredTests: await undeclaredTests(ctx, plan, launch),
       },
     };
   }
@@ -113,6 +143,7 @@ const landTask = async (
       launch: launch.launch,
       steps: { ...steps, integrate: "done" },
       commit: outcome.value.commit,
+      undeclaredTests: await undeclaredTests(ctx, plan, launch),
     },
   };
 };
@@ -156,7 +187,7 @@ export const land = async (ctx: HandlerContext) => {
 
   for (const id of ids) {
     // oxlint-disable-next-line eslint/no-await-in-loop -- tasks land in the given order; each step reads the ledger the previous one wrote.
-    const step = await landTask(ctx, id, named ? id : undefined);
+    const step = await landTask(ctx, plan, id, named ? id : undefined);
 
     if ("failure" in step) {
       return step.failure;
@@ -200,9 +231,14 @@ export const land = async (ctx: HandlerContext) => {
     checkLabel = "no checks";
   }
 
+  const undeclared = landed.reduce(
+    (total, row) => total + row.undeclaredTests.length,
+    0
+  );
+
   return {
     ok: true as const,
-    summary: `tasks ${landed.map(({ task }) => task).join(", ")}; check ${checkLabel}`,
+    summary: `tasks ${landed.map(({ task }) => task).join(", ")}; check ${checkLabel}${undeclared > 0 ? `; ${undeclared} undeclared tests` : ""}`,
     value: { tasks: landed, check: checked?.value ?? null },
     ...(checked?.postFold && { postFold: checked.postFold }),
   };

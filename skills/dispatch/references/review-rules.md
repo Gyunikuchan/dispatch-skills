@@ -17,7 +17,7 @@ Rule the whole round from `findings.md` before the first edit, so that shared ro
 
 A rejection rests on evidence or on a greater cost, never on convenience:
 
-- A standing artifact defect (such as unclear code or a missing test) harms every future reader or change without any runtime event. Never reject one as unlikely or merely because its fix adds code; name a cost that exceeds that harm.
+- A standing artifact defect (such as unclear or untested code) harms every future reader or change without any runtime event. Never reject one as unlikely or merely because its fix adds code; name a cost that exceeds that harm.
 - Never reject on cost a `standards` finding, or one whose fix deletes or narrows code, states, or text.
 - Never reject a real intent, correctness, or simplicity-floor defect as bloat. Missing or removed trust-boundary validation of attacker-controlled input is such a defect.
 - Never accept a finding solely to avoid rejection confirmation.

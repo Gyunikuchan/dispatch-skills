@@ -28,6 +28,7 @@ import {
   INTEGRATION_REVIEW,
   rejectionId,
 } from "./domain/ids.ts";
+import { isTestFile } from "./domain/plan-paths.ts";
 import { isScreenshot } from "./domain/relative-path.ts";
 import type { ParsedPlan } from "./domain/types.ts";
 import {
@@ -230,9 +231,14 @@ const materialize = (
       .filter((id) => ownedPaths(plan, id).includes(file)),
   }));
 
-  const unplanned = owned
+  const unowned = owned
     .filter(({ owners }) => owners.length === 0)
     .map((file) => file.path);
+
+  // An undeclared test is no departure from the plan, but stays among the changed files.
+  const unplanned = unowned.filter(
+    (file) => !isTestFile(file, plan.testPaths ?? [])
+  );
 
   const taskGroups =
     plan.tasks.length > 1
@@ -243,7 +249,7 @@ const materialize = (
               .filter(({ owners }) => owners[0] === task.id)
               .map((file) => file.path),
           })),
-          { title: "Other changes", files: unplanned },
+          { title: "Other changes", files: unowned },
         ]
       : [];
 

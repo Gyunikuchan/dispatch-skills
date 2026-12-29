@@ -1,6 +1,6 @@
 import {
   atOrBelow,
-  isTestPath,
+  isTestFile,
   TEST_SUPPORT_PATH,
 } from "./domain/plan-paths.ts";
 import { skipsToolEvidence } from "./domain/types.ts";
@@ -46,9 +46,7 @@ export const lateFixScope = (plan: {
 };
 
 const isTestOwned = (file: string, scope: LateFixScope) =>
-  isTestPath(file) ||
-  TEST_SUPPORT_PATH.test(file) ||
-  matchesDeclared(file, scope.testPaths);
+  isTestFile(file, scope.testPaths) || TEST_SUPPORT_PATH.test(file);
 
 export const testTouchedPaths = (
   paths: readonly string[],

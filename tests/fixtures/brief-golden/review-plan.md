@@ -37,7 +37,7 @@ Findings apply to the captured revision and Scope; preserve original provenance.
 - Plan standard: authors and reviewers share it. Writers see code a plan cannot, so it states observable outcomes, binding interfaces and invariants, ownership, dependencies, failure behavior and verification. Specify an exact algorithm only when correctness or a binding constraint needs it; routine choices stay with the writer.
 - **architecture** — A plan that contradicts its inputs misleads every task: preserve the increment's inherited contract and acceptance criteria. Check producer/consumer mismatches, step order, self-contradiction, boundary leaks and consistency with host rules and specs. Treat the governed design as settled; report a needed design change to the orchestrator.
 - **decomposition** — Tasks must land independently: check the prerequisite DAG, ownership boundaries, producer/consumer contracts and claimed independence. A task that consumes another's output without a prerequisite is a defect. Contention on a shared write path is a defect only when neither a Task Map `Prerequisites` ordering nor a justified `Overlap:` line covers it; shared port, cache or output contention needs a prerequisite. Keep tasks meaningful, neither fragmented nor oversized: vertical slices with INVEST task sizing, safe parallel work, final integration, no risk concentrated in one increment.
-- **testing** — An unobservable criterion proves nothing, so each criterion names its behaviour, seam, pass and fail outcomes and edge cases. Planned tests check behaviour a consumer relies on against a result from the requirement, at the cheapest layer that observes it. A check that can select no test proves nothing.
+- **testing** — An unobservable criterion proves nothing, so each names behaviour, pass and fail outcomes and edge cases writers would miss. Writers see code and choose tests, so name a test file only if it is the deliverable (deletion, defect reproduction), shared by tasks (fixtures) or generated. The baseline precedes writers, so each check command already runs, naming no unwritten test; a suite or folder is fine. A check that can select no test proves nothing.
 
 ### Tags
 Tag each finding with one bold family from the quality criteria above, `standards`, `adjacent` or `adjacent:<family>` (an adjacent finding of that family).
@@ -49,7 +49,7 @@ Stop when every governing target is judged and each finding is grounded.
 Rate each finding on `impact` and `trigger`; never report `severity`, which the toolkit derives.
 
 - `impact`: `critical` — security breach or irreversible data loss (`defect` names the boundary crossed or data lost); `blocks` — the promised outcome or a binding constraint fails; `degrades` — lowers the outcome without blocking; the most for a defect that a type check, test or planned command shows before delivery; `minor` — negligible effect or optional improvement.
-- `trigger`: how often expected use meets the defect. `realistic` — normal use, one plausible fault or attacker-controlled input at a trust boundary produces it, or it stands in the artifact (broken host rule, unclear code, needless coupling, missing test, ambiguous criterion); `contrived` — needs two uncommon conditions at once, a failure at the exact instant of an act, an unsupported environment, contrived input, a breached internal contract or a speculative hypothetical, unless normal use makes it common.
+- `trigger`: how often expected use meets the defect. `realistic` — normal use, one plausible fault or attacker-controlled input at a trust boundary produces it, or it stands in the artifact (broken host rule, unclear code, needless coupling, untested code, ambiguous criterion); `contrived` — needs two uncommon conditions at once, a failure at the exact instant of an act, an unsupported environment, contrived input, a breached internal contract or a speculative hypothetical, unless normal use makes it common.
 
 | `impact` | `trigger: realistic` | `trigger: contrived` |
 |---|---|---|
@@ -59,7 +59,7 @@ Rate each finding on `impact` and `trigger`; never report `severity`, which the 
 | `minor` | `CONSIDER` | `CONSIDER` |
 
 Omit a `contrived` `degrades` or `minor` finding (it costs more to fix than it returns) unless it is `standards` or `maintainability`. A contrived `blocks` finding and any `critical` finding stay.
-A gap that the plan's checks would surface deterministically in implementation (a fixture update, a test assertion) is `degrades`.
+A gap that a plan check would surface deterministically (a fixture update) is `degrades`.
 - Ground each finding in a failure and its trigger path (caller, input, fault), a host rule, a measurable cost or a known vulnerability class; one per defective predicate, listing every reachable state.
 - A coupling or simplicity finding names the concepts, files or code paths removed. Apply Proportionality: host-rule and reachable intent or correctness defects qualify, preference never.
 - Spec Decisions and Non-goals, approved governing decisions except the artifact's own, and earlier rulings are closed: contest one by name with unweighed evidence. Re-verify an accepted `MUST` at source: it stays open while its defect does.

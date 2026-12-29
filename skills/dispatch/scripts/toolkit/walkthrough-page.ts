@@ -104,7 +104,7 @@ export interface WalkthroughView {
     reason: string;
     status: "re-reviewed" | "verified but not re-reviewed" | "not verified";
   }[];
-  /** Delivered paths that no plan task owns. */
+  /** Delivered paths, tests excepted, that no plan task owns. */
   unplanned: readonly string[];
   edits: readonly { artifact: string; class: string; rationale: string }[];
   /** Accepted departures from the spec, in the words of their rulings. */
