@@ -251,7 +251,7 @@ test("a session goes from init to one caller commit and its report through the p
   );
 
   assert.match(page, /The file now holds the new work/u);
-  assert.match(page, /export const value = 2;/u);
+  assert.match(page, /export const value = <mark>2<\/mark>;/u);
   assert.match(page, /<span class="chip t">Automated test<\/span>/u);
   assert.match(page, /<span class="chip t">Confirmed by the user<\/span>/u);
 });

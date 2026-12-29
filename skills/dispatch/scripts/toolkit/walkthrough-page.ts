@@ -24,6 +24,8 @@ import {
 } from "./domain/story.ts";
 import type { Story, StoryProblem } from "./domain/story.ts";
 import type { ClaimRow, CriterionStatus } from "./domain/types.ts";
+import { markedRows } from "./domain/word-diff.ts";
+import type { RowPart } from "./domain/word-diff.ts";
 import type { LateFixScope } from "./late-fix-paths.ts";
 import type { ProofView } from "./proof-view.ts";
 import { VERIFICATION_DIR } from "./verification-layout.ts";
@@ -518,14 +520,15 @@ const proofLines = (
 
 // SECTION: code
 
-const diffBlock = (rows: readonly string[], attributes = {}) =>
+const diffBlock = (rows: readonly RowPart[][], attributes = {}) =>
   el(
     "pre",
     { ...attributes, class: "diff" },
     el(
       "code",
       {},
-      ...rows.map((row) => {
+      ...rows.map((parts) => {
+        const row = parts.map(({ text }) => text).join("");
         let kind = "";
 
         if (row.startsWith("+")) {
@@ -536,7 +539,11 @@ const diffBlock = (rows: readonly string[], attributes = {}) =>
           kind = " hunk";
         }
 
-        return el("span", { class: `l${kind}` }, row || " ");
+        const content = parts.map(({ text, changed }) =>
+          changed ? el("mark", {}, text) : text
+        );
+
+        return el("span", { class: `l${kind}` }, ...(row ? content : [" "]));
       })
     )
   );
@@ -546,7 +553,7 @@ const excerpt = (
   anchors: ReadonlyMap<string, string>,
   citation: Story["ideas"][number]["code"][number]
 ) => {
-  const rows =
+  const found =
     citation.lines === undefined
       ? undefined
       : excerptRows(view.files, citation);
@@ -554,8 +561,22 @@ const excerpt = (
   const anchor = anchors.get(citation.path);
   const caption = citation.note ?? citation.path;
 
+  // Marked over the whole hunk, so a replaced row outside the excerpt still counts.
+  const marked = found ? markedRows(found.hunk.body.split("\n")) : [];
+
+  const rows = found?.rows.map((row, index) => {
+    const text = `${row.mark}${row.text}`;
+    // The hunk body starts with its header row.
+    const parts = marked[found.start + 1 + index] ?? [];
+
+    // A "No newline" row prints here with a leading space that the hunk lacks.
+    return parts.map((part) => part.text).join("") === text
+      ? parts
+      : [{ text, changed: false }];
+  });
+
   const content = [
-    ...(rows ? [diffBlock(rows.map((row) => `${row.mark}${row.text}`))] : []),
+    ...(rows ? [diffBlock(rows)] : []),
     ...(anchor === undefined
       ? []
       : [
@@ -623,7 +644,11 @@ const fileContent = (
   if (size <= FILE_DIFF_BYTES && spent.bytes + size <= PAGE_DIFF_BYTES) {
     spent.bytes += size;
 
-    return { note: "", body: [diffBlock(rows, { id: anchor })] };
+    const marked = file.hunks.flatMap((hunk) =>
+      markedRows(hunk.body.split("\n"))
+    );
+
+    return { note: "", body: [diffBlock(marked, { id: anchor })] };
   }
 
   const { base, commit } = view.diffRange;

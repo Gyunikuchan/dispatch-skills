@@ -582,6 +582,16 @@ test("an excerpt shows the cited rows and links to the diff of its file", () => 
   assert.ok(page.includes(">+new<"));
 });
 
+test("a file diff and an excerpt mark the same changed words", () => {
+  const body = "@@ -1 +1 @@\n-the old value\n+the new value";
+  const page = html({ files: [textFile("src/a.ts", body)] });
+  // The excerpt cites line 1 of the new side, which leaves out the removed row.
+  const added = '<span class="l add">+the <mark>new</mark> value</span>';
+
+  assert.equal(page.split(added).length - 1, 2, page);
+  assert.ok(page.includes("-the <mark>old</mark> value"), page);
+});
+
 test("a page without a story says so and keeps the rest", () => {
   const text = seen({ story: null });
 
@@ -1105,6 +1115,46 @@ test("the theme switch offers three named choices and starts on Auto", () => {
     ]
   );
   assert.ok(!page.includes("<script"));
+});
+
+/** The relative luminance of the light and the dark value of a palette colour. */
+const luminances = (name: string) => {
+  const found = new RegExp(
+    `--${name}:light-dark\\(#([0-9a-f]{3,6}),#([0-9a-f]{3,6})\\)`,
+    "u"
+  ).exec(WALKTHROUGH_CSS);
+
+  assert.ok(found, name);
+
+  return found.slice(1).map((hex) => {
+    const full = hex.length === 3 ? hex.replaceAll(/./gu, "$&$&") : hex;
+
+    const [r = 0, g = 0, b = 0] = [0, 2, 4].map((from) => {
+      const value = Number.parseInt(full.slice(from, from + 2), 16) / 255;
+
+      return value <= 0.04045
+        ? value / 12.92
+        : ((value + 0.055) / 1.055) ** 2.4;
+    });
+
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+  });
+};
+
+const contrast = (a = 0, b = 0) =>
+  (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
+
+test("text on a mark stays readable and the mark stands out from its line", () => {
+  const ink = luminances("ink");
+
+  for (const kind of ["add", "del"]) {
+    const line = luminances(kind);
+
+    for (const [theme, mark] of luminances(`${kind}-mark`).entries()) {
+      assert.ok(contrast(ink[theme], mark) >= 4.5, `${kind} text ${theme}`);
+      assert.ok(contrast(line[theme], mark) >= 1.25, `${kind} line ${theme}`);
+    }
+  }
 });
 
 test("every palette colour has a light and a dark value, and other rules take theirs from the palette", () => {

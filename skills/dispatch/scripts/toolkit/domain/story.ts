@@ -101,7 +101,7 @@ export interface StoryFacts extends ProofRecords {
 
 const wordCount = (text: string) => text.trim().split(/\s+/u).length;
 
-/** The rows of the cited lines, from the one hunk that holds both ends; undefined outside the diff. */
+/** The rows of the cited lines and their place in the one hunk that holds both ends; undefined outside the diff. */
 export const excerptRows = (
   files: readonly DeliveredFile[],
   { path, lines = "", side = "new" }: Citation
@@ -115,7 +115,9 @@ export const excerptRows = (
       const start = rows.findIndex((row) => row[side] === from);
       const end = rows.findIndex((row) => row[side] === to);
 
-      return start !== -1 && end >= start ? [rows.slice(start, end + 1)] : [];
+      return start !== -1 && end >= start
+        ? [{ hunk, start, rows: rows.slice(start, end + 1) }]
+        : [];
     })
     .at(0);
 };
@@ -370,7 +372,7 @@ const checkLines = (
   if (range === undefined || to < from) {
     reader.report(`${part}.lines`, 'must be "n" or "n-m"');
   } else {
-    const rows = excerptRows([file], citation);
+    const rows = excerptRows([file], citation)?.rows;
 
     if (rows === undefined) {
       reader.report(
