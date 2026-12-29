@@ -3,9 +3,11 @@ import fs from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 
+import { artifactHash } from "../../../skills/dispatch/scripts/toolkit/artifacts.ts";
 import { foldLedger } from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
 import { SUMMARY_MAX_BYTES } from "../../../skills/dispatch/scripts/toolkit/output.ts";
 import { rowsOf } from "../../../skills/dispatch/scripts/toolkit/records.ts";
+import { appendOne } from "../../helpers/append-one.ts";
 import {
   defined,
   dictionaryOf,
@@ -41,6 +43,8 @@ import {
   seedCompletedRound,
   seedAcceptedCeiling,
   seedAcceptedRound,
+  seedGrantedRerun,
+  rewriteRound,
   worktreeRun,
   runPlan,
 } from "./helpers/review-seeds.ts";
@@ -84,8 +88,13 @@ const assertSkeleton = (
     "skeleton tail"
   );
 
+  const { key, ...fields } = parseJson(defined(record), jsonObject);
+  const { key: stem, ...expected } = skeleton;
+
   assert.equal(output.reason, reason);
-  assert.deepEqual(parseJson(defined(record), jsonObject), skeleton);
+  assert.deepEqual(fields, expected);
+  // The key ends with the budget's ledger sequence.
+  assert.match(narrow(key, text), new RegExp(`^${stem}-\\d+$`, "u"));
 
   return defined(message);
 };
@@ -679,7 +688,7 @@ test("the saved round cap ignores a later level with a higher round cap", async 
     narrow(f.read(2, "round.json"), withFields({ cap: numeric })).cap,
     2
   );
-  assert.equal(roundBudget(f, PLAN_REVIEW).state, "optional");
+  assert.equal(roundBudget(f, PLAN_REVIEW).state, "pending-rulings");
 });
 
 test("an unfinished optional round stays admitted, repeats its warning and completes", async () => {
@@ -699,6 +708,157 @@ test("an unfinished optional round stays admitted, repeats its warning and compl
   assert.match(
     narrow(resumed.value, withFields({ warning: text })).warning,
     /round 3 is past the round cap 2 and no MUST finding requires it/u
+  );
+  assert.equal(roundBudget(f, PLAN_REVIEW).state, "optional");
+});
+
+// SECTION: The user's close or defer
+// The record that the ceiling refusal hands the user, filled with their words.
+const answerCeiling = async (f: ReviewFixture, { output }: ToolReply) => {
+  const tail = defined(
+    /; skeleton (?<record>\{.*\})$/su.exec(output.summary)?.groups,
+    "skeleton tail"
+  )["record"];
+
+  const file = path.join(f.root, "answer.json");
+
+  fs.writeFileSync(
+    file,
+    JSON.stringify({
+      ...parseJson(defined(tail), jsonObject),
+      quote: "Close it",
+      data: {
+        id: ceilingId(PLAN_REVIEW, 4),
+        state: "resolved",
+        summary: "close: go on",
+      },
+    })
+  );
+  await expectCall(f, 0, ["ledger", "append", file]);
+};
+
+const resumeReason = async (f: ReviewFixture) => {
+  const { value } = await expectCall(f, 0, ["status", "show", "--resume"]);
+
+  return narrow(value, withFields({ reason: text })).reason;
+};
+
+test("a close covers only the findings before it: a later accepted MUST asks again and the second answer counts", async () => {
+  const f = await fixture();
+
+  await seedAcceptedCeiling(f);
+  const first = await f.call();
+  assert.equal(first.output.reason, "review-ceiling");
+  await answerCeiling(f, first);
+  assert.equal(roundBudget(f, PLAN_REVIEW).state, "optional");
+
+  await seedAcceptedRound(f, 5, "SHOULD");
+  assert.equal(roundBudget(f, PLAN_REVIEW).state, "optional");
+
+  await seedAcceptedRound(f, 6);
+  const second = await f.call();
+  assert.equal(second.output.reason, "review-ceiling");
+  await answerCeiling(f, second);
+  assert.equal(roundBudget(f, PLAN_REVIEW).state, "optional");
+});
+
+test("a close recorded before the ceiling leaves a later ceiling to the user", async () => {
+  const f = await fixture();
+
+  await seedAcceptedRound(f, 3);
+  await resolveCeiling(f, PLAN_REVIEW, 4, "close: go on");
+  assert.equal(roundBudget(f, PLAN_REVIEW).state, "optional");
+
+  await seedAcceptedRound(f, 4);
+  const refused = await f.call();
+  assert.equal(refused.output.reason, "review-ceiling");
+  await answerCeiling(f, refused);
+  assert.equal(roundBudget(f, PLAN_REVIEW).state, "optional");
+});
+
+test("a close lets the run go on without a round that has no findings yet, and a round started after it holds the run", async () => {
+  const f = await fixture();
+
+  singlePlanTarget(f);
+  await seedAcceptedRound(f, 1);
+  seedRound(f, 2);
+  assert.equal(await resumeReason(f), "review-required");
+
+  await resolveCeiling(f, PLAN_REVIEW, 4, "close: go on");
+  assert.equal(await resumeReason(f), "fix-review-lite-pending");
+  await appendOne(
+    f.session,
+    {
+      kind: "note",
+      by: "orchestrator",
+      key: `fix-review-lite:${PLAN_REVIEW}:1:1`,
+      data: {
+        text: `mode=reviewed; hash=${artifactHash("plan", fs.readFileSync(f.plan, "utf-8"))}; kind plan`,
+      },
+    },
+    f.deps
+  );
+  assert.notEqual(await resumeReason(f), "round-pending");
+  assert.equal(roundBudget(f, PLAN_REVIEW).state, "optional");
+
+  rewriteRound(f, 2, (metadata) => {
+    metadata["startSeq"] = foldLedger(f.session).lastSeq;
+  });
+  assert.equal(await resumeReason(f), "round-pending");
+  assert.equal(roundBudget(f, PLAN_REVIEW).state, "allowed");
+});
+
+test("a close recorded while a round runs does not cover the findings that the round publishes", async () => {
+  const f = await fixture();
+
+  singlePlanTarget(f);
+  await seedAcceptedRound(f, 1);
+  const startSeq = foldLedger(f.session).lastSeq;
+  await resolveCeiling(f, PLAN_REVIEW, 4, "close: go on");
+  assert.equal(roundBudget(f, PLAN_REVIEW).state, "optional");
+
+  await f.add("ruling", {
+    subject: `review:${PLAN_REVIEW}:R2-F001`,
+    ruling: "accepted",
+    fix: "proposed",
+    rationale: "Resolution",
+  });
+  seedCompletedRound(f, 2, [seededFinding("R2-F001", "MUST")], "[]", startSeq);
+  assert.equal(roundBudget(f, PLAN_REVIEW).state, "allowed");
+});
+
+test("a close leaves a pending MUST rejection its round", async () => {
+  const f = await fixture();
+
+  singlePlanTarget(f);
+  await seedAcceptedRound(f, 1);
+  rewriteRound(f, 1, (metadata) => {
+    metadata["cap"] = 0;
+  });
+  await f.add("ruling", {
+    subject: `review:${PLAN_REVIEW}:R1-F001`,
+    ruling: "rejected",
+    rationale: "Resolution",
+  });
+  await resolveCeiling(f, PLAN_REVIEW, 2, "close: go on");
+  assert.equal(roundBudget(f, PLAN_REVIEW).state, "allowed");
+});
+
+test("a user rerun keeps the next round optional while findings lack rulings", async () => {
+  const f = await fixture();
+
+  await seedGrantedRerun(f);
+  rewriteRound(f, 1, (metadata) => {
+    metadata["cap"] = 0;
+  });
+  const file = path.join(f.directory, "round-1", "findings.json");
+
+  fs.writeFileSync(
+    file,
+    JSON.stringify({
+      ...narrow(f.read(1, "findings.json"), jsonObject),
+      findings: [seededFinding("R1-F001", "SHOULD")],
+    })
   );
   assert.equal(roundBudget(f, PLAN_REVIEW).state, "optional");
 });
@@ -791,7 +951,7 @@ test("review budget matches admission after rulings and ceiling resolutions", as
     ceiling: 6,
     nextRound: 6,
     asOfSeq: foldLedger(f.session).lastSeq,
-    state: "optional",
+    state: "pending-rulings",
   });
   assert.deepEqual(await statusBudget(f), fifthBudget);
 

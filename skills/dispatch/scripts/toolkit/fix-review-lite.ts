@@ -55,6 +55,7 @@ import {
   codeFixes,
   boundDocument,
   fixOf,
+  mustRoundBudget,
   nextLiteNoteKey,
   NO_CHANGE,
   nextOwedLite,
@@ -111,6 +112,8 @@ interface LiteCollector<Identity extends object, Counts extends object> {
   noteKey: string;
   /** The governed hash a plan or design note records, so an edit after the review reopens the debt. */
   hash?: string;
+  /** Added to the reply's warnings. */
+  warning?: string | null;
   /** Writes the kind's sidecar files and the sectioned diff to `diffFile`, recording each path in `written` so a refusal removes it. */
   collect: (files: {
     base: string;
@@ -121,6 +124,25 @@ interface LiteCollector<Identity extends object, Counts extends object> {
 
 const PLAN_DESIGN_SUBJECT =
   "Judge each accepted fix to the artifact below against its finding's defect and governing requirement, not its proposed fix.";
+
+/** Why a lite review of this plan or design does not settle its accepted MUST fix. */
+const mustRoundWarning = (session: string, fold: Fold, review: string) => {
+  const budget = mustRoundBudget(session, fold, review);
+
+  if (!budget) {
+    return null;
+  }
+
+  const { state, nextRound, ceiling } = budget;
+
+  const need =
+    state === "requires-ceiling-resolution" ||
+    (state === "escalation-open" && nextRound > ceiling)
+      ? `the user's decision at ceiling ${ceiling}`
+      : `review round ${nextRound}`;
+
+  return `The accepted MUST fix of ${review} still needs ${need}; this lite review does not replace it, and only the user can skip it`;
+};
 
 const planDesignCollector = async (
   ctx: HandlerContext,
@@ -192,6 +214,7 @@ const planDesignCollector = async (
     fold,
     noteKey,
     hash: artifactHash(kind, source),
+    warning: mustRoundWarning(ctx.session, fold, review),
     collect: async ({ base, diffFile, written }) => {
       const governedFile = `${base}.governed.md`;
 
@@ -765,7 +788,11 @@ const renderLiteBrief = async <Identity extends object, Counts extends object>(
   collector: LiteCollector<Identity, Counts>
 ) => {
   // An invalid config refuses before the first write, so no brief directory, governed text, diff or launch exists.
-  const { host, utility: entry, launch, warnings } = resolveHost(ctx);
+  const { host, utility: entry, launch, ...resolved } = resolveHost(ctx);
+  const warning = collector.warning ?? null;
+
+  const warnings =
+    warning === null ? resolved.warnings : [...resolved.warnings, warning];
 
   const briefFile = nextBriefPath(ctx.session, "fix-review-lite");
   const base = briefFile.slice(0, -".md".length);
@@ -817,6 +844,8 @@ const renderLiteBrief = async <Identity extends object, Counts extends object>(
       ...(warnings.length > 0 && { warnings }),
     };
 
+    const summaryTail = `${warning === null ? "" : `; warning: ${warning}`}; skeleton ${JSON.stringify(noteSkeleton)}`;
+
     return {
       ok: true as const,
       value,
@@ -826,8 +855,9 @@ const renderLiteBrief = async <Identity extends object, Counts extends object>(
         launch,
         briefFile,
         value.bytes,
-        `; skeleton ${JSON.stringify(noteSkeleton)}${warningCount(warnings)}`
+        `${summaryTail}${warningCount(resolved.warnings)}`
       ),
+      summaryTail,
       postFold: collector.fold,
     };
   } catch (error) {

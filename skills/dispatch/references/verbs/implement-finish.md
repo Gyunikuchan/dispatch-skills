@@ -4,7 +4,7 @@ The build part (`implement.md`) landed every task unchecked. This part proves th
 
 ## Procedure
 
-1. **Preflight inspect criteria**, because a miss found now saves a second full check. Read each `inspect` criterion's `Review:` artifact and repair any miss. Only for a missing or stale generated artifact, launch a utility worker with the criterion's scenario and plan-named output path.
+1. **Preflight inspect criteria**, as a miss found now saves a second full check. Read each `inspect` criterion's `Review:` artifact and repair any miss. Only for a missing or stale generated artifact, launch a utility worker with the criterion's scenario and plan-named output path.
 2. **Full check**, which proves every task together and gives both judges one checked tree.
    - When `git log --oneline HEAD..<caller branch>` in the integration worktree lists commits, first merge them with `worktree deliver --message <any text>`, which stops at `checks-required`, so that the check and both judges cover them.
    - In a recreated or refreshed checkout, or after dependencies change, rerun the setup command before any check or test.
@@ -23,26 +23,26 @@ The build part (`implement.md`) landed every task unchecked. This part proves th
 4. **Verification sign-off** proves the reviewed HEAD and whatever changes it later.
    - Wait until every review round and lite review settles. A re-check is the costliest step after review, so never run one between rounds.
    - When HEAD moved since the last full pass, first run the full check, so that the re-check brief credits it, and repair and review a failure. A later fix or sync that moves HEAD calls for the same before delivery.
-   - Leave the integration checkout unedited while a re-check is open, because an edit changes the tree under test.
+   - Leave the integration checkout unedited while a re-check is open, as an edit changes the tree under test.
    - Until the cycle's verification record has an empty `open` list, continue the retained verifier lead on a newly rendered brief, then record the cycle with `head` set to the commit the lead tested.
-   - Once it is empty, close every late fix (recorded after the commit it tested), docs included, because proof must cover what ships. When check-failure repairs or accepted fixes changed proved behaviour, open a re-check and continue the retained lead on those fixes together; else rule each fix `unaffected` with a reason. `help verification re-check` holds records and closing rules.
+   - Once it is empty, close every late fix (recorded after the commit it tested), docs included, as proof must cover what ships. When check-failure repairs or accepted fixes changed proved behaviour, open a re-check and continue the retained lead on those fixes together; else rule each fix `unaffected` with a reason. `help verification re-check` holds records and closing rules.
    - Route issues to [verify](verify.md). A fix here needs affected tests and review sign-off, then this sign-off again, up to that guide's fix-round limit.
 5. **Final inspection** rules the criteria on the tree that ships.
    - Rule each `inspect` criterion yourself, re-reading its `Review:` artifact only if an edit since preflight invalidated it. Append an `inspection:SC<n>` `ruling` `met` (key `ruling:inspection:SC<n>`) whose rationale names the paths and observations.
    - For each `review` criterion, check the declared scenario and status and gather evidence. After your rulings and the last commit, ask the user once for all open `review` criteria with that evidence, in the turn that starts the story.
    - Their `manual-complete` (`help manual-complete` for its fields) binds to the clean tree they judged, so a later commit voids it. Only the user records it.
-6. **Write the story** at every risk tier, because the user judges from the page a change they did not watch.
+6. **Write the story** at every risk tier, as the user judges from the page a change they did not watch.
    - Follow [the story template](../templates/walkthrough.md#story), with a risk for each writer-reported shortcut (its limit and trigger) and each deviation that you ruled. Run `report render` until it names no problem.
    - When the result returns `coldRead`, launch one utility agent on that file, whose reader knows nothing of the work. Rule on its answers, correct the story where you agree and render. Start no second read, and report a failed launch without holding delivery.
-7. **Deliver, report and clean up.** The exact verified source becomes one local caller commit; the recorded approval is the user's instruction to make it, so ask for no further request and apply nothing by hand.
+7. **Deliver, report and clean up.** The exact verified source becomes one local caller commit; the recorded approval is the user's instruction to make it, so ask nothing more and apply nothing by hand.
    - Run `worktree deliver --commit <message-file|->` or `--message <text>`, with a message that follows the host repository's commit rules and has a blank line after its title. Rerun until it returns `ok`; an interrupted call continues under `help worktree deliver recovery`.
    - `sync-conflict`: resolve within both sides' intent, and regenerate a conflicted `[GENERATED]` path with the plan-declared command, never by hand. Escalate under the user gate only when a resolution would discard accepted work or change intent.
    - `sync-review-required` or `fix-review-lite-required`: run `brief fix-review-lite`, then finish its lite review and note as in step 3. Commit accepted fixes with `worktree commit` and rerun checks.
    - A sync repair is a late fix, and a resolution that changes proved behaviour needs a re-check: settle both under step 4 before delivery.
-   - Once `worktree deliver` returns `ok`, make sure that no agent uses the owned worktrees and copy out what you need. Then chain `report complete` and [`worktree cleanup`](../worktree-cleanup.md), stopping at the first refusal, and report behaviour, evidence and concerns with page and artifact links.
+   - Once `worktree deliver` returns `ok`, confirm that no agent uses the owned worktrees and copy out what you need. Then chain `report complete` and [`worktree cleanup`](../worktree-cleanup.md), stopping at the first refusal, and report behaviour, evidence and concerns with page and artifact links.
 
 Edit the plan under the [revision protocol](../spec-stage.md#revision-protocol). A closed session cannot continue, so run `worktree close --reason <reason>` only if the user ends the work. Discarding work needs the [user gate](../decision-frame.md#user-gate-boundaries); note what stays unresolved or retained.
 
 On interruption or compaction, follow [implement recovery](../implement-recovery.md).
 
-Report completion only when criterion evidence is current, reviews are resolved, and delivery and cleanup are accounted for.
+Report completion only when criterion evidence is current, reviews are resolved, and delivery and cleanup accounted for.

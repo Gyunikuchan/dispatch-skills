@@ -103,4 +103,6 @@ For a `review-ceiling` refusal ([continuation rule](review-rules.md#rounds-and-c
 - `close:` Close the review at the current round, applying all remaining accepted MUST fixes and recording fixes outside the reviewed baseline as un-re-reviewed.
 - `defer:` Defer remaining accepted MUST findings as follow-ups.
 
+The user may skip the round before the ceiling too. Record it as a resolved escalation `ceiling:<review>:<ceiling>` with their quote, a `close:` or `defer:` summary and key `<id>:resolved-<asOfSeq>`, taking `ceiling` and `asOfSeq` from the current budget in `status show`; `asOfSeq` moves with each record, so a repeated decision gets a new key. Record it after the user saw the findings it covers, as it covers no later ones.
+
 A pending MUST rejection still triggers a round, whose form `review run` sets.

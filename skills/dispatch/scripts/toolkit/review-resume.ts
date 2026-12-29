@@ -274,20 +274,25 @@ export const artifactReviewStep = (
         : [];
     });
 
-    const last = rounds.at(-1);
+    const latest = rounds.at(-1);
 
-    if (!last) {
+    if (!latest) {
       return null;
     }
+
+    const { budget, decidedSeq } = admission(session, fold, review);
+
+    // A close or defer newer than the start of an unfinished round lets the run go on without it.
+    const last =
+      (!latest.findings && decidedSeq > latest.metadata.startSeq
+        ? rounds.findLast((entry) => entry.findings)
+        : undefined) ?? latest;
 
     const { dir, metadata, findings } = last;
     const round = reviewPointer(session, reviewRoundFile(dir));
     const rejections = boundRejections({ session, manifest }, fold);
 
-    const held = heldByUser(
-      rejections,
-      admission(session, fold, review).budget.state === "escalation-open"
-    );
+    const held = heldByUser(rejections, budget.state === "escalation-open");
 
     if (held) {
       return held;

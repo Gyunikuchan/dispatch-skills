@@ -36,6 +36,7 @@ export interface StoredRound {
   /** Fields of `round.json` over the defaults: the first generation of a full round at medium with cap 2, no roster, and a spec and target that name nothing real. */
   metadata?: StoredFields<{
     readonly generation?: number;
+    readonly startSeq?: number;
     readonly roster?: readonly JsonObject[];
   }>;
   /** The rejections that a confirmation round asks about. */
@@ -126,6 +127,8 @@ export const saveRound = (
     writeJson(reviewFindingsFile(dir), {
       review,
       round,
+      // As publication stamps it, so a later user decision covers the findings.
+      asOfSeq: foldLedger(session).lastSeq,
       findings,
       failed: slots.filter(({ state }) => state === "failed"),
       ...result,

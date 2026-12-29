@@ -1005,7 +1005,22 @@ const createT1 = async (r: CheckRepo, brief = false) =>
 describe("toolkit writer creation behind a plan review", () => {
   const REVIEW = "plan-work.plan";
 
-  const planRound = (r: CheckRepo, findings?: JsonObject[]) => {
+  const mustFinding = {
+    id: "R1-F001",
+    severity: "MUST",
+    category: "correctness",
+    locus: "§ Work",
+    defect: "Defect",
+    proposedFix: "Fix",
+    sources: ["claude[0]"],
+    scope: "in",
+  };
+
+  const planRound = (
+    r: CheckRepo,
+    findings?: JsonObject[],
+    reviewed: string = noCheckPlan
+  ) => {
     const root = (name: string) =>
       fs.realpathSync.native(path.join(r.root, name));
 
@@ -1014,7 +1029,7 @@ describe("toolkit writer creation behind a plan review", () => {
         cap: 3,
         startSeq: 0,
         rulingSnapshot: "[]",
-        target: artifactHash("plan", noCheckPlan),
+        target: artifactHash("plan", reviewed),
         roster: [],
         spec: {
           path: root("work.spec.md"),
@@ -1055,20 +1070,55 @@ describe("toolkit writer creation behind a plan review", () => {
     });
   }
 
+  it("holds the first writer for an accepted MUST despite a lite note, until the user closes", async () => {
+    const r = await approvedRepo();
+    // The round read the plan before its fix, so only the lite note names the current one.
+    planRound(r, [mustFinding], noCheckPlan.replace("Works", "Broken"));
+
+    const add = async (record: JsonObject) =>
+      await appendRecords(r.session, record, r.deps);
+
+    await add({
+      kind: "ruling",
+      key: "ruling:accepted",
+      by: "orchestrator",
+      data: {
+        subject: `review:${REVIEW}:R1-F001`,
+        ruling: "accepted",
+        rationale: "Confirmed",
+        fix: "proposed",
+      },
+    });
+    await add({
+      kind: "note",
+      key: `fix-review-lite:${REVIEW}:1:1`,
+      by: "orchestrator",
+      data: {
+        text: `mode=reviewed; hash=${artifactHash("plan", noCheckPlan)}; kind plan`,
+      },
+    });
+    const held = await createT1(r);
+    assert.equal(held.output.reason, "plan-review-open");
+
+    await add({
+      kind: "escalation",
+      key: "ceiling:close",
+      by: "user",
+      quote: "close it",
+      data: {
+        id: `ceiling:${REVIEW}:5`,
+        state: "resolved",
+        summary: "close: go on",
+      },
+    });
+
+    const launched = await createT1(r);
+    assert.equal(launched.exit, 0, JSON.stringify(launched));
+  });
+
   it("creates the writer after a ceiling is resolved with defer:", async () => {
     const r = await approvedRepo();
-    planRound(r, [
-      {
-        id: "R1-F001",
-        severity: "MUST",
-        category: "correctness",
-        locus: "§ Work",
-        defect: "Defect",
-        proposedFix: "Fix",
-        sources: ["claude[0]"],
-        scope: "in",
-      },
-    ]);
+    planRound(r, [mustFinding]);
 
     const add = async (record: JsonObject) =>
       await appendRecords(r.session, record, r.deps);

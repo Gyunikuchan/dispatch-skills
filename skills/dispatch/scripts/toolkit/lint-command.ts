@@ -541,7 +541,7 @@ export const lintRun = async (ctx: HandlerContext) => {
       throw inStep(error, "fix-review-lite", recorded);
     }
 
-    const { value: brief, postFold } = rendered;
+    const { value: brief, summaryTail, postFold } = rendered;
 
     return {
       ok: true as const,
@@ -552,7 +552,7 @@ export const lintRun = async (ctx: HandlerContext) => {
         brief,
         brief.briefPath,
         brief.bytes,
-        `; skeleton ${JSON.stringify(brief.noteSkeleton)}`
+        summaryTail
       ),
       postFold,
     };

@@ -29,7 +29,7 @@ A row says what a term is, not the rules or fields it carries: those live in the
 | result file | File of a tool result too large to print, named by the reply's `path`. |  |
 | canonical document | One of the session's four human-read documents: `spec`, `design`, `plan` and `walkthrough` (an HTML page). |  |
 | criterion | Checkable governing outcome. |  |
-| cap | Review rounds that round 1 fixes from the run level. |  |
+| cap | Limit on routine review rounds, fixed in round 1 from the run level; an accepted `MUST` fix goes past it. |  |
 | ceiling | Highest round that a review may reach, above the cap, before the user decides. |  |
 | hot unit | Code area or document section that draws a finding again in the round after an accepted finding there; `findings.json` `units` marks it. |  |
 | lite review | One light check of fixes that no later full review round reads. |  |

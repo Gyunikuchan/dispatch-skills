@@ -82,7 +82,7 @@ export interface OwedRound {
 
 export interface OwedRoundResult {
   owed?: OwedRound;
-  /** A round whose accepted fixes the next admitted round reviews, so no lite review is owed. */
+  /** A round whose accepted fixes a later round reviews, one that an accepted MUST needs or that the review admits, so no lite review is owed. */
   followup?: OwedRound;
   warning?: string;
 }
@@ -111,7 +111,23 @@ const reviewedByNextRound = (session: string, fold: Fold, review: string) => {
   }
 };
 
-/** Only a reviewed note, or a skipped note that the tool minted, clears the debt. */
+/** The budget of the round that an accepted MUST fix still needs, which no lite review replaces; null without one. */
+export const mustRoundBudget = (
+  session: string,
+  fold: Fold,
+  review: string
+) => {
+  try {
+    const { budget, mustNeedsRound } = admission(session, fold, review);
+
+    return mustNeedsRound ? budget : null;
+  } catch {
+    // NOTE: as above, an unreadable round file leaves the lite review owed.
+    return null;
+  }
+};
+
+/** Only a reviewed note, or a skipped note that the tool minted, clears the debt, and none while an accepted MUST needs a round. */
 const liteNoteClears = (
   fold: Fold,
   review: string,
@@ -150,11 +166,15 @@ const owedArtifactRound = (
   }
 
   const { round } = reviewed.metadata;
+  const held = mustRoundBudget(session, fold, review) !== null;
 
   try {
     const { source } = briefSources(reviewed.metadata, artifact);
 
-    if (liteNoteClears(fold, review, round, artifactHash(kind, source))) {
+    if (
+      !held &&
+      liteNoteClears(fold, review, round, artifactHash(kind, source))
+    ) {
       return {};
     }
 
@@ -176,7 +196,7 @@ const owedArtifactRound = (
 
   const debt = { review, round };
 
-  return reviewedByNextRound(session, fold, review)
+  return held || reviewedByNextRound(session, fold, review)
     ? { followup: debt }
     : { owed: debt };
 };

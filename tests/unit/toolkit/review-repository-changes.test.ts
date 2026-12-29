@@ -421,11 +421,15 @@ test("repository changes refuse a rerun at the ceiling but keep the report open"
   const skeleton = parseJson(tail);
 
   assert.ok(isRecord(skeleton));
+  assert.match(
+    narrow(skeleton["key"], text),
+    new RegExp(`^ceiling:${review}:3:resolved-\\d+$`, "u")
+  );
   assert.deepEqual(skeleton, {
     kind: "escalation",
     by: "user",
     quote: "",
-    key: `ceiling:${review}:3:resolved`,
+    key: skeleton["key"],
     data: {
       id: `ceiling:${review}:3`,
       state: "resolved",

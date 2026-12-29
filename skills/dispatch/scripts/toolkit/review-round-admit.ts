@@ -25,11 +25,12 @@ export const noReviewer = ({ cap, roster, level }: ReviewRoundEnv) =>
     : `Review at ${level} has no reviewers; raise the level to continue`;
 
 // The empty quote fails validation until the user's own words fill it.
-const ceilingSkeleton = (review: string, id: string) => ({
+// The budget sequence in the key lets a second question at one ceiling store its answer.
+const ceilingSkeleton = (review: string, id: string, asOfSeq: number) => ({
   kind: "escalation",
   by: "user",
   quote: "",
-  key: `${id}:resolved`,
+  key: `${id}:resolved-${asOfSeq}`,
   data: {
     id,
     state: "resolved",
@@ -98,7 +99,7 @@ export const admit = async (env: ReviewRoundEnv) => {
       "Resolve the open review escalation (ledger query --kind escalation) before another round",
       openCeiling === undefined
         ? undefined
-        : ceilingSkeleton(review, openCeiling)
+        : ceilingSkeleton(review, openCeiling, admitted.asOfSeq)
     );
   }
 
@@ -119,7 +120,7 @@ export const admit = async (env: ReviewRoundEnv) => {
     refuse(
       "review-ceiling",
       `Review reached ceiling ${admitted.ceiling} (escalation ${id}); present the review escalation Decision Frame, then append the skeleton with the user's option, evidence and actual quote and rerun review run`,
-      ceilingSkeleton(review, id)
+      ceilingSkeleton(review, id, admitted.asOfSeq)
     );
   }
 

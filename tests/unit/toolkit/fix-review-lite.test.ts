@@ -54,7 +54,7 @@ import { saveRound } from "../../helpers/review-round.ts";
 import { callTool, expectCall } from "../../helpers/session-call.ts";
 import { createSession } from "../../helpers/session-world.ts";
 import { ledgerRow, seedRows } from "./helpers/ledger-row.ts";
-import { rewriteRound } from "./helpers/review-seeds.ts";
+import { resolveCeiling, rewriteRound } from "./helpers/review-seeds.ts";
 import { patchManifest } from "./helpers/session.ts";
 
 interface GitResult {
@@ -1423,8 +1423,16 @@ test("note skeleton: the value keeps the absolute path and the filled note appen
   assert.equal(foldLedger(f.session).records.at(-1)?.key, skeleton.key);
 });
 
-for (const [label, basename, model, keepLaunch, sessionBytes] of [
+for (const [label, basename, model, keepLaunch, sessionBytes, severity] of [
   ["shortens a long absolute path", "work.plan", "haiku", true, 1974],
+  [
+    "carries the held-round warning before a whole skeleton",
+    "work.plan",
+    "haiku",
+    true,
+    1974,
+    "MUST",
+  ],
   [
     "prioritizes the launch line over a long prefix",
     `${"a".repeat(245)}.plan`,
@@ -1482,6 +1490,13 @@ for (const [label, basename, model, keepLaunch, sessionBytes] of [
 
     const review = `plan-${basename}`;
     const target = { ...f, session };
+
+    if (severity !== undefined) {
+      scriptDelegate(f, () =>
+        findingsReport("§ Work", "Writes are lost", severity)
+      );
+    }
+
     await reviewed(f);
 
     saveRound(session, review, 1, {
@@ -1524,7 +1539,12 @@ for (const [label, basename, model, keepLaunch, sessionBytes] of [
     );
     const { exit, output, value } = await brief(target, artifact);
     assert.equal(exit, 0);
-    const [head, json] = output.summary.split("; skeleton ");
+    const [lead, json] = output.summary.split("; skeleton ");
+    const [head, warning] = defined(lead).split("; warning: ");
+    assert.equal(
+      warning?.includes("does not replace") === true,
+      severity === "MUST"
+    );
     assert.ok((json ?? "").length > 0, "summary must include a note skeleton");
     assert.ok(Buffer.byteLength(output.summary) <= SUMMARY_MAX_BYTES);
     assert.deepEqual(JSON.parse(defined(json)), defined(value)["noteSkeleton"]);
@@ -1668,28 +1688,89 @@ const secondMustBatch = async (f: ReviewFixture, cap: number) => {
   fs.appendFileSync(f.plan, "\nSecond fix.\n");
 };
 
-test("owed lite round: a MUST batch whose next round lies past the ceiling stays owed", async () => {
-  const f = await fixture();
+// Cap 0 puts the next round past the ceiling of 2, cap 1 above the cap and within the ceiling of 3.
+for (const [cap, where] of [
+  [0, "at the ceiling"],
+  [1, "below the ceiling"],
+] as const) {
+  test(`owed lite round: an accepted MUST ${where} keeps its round whatever note exists, until the user's close`, async () => {
+    const f = await fixture();
 
-  await secondMustBatch(f, 0);
-  assert.deepEqual(owedNow(f), {
-    owed: { review: "plan-work.plan", round: 2 },
+    await secondMustBatch(f, cap);
+    // A rating corrected below MUST still gates the round.
+    await f.add("ruling", {
+      subject: "review:plan-work.plan:R2-F001",
+      ruling: "accepted",
+      fix: "proposed",
+      impact: "minor",
+      trigger: "realistic",
+      rationale: "Smaller than reported",
+    });
+    await liteNote(f, "plan-work.plan", 2, 1, reviewedText(f));
+
+    const followup = { followup: { review: "plan-work.plan", round: 2 } };
+    assert.deepEqual(owedNow(f), followup);
+
+    const { value } = await expectCall(f, 0, ["status", "show", "--resume"]);
+    assert.equal(
+      narrow(value, withFields({ reason: textCheck })).reason,
+      "review-required"
+    );
+
+    await assert.rejects(
+      resolveCeiling(f, "plan-work.plan", cap + 2, "close: go on", {
+        by: "orchestrator",
+      }),
+      { reason: "user-only" }
+    );
+    assert.deepEqual(owedNow(f), followup);
+
+    await resolveCeiling(f, "plan-work.plan", cap + 2, "close: go on");
+    assert.deepEqual(owedNow(f), {});
   });
-});
+}
 
-test("owed lite round: a round 1 with no saved cap keeps its MUST batch owed", async () => {
-  const f = await fixture();
+// The lite brief renders for a held round and says that it does not replace it.
+for (const severity of ["MUST", "SHOULD"] as const) {
+  test(`lite brief of an accepted ${severity} batch ${severity === "MUST" ? "warns" : "does not warn"} that the round stays owed, in both forms`, async () => {
+    // A long model makes the value too large to print, so the reply shows its summary.
+    const { f } = await liteFixture({
+      reviewed: false,
+      model: "m".repeat(600),
+    });
 
-  await secondMustBatch(f, 1);
-  assert.deepEqual(owedNow(f), {
-    followup: { review: "plan-work.plan", round: 2 },
+    scriptDelegate(f, () =>
+      findingsReport("§ Work", "Writes are lost", severity)
+    );
+    await reviewAndAccept(f);
+
+    const one = await call(f, f.session, combined(f, fixPlan(f)));
+    assert.equal(one.exit, 0, JSON.stringify(one.output));
+
+    const two = await call(f, f.session, [
+      "brief",
+      "fix-review-lite",
+      f.plan,
+      "--host",
+      "opencode",
+    ]);
+
+    assert.equal(two.exit, 0, JSON.stringify(two.output));
+
+    const [lead, skeleton] = one.output.summary.split("; skeleton ");
+    assert.equal(/does not replace/u.test(defined(lead)), severity === "MUST");
+
+    const linted = narrow(one.value, withFields({ brief: jsonObject })).brief;
+    assert.deepEqual(JSON.parse(defined(skeleton)), linted["noteSkeleton"]);
+
+    for (const result of [linted, narrow(two.value, jsonObject)]) {
+      assert.equal(
+        /does not replace/u.test(JSON.stringify(result["warnings"] ?? [])),
+        severity === "MUST"
+      );
+    }
   });
-
-  fs.rmSync(path.join(f.directory, "round-1", "round.json"));
-  assert.deepEqual(owedNow(f), {
-    owed: { review: "plan-work.plan", round: 2 },
-  });
-});
+}
 
 test("owed lite round: only the newest completed round can be owed", async () => {
   const f = await fixture();
@@ -2891,6 +2972,7 @@ const noteFile = (f: ReviewFixture, key: string) => {
 const liteFixture = async ({
   twin = false,
   reviewed: accepted = true,
+  model = "fake-utility",
 } = {}) => {
   const f = await fixture();
   patchManifest(f.session, { host: "opencode" });
@@ -2902,7 +2984,7 @@ const liteFixture = async ({
       ...readJson(config, jsonObject),
       utility: {
         opencode: {
-          model: "fake-utility",
+          model,
           effort: "medium",
           "context-limit": 150_000,
         },

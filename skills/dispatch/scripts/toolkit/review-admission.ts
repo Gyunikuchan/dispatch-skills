@@ -2,7 +2,11 @@ import { loadRejections } from "./confirmations.ts";
 import { coverageState, liveCoverageSlots } from "./coverage.ts";
 import type { Coverage, CoverageDecision, CoverageState } from "./coverage.ts";
 import { ceilingIdPrefix, INTEGRATION_REVIEW } from "./domain/ids.ts";
-import { acceptedFindings, gatingSeverity } from "./domain/severity.ts";
+import {
+  acceptedFindings,
+  gatingSeverity,
+  unruledFindings,
+} from "./domain/severity.ts";
 import {
   ceilingDecision,
   isQuotedByUser,
@@ -11,7 +15,12 @@ import {
 } from "./records.ts";
 import type { Fold, LedgerRecord } from "./records.ts";
 import { rerunGranted } from "./repository-reports.ts";
-import { reviewDirectory, savedRound, savedRounds } from "./review-state.ts";
+import {
+  finishedRounds,
+  reviewDirectory,
+  savedRound,
+  savedRounds,
+} from "./review-state.ts";
 import { valueOrRefuse } from "./stored-file.ts";
 
 // SECTION: Ceiling
@@ -19,7 +28,7 @@ import { valueOrRefuse } from "./stored-file.ts";
 /**
  * cap₁ + 2 + 2 × R + P, where R counts ceiling ids that a tool opened and a later quoted user grant resolved,
  * and P counts the optional rounds that started past the ceiling, so each raises the ceiling to its own number.
- * Close and defer grant nothing and apply only to the current ceiling id.
+ * Close and defer grant nothing: `deferred` is the decision on the current ceiling id, while `decidedSeq` is the latest one on any id, opened or not, and 0 without one.
  */
 const ceilingState = (
   records: readonly LedgerRecord<"escalation">[],
@@ -32,6 +41,7 @@ const ceilingState = (
   const opened = new Map<string, number>();
   const grants = new Set<string>();
   const defers = new Set<string>();
+  let decidedSeq = 0;
 
   for (const row of records) {
     const { id, summary } = row.data;
@@ -44,17 +54,17 @@ const ceilingState = (
       opened.set(id, row.seq);
     }
 
-    if (
-      !isQuotedByUser(row) ||
-      row.data.state !== "resolved" ||
-      row.seq <= (opened.get(id) ?? Infinity)
-    ) {
+    if (!isQuotedByUser(row) || row.data.state !== "resolved") {
       continue;
     }
 
     const decision = ceilingDecision(summary);
 
-    if (decision !== null) {
+    if (decision === "close" || decision === "defer") {
+      decidedSeq = row.seq;
+    }
+
+    if (decision !== null && row.seq > (opened.get(id) ?? Infinity)) {
       (decision === "grant" ? grants : defers).add(id);
     }
   }
@@ -63,10 +73,56 @@ const ceilingState = (
 
   return {
     ceiling,
+    decidedSeq,
     deferred: defers.has(prefix + ceiling),
     open: [...latestEscalations(records)].find(
       ([id, row]) => id.startsWith(prefix) && row.data.state === "open"
     )?.[0],
+  };
+};
+
+/** `fixed` is whether an accepted MUST still needs a later round. The user's close or defer covers the findings published before it; `skipped` is whether it covers them all and no MUST rejection is pending. */
+const acceptedMust = (
+  rounds: ReturnType<typeof savedRounds>,
+  rulings: readonly LedgerRecord<"ruling">[],
+  review: string,
+  {
+    previous,
+    startSeq,
+    decidedSeq,
+    pending,
+  }: {
+    previous: number;
+    startSeq: number;
+    decidedSeq: number;
+    pending: boolean;
+  }
+) => {
+  const published = rounds.flatMap(({ number, findings }) => {
+    const value = valueOrRefuse(findings);
+
+    return value ? [{ number, value }] : [];
+  });
+
+  const covered = ({ value }: (typeof published)[number]) =>
+    value.asOfSeq < decidedSeq;
+
+  const fixed = published
+    .filter((round) => !covered(round))
+    .some(({ number, value }) =>
+      acceptedFindings(
+        rulings,
+        review,
+        value.findings,
+        number === previous ? undefined : startSeq
+      ).some(
+        ({ finding, history }) => gatingSeverity(finding, history) === "MUST"
+      )
+    );
+
+  return {
+    fixed,
+    skipped: !pending && published.length > 0 && published.every(covered),
   };
 };
 
@@ -91,7 +147,8 @@ export interface ReviewBudget {
     | "optional"
     | "requires-ceiling-resolution"
     | "escalation-open"
-    | "requires-coverage-decision";
+    | "requires-coverage-decision"
+    | "pending-rulings";
   coverage?: BudgetCoverage;
 }
 
@@ -216,6 +273,16 @@ const coverageBudget = (
   };
 };
 
+/** An unruled finding can still require the round, so the budget does not call it optional yet. */
+const awaitingRulings = (
+  decided: Pick<ReviewBudget, "state" | "coverage">,
+  rerun: boolean,
+  unruled: () => readonly unknown[]
+): Pick<ReviewBudget, "state" | "coverage"> =>
+  decided.state === "optional" && !rerun && unruled().length > 0
+    ? { ...decided, state: "pending-rulings" }
+    : decided;
+
 /** The single admission policy: launch refuses by `state`; status and summaries only report it, opening and granting nothing. */
 export const admission = (
   session: string,
@@ -263,16 +330,12 @@ export const admission = (
   const startSeq = roundFile(n - 1)?.startSeq ?? 0;
   const pending = rejections.some((state) => state.state === "pending");
 
-  const fixed = rounds.some(({ number, findings }) =>
-    acceptedFindings(
-      rulings,
-      review,
-      valueOrRefuse(findings)?.findings ?? [],
-      number === n - 1 ? undefined : startSeq
-    ).some(
-      ({ finding, history }) => gatingSeverity(finding, history) === "MUST"
-    )
-  );
+  const { fixed, skipped } = acceptedMust(rounds, rulings, review, {
+    previous: n - 1,
+    startSeq,
+    decidedSeq: ceiling.decidedSeq,
+    pending,
+  });
 
   const past = completed && n > ceiling.ceiling;
   const rerun = rerunGranted(session, fold, review, n - 1);
@@ -285,15 +348,22 @@ export const admission = (
       return "escalation-open";
     }
 
+    const started = roundFile(n);
+
+    // NOTE: a round that started after the decision is one the user asked for, so it still holds the run.
+    if (skipped && ceiling.decidedSeq > (started?.startSeq ?? 0)) {
+      return "optional";
+    }
+
     // Close and defer grant no rounds; a pending MUST rejection keeps its confirmation round.
-    if (n > cap1 && !pending && (!fixed || (past && ceiling.deferred))) {
+    if (n > cap1 && !pending && !fixed) {
       // A user's rerun decision admits the one round after the round it names, up to the ceiling; an optional round that started must still reach its end.
-      return (rerun && n <= ceiling.ceiling) || roundFile(n)
+      return (rerun && n <= ceiling.ceiling) || started
         ? "allowed"
         : "optional";
     }
 
-    return past && !ceiling.deferred
+    return past && !(pending && ceiling.deferred)
       ? "requires-ceiling-resolution"
       : "allowed";
   };
@@ -310,22 +380,33 @@ export const admission = (
     coverageSlots: coverageSlotsOf(session, coverage, review, n),
   };
 
+  const decided = coverageBudget(session, review, coverage, {
+    state,
+    eligible: !fixed && !pending && n !== last?.number,
+    past,
+    live: facts.coverageSlots.live.length > 0,
+    round: n,
+    cap: cap1,
+  });
+
   return {
     budget: {
       cap: cap1,
       ceiling: ceiling.ceiling,
       nextRound: n,
       asOfSeq: fold.lastSeq,
-      ...coverageBudget(session, review, coverage, {
-        state,
-        eligible: !fixed && !pending && n !== last?.number,
-        past,
-        live: facts.coverageSlots.live.length > 0,
-        round: n,
-        cap: cap1,
-      }),
+      ...awaitingRulings(decided, rerun, () =>
+        unruledFindings(
+          finishedRounds(rounds.filter(({ number }) => number < n)),
+          rulings,
+          review
+        )
+      ),
     },
     facts,
+    /** Whether an accepted MUST still needs a later round. */
+    mustNeedsRound: fixed,
+    decidedSeq: ceiling.decidedSeq,
     rounds: rounds.length,
     openCeiling: ceiling.open,
     /** Why the coverage cannot be read; the budget holds only the state. */
@@ -344,5 +425,10 @@ export const renderBudget = (budget: ReviewBudget) => {
         : `; coverage ${budget.coverage.decision}, open: ${budget.coverage.open.join(", ") || "none"}`;
   }
 
-  return `next round ${budget.nextRound} ${budget.state} (cap ${budget.cap}, ceiling ${budget.ceiling})${coverageSuffix}`;
+  const outlook =
+    budget.state === "pending-rulings"
+      ? "depends on the rulings: an accepted MUST requires it"
+      : budget.state;
+
+  return `next round ${budget.nextRound} ${outlook} (cap ${budget.cap}, ceiling ${budget.ceiling})${coverageSuffix}`;
 };

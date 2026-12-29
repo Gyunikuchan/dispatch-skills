@@ -2,7 +2,7 @@
 
 - **Status**: Accepted
 - **Date**: 2026-09-29
-- **Updated**: 2026-12-28
+- **Updated**: 2026-12-30
 - **Audience**: Maintainers
 
 ## Context
@@ -26,6 +26,11 @@ The [review rules](../../skills/dispatch/references/review-rules.md) own the pro
 
 - **One policy:** Plan, design and code review share the [rounds and convergence](../../skills/dispatch/references/review-rules.md#rounds-and-convergence) rules: routine rounds stop at the round-1 cap, accepted MUST fixes and pending MUST rejections require more up to a ceiling, and any other round past the cap is optional.
 - **Advisory cap:** `review run` runs an optional round with a warning, and the orchestrator starts one only when the user asks, because more assurance is the user's choice to pay for. The cap warns instead of refusing because it protects no user gate and no work, and a refusal also stops the runs where another round is right. An optional round is a fresh full review, since a narrowed one has nothing new to read on an unchanged target.
+- **The toolkit holds the required round:** A plan or design round with an accepted `MUST` fix stays owed until a later round or the user's decision, whatever lite note exists, and the budget reads `pending-rulings` while findings lack rulings. Code review already held this rule at delivery. Why: a run read `optional` before its rulings, and a lite note then led it to approval with 4 accepted MUST findings.
+- **The user's skip:** The user can skip that round at any time, with the existing quoted `close:` or `defer:` escalation, which is refused without a quote. It covers only the findings published before it, because the user can weigh only what they saw; a later accepted `MUST` needs its own round or decision.
+- **Rejected: a text-only fix,** which leaves status naming approval as next after a lite note.
+- **Rejected: refusing the lite brief for a `MUST` round,** which can leave a half-done `lint run` call, while the gate already protects the round.
+- **Rejected: a flag or new record for an early skip,** a second way to state the same decision.
 - **Ceiling past optional rounds:** Each optional round that starts past the ceiling raises the ceiling by one, so an accepted MUST in it goes to the user at once under a new ceiling id, and the ceiling stays a user gate.
 - **Rejected: a flag on `review run` that records the user's quote,** which adds a flag, a record and admission rules to enforce what a warning and the review rules already state.
 - **`extend:` grant:** A converging review needs rounds, not a stronger reviewer, a new authoring or a changed requirement.

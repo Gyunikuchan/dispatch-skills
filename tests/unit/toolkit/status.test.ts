@@ -3958,6 +3958,40 @@ test("an accepted design batch routes to its lite round or, with a MUST, to a fu
   }
 });
 
+test("the user's close hands an accepted design MUST to its lite round", async () => {
+  const d = await designFixture([["I01", "none", "all", "none"]], {
+    approve: false,
+  });
+
+  await seedLiteRound(d.f, "design-work.design", "work.design.md", {
+    severity: "MUST",
+  });
+  await appendRecords(
+    d.f.session,
+    {
+      kind: "escalation",
+      key: "ceiling:close",
+      by: "user",
+      quote: "skip it",
+      data: {
+        id: "ceiling:design-work.design:4",
+        state: "resolved",
+        summary: "close: go on",
+      },
+    },
+    d.f.deps
+  );
+  assert.partialDeepStrictEqual(await designResume(d), {
+    reason: "fix-review-lite-pending",
+  });
+
+  await noteLite(d.f, "design-work.design", "work.design.md");
+  assert.deepEqual(
+    await designResume(d),
+    gate("design-approval-pending", "approval")
+  );
+});
+
 test("a recorded design lite round gives way to the design approval", async () => {
   const d = await designFixture([["I01", "none", "all", "none"]], {
     approve: false,
