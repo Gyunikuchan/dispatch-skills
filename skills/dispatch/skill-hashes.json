@@ -338,7 +338,7 @@
   "scripts/toolkit/walkthrough-parts.ts": "bc8adbc3d3c02f28a89e6c09fd507f37d58bac60e69c4c954bc2034266f2f2db",
   "scripts/toolkit/walkthrough-reviews.ts": "451a9fd5efe5fab71b4277084a9a5aa49eceb31de0e388146f22c5b6b1500112",
   "scripts/toolkit/walkthrough-spend.ts": "2bbaea8c2bd9338ec68266c821018f6c3a0592f436febd6aeefc78777d86aac8",
-  "scripts/toolkit/walkthrough-style.ts": "4e773423c16c34d0c4a43d42f3caa14ec7e3fe7f4f37e96aef0e22ff695ca16f",
+  "scripts/toolkit/walkthrough-style.ts": "31805318a2bd7b38871786400417802e9c4720802e7bd591573aff7db6a765b9",
   "scripts/toolkit/worktree-cleanup.ts": "a3331d97986feb18bc1a7e7bf2bbaa06acb0b5479d63415ed86c287b9d9a170d",
   "scripts/toolkit/worktree-control.ts": "97dacae0d63d745a23ef6b1f4b893207a750ba782af752f88333850b0bb774a8",
   "scripts/toolkit/writer-state.ts": "cd73a87228a6d573d59d2f795eb3a73a4fd48419d0ea60919a55917745010a34",
