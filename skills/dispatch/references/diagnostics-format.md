@@ -49,7 +49,7 @@ A section without data is absent, as is a table column that is unmeasured in eve
 - Rates come from `references/pricing.json` and the config `pricing` override ([price overrides](readme/configuration.md#override-rates-for-cost-estimates)) at the run's UTC start date. A `-free` or `:free` model prices at the base model's rate. A rate change reprices stored usage at the next render.
 - Calls with fast mode, US-only inference or paid web search price at the standard rate; a warning gives their count.
 - Usage is stored per model and effort in prompt-size bands `le100k`, `le200k`, `le272k` and `gt272k` (uncached input + cache read + cache write). A range means a tier or cache lifetime that the data does not fix.
-- A transcript is read once per usage row, also for a host session spawned by another. An advisor call counts to its parent agent.
+- A transcript is read once per usage row, also for a host session spawned by another. An advisor call counts to its parent agent. A compaction call that Claude Code recorded counts to the agent that it compacted, as spend that is no turn.
 - A quota or capacity refusal before any response counts as $0 and has no reviewer row, except a capacity refusal whose session could not be read.
 - `partial` marks a gap measured in the run (`Measurement gaps` in the Summary states it); the real total can be higher.
 - `median of N earlier … runs`: stored reports of the same verb beside this session, needing 3; `Earlier median` likewise needs 3 reports that priced the stage.
@@ -62,7 +62,7 @@ Measured for a Claude Code host only; `partial` when one host session gives no d
 - New tokens of a source: the growth of the prompt that each message wrote to the cache. The message's own earlier output is `own output`; the rest splits over what entered since, by text length.
 - Re-read tokens: each later cache read is shared over the sources still in context, in proportion to their size, until a compaction.
 - Cost: new tokens at the main agent's average cache-write cost per token, plus re-read tokens at its average cache-read cost. Advisor calls are left out. Source costs never add up to more than the main agent's cost.
-- The split and the costs are estimates. `Without a source` is the rest.
+- The split and the costs are estimates. `Without a source` is the rest, and holds compaction calls.
 - Source names: built-in tool groups (`shell output`, `file reads`, …), `other tools` for every other tool, `toolkit: <action>`, and `rules: <shipped file>`. Calls that a script made take the names of the same calls outside a script. The text that the script returned is shared over them by the length of their results, so a file that the script read but did not return can draw a share; without a recorded call it reads `other tools`.
 - A turn is a message of the main agent; `tool turns` called a tool.
 
@@ -79,7 +79,7 @@ A rebuild is a call that writes again what its agent had cached on the previous 
 
 ## Time
 
-- Stage time is the time that the run's clock read that stage; stage times of one run sum to its capture span (first to last toolkit record).
+- Stage time is the time that the run's clock read that stage; stage times of one run sum to its capture span: from the user's last message before session init (else the first toolkit record) to the last toolkit record. The turns from that message to init belong to the first stage. The closing reply after the last toolkit call is not in the report, because the report exists before that turn.
 - `Waited` is the part that waited for the user, from the end of running work to a user message. It needs a host that dates user messages (not Copilot) and every host session read.
 - It reads too short for permission prompts and, outside Claude Code, question-tool waits, and after a resumed subagent; too long when the main agent ran a program as a message arrived or a subagent's records were read in part.
 - Working time (time minus waits) splits in this order: a subagent or platform delegate ran, else a toolkit call ran, else the main agent alone. So a toolkit action beside a subagent counts to the subagent, and one slow action can outlast the toolkit part. It needs one run with every host session read in full.
@@ -129,7 +129,8 @@ Coverage and cost reasons, in `coverage` and `costNotes`:
 
 - `unpriced model`: no rate for the id, over 32 model/effort keys, or a missing counter rate; add a `pricing` entry with every counter the route reports, then render again.
 - `no usage`, `transcript unavailable`, `invalid counters`, `unverified zero`: inspect that platform's session storage; `no usage` also covers a launch the model provider refused.
-- `unrecorded steps`: a cut-off OpenCode step left no record; read counts as lower bounds.
+- `unrecorded steps`: a cut-off OpenCode step, or a compaction without recorded usage of a Claude platform delegate, left no record; read counts as lower bounds.
+- `unmeasured compactions`: a compaction has no recorded call, reply or usage (for example an older Claude Code version, or an aborted call); cost is a lower bound, while counts of turns and time stay exact.
 - `tier unknown`, `cache TTL unknown`: read the range as bounds, or set both cache lifetime rates.
 - Host read notes: `no adapter`, `no host id`, `invalid host id`, `host id file missing`, `invalid session start`, `zstd unavailable`, `no usage records`, `read-error:*`.
 - `host sessions unread <n>`: render on the machine that holds the transcripts, else accept the lower bound. A host that deleted old transcripts loses that spend on a new render.

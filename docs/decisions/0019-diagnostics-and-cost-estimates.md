@@ -31,6 +31,8 @@ Maintainers tune routing (cheaper explorer, utility and writer models) for effic
 - **Rejected: higher limits.** Sessions grow into them.
 - **A free refusal costs $0:** A quota or capacity refusal without usage or response counts as $0, except a capacity refusal whose session could not be read, because counting it as unknown marked almost every report partial and so hid real gaps.
 - **No usage snapshot:** Diagnostics adds no table for one. A snapshot helps only a re-render after the host's transcript retention, which no retained session has reached, and cannot hold fold dimensions added later. `diagnostics.json` already gives agents every value.
+- **Compaction calls come from the record file:** A compaction's usage is not in the transcript; Claude Code keeps it in a call record beside the transcript. That format is internal to the program, so an unknown shape becomes a stated gap (`unmeasured compactions`), never a failed render. Rejected: leave compactions out and say so, because their exact usage is on disk.
+- **A run starts at the user's request:** The window opens at the user's last message before session init, in the host session that ran init, matched by its id, as a follow-up does. Those turns read the request and the skill, so they cost the run's first stage. Rejected: start at init, which drops that spend.
 
 ### Rates and matching
 
@@ -106,6 +108,7 @@ Maintainers tune routing (cheaper explorer, utility and writer models) for effic
 
 - **Why:** A cost change is judged by the next runs against a fixed baseline, because total cost alone proves nothing: run sizes differ too much.
 - **Baseline:** 11 `implement` runs of 2026-12-27 and 2026-12-28, USD at list price. Total 232.60 (stage rows are rounded and sum to 232.62). By stage: spec 54.29, plan 20.91, plan review 40.59, implementation 60.57, code review 33.23, lite review 6.07, verification 12.46, walkthrough 3.62, delivery 0.88. Refused toolkit calls 77, `help` lookups 184, compactions 33. Accepted findings: plan review 75 in 18 rounds, code review 19 in 13 rounds. Changes after delivery 0.
+- **Baseline gap:** The baseline leaves out compaction calls and the turns before session init, so a later run reads about 3% to 10% higher for the same work: compaction is usually 3% to 7% of a run, and the turns before init about 3% of the main agent's cost.
 - **Measures and how to compute each:**
   - Cost by stage and accepted findings by round: from `diagnostics.json`.
   - Refused calls: toolkit replies with `ok: false` in the host transcript.
@@ -125,7 +128,10 @@ Maintainers tune routing (cheaper explorer, utility and writer models) for effic
 - The shipped rate table needs periodic refresh.
 - Limits of the cost report:
   - A cache-rebuild cost is an estimate from token counts and leaves out platform delegates.
-  - Work before the session starts and after the last toolkit call is outside the capture window, so its cost is omitted.
+  - The closing reply after the last toolkit call (about 0.05 to 0.15 USD per run) is outside the capture window, because the report exists before that turn.
+  - A run whose host session id is not known, or whose host does not date user messages, starts at session init, so the turns before it are omitted.
+  - OpenCode's session totals exceed its messages by about 0.005 USD per session; the cause is not proved.
+  - Attempts that a server-side model fallback declined are not priced; none occurs in the local records.
   - DeepSeek charges double at peak hours (01:00–04:00 and 06:00–10:00 UTC, Monday to Friday, except Chinese public holidays); the report prices at the off-peak rate, so peak-hour spend reads low.
   - Fast mode, regional processing, and web search fees are not priced, so a run that uses them reads low.
   - A model that reports nonzero `cacheWrite` tokens without `cacheWrite5m`/`cacheWrite1h` rates (such as OpenAI cache writes) leaves that unit unpriced rather than reading low.

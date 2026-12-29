@@ -1008,3 +1008,28 @@ test("claude delegate usage counts the surcharged calls of its whole session", (
 
   assert.equal(usageOf(res)?.surchargedCalls, 2);
 });
+
+test("readDelegateSession keeps a Claude delegate's usage and counts as lower bounds when a compaction is unmeasured", () => {
+  const dir = "/home/.claude/projects/-repo-my-app";
+
+  const result = readDelegateSession(
+    baseQuery({
+      fs: usageFs({
+        [`${dir}/sess-1.jsonl`]: lines(advisorMessage("d1", 12_000, false), {
+          type: "system",
+          subtype: "compact_boundary",
+          timestamp: new Date(13_000).toISOString(),
+        }),
+      }),
+    })
+  );
+
+  assert.deepEqual(
+    [result.complete, result.unrecordedSteps, result.noCalls],
+    [false, true, undefined]
+  );
+  assert.deepEqual(
+    [result.usage?.input, result.usage?.turns, result.usage?.toolTurns],
+    [30, 1, 1]
+  );
+});

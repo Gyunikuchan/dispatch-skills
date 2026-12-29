@@ -18,7 +18,7 @@ import type {
   MeasuredUsage,
 } from "./launch-usage.ts";
 import { baseCounters } from "./read.ts";
-import { readGap } from "./store.ts";
+import { hasCostOnlyGap, readGap } from "./store.ts";
 import type { HostRole, Generation, ModelCall, SessionTree } from "./store.ts";
 
 // The root session of a delegate read is the delegate itself.
@@ -90,7 +90,7 @@ export interface SessionRead {
   /** With `complete: false`, set only when the platform's reader accepts partial coverage or with `unrecordedSteps`. */
   usage?: MeasuredUsage;
   complete: boolean;
-  /** The read's only defect is steps with no token record, so its usage is a lower bound. */
+  /** The read's only defect is steps or compactions with no token record, so its usage is a lower bound. */
   unrecordedSteps?: true;
   invalidCounters?: true;
   responses?: DelegateResponse[];
@@ -210,7 +210,9 @@ export const readDelegateSession = (query: DelegateQuery): SessionRead => {
   }
 
   const gap = readGap(result.notes);
-  const unrecorded = gap === "unrecorded";
+
+  const unrecorded =
+    gap === "unrecorded" || (gap === undefined && hasCostOnlyGap(result.notes));
 
   const { calls: rows } = result;
 
@@ -230,6 +232,7 @@ export const readDelegateSession = (query: DelegateQuery): SessionRead => {
   const noCalls =
     rows.length === 0 &&
     gap === undefined &&
+    !unrecorded &&
     (result.unavailable ?? "no usage records") === "no usage records";
 
   const attributed: Pick<

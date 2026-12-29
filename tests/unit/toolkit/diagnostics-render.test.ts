@@ -505,7 +505,11 @@ const countedHostFs = (transcript: Buffer) => {
     counter,
     hostUsageFs: {
       list: (dir: string) => (dir.endsWith("projects") ? ["project"] : []),
-      stat: () => ({ size: transcript.length, mtimeMs: 2000 }),
+      // The store has transcripts and no compaction call record, so a read counts transcripts only.
+      stat: (file: string) =>
+        file.endsWith(".record")
+          ? null
+          : { size: transcript.length, mtimeMs: 2000 },
       read: () => {
         counter.reads += 1;
 
@@ -2383,6 +2387,10 @@ test("the digest of a full run cuts each long list to one line and names the key
   assert.match(
     sectionOf(report, "Main agent context by source"),
     /^3 more sources: \$[\d.]+\./mu
+  );
+  assert.match(
+    sectionOf(report, "Main agent context by source"),
+    /^Without a source: .*compaction calls/mu
   );
   assert.match(sectionOf(report, "Review rounds"), /^2 more rounds: —\.$/mu);
   assert.match(sectionOf(report, "Review rounds"), /reviewHealth\.kinds/u);

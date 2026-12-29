@@ -4,6 +4,7 @@ import { hasText } from "../../lib/json.ts";
 import type { Pricer } from "../../lib/pricing.ts";
 import { splitUsageKey } from "../../lib/usage/counters.ts";
 import type { DiagnosticModelUsage } from "../../lib/usage/counters.ts";
+import { readGap } from "../../lib/usage/store.ts";
 import type { ResponseCoverage } from "../../lib/usage/store.ts";
 import { isDelegateChild } from "./agent-ids.ts";
 import { agentKeyOf, agentLabelOf } from "./agent-names.ts";
@@ -114,12 +115,12 @@ export const responseEvidence = (runs: readonly RunFacts[]) => {
   };
 
   const addHostGaps = (record: HostRecord) => {
-    const { host, subagent } = hostCoverageOf(record);
+    const { subagent } = hostCoverageOf(record);
 
     const responded = (role: string) =>
       record?.responses?.some((entry) => entry.role === role) === true;
 
-    if (!responded("host") || host.notes.length > 0) {
+    if (!responded("host") || readGap(record?.notes, "host") !== undefined) {
       unknown("host");
     }
 

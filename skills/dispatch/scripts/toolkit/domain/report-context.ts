@@ -216,7 +216,7 @@ export const contextLines = (sources: ContextSourcesValues) => {
       ? []
       : [
           "",
-          `Without a source: ${costText(unsourced)} (output generation, uncached input, advisor calls, rewrites of expired cache, what a compaction kept, and context held from before the run, such as the fixed prompt and tool definitions).`,
+          `Without a source: ${costText(unsourced)} (output generation, uncached input, advisor calls, compaction calls, rewrites of expired cache, what a compaction kept, and context held from before the run, such as the fixed prompt and tool definitions).`,
         ]),
   ];
 };

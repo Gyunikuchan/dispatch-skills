@@ -1,5 +1,6 @@
 import { sumCost } from "../../lib/cost.ts";
 import type { Pricer } from "../../lib/pricing.ts";
+import { readGap } from "../../lib/usage/store.ts";
 import type { HostRole } from "../../lib/usage/store.ts";
 import type { InvocationFacts, RunFacts } from "./diagnostics-facts.ts";
 import { DASH } from "./format.ts";
@@ -55,7 +56,8 @@ export const hostCoverageOf = (record: HostRecord) => {
       measured: found,
       notes,
       missing,
-      gap: missing || notes.length > 0,
+      // A cost-only note leaves the counts measured.
+      gap: missing || readGap(record?.notes, role) !== undefined,
     };
   };
 
@@ -65,7 +67,9 @@ export const hostCoverageOf = (record: HostRecord) => {
     host,
     subagent: roleOf("subagent"),
     userTurns:
-      !unread && host.notes.length === 0 ? record.userTurns : undefined,
+      !unread && readGap(record.notes, "host") === undefined
+        ? record.userTurns
+        : undefined,
   };
 };
 

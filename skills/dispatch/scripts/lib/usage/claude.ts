@@ -3,6 +3,8 @@ import path from "node:path";
 import { row } from "../json.ts";
 import type { JsonObject } from "../json.ts";
 import { promptOf } from "./bands.ts";
+import { compactionCalls } from "./claude-compactions.ts";
+import type { CompactionCall } from "./claude-compactions.ts";
 import { addsUpTo, turnWith } from "./counters.ts";
 import type { Counters } from "./counters.ts";
 import {
@@ -440,7 +442,11 @@ const toolCounter = () => {
 };
 
 // oxlint-disable-next-line eslint/complexity -- each guard rejects one malformed shape of an assistant record.
-const parseTranscript = (text: Buffer, gap: (count?: number) => void) => {
+const parseTranscript = (
+  text: Buffer,
+  gap: (count?: number) => void,
+  wanted: ReadonlySet<string>
+) => {
   const messages = new Map<
     string,
     {
@@ -461,6 +467,8 @@ const parseTranscript = (text: Buffer, gap: (count?: number) => void) => {
   const answers: number[] = [];
   let launchPrompt: string | undefined;
   let opened = false;
+  const held = new Set<string>();
+  const markers: number[] = [];
 
   for (const entry of transcriptRows(text)) {
     // The launch prompt of a subagent is its first user record. Other records (queued-command attachments) can precede it; an assistant record means a fork, which has none, and a record that does not parse leaves it unknown.
@@ -485,6 +493,15 @@ const parseTranscript = (text: Buffer, gap: (count?: number) => void) => {
     }
 
     const time = recordTime(entry["timestamp"]);
+    const { uuid } = entry;
+
+    if (typeof uuid === "string" && wanted.has(uuid)) {
+      held.add(uuid);
+    }
+
+    if (time && entry["subtype"] === "compact_boundary") {
+      markers.push(time.atMs);
+    }
 
     if (entry["type"] === "attachment" || entry["type"] === "system") {
       causes.received(entry);
@@ -600,6 +617,8 @@ const parseTranscript = (text: Buffer, gap: (count?: number) => void) => {
     answers,
     context: contextMessagesOf(counted),
     launchPrompt,
+    held,
+    markers,
   };
 };
 
@@ -689,6 +708,85 @@ function* subagentFiles(
   yield* walk(path.join(path.dirname(file), sessionId, "subagents"), []);
 }
 
+/** A missing or unreadable record file means no recorded call, so the markers of the transcripts name the gap. */
+const readCompactions = (
+  file: string,
+  sessionId: string,
+  fs: HostUsageFs
+): CompactionCall[] => {
+  const record = path.join(
+    path.dirname(file),
+    sessionId,
+    "subagents",
+    "model-calls",
+    "calls.jsonl.record"
+  );
+
+  try {
+    return fs.stat(record) ? compactionCalls(fs.read(record)) : [];
+  } catch {
+    return [];
+  }
+};
+
+/** One transcript and the compaction calls of its context. */
+interface Owner {
+  role: HostRole;
+  depth: number;
+  responseActor: string;
+  compactions: CompactionCall[];
+  markers: number[];
+}
+
+const timeOf = ({ reply, request }: CompactionCall) => (reply ?? request).atMs;
+
+/** One cost-only row per recorded call, and a note for each compaction in the window without usage. */
+const addCompactions = (
+  { compactions, markers, ...owner }: Owner,
+  { startMs, endMs }: StoreQuery,
+  calls: ModelCall[],
+  notes: HostNotes
+) => {
+  const inWindow = (atMs: number) => atMs >= startMs && atMs <= endMs;
+
+  let unmeasured = 0;
+
+  for (const compaction of compactions) {
+    const { reply, request, model, effort, usage } = compaction;
+    const counters = claudeCounters(usage);
+
+    if (reply && model !== undefined && counters) {
+      calls.push({
+        ...reply,
+        ...counters,
+        ...owner,
+        firstAtMs: request.atMs,
+        model,
+        effort,
+        skip: "other-context",
+        surchargedCalls: isSurcharged(usage) ? 1 : 0,
+      });
+    } else if (inWindow(timeOf(compaction))) {
+      unmeasured += 1;
+    }
+  }
+
+  const callTimes = compactions.map(timeOf);
+
+  // A marker has its call, measured or not, after the previous marker.
+  unmeasured += markers.filter(
+    (marker, index) =>
+      inWindow(marker) &&
+      !callTimes.some(
+        (atMs) => atMs > (markers[index - 1] ?? -Infinity) && atMs <= marker
+      )
+  ).length;
+
+  if (unmeasured > 0) {
+    note(notes, owner.role, "unmeasured compactions", unmeasured);
+  }
+};
+
 const readClaudeStore = (query: StoreQuery, fs: HostUsageFs): StoreRead => {
   const notes: HostNotes = {};
   const calls: ModelCall[] = [];
@@ -706,6 +804,11 @@ const readClaudeStore = (query: StoreQuery, fs: HostUsageFs): StoreRead => {
     return { ...result, unavailable: found.unavailable };
   }
 
+  const pending = new Set(readCompactions(found.file, query.sessionId, fs));
+
+  const wanted = new Set([...pending].flatMap(({ covered }) => covered));
+  const owners: Owner[] = [];
+
   /** Returns the launch prompt. */
   const read = (
     file: string,
@@ -713,15 +816,38 @@ const readClaudeStore = (query: StoreQuery, fs: HostUsageFs): StoreRead => {
     depth: number,
     actor: string
   ): string | undefined => {
+    const owner: Owner = {
+      role,
+      depth,
+      responseActor: actor,
+      compactions: [],
+      markers: [],
+    };
+
+    owners.push(owner);
+
     const text = readRoleTranscript(fs, file, result, role);
 
     if (text === undefined) {
       return undefined;
     }
 
-    const parsed = parseTranscript(text, (lines) => {
-      note(notes, role, "unparsed lines", lines);
-    });
+    const parsed = parseTranscript(
+      text,
+      (lines) => {
+        note(notes, role, "unparsed lines", lines);
+      },
+      wanted
+    );
+
+    owner.markers = parsed.markers;
+
+    for (const compaction of pending) {
+      if (compaction.covered.some((uuid) => parsed.held.has(uuid))) {
+        owner.compactions.push(compaction);
+        pending.delete(compaction);
+      }
+    }
 
     for (const call of parsed.calls) {
       calls.push({ ...call, role, depth, responseActor: actor });
@@ -753,6 +879,13 @@ const readClaudeStore = (query: StoreQuery, fs: HostUsageFs): StoreRead => {
       const launchPrompt = read(file, "subagent", 1 + nested.length, id);
       agents.push({ id, launchPrompt });
     }
+  }
+
+  // A call that no transcript holds counts to the host, so that no spend is lost.
+  owners[0]?.compactions.push(...pending);
+
+  for (const owner of owners) {
+    addCompactions(owner, query, calls, notes);
   }
 
   return result;

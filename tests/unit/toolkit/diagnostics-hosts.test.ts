@@ -4,6 +4,7 @@ import test from "node:test";
 
 import { readManifest } from "../../../skills/dispatch/scripts/lib/session.ts";
 import { hostThreadOf } from "../../../skills/dispatch/scripts/toolkit/capture-store.ts";
+import { measureRun } from "../../../skills/dispatch/scripts/toolkit/diagnostics.ts";
 import { launchDigest } from "../../../skills/dispatch/scripts/toolkit/domain/dispatch-role.ts";
 import type { Fold } from "../../../skills/dispatch/scripts/toolkit/records.ts";
 import { defined } from "../../helpers/guards.ts";
@@ -11,6 +12,7 @@ import { readRaw } from "../../helpers/host-usage.ts";
 import { saveRound } from "../../helpers/review-round.ts";
 import { sessionFacts } from "../../helpers/session-facts.ts";
 import { sessionFixture } from "../../helpers/session-world.ts";
+import { opencodeDb } from "../../helpers/usage-db.ts";
 import { missingDb, query } from "../../helpers/usage-fs.ts";
 import {
   roundSubject,
@@ -97,12 +99,17 @@ const familyFacts = (
   f: ReturnType<typeof sessionFixture>,
   hostFs: ReturnType<typeof claudeFamilyFs>,
   env: Record<string, string> = {},
-  records: Fold["records"] = []
-) =>
-  sessionFacts(f.session, { records, lastSeq: records.length }, "complete", {
+  records: Fold["records"] = [],
+  sessionId?: string,
+  siblings: Parameters<typeof measureRun>[4] = []
+) => {
+  const fold = { records, lastSeq: records.length };
+
+  const context: NonNullable<Parameters<typeof sessionFacts>[3]> = {
     manifest: {
       ...readManifest(f.session),
       createdAt: new Date(100).toISOString(),
+      ...(sessionId !== undefined && { sessionId }),
     },
     host: "claude",
     deps: {
@@ -110,8 +117,26 @@ const familyFacts = (
       clock: () => 9000,
       env,
       hostUsageFs: hostFs,
+      skillRoot: path.resolve("skills/dispatch"),
     },
-  });
+  };
+
+  if (siblings.length === 0) {
+    return sessionFacts(f.session, fold, "complete", context);
+  }
+
+  const measured = measureRun(
+    f.session,
+    fold,
+    "complete",
+    { ...context, config: { state: "absent", message: "no config" } },
+    siblings
+  );
+
+  assert.ok("runs" in measured);
+
+  return defined(measured.runs[0]);
+};
 
 const inputOf = (
   usage: { rows: { role: string; input: number }[] },
@@ -715,7 +740,9 @@ const questionLine = (id: string, at: number) =>
     },
   });
 
-const waitingRun = (fault?: "unread session" | "unparsed subagent line") => {
+const waitingRun = (
+  fault?: "unread session" | "unparsed subagent line" | "unmeasured compaction"
+) => {
   const f = sessionFixture({ memory: true });
   hostCapture(f, "a", 200, 1000);
   hostCapture(f, "a", 20_000, 21_000);
@@ -733,6 +760,15 @@ const waitingRun = (fault?: "unread session" | "unparsed subagent line") => {
           questionLine("h1", 1500),
           userLine(3000, [{ type: "tool_result", tool_use_id: "q1" }]),
           usageLine("h2", 3500, 1, 1),
+          ...(fault === "unmeasured compaction"
+            ? [
+                JSON.stringify({
+                  type: "system",
+                  subtype: "compact_boundary",
+                  timestamp: isoTime(3600),
+                }),
+              ]
+            : []),
           userLine(9000),
           userLine(14_000),
           userLine(15_000),
@@ -764,6 +800,20 @@ test("an answer and a message end a wait, and time with a running subagent is no
   });
 });
 
+test("an unmeasured compaction leaves the waits and the working-time split measured", () => {
+  const facts = waitingRun("unmeasured compaction");
+  const { userWaits, workingTime } = waitingRun();
+
+  assert.deepEqual(facts.hostUsages?.[0]?.notes, {
+    host: { "unmeasured compactions": 1 },
+  });
+  assert.ok(workingTime);
+  assert.deepEqual(
+    [facts.userWaits, facts.workingTime],
+    [userWaits, workingTime]
+  );
+});
+
 test("an unread host session leaves the waiting time unmeasured", () => {
   const facts = waitingRun("unread session");
 
@@ -775,4 +825,181 @@ test("an unread host session leaves the waiting time unmeasured", () => {
 
 test("a subagent transcript read in part leaves the working-time split unmeasured", () => {
   assert.equal(waitingRun("unparsed subagent line").workingTime, undefined);
+});
+
+// Session init is at 100: the first user message there is earlier work, the second is the request.
+const requestedRun = ({
+  sessionId = "init",
+  asked = true,
+  answered = true,
+  records,
+  siblings,
+}: {
+  sessionId?: string;
+  asked?: boolean;
+  /** Whether the init session has calls before init. */
+  answered?: boolean;
+  records?: Fold["records"];
+  siblings?: Parameters<typeof measureRun>[4];
+} = {}) => {
+  const f = sessionFixture({ memory: true });
+  hostCapture(f, "init", 200, 1000);
+  hostCapture(f, "other", 300, 1000);
+
+  return familyFacts(
+    f,
+    claudeFamilyFs({
+      init: {
+        lines: [
+          ...(asked ? [userLine(10)] : []),
+          ...(answered ? [usageLine("i1", 20, 1, 1)] : []),
+          ...(asked ? [userLine(50)] : []),
+          ...(answered ? [usageLine("i2", 60, 2, 1)] : []),
+          usageLine("i3", 500, 4, 1),
+        ],
+      },
+      other: {
+        lines: [
+          userLine(40),
+          usageLine("o1", 70, 8, 1),
+          usageLine("o2", 600, 16, 1),
+        ],
+      },
+    }),
+    {},
+    records,
+    sessionId,
+    siblings
+  );
+};
+
+const startsOf = (facts: ReturnType<typeof requestedRun>) => ({
+  inputs: (facts.hostUsages ?? []).map((usage) => inputOf(usage, "host")),
+  start: facts.captureSpan?.start,
+});
+
+test("the run starts at the user's last message before init, in the session that ran init alone", () => {
+  const facts = requestedRun();
+  const [init] = facts.hostUsages ?? [];
+
+  assert.deepEqual(startsOf(facts), { inputs: [6, 16], start: 50 });
+  assert.equal(init?.userTurns, 1);
+  assert.deepEqual(
+    init?.rows.map(({ stage }) => stage),
+    ["spec"]
+  );
+  // From the request at 50 to the last call's end at 1000.
+  assert.deepEqual(facts.stageTimes, { spec: 950 });
+});
+
+test("the run starts at the request also when its first call is recorded after init", () => {
+  const facts = requestedRun({ answered: false });
+
+  assert.deepEqual(startsOf(facts), { inputs: [4, 16], start: 50 });
+  assert.equal(facts.hostUsages?.[0]?.userTurns, 1);
+});
+
+test("a run without its init session or a message before init starts at init", () => {
+  const atInit = { inputs: [4, 16], start: 200 };
+
+  assert.deepEqual(startsOf(requestedRun({ sessionId: "absent" })), atInit);
+  assert.deepEqual(startsOf(requestedRun({ asked: false })), atInit);
+});
+
+test("turns from the request that another run's window holds are not counted again", () => {
+  const sibling = {
+    facts: requestedRun(),
+    hostLog: [
+      {
+        window: {
+          platform: "claude" as const,
+          hostId: "init",
+          startMs: 0,
+          endMs: 100,
+        },
+        rows: [],
+      },
+    ],
+  };
+
+  assert.deepEqual(
+    startsOf(requestedRun({ siblings: [sibling] })).inputs,
+    [4, 16]
+  );
+});
+
+const partialWithRecordAt = (at: number) =>
+  requestedRun({
+    records: [
+      ledgerRow({
+        seq: 1,
+        key: "confirmed",
+        by: "tool",
+        kind: "confirm",
+        at: isoTime(at),
+        data: {},
+      }),
+    ],
+  }).collection.partial;
+
+test("a request before init leaves the unrecorded-call check at the creation time", () => {
+  assert.deepEqual([partialWithRecordAt(80), partialWithRecordAt(150)], [0, 1]);
+});
+
+const opencodeAnswer = (createdMs: number, input: number) => ({
+  depth: 0,
+  createdMs,
+  model: "p/m",
+  effort: null,
+  input,
+  output: 1,
+  reasoning: 0,
+  cacheRead: 0,
+  cacheWrite: 0,
+});
+
+test("a store that filters by the window in its query still gives the request", () => {
+  const f = sessionFixture({ memory: true });
+  writeCapture(
+    f.session,
+    "init.json",
+    captureBody("lint-run", {
+      start: 200,
+      end: 1000,
+      host: "opencode",
+      hostId: "ses_init",
+    })
+  );
+
+  const facts = sessionFacts(
+    f.session,
+    { records: [], lastSeq: 0 },
+    "complete",
+    {
+      manifest: {
+        ...readManifest(f.session),
+        sessionId: "ses_init",
+        createdAt: new Date(100).toISOString(),
+      },
+      host: "opencode",
+      deps: {
+        ...f.deps,
+        clock: () => 9000,
+        env: {},
+        hostUsageFs: {
+          ...claudeFamilyFs({}),
+          readDb: opencodeDb("ses_init", () => ({
+            messages: [opencodeAnswer(20, 1), opencodeAnswer(60, 2)],
+            userMessageTimes: [10, 50],
+          })),
+        },
+      },
+    }
+  );
+
+  assert.equal(facts.captureSpan?.start, 50);
+  assert.deepEqual(
+    (facts.hostUsages ?? []).map((usage) => inputOf(usage, "host")),
+    [2]
+  );
 });

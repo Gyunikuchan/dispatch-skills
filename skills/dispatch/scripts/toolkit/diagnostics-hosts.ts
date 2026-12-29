@@ -3,7 +3,8 @@ import os from "node:os";
 import type { PlatformId } from "../lib/platform-registry.ts";
 import { isPlatformId } from "../lib/platform-registry.ts";
 import { hostModel } from "../lib/platform.ts";
-import { hostSessionId } from "../lib/session-id.ts";
+import { hostSessionId, validSessionId } from "../lib/session-id.ts";
+import { readSessionTree } from "../lib/usage/adapters.ts";
 import { mergeModelUsage } from "../lib/usage/bands.ts";
 import {
   COUNTER_KEYS,
@@ -42,20 +43,13 @@ export type HostPorts = Pick<CliDeps, "env" | "clock" | "hostUsageFs">;
 
 type HostInput = Parameters<typeof readHostRaw>[1];
 
-const hostUsageInput = (
-  deps: HostPorts,
-  input: Omit<HostInput, "home" | "env">
-): HostInput => {
+const hostAccess = (deps: HostPorts): Pick<HostInput, "home" | "env"> => {
   const home =
     (process.platform === "win32"
       ? (deps.env["USERPROFILE"] ?? deps.env["HOME"])
       : (deps.env["HOME"] ?? deps.env["USERPROFILE"])) ?? os.homedir();
 
-  return {
-    ...input,
-    home,
-    env: (name) => deps.env[name],
-  };
+  return { home, env: (name) => deps.env[name] };
 };
 
 // SECTION: host sessions
@@ -236,6 +230,90 @@ const hostSessionsOf = (
   return { order, owner, envSession: withEnv ? envSession : undefined };
 };
 
+const sessionsOfRender = (
+  session: string,
+  captures: readonly StoredCapture[],
+  platform: PlatformId | null,
+  deps: HostPorts
+) =>
+  hostSessionsOf(session, captures, {
+    platform,
+    id:
+      platform === null
+        ? undefined
+        : hostSessionId(platform, (name) => deps.env[name]),
+  });
+
+// SECTION: run request
+
+/** The user's message that asked for the run, and the host session that holds it. */
+interface RunRequest {
+  platform: PlatformId;
+  hostId: string;
+  atMs: number;
+}
+
+/** A failed read, or a store without message times, gives none; a read without a host call still gives them. */
+const userMessagesUpTo = (
+  platform: PlatformId,
+  sessionId: string,
+  endMs: number,
+  deps: HostPorts
+) => {
+  try {
+    const { userMessages = [], unavailable } = readSessionTree(
+      platform,
+      { ...hostAccess(deps), sessionId, startMs: 0, endMs },
+      deps.hostUsageFs
+    );
+
+    return unavailable === undefined || unavailable === "no usage records"
+      ? userMessages
+      : [];
+  } catch {
+    return [];
+  }
+};
+
+/** The last user message at or before session init, in the host session that ran it; earlier turns of that conversation are other work. */
+export const runRequestOf = (
+  session: string,
+  captures: readonly StoredCapture[],
+  {
+    host,
+    deps,
+    sessionId,
+    createdMs,
+  }: {
+    host: PlatformId | null;
+    deps: HostPorts;
+    /** The id of the host session that ran init; a later reactivation can rewrite the manifest's host, so only the id matches. */
+    sessionId: string;
+    createdMs: number;
+  }
+): RunRequest | undefined => {
+  if (!Number.isFinite(createdMs) || validSessionId(sessionId) === null) {
+    return undefined;
+  }
+
+  const requests = sessionsOfRender(
+    session,
+    captures,
+    host,
+    deps
+  ).order.flatMap(({ platform, id }) =>
+    platform === null || id !== sessionId
+      ? []
+      : userMessagesUpTo(platform, id, createdMs, deps).map((atMs) => ({
+          platform,
+          hostId: id,
+          atMs,
+        }))
+  );
+
+  return requests.toSorted((a, b) => b.atMs - a.atMs)[0];
+};
+
 /** The reasons that lose no recorded work: the read did not start, or the transcript holds no usage. */
 const NOTHING_LOST: ReadonlySet<HostUnavailable> = new Set([
   "no adapter",
@@ -247,6 +325,7 @@ const NOTHING_LOST: ReadonlySet<HostUnavailable> = new Set([
 
 interface HostSlot {
   session: HostSession;
+  startMs: number;
   endMs: number;
   raw: HostUsageResult;
   unreadable?: SessionUsage;
@@ -255,11 +334,10 @@ interface HostSlot {
 /** A session whose read failed leaves no entry, so a later run keeps its spend. */
 const readLogOf = (
   slots: readonly HostSlot[],
-  startMs: number,
   absorbed: ReadonlyMap<number, number>
 ): HostReadLog =>
   slots.flatMap(
-    ({ session: { platform, id }, endMs, raw, unreadable }, index) =>
+    ({ session: { platform, id }, startMs, endMs, raw, unreadable }, index) =>
       unreadable !== undefined ||
       raw.unavailable !== undefined ||
       id === undefined
@@ -300,6 +378,8 @@ interface HostRun {
   host: PlatformId | null;
   deps: HostPorts;
   startMs: number;
+  /** Moves the read of its session back to the request. */
+  request: RunRequest | undefined;
   stages: readonly Milestone[];
   followUps: readonly { reopenedMs: number }[];
   launches: LaunchScope;
@@ -320,34 +400,39 @@ const readHostSessions = (
   run: HostRun,
   reopeners: readonly (HostSession | undefined)[]
 ) => {
-  const inputOf = (session: HostSession, endMs: number) =>
-    hostUsageInput(run.deps, {
-      startMs: run.startMs,
-      endMs,
-      stages: run.stages,
-      followUps: run.followUps.map(({ reopenedMs }, index) => ({
-        reopenedMs,
-        own: reopeners[index] === session,
-      })),
-      launches: run.launches,
-      parentLaunches: run.parentLaunches,
-      // A mark without a host id belongs to the rendering host's session.
-      renderMarks: run.renderMarks.filter(
-        ({ host, hostId }) =>
-          (host === undefined || host === session.platform) &&
-          (hostId !== undefined || session.kind === "env")
-      ),
-      excludeWindows: run.excludeWindows,
-      // NOTE: the rendering host's model variables name no model of another host session.
-      ...(session.kind === "known" && session.id !== undefined
-        ? { sessionId: session.id }
-        : {
-            hostModel:
-              session.platform === null
-                ? undefined
-                : hostModel(session.platform, (name) => run.deps.env[name]),
-          }),
-    });
+  const startOfRead = ({ platform, id }: HostSession) =>
+    run.request?.platform === platform && run.request.hostId === id
+      ? run.request.atMs
+      : run.startMs;
+
+  const inputOf = (session: HostSession, endMs: number): HostInput => ({
+    ...hostAccess(run.deps),
+    startMs: startOfRead(session),
+    endMs,
+    stages: run.stages,
+    followUps: run.followUps.map(({ reopenedMs }, index) => ({
+      reopenedMs,
+      own: reopeners[index] === session,
+    })),
+    launches: run.launches,
+    parentLaunches: run.parentLaunches,
+    // A mark without a host id belongs to the rendering host's session.
+    renderMarks: run.renderMarks.filter(
+      ({ host, hostId }) =>
+        (host === undefined || host === session.platform) &&
+        (hostId !== undefined || session.kind === "env")
+    ),
+    excludeWindows: run.excludeWindows,
+    // NOTE: the rendering host's model variables name no model of another host session.
+    ...(session.kind === "known" && session.id !== undefined
+      ? { sessionId: session.id }
+      : {
+          hostModel:
+            session.platform === null
+              ? undefined
+              : hostModel(session.platform, (name) => run.deps.env[name]),
+        }),
+  });
 
   const readRaw = (session: HostSession, endMs: number) =>
     readHostRaw(
@@ -360,7 +445,8 @@ const readHostSessions = (
 
   const slots = sessions.map((session): HostSlot => {
     const { platform } = session;
-    const none = { session, endMs: run.startMs, raw: { rows: [] } };
+    const startMs = startOfRead(session);
+    const none = { session, startMs, endMs: run.startMs, raw: { rows: [] } };
 
     if (session.kind === "unread") {
       return {
@@ -397,7 +483,7 @@ const readHostSessions = (
       endMs = ends.length ? Math.max(...ends) : run.startMs;
     }
 
-    return { session, endMs, raw: readRaw(session, endMs) };
+    return { session, startMs, endMs, raw: readRaw(session, endMs) };
   });
 
   // SECTION: absorption
@@ -542,7 +628,7 @@ const readHostSessions = (
     spans,
     followUpStarts,
     ...timingOf(slots, parentOf),
-    log: readLogOf(slots, run.startMs, parentOf),
+    log: readLogOf(slots, parentOf),
   };
 };
 
@@ -602,15 +688,12 @@ export const readHosts = (
   captures: readonly StoredCapture[],
   run: HostRun
 ): HostReads => {
-  const platform = run.host;
-
-  const { order, owner, envSession } = hostSessionsOf(session, captures, {
-    platform,
-    id:
-      platform === null
-        ? undefined
-        : hostSessionId(platform, (name) => run.deps.env[name]),
-  });
+  const { order, owner, envSession } = sessionsOfRender(
+    session,
+    captures,
+    run.host,
+    run.deps
+  );
 
   const reopeners = run.followUps.map(({ reopenedMs }) => {
     const call = captures.findLast(

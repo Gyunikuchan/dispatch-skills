@@ -2034,3 +2034,44 @@ test("a follow-up with only an unmeasured delegate launch and a synthetic zero-t
     },
   ]);
 });
+
+test("an unmeasured compaction marks the cost partial and names the gap, while turns stay measured", () => {
+  const row = agentHost("host-1", { role: "host", turns: 2 });
+
+  const { text, model } = renderDiagnostics(
+    [
+      facts({
+        invocations: [],
+        hostUsages: [
+          {
+            platform: "claude",
+            rows: [row],
+            userTurns: 3,
+            responses: [
+              {
+                stage: "plan",
+                role: "host",
+                basis: "claude-assistant-message",
+                coverage: "complete",
+                agent: "host-1",
+                observed: 2,
+                uncachedInput: 3,
+              },
+            ],
+            notes: { host: { "unmeasured compactions": 1 } },
+          },
+        ],
+      }),
+    ],
+    pricer
+  );
+
+  assert.equal(model.summary.costPartial, true);
+  assert.match(text, /host records are incomplete: unmeasured compactions/u);
+  assert.deepEqual(model.summary.userTurns, exact(3));
+  assert.deepEqual(model.summary.llmTurns, exact(2));
+  assert.deepEqual(
+    model.agents.responseRows.map((r) => r.coverage),
+    ["complete"]
+  );
+});

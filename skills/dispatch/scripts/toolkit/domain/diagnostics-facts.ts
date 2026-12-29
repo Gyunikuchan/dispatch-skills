@@ -594,7 +594,7 @@ const runFacts = object({
   /** Full UTC ISO instant of `startedAt`'s source; the date-only `startedAt` stays the pricing day. */
   startedAtInstant: optional(isoInstant),
   hosts: optional(hosts),
-  /** Epoch milliseconds from the earliest capture start to the latest recorded end; `lowerBound` when the latest-started capture has no end. */
+  /** Epoch milliseconds from the user's request, else the earliest capture start, to the latest recorded end; `lowerBound` when the latest-started capture has no end. */
   captureSpan: optional(
     refine(
       object({ start: millis, end: millis, lowerBound: optional(flag) }),

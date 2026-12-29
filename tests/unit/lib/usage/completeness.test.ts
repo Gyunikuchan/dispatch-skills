@@ -68,7 +68,9 @@ test("a noted fault costs a delegate its usage, and a host session only the coun
         notes: { [role]: { [name]: 1 } },
       });
 
-      const unrecorded = name === "unrecorded steps";
+      // An unmeasured compaction loses cost only, so a host session keeps every count.
+      const costOnly = name === "unmeasured compactions";
+      const unrecorded = costOnly || name === "unrecorded steps";
 
       assert.equal(delegate.complete, false, at);
       assert.equal(delegate.unrecordedSteps, unrecorded || undefined, at);
@@ -77,13 +79,17 @@ test("a noted fault costs a delegate its usage, and a host session only the coun
       const turnsOf = (of: HostRole) =>
         host.rows.find((row) => row.role === of)?.turns;
 
-      assert.equal(turnsOf("host"), role === "host" ? undefined : 1, at);
-      assert.equal(turnsOf("subagent"), undefined, at);
+      assert.equal(
+        turnsOf("host"),
+        role === "host" && !costOnly ? undefined : 1,
+        at
+      );
+      assert.equal(turnsOf("subagent"), costOnly ? 1 : undefined, at);
 
       const coverageOf = (of: HostRole) =>
         host.responses?.find((group) => group.role === of)?.coverage;
 
-      assert.equal(coverageOf(role), "partial", at);
+      assert.equal(coverageOf(role), costOnly ? "complete" : "partial", at);
       assert.equal(
         coverageOf(role === "host" ? "subagent" : "host"),
         "complete",

@@ -13,6 +13,7 @@ export const HOST_NOTES = [
   "unrecorded steps",
   "unreadable files",
   "unverified candidates",
+  "unmeasured compactions",
 ] as const;
 
 export type HostNote = (typeof HOST_NOTES)[number];
@@ -21,15 +22,16 @@ export type HostNotes = Partial<
   Record<HostRole, Partial<Record<HostNote, number>>>
 >;
 
-/** What a noted fault costs a read: `partial` loses records; `unrecorded` loses only token counts, so the sums stay a lower bound. */
+/** What a noted fault costs a read: `partial` loses records; `unrecorded` loses only token counts, so the sums stay a lower bound. A `cost-only` fault is no `ReadGap`: it loses the cost of calls that are no turn, so only the cost is a lower bound. */
 type ReadGap = "unrecorded" | "partial";
 
-const NOTE_GAPS: Readonly<Record<HostNote, ReadGap>> = {
+const NOTE_GAPS: Readonly<Record<HostNote, ReadGap | "cost-only">> = {
   "zstd unavailable": "partial",
   "unparsed lines": "partial",
   "unrecorded steps": "unrecorded",
   "unreadable files": "partial",
   "unverified candidates": "partial",
+  "unmeasured compactions": "cost-only",
 };
 
 const GAP_ORDER: readonly ReadGap[] = ["partial", "unrecorded"];
@@ -46,6 +48,13 @@ export const readGap = (
           (of) => notes?.[of]?.[name] !== undefined
         )
     )
+  );
+
+export const hasCostOnlyGap = (notes: HostNotes | undefined) =>
+  HOST_NOTES.some(
+    (name) =>
+      NOTE_GAPS[name] === "cost-only" &&
+      HOST_ROLES.some((role) => notes?.[role]?.[name] !== undefined)
   );
 
 export const HOST_UNAVAILABLE = [

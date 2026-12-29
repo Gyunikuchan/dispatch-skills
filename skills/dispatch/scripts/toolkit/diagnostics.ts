@@ -33,7 +33,11 @@ import { lineTotal } from "./delivered-diff.ts";
 import { earlierRuns } from "./diagnostics-compare.ts";
 import type { HostWindow } from "./diagnostics-host-read.ts";
 import type { HostPorts, HostReadLog, HostReads } from "./diagnostics-hosts.ts";
-import { readHosts, rowsInSeveralRuns } from "./diagnostics-hosts.ts";
+import {
+  readHosts,
+  runRequestOf,
+  rowsInSeveralRuns,
+} from "./diagnostics-hosts.ts";
 import {
   detachDropped,
   droppedAt,
@@ -135,7 +139,8 @@ const aggregateOutcome = (values: (string | undefined)[]) => {
 
 /** A lower bound when a capture with the latest start has no end. */
 const captureSpanOf = (
-  captures: readonly StoredCapture[]
+  captures: readonly StoredCapture[],
+  requestMs: number | undefined
 ): RunFacts["captureSpan"] => {
   const ends = captures.flatMap(({ result }) => result?.end ?? []);
   const [first] = captures;
@@ -145,7 +150,7 @@ const captureSpanOf = (
     return undefined;
   }
 
-  const { start } = first;
+  const start = requestMs ?? first.start;
   const end = Math.max(...ends);
 
   const open = captures.some(
@@ -504,11 +509,18 @@ const readRun = (
   const followUps = followUpsOf(fold);
   const createdMs = Date.parse(hostContext.manifest.createdAt);
 
+  const request = runRequestOf(session, captures, {
+    host: hostContext.host,
+    deps: hostContext.deps,
+    sessionId: hostContext.manifest.sessionId,
+    createdMs,
+  });
+
   const stages = Number.isFinite(createdMs)
-    ? stageMilestones(fold, captures, createdMs, followUps)
+    ? stageMilestones(fold, captures, request?.atMs ?? createdMs, followUps)
     : [];
 
-  const captureSpan = captureSpanOf(captures);
+  const captureSpan = captureSpanOf(captures, request?.atMs);
 
   const renders = stored.filter(isRender);
 
@@ -517,6 +529,7 @@ const readRun = (
     host: hostContext.host,
     deps: hostContext.deps,
     startMs: createdMs,
+    request,
     stages,
     followUps,
     launches: {

@@ -1301,3 +1301,247 @@ test("claude dates the answer to its question tool, which is no user turn", () =
   assert.deepEqual(read.userMessageTimes, [3000]);
   assert.equal(read.userTurns, 0);
 });
+
+// SECTION: compaction calls
+
+const compactRequest = (
+  uuid: string,
+  at: number,
+  covered: string,
+  model = "claude-haiku-5-5"
+) => ({
+  uuid,
+  timestamp: new Date(at).toISOString(),
+  type: "attachment",
+  attachment: {
+    type: "model_call",
+    source: "compact",
+    sent: {
+      model,
+      output_config: { effort: "low" },
+      from: { runs: [{ first: covered, last: "in-no-transcript", count: 2 }] },
+    },
+  },
+});
+
+const compactPrompt = (uuid: string, parentUuid: string) => ({
+  uuid,
+  parentUuid,
+  type: "user",
+  isMeta: true,
+});
+
+const compactReply = (parentUuid: string, at: number, usage?: CallUsage) => ({
+  uuid: `${parentUuid}-reply`,
+  parentUuid,
+  timestamp: new Date(at).toISOString(),
+  type: "attachment",
+  attachment: {
+    type: "model_call",
+    source: "compact",
+    came: { isAborted: usage === undefined, ...(usage && { usage }) },
+  },
+});
+
+const boundary = (at: number) => ({
+  type: "system",
+  subtype: "compact_boundary",
+  timestamp: new Date(at).toISOString(),
+});
+
+const covered = (uuid: string, at: number) => ({
+  ...callMessage(uuid, at, callUsage(10, 2, 3, 15), undefined, 1),
+  uuid,
+});
+
+const HOST_FILE = "/home/.claude/projects/p/host.jsonl";
+const AGENT_FILE = "/home/.claude/projects/p/host/subagents/agent-1.jsonl";
+
+const RECORD_FILE =
+  "/home/.claude/projects/p/host/subagents/model-calls/calls.jsonl.record";
+
+test("claude adds one cost-only row per recorded compaction call to the agent whose messages it covered", () => {
+  const read = readStore(
+    "claude",
+    { ...query, startMs: 1000 },
+    usageFs({
+      [HOST_FILE]: lines(covered("h1", 2000), boundary(3500)),
+      [AGENT_FILE]: lines(covered("s1", 2100), boundary(3600)),
+      [RECORD_FILE]: lines(
+        compactRequest("sub", 3000, "s1", "claude-opus-5-5"),
+        compactRequest("main", 3010, "h1"),
+        compactPrompt("sub-prompt", "sub"),
+        compactPrompt("main-prompt", "main"),
+        compactReply("main-prompt", 3100, callUsage(1, 2, 3, 4, [4, 0])),
+        compactReply("sub-prompt", 3200, callUsage(5, 6, 7, 8, [0, 8])),
+        compactRequest("unowned", 4000, "gone"),
+        compactReply("unowned", 4100, callUsage(9, 1, 0, 0)),
+        compactRequest("late", 11_000, "h1"),
+        compactReply("late", 11_100, callUsage(100, 1, 0, 0)),
+        {
+          uuid: "other",
+          attachment: { type: "model_call", source: "title", sent: {} },
+        }
+      ),
+    })
+  );
+
+  assert.deepEqual(
+    read.rows
+      .filter((r) => r.skip === "other-context")
+      .map((r) => [
+        r.responseActor,
+        r.role,
+        r.depth,
+        r.model,
+        r.effort,
+        r.atMs,
+        r.input,
+        r.output,
+        r.cacheRead,
+        r.cacheWrite,
+        r.turns,
+        r.toolCalls,
+      ]),
+    [
+      ["host", "host", 0, "claude-haiku-5-5", "low", 3100, 1, 2, 3, 4],
+      ["host", "host", 0, "claude-haiku-5-5", "low", 4100, 9, 1, 0, 0],
+      ["1", "subagent", 1, "claude-opus-5-5", "low", 3200, 5, 6, 7, 8],
+    ].map((row) => [...row, undefined, undefined])
+  );
+  assert.deepEqual(read.notes, {});
+});
+
+test("claude counts each compaction without usage in the window once at its owner", () => {
+  const read = readStore(
+    "claude",
+    { ...query, startMs: 2000 },
+    usageFs({
+      // Before the window: no note, and it ends the search range of the next marker.
+      [HOST_FILE]: lines(
+        covered("h1", 2000),
+        boundary(1000),
+        boundary(3000),
+        boundary(4000),
+        boundary(5000)
+      ),
+      [AGENT_FILE]: lines(covered("s1", 2100), boundary(2500)),
+      [RECORD_FILE]: lines(
+        compactRequest("measured", 2800, "h1"),
+        compactReply("measured", 2900, callUsage(1, 1, 0, 0)),
+        compactRequest("aborted", 4400, "h1"),
+        compactReply("aborted", 4500),
+        compactRequest("unanswered", 6000, "h1")
+      ),
+    })
+  );
+
+  // Host: the marker at 4000 has no call, and the aborted and the unanswered call have no usage.
+  assert.deepEqual(read.notes, {
+    host: { "unmeasured compactions": 3 },
+    subagent: { "unmeasured compactions": 1 },
+  });
+});
+
+test("claude turns a call record of an unknown shape into a stated gap", () => {
+  const request = compactRequest("c", 2500, "h1");
+  const reply = compactReply("c", 2600, callUsage(1, 1, 0, 0));
+
+  const shapes = {
+    "no JSON": "{",
+    "another source": lines(
+      { ...request, attachment: { ...request.attachment, source: "new" } },
+      { ...reply, attachment: { ...reply.attachment, source: "new" } }
+    ),
+    "a request that is no object": lines(
+      { ...request, attachment: { ...request.attachment, sent: "text" } },
+      reply
+    ),
+    "usage that is no object": lines(request, {
+      ...reply,
+      attachment: { ...reply.attachment, came: { usage: "text" } },
+    }),
+  };
+
+  for (const [shape, record] of Object.entries(shapes)) {
+    const read = readStore(
+      "claude",
+      query,
+      usageFs({
+        [HOST_FILE]: lines(covered("h1", 2000), boundary(3000)),
+        [RECORD_FILE]: record,
+      })
+    );
+
+    assert.deepEqual(
+      [read.rows.length, read.notes],
+      [1, { host: { "unmeasured compactions": 1 } }],
+      shape
+    );
+  }
+});
+
+const userPrompt = (at: number) => ({
+  type: "user",
+  timestamp: new Date(at).toISOString(),
+  message: { content: "go" },
+});
+
+const factsOf = (files: Record<string, string>) =>
+  readHostUsage(
+    "claude",
+    {
+      ...query,
+      env: (name) =>
+        name === "CLAUDE_CODE_SESSION_ID" ? query.sessionId : undefined,
+    },
+    usageFs(files)
+  );
+
+test("claude compaction records change no turn, tool, rebuild, context or user figure of the agent", () => {
+  const transcript = lines(
+    userPrompt(1000),
+    covered("h1", 2000),
+    boundary(3000),
+    userPrompt(3500),
+    { ...callMessage("h2", 4000, callUsage(10, 2, 0, 30)), uuid: "h2" }
+  );
+
+  const without = factsOf({ [HOST_FILE]: transcript });
+
+  const withRecords = factsOf({
+    [HOST_FILE]: transcript,
+    [RECORD_FILE]: lines(
+      compactRequest("c", 2500, "h1"),
+      compactReply("c", 2600, callUsage(50, 5, 0, 40))
+    ),
+  });
+
+  const measured = ({
+    rows,
+    responses,
+    userTurns,
+    userTurnsByStage,
+    contextSources,
+  }: typeof without) => ({
+    // Compaction calls can add rows of their own, so the rows compare as totals.
+    rows: (["turns", "toolCalls", "toolTurns"] as const).map((key) =>
+      rows.reduce((n, r) => n + (r[key] ?? Number.NaN), 0)
+    ),
+    rebuilds: rows.reduce((n, r) => n + (r.rebuilds?.count ?? Number.NaN), 0),
+    responses: responses?.map((r) => [r.coverage, r.observed, r.toolCalls]),
+    userTurns,
+    userTurnsByStage,
+    context: contextSources && {
+      ...contextSources,
+      rows: contextSources.rows.map((r) => [r.tokens, r.rereadTokens]),
+    },
+  });
+
+  assert.equal(withRecords.userTurns, 2);
+  assert.deepEqual(measured(withRecords), measured(without));
+  assert.equal(
+    withRecords.rows.reduce((n, r) => n + r.input, 0),
+    without.rows.reduce((n, r) => n + r.input, 0) + 50
+  );
+});

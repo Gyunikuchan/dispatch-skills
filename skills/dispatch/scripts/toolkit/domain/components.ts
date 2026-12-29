@@ -14,7 +14,7 @@ export const COMPONENTS: ReadonlySet<string> = new Set([
   ...files("references/verbs", ["design","implement-finish","implement","plan","review","verify"], ".md"),
   "scripts/dispatch.ts",
   ...files("scripts/lib", ["canonical-markdown","config-types","config","cost","escape-regexp","failure-class","fs-ext","hash","integrity","json","level","lock-file","median","node-fs-ext","platform-registry","platform","pricing","quota-store","session-db","session-id","session-paths","session","sqlite","tool-error"], ".ts"),
-  ...files("scripts/lib/usage", ["adapters","agy","bands","claude","codex","copilot","counters","delegate","folds","launch-usage","node-usage-fs","opencode-db","opencode","read","store"], ".ts"),
+  ...files("scripts/lib/usage", ["adapters","agy","bands","claude-compactions","claude","codex","copilot","counters","delegate","folds","launch-usage","node-usage-fs","opencode-db","opencode","read","store"], ".ts"),
   "scripts/package.json",
   ...files("scripts/platforms", ["agy","claude","codex","copilot","discovery","flags","index","launch-prompt","measure","next-launch","node-process","opencode-runtime","opencode","os-path","owned-process","probe","process-policy","response","runner","sensitive-paths","types"], ".ts"),
   ...files("scripts/policy", ["cascade","quota","roster"], ".ts"),
