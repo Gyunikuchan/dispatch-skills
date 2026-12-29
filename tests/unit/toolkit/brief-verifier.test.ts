@@ -1019,6 +1019,7 @@ test("fresh cycle 1 verifier briefs omit continuation-only prose, while continua
     /Answer a batch of rejected issues once/u,
     /a re-graded claim keeps its ID/u,
     /`limits` replaces the earlier list/u,
+    /concerns that no earlier claims file raised/u,
   ];
 
   const fresh = sessionFixture({ memory: true });
