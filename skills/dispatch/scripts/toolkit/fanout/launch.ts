@@ -193,7 +193,7 @@ const nativePendingNote = (count: number, wave: FanoutState["wave"]) => {
     "`ok: false` with exit code 4 is the expected result of this step";
 
   if (wave === "pending") {
-    return `${count} ${noun}; launch them now, then rerun this call to start the CLI wave; ${replyHint}; ${exitHint}`;
+    return `${count} ${noun}; launch them now, then rerun this call immediately in the background, while they still run, to start the CLI wave in parallel; if your launches block until the agent ends, start that rerun first; ${replyHint}; ${exitHint}`;
   }
 
   return `${count} ${noun}; wait for every retained handle to finish or be reported, launch any slot without a handle, then rerun to consume; ${replyHint}; ${exitHint}`;

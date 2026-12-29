@@ -355,12 +355,18 @@ test("delegate run follows native-first launch wave consume order with a cli slo
   assert.equal(launched.output.reason, "native-pending");
   assert.equal(launched.value.cliWave, "pending");
   assert.match(launched.value.note ?? "", /exit code 4 is the expected/u);
+  assert.match(
+    launched.value.note ?? "",
+    /immediately in the background, while they still run/u
+  );
+  assert.match(launched.value.note ?? "", /start that rerun first/u);
   assert.equal(launched.value.native?.length, 1);
   assert.equal(f.launches.length, 0);
   const waved = await f.call(...pins);
   assert.equal(waved.output.reason, "native-pending");
   assert.equal(waved.value.cliWave, "done");
   assert.match(waved.value.note ?? "", /exit code 4 is the expected/u);
+  assert.match(waved.value.note ?? "", /wait for every retained handle/u);
   assert.ok(f.launches.some((launch) => launch.platform === "agy"));
 
   const wavedReplyPath = waved.value.native?.[0]?.replyPath;
