@@ -23,7 +23,7 @@ Text summary: Today's behaviour changes to the intended outcome.
 
 ## Intent & Problem
 
-_The problem, who has it, and the intended outcome._
+_The problem, who has it, the intended outcome and, after a critique, the strongest case against the work and why it does not win._
 
 ## Background
 

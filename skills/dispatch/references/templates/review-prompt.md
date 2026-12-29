@@ -75,7 +75,7 @@ On re-review, `### Settled in earlier rounds` lists the earlier rulings. <Closed
 ## Closed decisions template
 
 ```markdown
-Listed user decisions are closed; re-raise one only with evidence that was not available when the user decided.
+Listed user decisions are closed; re-raise one only with evidence that was not weighed when the user decided.
 ```
 
 ## Request rules template

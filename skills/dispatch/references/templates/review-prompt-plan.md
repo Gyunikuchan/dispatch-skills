@@ -10,7 +10,7 @@ Kind block for `review-prompt.md`.
 
 ## opener
 
-Review this unimplemented plan rigorously and in proportion: verify its premise and that it delivers the user's intent or design increment through concrete files and symbols, error behavior, prerequisite evidence and exact checks. Over-specification and speculative guards are defects.
+Review this unimplemented plan rigorously and in proportion: verify that it is needed and delivers the user's intent or design increment through concrete files and symbols, error behavior, prerequisite evidence and exact checks. Over-specification and speculative guards are defects.
 
 ## context
 
@@ -25,7 +25,7 @@ Review this unimplemented plan rigorously and in proportion: verify its premise 
 
 ## inspection
 
-Read the authoritative plan, its named files and the tests needed to verify a claim. Check task constraints (with rationale for non-obvious prerequisites), nested file ownership and the plan's checks, and judge the plan against its Plan standard. Report a missing decision that prevents safe implementation, and a routine writer choice only with a concrete consequence (failed criterion, broken invariant or ownership conflict).
+Read the plan, its named files and tests needed to verify a claim. Report needless work (`intent`): source evidence unweighed in the spec shows existing code or rules covering it, or no real need. Check task constraints (with rationale for non-obvious prerequisites), nested file ownership and the plan's checks, and judge the plan against its Plan standard. Report a missing decision that prevents safe implementation, and a routine writer choice only with a concrete consequence (failed criterion, broken invariant or ownership conflict).
 
 ## severity
 

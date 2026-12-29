@@ -487,7 +487,7 @@ const DECISION_ROW =
 
 // confirmationPrompt and the re-review prompt read this sentence from review-prompt.md.
 const CLOSED =
-  "Listed user decisions are closed; re-raise one only with evidence that was not available when the user decided.";
+  "Listed user decisions are closed; re-raise one only with evidence that was not weighed when the user decided.";
 
 const READ_ONLY =
   // The full, confirmation and delegate prompts each hold this exact sentence once.

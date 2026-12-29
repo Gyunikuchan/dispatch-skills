@@ -19,11 +19,11 @@ A rejection rests on evidence or on a greater cost, never on convenience:
 
 - A standing artifact defect (such as unclear code or a missing test) harms every future reader or change without any runtime event. Never reject one as unlikely or merely because its fix adds code; name a cost that exceeds that harm.
 - Never reject on cost a `standards` finding, or one whose fix deletes or narrows code, states, or text.
-- Never reject a real intent, correctness, or simplicity-floor defect as bloat. Attacker-controlled input at a trust boundary is reachable, so missing validation there, or a shortcut that removes it, is a defect.
+- Never reject a real intent, correctness, or simplicity-floor defect as bloat. Missing or removed trust-boundary validation of attacker-controlled input is such a defect.
 - Never accept a finding solely to avoid rejection confirmation.
 - Reject a maintainability or performance finding against a writer-reported `Shortcut:` once you verify its limit and cite the report, unless expected load crosses that limit.
 
-A settled DEC may answer an intent claim without the user; cite it in `rationale`, as you cite a prior ruling to reject a repeated claim that brings no new evidence. A ruling that reverses an earlier accepted ruling or an approved plan criterion cites the governing spec or plan that resolves the conflict. Escalate [user-gate](decision-frame.md#user-gate-boundaries) cases to the user and record changed intent through the [revision protocol](spec-stage.md#revision-protocol). Remove behavior named by an accepted unrequested-behavior `intent` finding, because keeping it changes intent.
+A settled DEC may answer an intent claim without the user; cite it in `rationale`, as you cite a prior ruling against a repeated claim with no new evidence. A ruling that reverses an accepted ruling or an approved plan criterion cites the governing spec or plan that resolves the conflict. Escalate to the user [user-gate](decision-frame.md#user-gate-boundaries) cases and verified, unweighed evidence that a REQ or DEC is needless, and record changed intent through the [revision protocol](spec-stage.md#revision-protocol). Remove behavior named by an accepted unrequested-behavior `intent` finding, because keeping it changes intent.
 
 For malformed, empty, truncated, or refused platform reports, follow [platform fallback](platforms.md#shared-platform-controls).
 

@@ -25,6 +25,7 @@ Confirm the spec?
 - Assumed intent: <assumptions>
 - Core REQs: <requirements>
 - Settled DECs: <decisions>
+- Strongest case against <after a critique only>: <evidence that the work is not needed, and why it does not win>
 - Unresolved material questions: <questions or none>
 - Recommendation: <`plan` or `design`, with rationale>
 - Consequences: <trade-offs and effect of alternatives>
