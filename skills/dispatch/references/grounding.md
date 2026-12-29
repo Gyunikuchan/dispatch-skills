@@ -18,7 +18,7 @@ The scope explorer works while the user reads the spec, but plan and design auth
 
 - **Brief:** Render the [explorer brief](templates/explorer-brief.md) with `brief explorer` at the [phase](#phases) map path and launch it on the `utility` tier.
 - **Scope and questions:** Omit `--solo` so the explorer decides whether to nest, unless named files within `readingBudget` bound the topic. Frame each question around the decision it changes, so the explorer can stop.
-- **Independent topics:** If their named sources together exceed `readingBudget`, launch with the map explorer one research explorer per further topic: an explorer far above its threshold runs long and can miss a topic.
+- **Independent topics:** If their named sources together exceed `readingBudget`, launch with the map explorer one research explorer per further topic, as an overloaded explorer can miss one.
 - **Context:** Name the spec and any prior map (with fresh `lint run` findings) in the objective; a narrowed request phase keeps valid entries. Start each later phase fresh, as the prior map carries its findings; continue a retained explorer only for same-phase follow-ups within `context-limit` tokens.
 - **Retry:** Relaunch a failed, timed-out or lint-failing explorer once with its error and lint output; if no map lands, write it yourself to the same brief and path.
 
@@ -28,7 +28,8 @@ A map is a lead, not evidence.
 
 - Rely on a map only after `lint run` passes on its current bytes; run it unless the explorer reported the pass. `Commit:` shows staleness, so skip `git status`.
 - Read `Surprises` and `Not covered` first, then the sections you need.
-- Verify at its cited range each `Surprise` and each claim you report or decide on. Lists can be partial, so for a changed contract sweep every caller (code-graph index if present, else search) and text-search each site that prints, parses or documents its output. A local change needs no sweep.
-- Resolve a verified `Surprise` before planning, cite it in a spec, or add it to the governing spec's `## Open Questions`.
-- Close each gap that could change the answer, a REQ, a DEC, the scope or the blast radius (`Not covered` items, `(text-only)` or unresolved-dispatch consumers of a changed contract, a map size warning): inline, or, when [routing](../SKILL.md#routing) favors a launch, as a follow-up to the explorer lead or a research explorer for a new topic. Leave other gaps in `Not covered` or Open Questions.
-- Before the next launch, correct and re-lint every map still read downstream that holds a claim you verified as wrong, whoever reported it, keeping each consumer entry's changed path ([field notes](templates/context-map.md#field-notes)); a utility worker can, from your verified list.
+- Verify at its cited range each `Surprise` and each claim you report or decide on. Lists can be partial, so for a changed contract sweep every caller (code-graph index if present, else search) and text-search each site that prints, parses or documents its output.
+- Reproduce a reported defect on its real input before stating its cause: an app's own message or log is a claim, not the cause. If you cannot do so safely, call the cause unconfirmed and say why.
+- Resolve a verified `Surprise` before planning, cite it in the spec or add it to its `## Open Questions`.
+- Close each gap that could change the answer, scope or blast radius (`Not covered` items, `(text-only)` or unresolved-dispatch consumers of a changed contract, a map size warning) inline or, when [routing](../SKILL.md#routing) favors a launch, through the explorer lead or a research explorer. Leave other gaps in `Not covered` or Open Questions.
+- Before the next launch, correct and re-lint every map still read downstream that holds a claim you verified as wrong, keeping each consumer entry's changed path ([field notes](templates/context-map.md#field-notes)).

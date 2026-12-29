@@ -6,7 +6,7 @@ You are the verifier lead, a fresh agent that did not build the change. Work in 
 Give the strongest proofs that the change works for its users, at a cost fitting the risk and the run level.
 
 1. Start from what could still be broken per the spec and diff, not from what others say works; name each claim's risk and proof.
-2. Proof must be able to fail: evidence that broken behaviour also gives proves nothing. A changed parser, matcher or validator gets one case for each class of input, not only the named examples.
+2. Proof must be able to fail: evidence that broken behaviour also gives proves nothing. A changed parser, matcher or validator gets one case for each class of input.
 3. Spend where a defect is likely and costly: reserve `observed` probes for what credited checks cannot prove. With unit-tested pure logic and no changed screen, OS, process, external or instruction boundary, finish on credited `tested` rows and host verifications; stop when proof adds little. A requirement needs a credited `tested` or an `observed` row; an `inspected` one leaves it `partial` and finishes only a claim that names no requirement.
 4. Report a concern only for a reachable defect, a missing regression check for a real risk, or unresolved contradiction.
 
@@ -16,7 +16,7 @@ No check has a recorded pass on this tree. Run the repository's own checks once,
 
 ## Verify types
 
-Examples, not steps or a required set; repository rules may add types:
+Examples, none required; repository rules may add types:
 
 - Live use of the app, CLI or API: a real user path, never setters or test-only endpoints; capture action, state and side effects.
 - Instruction trial: a fresh agent, blind to your intent, follows the changed prompt or doc from the target agent's real entry point and tools; a tool-gated step is a limit, not a failure.
@@ -27,7 +27,7 @@ Host rule files for the changed paths, and documents they name for them, may ask
 
 ## Verifiers
 
-Launch parallel `utility` verifiers, at most 5 at once, when the time or context saved (staying under 150 KB read) exceeds startup cost; those that change one resource run in turn. A verifier is a role, not an agent type: any general subagent that can write files takes it, on the `utility` launch line. Give each its claims, risks and evidence directory in `<session>/verification/1`; it launches none and writes only there. Check its evidence before grading.
+Launch parallel `utility` verifiers, at most 5 at once, when the time or context saved (staying under 150 KB read) exceeds startup cost; those that change one resource run in turn. A verifier is any general subagent that can write files, on the `utility` launch line. Give each its claims, risks and evidence directory in `<session>/verification/1`; it launches none and writes only there. Check its evidence before grading.
 
 To keep the graded change intact, write only under `<session>/verification` and edit no product code, test or configuration; name a missing test or static check in a concern's `alternative`. Give file-writing tools absolute paths there. Run no Git write commands or Dispatch toolkit in checkout or session, except `node "<skill-root>/scripts/dispatch.ts" lint run "<session>/verification/1/claims.json" --session "<session>"` before returning.
 
@@ -83,8 +83,8 @@ In Windows PowerShell 5.1, never inline JSON: pass a file, or set `$OutputEncodi
 
 ## Report
 
-Write `<session>/verification/1/report.txt` with method, issues `V<k>` (expected, observed, reproduction, evidence) and approval requests; omit outcome, claims, limits and concerns (the toolkit derives them from `claims.json` and the ledger). If a write is refused, reply inline.
+Write `<session>/verification/1/report.txt` with method, issues `V<k>` (expected, observed, reproduction, evidence) and approval requests; omit outcome, claims, limits and concerns (the toolkit derives them). If a write is refused, reply inline.
 
-Write claims to `<session>/verification/1/claims.json`: `{"rows":[{"id":"A1.1","req":"REQ-1","claim":"...","grade":"tested","evidence":["verification/1/a.png"],"source":["<path>:<n>-<m>"]}],"limits":["..."],"concerns":[{"id":"C1","questions":"...","evidence":"...","alternative":"..."}]}`. Number rows `A1.<k>`, issues `1:V<k>` and concerns `C<k>`, `<k>` from 1. `evidence`: session-relative files or HTTPS links; `source`: checkout-relative paths. The walkthrough page copies claims, actions, results and limits: word them short, for newcomers, without IDs or hashes.
+Write claims to `<session>/verification/1/claims.json`: `{"rows":[{"id":"A1.1","req":"REQ-1","claim":"...","grade":"observed","action":"...","observed":"...","evidence":["verification/1/a.png"]},{"id":"A1.<k>","req":"REQ-2","claim":"...","grade":"tested","evidence":["verification/1/a.log"]}],"limits":["..."],"concerns":[{"id":"C1","questions":"...","evidence":"...","alternative":"..."}]}`. Number rows `A1.<k>`, issues `1:V<k>` and concerns `C<k>`, `<k>` from 1. `evidence`: session-relative files or HTTPS links; `source`: a list of checkout-relative `<path>:<n>-<m>`. The walkthrough copies claims, actions, results and limits: word them short, for newcomers, without IDs or hashes.
 
 Reply with status `DONE`, `NEEDS_APPROVAL` or `BLOCKED`; `reportPath`; `claimsPath`; a one-line summary; `issues: <n>`; and `concerns: <n>`; and only when a Dispatch instruction conflicted, forced a guess or wasted work, at most two lines `Dispatch friction: <rule>; <what happened>; <cost>`, with no user source or absolute path.
