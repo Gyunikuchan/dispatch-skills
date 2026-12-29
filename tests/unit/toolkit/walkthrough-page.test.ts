@@ -6,6 +6,10 @@ import {
   renderHtml,
   visibleText,
 } from "../../../skills/dispatch/scripts/toolkit/domain/html.ts";
+import type {
+  HtmlElement,
+  HtmlNode,
+} from "../../../skills/dispatch/scripts/toolkit/domain/html.ts";
 import type { DeliveredFile } from "../../../skills/dispatch/scripts/toolkit/domain/patch.ts";
 import type { Story } from "../../../skills/dispatch/scripts/toolkit/domain/story.ts";
 import type { ClaimRow } from "../../../skills/dispatch/scripts/toolkit/domain/types.ts";
@@ -1184,4 +1188,101 @@ test("several plan tasks group the files in closed folds with their counts, and 
     'id="f-1"',
     "Other changes",
   ]);
+});
+
+const elementsOf = (node: HtmlNode): HtmlElement[] =>
+  typeof node === "string" ? [] : [node, ...node.children.flatMap(elementsOf)];
+
+/** What a child of a collapsible is: its text, its summary, or its `nest` body. */
+const slotOf = (child: HtmlNode) => {
+  if (typeof child === "string") {
+    return "text";
+  }
+
+  return child.tag === "div" ? child.attributes["class"] : child.tag;
+};
+
+test("every collapsible except a file or an idea holds its opened body in one nest element", () => {
+  const run = {
+    ...EMPTY_RUN,
+    collection: { ...EMPTY_RUN.collection, completed: 1 },
+    hostUsages: [
+      {
+        platform: "claude",
+        subagentCount: 1,
+        rows: [
+          {
+            stage: "plan" as const,
+            role: "host" as const,
+            model: "alpha",
+            effort: null,
+            input: 1,
+            output: 1,
+          },
+          {
+            stage: "implementation" as const,
+            role: "subagent" as const,
+            model: "beta",
+            effort: null,
+            input: 2,
+            output: 2,
+            dispatchRole: "writer" as const,
+          },
+        ],
+      },
+    ],
+  };
+
+  const tree = walkthroughPage(
+    view({
+      taskGroups: [{ title: "Add totals", files: ["src/a.ts"] }],
+      story: story({
+        why: {
+          text: "Users could not ask twice.",
+          detail: { label: "More on why", text: "The cap came from a loop." },
+        },
+        ideas: [
+          idea("One"),
+          idea("Two"),
+          idea("Three"),
+          {
+            ...idea("Four"),
+            detail: { label: "More on four", text: "Extra." },
+          },
+        ],
+      }),
+    }),
+    measuredSections({ pricer: undefined, runs: [run] }).sections
+  );
+
+  const details = elementsOf(tree).filter((node) => node.tag === "details");
+  const kinds = new Set<string>();
+
+  for (const node of details) {
+    const kind = String(node.attributes["class"]);
+
+    kinds.add(kind);
+
+    if (kind === "file" || kind === "idea") {
+      continue;
+    }
+
+    assert.deepEqual(node.children.map(slotOf), ["summary", "nest"], kind);
+  }
+
+  assert.deepEqual(
+    [...kinds].toSorted(),
+    ["code", "detail", "file", "fold", "idea", "more"],
+    "every kind of collapsible is on the page"
+  );
+  assert.ok(
+    details.some(
+      (group) =>
+        group.attributes["class"] === "fold" &&
+        elementsOf(group).some(
+          (inner) => inner !== group && inner.attributes["class"] === "fold"
+        )
+    ),
+    "a task group sits inside a section"
+  );
 });

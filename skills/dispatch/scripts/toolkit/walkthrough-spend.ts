@@ -21,6 +21,7 @@ import { isUnattributed, namedStage } from "./domain/stages.ts";
 import {
   UNMEASURED,
   bar,
+  collapsible,
   costText,
   countText,
   figure,
@@ -559,10 +560,9 @@ const agentFold = (data: ReportData) => {
   const max = Math.max(0, ...listed.map(({ cost }) => midOrNone(cost) ?? 0));
 
   return [
-    el(
-      "details",
+    collapsible(
       { class: "more" },
-      el("summary", {}, "Costliest agents"),
+      ["Costliest agents"],
       kindLine(data),
       el(
         "ul",

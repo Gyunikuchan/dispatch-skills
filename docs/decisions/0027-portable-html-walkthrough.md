@@ -2,7 +2,7 @@
 
 - **Status**: Accepted
 - **Date**: 2026-12-25
-- **Updated**: 2026-12-27
+- **Updated**: 2026-12-29
 - **Audience**: Maintainers
 
 ## Context
@@ -23,6 +23,7 @@ A walkthrough must let a reader with no context understand a change and decide w
 - **HTML and CSS only.** The section's filter and fold need no script. Rejected: a script for zoom and free filters, which weakens the protection of a file that is passed on and shows source code.
 - **Layout: cost against time.** Totals, a one-line takeaway, a filter by who spent it, the stages ranked by cost with time opposite, then a fold with the costliest agents, so a stage that costs much for its time is visible. Rejected: a timeline of the run (it shows when each stage ran and waited, but does not rank them) and a cost map by area (small stages get cramped labels).
 - **One cold read** on medium and high risk. After a long run the host cannot judge what a newcomer misses. The read costs about 70,000 utility-tier tokens, mostly startup, so low risk has none and there is no second pass. The read leaves out `Cost and time` and `Reviews`, because the agent would spend tokens on figures that no story can change.
+- **Opened content is indented beside a guide line.** A reader must tell a child from its parent and from its parent's siblings, and the line keeps that position in view beside a long diff. Files and later ideas keep their own box instead. Rejected: a card for each section (a different rule for each level, and only thin borders show the position inside a long diff); a triangle on file rows (the user finds the page cleaner without it).
 - **Diffs in the file**, folded and size-limited, so a reader can check a claim without the repository. Anyone who receives the file receives that source code.
 - **A change after delivery reopens the session.** It takes the late-fix path (checks, a light review and a proof decision) and lands as its own commit, because the page earns trust from its proof labels, so new code needs the same proof as the rest. The cost is a full check run and a light review even for one line. It gets no second cold read.
 - **The page is rewritten, with a list of updates.** The same file explains the work as it now stands, so a new reader gets one story, and "Updated since the first version" shows a returning reader what is new. Diffs cover only files that this work touched and mark those that other commits also changed.

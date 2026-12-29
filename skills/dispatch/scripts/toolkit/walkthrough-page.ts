@@ -27,6 +27,7 @@ import type { ClaimRow, CriterionStatus } from "./domain/types.ts";
 import type { LateFixScope } from "./late-fix-paths.ts";
 import type { ProofView } from "./proof-view.ts";
 import { VERIFICATION_DIR } from "./verification-layout.ts";
+import { collapsible } from "./walkthrough-parts.ts";
 import { WALKTHROUGH_CSS } from "./walkthrough-style.ts";
 
 export const FILE_DIFF_BYTES = 65_536;
@@ -287,21 +288,14 @@ const list = (items: readonly HtmlNode[], attributes = {}) =>
   el("ul", attributes, ...items.map((item) => el("li", {}, item)));
 
 const fold = (summary: string, ...children: HtmlNode[]) =>
-  el("details", { class: "fold" }, el("summary", {}, summary), ...children);
+  collapsible({ class: "fold" }, [summary], ...children);
 
 const countedFold = (summary: string, items: readonly HtmlNode[]) =>
   items.length > 0 ? [fold(summary, list(items))] : [];
 
 const detailFold = (detail: { label: string; text: string } | undefined) =>
   detail
-    ? [
-        el(
-          "details",
-          { class: "detail" },
-          el("summary", {}, detail.label),
-          p(detail.text)
-        ),
-      ]
+    ? [collapsible({ class: "detail" }, [detail.label], p(detail.text))]
     : [];
 
 const shortCommit = (commit: string) => commit.slice(0, 12);
@@ -567,7 +561,7 @@ const excerpt = (
   ];
 
   return rows
-    ? el("details", { class: "code" }, el("summary", {}, caption), ...content)
+    ? collapsible({ class: "code" }, [caption], ...content)
     : el("figure", {}, el("figcaption", {}, caption), ...content);
 };
 
@@ -715,19 +709,16 @@ const changedFiles = (view: WalkthroughView) => {
 
     return files.length > 0
       ? [
-          el(
-            "details",
+          collapsible(
             { class: "fold" },
-            el(
-              "summary",
-              {},
+            [
               ...groupHeading(title, files),
               " ",
               ...lineCounts({
                 added: lineTotal(files, "added"),
                 removed: lineTotal(files, "removed"),
-              })
-            ),
+              }),
+            ],
             ...readingOrder(files, cited, view.scope)
               .flatMap((group) => group.files)
               .map(entry)
@@ -750,14 +741,9 @@ const changedFiles = (view: WalkthroughView) => {
 
   return {
     anchors,
-    node: el(
-      "details",
+    node: collapsible(
       { class: "fold", open: true },
-      el(
-        "summary",
-        {},
-        `All ${plural(count, "changed file")}, in reading order`
-      ),
+      [`All ${plural(count, "changed file")}, in reading order`],
       ...groups
     ),
   };

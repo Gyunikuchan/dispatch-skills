@@ -1,4 +1,4 @@
-// The parts that every measured section of the walkthrough page shares.
+// The parts that the sections of the walkthrough page share, and the collapsible that its folds are built from.
 import { el } from "./domain/html.ts";
 import type { HtmlNode } from "./domain/html.ts";
 import { costValueText } from "./domain/report-values.ts";
@@ -62,6 +62,19 @@ export const figure = (
       ...gapMark(incomplete),
       ...(note === "" ? [] : [el("small", {}, note)])
     )
+  );
+
+/** The opened body sits in one `nest` element, which the style indents beside a guide line. */
+export const collapsible = (
+  attributes: Record<string, string | true>,
+  summary: readonly HtmlNode[],
+  ...body: HtmlNode[]
+) =>
+  el(
+    "details",
+    attributes,
+    el("summary", {}, ...summary),
+    el("div", { class: "nest" }, ...body)
   );
 
 /** The style of the parts hangs on the class `spend`; `css` adds to it. */

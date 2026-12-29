@@ -438,7 +438,7 @@ test("report deferral renders only the latest ceiling deferrals as follow-ups", 
 
   assert.match(
     pageOf(f),
-    /1 problem put off<\/summary><ul><li>defer: revisit next release<\/li><\/ul>/u
+    /1 problem put off<\/summary><div class="nest"><ul><li>defer: revisit next release<\/li><\/ul><\/div>/u
   );
 });
 
@@ -1335,7 +1335,7 @@ test("review fix status: completed re-review retains earlier fixes", async () =>
   assert.match(page, /Moderate, rejected: <\/b>First fault/u);
   assert.match(
     page,
-    /1 problem put off<\/summary><ul><li>Second fault<\/li><\/ul>/u
+    /1 problem put off<\/summary><div class="nest"><ul><li>Second fault<\/li><\/ul><\/div>/u
   );
   assert.match(page, /1 unreviewed fix/u);
   assert.match(
