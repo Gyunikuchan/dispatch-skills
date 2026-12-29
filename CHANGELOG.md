@@ -4,6 +4,19 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.9.6] - 2026-12-29
+
+Finish any open session on the version that started it. A session that already holds a review round now reads `review-corrupt`.
+
+- Fewer proposals to weigh: your agent looks for evidence against each change, drops its own ideas that do not hold up, and states the strongest objection to what you asked for. Before it names the cause of a defect that you report, it reproduces the defect or says that the cause is unconfirmed.
+- Vague requests get questions or two or three approaches first. Runs should need fewer turns and cost a little less, though this is not yet measured.
+- Cost reports are more complete and can read much higher for the same work: long sessions are no longer cut off, context compactions and your first request now count, and a conversation that only looked at a session no longer does.
+- **Breaking:** `diagnostics.json` and report results no longer hold fields that nothing read.
+- The diagnostics context table now names the calls that a script made, instead of showing them all as other tools.
+- The walkthrough page shows which collapsible parts belong to which.
+- A model that is out of capacity is skipped at once when its retry delay is too long, and each review round starts again at the first model on your list.
+- Fixes: a reused claim ID is refused before the verifier returns, a task whose change is already in place no longer gets stuck at landing, plan paths with a space or comma are read whole, and accepted follow-ups stay owed after a confirmation round.
+
 ## [0.9.5] - 2026-12-28
 
 Finish any open session on the version that started it.
