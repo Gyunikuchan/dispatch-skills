@@ -90,7 +90,7 @@ export const validateDesignTraceability = (
   if (!trace) {
     return [
       traceDefect(
-        "### Technical-Design Traceability under ## Agent Details is required for a design-bound plan."
+        "### Design Traceability under ## Agent Details is required for a design-bound plan."
       ),
     ];
   }
@@ -102,7 +102,7 @@ export const validateDesignTraceability = (
   );
 
   const defects = missing.map((field) =>
-    traceDefect(`### Technical-Design Traceability requires ${field}.`)
+    traceDefect(`### Design Traceability requires ${field}.`)
   );
 
   if (plan.parent?.path !== binding.path) {

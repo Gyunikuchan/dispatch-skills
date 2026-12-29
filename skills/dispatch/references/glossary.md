@@ -39,9 +39,8 @@ A row says what a term is, not the rules or fields it carries: those live in the
 | runtime verification | Proof from exercising delivered behaviour, planned and judged by the verifier lead. |  |
 | verify type | Kind of proof, such as live use or edge values; an example for the verifier lead, never a required step. |  |
 | host verification | Verification that the host's rule files ask for in prose. |  |
-| lane | One verifier's share of a verification cycle; it may cover several verify types. |  |
 | verifier lead | Utility-tier subagent that did not build the change; it plans the proof, judges the evidence and returns one report. |  |
-| verifier | Utility-tier subagent that a verifier lead launches for one lane. |  |
+| verifier | Utility-tier subagent that a verifier lead launches for a share of the claims. |  |
 | handoff | Delivered behavior, verification status, concerns and retained artifact paths. |  |
 
 The [toolkit contract](toolkit.md) owns operational shapes and arguments.

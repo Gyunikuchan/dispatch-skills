@@ -154,13 +154,12 @@ const recheckCommits = (
 const recheckTestFiles = async (
   ctx: HandlerContext,
   fold: Fold,
+  read: ReturnType<typeof boundPlan>,
   commits: readonly string[]
 ): Promise<{ files: string[]; limited: boolean }> => {
   if (commits.length === 0) {
     return { files: [], limited: false };
   }
-
-  const read = boundPlan(fold, ctx.manifest.repositoryRoot);
 
   if (read.state === "unbound") {
     return { files: [], limited: false };
@@ -290,10 +289,9 @@ const revisionOf = async (ctx: HandlerContext, cwd: string) => {
 const creditedChecks = async (
   ctx: HandlerContext,
   fold: Fold,
+  read: ReturnType<typeof boundPlan>,
   cwd: string
 ): Promise<{ credited: string[]; warnings: string[] }> => {
-  const read = boundPlan(fold, ctx.manifest.repositoryRoot);
-
   if (read.state === "unbound") {
     return { credited: [], warnings: [] };
   }
@@ -374,14 +372,15 @@ export const renderVerifierBrief = async (ctx: HandlerContext) => {
   const carried = assembled.table;
   const scope = verifiedReqScope(ctx.session, fold);
   const revision = await revisionOf(ctx, values.checkoutPath);
-  const credit = await creditedChecks(ctx, fold, values.checkoutPath);
+  const plan = boundPlan(fold, ctx.manifest.repositoryRoot);
+  const credit = await creditedChecks(ctx, fold, plan, values.checkoutPath);
   const covered = recheckCommits(fold, cycles, cycle);
 
   const included = openingFixes(fold).flatMap((fix) =>
     fix.included && covered.includes(fix.commit) ? [fix.commit] : []
   );
 
-  const recheck = await recheckTestFiles(ctx, fold, covered);
+  const recheck = await recheckTestFiles(ctx, fold, plan, covered);
   const run = nextRun(cycleDir);
   const dispatchRules = dispatchRulesFor(ctx, "verifier-lead", resolved);
 
@@ -403,6 +402,7 @@ export const renderVerifierBrief = async (ctx: HandlerContext) => {
       revision,
       scopeReqs: (scope.reqs ?? []).map((id) => `\`${id}\``).join(", "),
       credited: credit.credited.join("; "),
+      scenarios: plan.state === "ok" ? (plan.plan.scenarios ?? "") : "",
       carried: carried.rows
         .map(({ id, req, claim, grade }) => `- ${id} ${req} ${grade}: ${claim}`)
         .join("\n"),
@@ -433,6 +433,9 @@ export const renderVerifierBrief = async (ctx: HandlerContext) => {
       ? [`HEAD of ${values.checkoutPath} cannot be read; revision not named`]
       : []),
     ...credit.warnings,
+    ...(plan.state === "unreadable" || plan.state === "defects"
+      ? [`runtime scenarios missing: ${plan.reason}`]
+      : []),
     ...unrecorded.warnings,
     ...assembled.warnings,
     ...assembled.reused.map(

@@ -159,10 +159,7 @@ test("the plan template parses without a warning and each field reaches the pars
 
   // NOTE: a spec-pinned plan holds no design traceability; the command line replaces the `None:` option.
   source = source
-    .replace(
-      /\n### Technical-Design Traceability\n[\s\S]*?(?=\n\n<\/details>)/u,
-      ""
-    )
+    .replace(/\n### Design Traceability\n[\s\S]*?(?=\n\n<\/details>)/u, "")
     .replace("\n- None: <reason>", "")
     .replace("<one executable command>", "npm run lint")
     .replace(

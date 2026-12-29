@@ -429,7 +429,7 @@ test("template traceability binds Parent path, revision and increment", () => {
         },
         binding
       ).map((item) => item.message),
-      [`### Technical-Design Traceability requires ${entry}.`]
+      [`### Design Traceability requires ${entry}.`]
     );
   }
 });

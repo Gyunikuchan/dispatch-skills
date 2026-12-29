@@ -508,7 +508,7 @@ const parseSection = (
       lint(
         "unfolded-section",
         heading.line,
-        `Task ${id} omits its <details> Worker spec & file changes fold.`
+        `Task ${id} omits its <details> Writer spec & file changes fold.`
       )
     );
   }

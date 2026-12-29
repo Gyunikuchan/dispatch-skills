@@ -39,12 +39,12 @@ export const parseVerification = (
 ): Checks => {
   const empty: Checks = { checks: [], noneLine: null, seamsStated: false };
 
-  if (sectionsNamed(lines, PLAN_HEADINGS.verification).length > 1) {
+  if (sectionsNamed(lines, PLAN_HEADINGS.scenarios).length > 1) {
     out.push(
       lint(
         "agent-details",
         null,
-        "Expected at most one ## Verification Plan section."
+        "Expected at most one ## Runtime Scenarios section."
       )
     );
   }

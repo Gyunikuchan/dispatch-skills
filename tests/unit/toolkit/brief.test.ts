@@ -81,7 +81,7 @@ Shared interface detail.
 ### T1 — First
 - The first behaviour works.
 <details>
-<summary>Worker spec & file changes</summary>
+<summary>Writer spec & file changes</summary>
 
 - Constraints: Preserve the first invariant.
 #### [NEW] src/first.ts
@@ -90,7 +90,7 @@ Shared interface detail.
 ### T2 — Second
 - The second behaviour works.
 <details>
-<summary>Worker spec & file changes</summary>
+<summary>Writer spec & file changes</summary>
 
 #### [NEW] src/second.ts
 - Purpose: Private second detail.
@@ -105,7 +105,7 @@ ${successCriteria([
 ]).join("\n")}
 ## Agent Details
 <details>
-<summary>Worker constraints, automated tests & design traceability</summary>
+<summary>Writer constraints, checks & design traceability</summary>
 
 ### Constraints
 Shared constraint detail.
@@ -673,7 +673,7 @@ describe("writer brief added context", () => {
       .replace(
         "### Checks & Seams",
         [
-          "### Technical-Design Traceability",
+          "### Design Traceability",
           `- Approved revision: ${defined(revision)}`,
           "- Increment ID and inherited contract: I01 — step",
           "- Prerequisite evidence: none",

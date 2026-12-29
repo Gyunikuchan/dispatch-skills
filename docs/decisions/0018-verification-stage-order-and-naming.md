@@ -2,7 +2,7 @@
 
 - **Status**: Accepted
 - **Date**: 2026-11-13
-- **Updated**: 2026-12-27
+- **Updated**: 2026-12-29
 - **Audience**: Maintainers
 - **Absorbs**: ADR 0024 (verification re-check, pre-delivery gates, evidence-backed proof)
 
@@ -14,8 +14,8 @@
 
 ### Naming
 
-- **One name per concept** across the toolkit, plans, prose and the [glossary](../../skills/dispatch/references/glossary.md), which defines check, verification stage, runtime verification, verify type, lane, verifier lead and verifier.
-- **Commands:** `check run` executes the plan's commands, and `Evidence: check` marks a criterion that they prove.
+- **One name per concept** across the toolkit, plans, prose and the [glossary](../../skills/dispatch/references/glossary.md), which defines check, verification stage, runtime verification, verify type, verifier lead and verifier.
+- **Commands:** `check run` executes the plan's commands, and the criterion form `(REQ-1 · check)` marks one that they prove.
 
 Rejected: compatibility aliases for `verify run`, `Verify:` and `Evidence: verify` (each keeps `verify` naming a second concept).
 
@@ -66,7 +66,10 @@ One fresh verifier lead on the utility tier at every level plans, runs, shares o
 - **Verify types:** The brief lists verify types as examples of proof, never steps or a required set, so a new type is one line and a repository may add its own through its rule files. Static checks and tests are types like any other, which usually arrive credited.
 - **Host verifications:** The verifier lead reads the host rule files that apply to the changed paths, and the documents that they name for verification, and runs each verification whose subject the change touches, with a claim row whose `req` names the rule file and the instruction. It finds them by meaning, under any heading or none, so a host asks in ordinary prose. The lead owns them because it already reads the host rules with fresh context, also runs in standalone `verify` and costs no new launch. A judgment on text or code is proved by reading, so an `inspected` row that names no REQ passes; an `inspected` row for a REQ still gives `partial`. Rejected: the orchestrator turning them into plan criteria (costs every run, leaves standalone `verify` out, copies can go stale); code review as their only home (it cannot run anything); a marked section or config key (burdens each host); keeping every `inspected` row `partial` (the outcome stops carrying a signal); grading a reading `observed` (false evidence).
 - **Credited checks:** The brief lists each plan check whose latest `check run` evidence passed on the exact tested tree, and the lead reruns none. Without one, the lead runs the repository's own checks once and credits that run; a plan whose commands earned no credit warns `missing`, `dirty` or `stale` so the orchestrator can run `check run` first. The brief owns credited checks from ledger records, and no free-text `constraints` value alters credit.
-- **The lead derives claims and shares work:** It reads the spec and the diff, under one safety rule: lanes that change one resource run in turn, within `write-concurrency`. Rejected: claims seeded from plan criteria (they repeated what checks already tested). Rejected: a declared lane schedule (the sampled runs never used more than one lane).
+- **The lead derives claims and shares work:** It reads the spec and the diff, under one safety rule: verifiers that change one resource run in turn, within `write-concurrency`. Rejected: claims seeded from plan criteria (they repeated what checks already tested). Rejected: a declared schedule of verifiers (the sampled runs never split the work).
+- **Runtime scenarios:** The brief carries the text of the bound plan's `## Runtime Scenarios`, and the lead answers each with a claim or a limit. The author knows from grounding which unusual cases deserve a live try, and no reader received them, so a planned check could be skipped without a trace. Unlike claims seeded from criteria, they are cases that no check tests. They add to the lead's proof, and an unrun one is a limit, not a blocker. Rejected: dropping the section for `inspect` criteria (each scenario needs an artifact and a ruling, and authors may stop writing them); leaving it unread.
+- **Own proof:** The brief's principles tell the lead to judge what could still be broken and how to prove it, beyond what spec, plan, scenarios and checks list, at a cost fitting the risk. Rejected: saying so only beside the scenarios (a plan without them would not get it).
+- **Unproved work:** Limits and `not proved` rows follow one principle: readers judge the remaining risk by them, so each names what stays unproved and its block or cost, and the orchestrator asks once for a missing reason. State the lead could create is no block. Rejected: a named check per case, such as data saved before a change (the principle covers cases that no list foresees).
 - **Skip rule:** The orchestrator skips the stage only for a change that affects neither runtime behaviour nor instructions that agents or users follow and that no verification in the host rules covers, and records the reason, because a free skip decision lets the managing agent's bias back in; the cheap utility lead makes a small gap check cost little.
 - **Rejection rule:** The orchestrator returns its rejected issues to the retained lead in one message and the lead replies once; the user decides a remaining disagreement before delivery. In the sampled runs the orchestrator alone rejected every issue, and one reply is a cheap check on that.
 - **Re-check:** The retained lead re-checks only the claims that a fix touched on a newly rendered brief, which carries current credited checks, file names and IDs. A narrow fix (a unit-tested regression or a wording edit) grades from the new tests or the diff without re-probing. A fresh lead starts only when the host cannot continue the first, because IDs repeated across fresh verifiers caused ledger conflicts.

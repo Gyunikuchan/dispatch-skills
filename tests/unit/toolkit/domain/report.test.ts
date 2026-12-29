@@ -1015,7 +1015,7 @@ test("collected findings keep unknown tags in every review kind and sanitize the
     planFinding("robustness", "Proposed Changes", "retry path has no bound"),
     planFinding(
       "testing",
-      "Verification Plan",
+      "Runtime Scenarios",
       "focused command omits a test file"
     ),
   ])}\n\`\`\``;
@@ -1029,7 +1029,7 @@ test("collected findings keep unknown tags in every review kind and sanitize the
     ]),
     [
       ["§ Proposed Changes", "uncategorized", "robustness"],
-      ["§ Verification Plan", "testing", null],
+      ["§ Runtime Scenarios", "testing", null],
     ]
   );
 

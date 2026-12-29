@@ -181,6 +181,8 @@ export interface ParsedPlan {
   /** `Test paths:` entries for tests that the standard patterns miss; absent unless declared, so plans without the field keep their shape. */
   testPaths?: readonly string[];
   traceability: Readonly<Record<string, string>> | null;
+  /** The `## Runtime Scenarios` text as written; absent when it shows nothing, so plans without one keep their shape. */
+  scenarios?: string;
   /** The `## At a Glance` and `## Key Interfaces & Data` ranges and the `### Constraints` subsection of `## Agent Details` that every task writer shares; `writerPlanContext` adds the task-map slice. */
   sharedContext: string;
   /** The authored header and delimiter rows of the Task Map. */

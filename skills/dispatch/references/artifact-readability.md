@@ -32,6 +32,6 @@ Every canonical Markdown document runs one progression: visible orientation and 
 | ----------- | ----------------------------------------------------------------------------- | ---------------------------------------------------------------------------- |
 | Spec        | Outcome, orientation visual, REQs, each DEC's Choice and Rationale            | `Spec constraints`, DEC `Options & audit`, `Discussion log`                  |
 | Design      | Boundary view, each AD's **Decision** and **Rationale**                       | AD `Trade-offs & rejected alternatives`, `Increment contract`                |
-| Plan        | Task Map, task behaviour and view, one-line `[SC<n>]` outcomes                | `Worker spec & file changes`, `Agent Details`                                 |
+| Plan        | Task Map, task behaviour and view, one-line `[SC<n>]` outcomes                | `Writer spec & file changes`, `Agent Details`                                 |
 
 Label a proposal as proposed, an unrun check as planned or unrun and a missing baseline as missing, so no reader takes one for a verified result.

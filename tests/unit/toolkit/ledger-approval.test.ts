@@ -757,7 +757,7 @@ const delegatedPlan = (design: string) =>
     "- Captured work stays recoverable after a crash.",
     "",
     "<details>",
-    "<summary>Worker spec & file changes</summary>",
+    "<summary>Writer spec & file changes</summary>",
     "",
     ...fileEntries(["[NEW] src/i01.ts"]),
     "",

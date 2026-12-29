@@ -264,7 +264,7 @@ const glance = (text: string) => `## At a Glance\n${text}\n`;
 const CRITERIA = "## Success Criteria\n- [SC1] Works (REQ-1 · check)\n\n";
 
 const CONSTRAINTS =
-  "## Agent Details\n\n<details>\n<summary>Worker constraints, automated tests & design traceability</summary>\n\n### Constraints\n- Keep `Case`.\n\n### Checks & Seams\n- `npm test`\n\n</details>\n\n";
+  "## Agent Details\n\n<details>\n<summary>Writer constraints, checks & design traceability</summary>\n\n### Constraints\n- Keep `Case`.\n\n### Checks & Seams\n- `npm test`\n\n</details>\n\n";
 
 const TASKS = "## Proposed Changes\n### T1 — Work\n- Purpose: keep work.\n\n";
 

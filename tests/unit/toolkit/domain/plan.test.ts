@@ -37,7 +37,7 @@ const PLAN = `# Add retry budget
 ### T1 — Cap fetch retries
 
 <details>
-<summary>Worker spec & file changes</summary>
+<summary>Writer spec & file changes</summary>
 
 #### [MODIFY] src/fetch.ts
 - Changes: add a retry counter to fetchWithRetry.
@@ -56,14 +56,13 @@ const PLAN = `# Add retry budget
 - [SC1] Fetch stops after three attempts (REQ-1 · check)
 - [SC2] Whole suite stays green (REQ-1 · check)
 
-## Verification Plan
-### Manual Verification
+## Runtime Scenarios
 - Observe logs.
 
 ## Agent Details
 
 <details>
-<summary>Worker constraints, automated tests & design traceability</summary>
+<summary>Writer constraints, checks & design traceability</summary>
 
 ### Constraints
 - Keep fetch calls idempotent.
@@ -73,7 +72,7 @@ const PLAN = `# Add retry budget
 - \`npm test\`
 - \`npm run lint\`
 
-### Technical-Design Traceability
+### Design Traceability
 - Approved revision: none
 
 </details>
@@ -743,7 +742,7 @@ const TASKS = `# Shared contract with consumers
 ## Agent Details
 
 <details>
-<summary>Worker constraints, automated tests & design traceability</summary>
+<summary>Writer constraints, checks & design traceability</summary>
 
 ### Checks & Seams
 - \`node --test tests/contract.test.ts\`
@@ -1379,8 +1378,8 @@ test("task tier is optional, case-insensitive and defect-checked", () => {
   assert.equal(
     parsed(
       PLAN.replace(
-        "<summary>Worker spec & file changes</summary>\n",
-        "<summary>Worker spec & file changes</summary>\n\n- Tier: utility\n"
+        "<summary>Writer spec & file changes</summary>\n",
+        "<summary>Writer spec & file changes</summary>\n\n- Tier: utility\n"
       )
     ).tasks[0]?.tier,
     "utility"
@@ -1606,7 +1605,7 @@ test("seam advisory parses declarations, rejecting decoys and empty declarations
   }
 
   // Only the `### Checks & Seams` subsection of Agent Details declares seams.
-  for (const heading of ["### Manual Verification\n", "### Constraints\n"]) {
+  for (const heading of ["## Runtime Scenarios\n", "### Constraints\n"]) {
     assert.equal(
       seamWarnings(PLAN.replace(heading, `${heading}- Seams: none\n`)).length,
       1,
@@ -1732,7 +1731,7 @@ const orderDefects = (source: string) =>
 test("plan lint names each section that is out of the template order and allows absent optional ones", () => {
   const criteria = PLAN.slice(
     PLAN.indexOf("## Success Criteria"),
-    PLAN.indexOf("## Verification Plan")
+    PLAN.indexOf("## Runtime Scenarios")
   );
 
   const criteriaFirst = PLAN.replace(criteria, "").replace(
@@ -2156,7 +2155,7 @@ const foldedPlan = () =>
     "- Fetch stops after three attempts.",
     "",
     "<details>",
-    "<summary>Worker spec & file changes</summary>",
+    "<summary>Writer spec & file changes</summary>",
     "",
     "- Constraints: Keep the public API.",
     "- Overlap: src/shared.ts — T2 also names the cap there.",
@@ -2171,7 +2170,7 @@ const foldedPlan = () =>
     "- The docs state the three-attempt cap.",
     "",
     "<details>",
-    "<summary>Worker spec & file changes</summary>",
+    "<summary>Writer spec & file changes</summary>",
     "",
     "- Constraints: Match the shipped cap.",
     "- #### [MODIFY] src/shared.ts",
@@ -2188,15 +2187,14 @@ const foldedPlan = () =>
     "- [SC1] Fetch stops after three attempts (REQ-1 · check)",
     "- [SC2] The docs state the cap (REQ-1 · check)",
     "",
-    "## Verification Plan",
+    "## Runtime Scenarios",
     "",
-    "### Manual Verification",
     "- Observe the retry logs.",
     "",
     "## Agent Details",
     "",
     "<details>",
-    "<summary>Worker constraints, automated tests & design traceability</summary>",
+    "<summary>Writer constraints, checks & design traceability</summary>",
     "",
     "### Constraints",
     "",
@@ -2209,7 +2207,7 @@ const foldedPlan = () =>
     "- `node --test tests/docs.test.ts`",
     "- `npm run lint`",
     "",
-    "### Technical-Design Traceability",
+    "### Design Traceability",
     "",
     "- Approved revision: none",
     "",
@@ -2392,16 +2390,25 @@ test("the writer slice keeps a selected task's notes, heading and criterion line
 const foldWrapper = (summary: string) =>
   `<details>\n<summary>${summary}</summary>\n\n`;
 
+test("a repeated Runtime Scenarios section is a defect", () => {
+  const twice = parsePlan(
+    PLAN.replace(
+      "## Runtime Scenarios\n",
+      "## Runtime Scenarios\n- Once.\n\n## Runtime Scenarios\n"
+    )
+  );
+
+  assert.ok(
+    !twice.ok &&
+      twice.defects.some((item) => /at most one ## Runtime/u.test(item.message))
+  );
+});
+
 const unfoldedWarnings = (source: string) =>
   parsePlan(source).warnings.filter((item) => item.code === "unfolded-section");
 
-test("Verification Plan is optional, while one Checks & Seams under one Agent Details is required", () => {
-  parsed(
-    PLAN.replace(
-      "## Verification Plan\n### Manual Verification\n- Observe logs.\n\n",
-      ""
-    )
-  );
+test("Runtime Scenarios is optional, while one Checks & Seams under one Agent Details is required", () => {
+  parsed(PLAN.replace("## Runtime Scenarios\n- Observe logs.\n\n", ""));
 
   const noAgentDetails = parsePlan(
     PLAN.replace(/## Agent Details[\s\S]*?<\/details>\n\n/u, "")
@@ -2436,7 +2443,7 @@ test("omitted folds warn without blocking and folded or open folds stay clean", 
   assert.deepEqual(unfoldedWarnings(opened(PLAN)), []);
 
   const unwrappedAgent = PLAN.replace(
-    foldWrapper("Worker constraints, automated tests & design traceability"),
+    foldWrapper("Writer constraints, checks & design traceability"),
     ""
   ).replace(
     "- Approved revision: none\n\n</details>\n",
@@ -2447,7 +2454,7 @@ test("omitted folds warn without blocking and folded or open folds stay clean", 
   assert.equal(unfoldedWarnings(unwrappedAgent).length, 1);
 
   const unwrappedTask = PLAN.replace(
-    foldWrapper("Worker spec & file changes"),
+    foldWrapper("Writer spec & file changes"),
     ""
   ).replace(
     "- Inputs: src/fetch.ts\n\n</details>\n",

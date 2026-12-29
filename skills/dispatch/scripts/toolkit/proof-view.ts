@@ -35,7 +35,7 @@ export interface ProofView {
   dirty?: boolean;
   spec?: { path: string; hash: string };
   report?: string;
-  /** The other cycle and lane reports of the selected records. */
+  /** The other cycle reports of the selected records. */
   reports: string[];
   artifacts: string[];
   rows: ClaimRow[];

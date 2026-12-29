@@ -8,7 +8,7 @@ Goal: your Changes deliver their outcome and land without rework.
 
 Governing spec: `<repo>/fixture.spec.md` (governed hash sha256:11d43f21e5c822eb0e2a50a2d1e45e4240d8f57b7d4cf0de300434f72e28dc5b); read it whole. These hashes are canonical; raw SHA-256 values differ.
 Governing design: `<repo>/fixture.design.md` (governed hash sha256:370790fe0e3e79126dfb94b75e2007020d1d6b34b445c4289eff92d11ed3353a).
-Governing plan: `<repo>/fixture.plan.md` (governed hash sha256:e7f5d063d18c3496f1523dd1c18e8c6f595bd875ccbe55f937b81eb10f990871). Use the slice below; read the whole plan only when `Constraints:`, `Overlap:` or `Invariants:` references another task or shared interface outside it.
+Governing plan: `<repo>/fixture.plan.md` (governed hash sha256:be0351fa98f6bd3932a8f3d33fe3e203c04626a993ee2c1e3122f083fc987a6e). Use the slice below; read the whole plan only when `Constraints:`, `Overlap:` or `Invariants:` references another task or shared interface outside it.
 
 Before writing, read the references that Shared plan context or Task scope requires (repo, worktree or plan base); reply `NEEDS_CONTEXT` if one is missing or unreadable. Each turn re-reads your context, so group independent reads, commands and foreseeable edits. Start from the task's source ranges; read on as needed.
 

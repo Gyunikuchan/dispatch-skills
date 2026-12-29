@@ -140,7 +140,7 @@ export const agentDetails = (
   "## Agent Details",
   "",
   "<details>",
-  "<summary>Worker constraints, automated tests & design traceability</summary>",
+  "<summary>Writer constraints, checks & design traceability</summary>",
   "",
   "### Checks & Seams",
   ...(checks.length === 0
@@ -158,7 +158,7 @@ export const traceability = (
   design: string,
   file = "src/file.ts"
 ) => [
-  "### Technical-Design Traceability",
+  "### Design Traceability",
   `- Approved revision: \`${artifactHash("design", design)}\``,
   `- Increment ID and inherited contract: ${increment} — fails closed; reverting restores the landed commit.`,
   "- Prerequisite evidence: none",
@@ -257,7 +257,7 @@ export const cleanPlan = (tail = "") =>
     "### T1 — Work",
     "- The work works.",
     "<details>",
-    "<summary>Worker spec & file changes</summary>",
+    "<summary>Writer spec & file changes</summary>",
     "",
     ...fileEntries(["[NEW] src/work.ts"], "implements the work."),
     "</details>",

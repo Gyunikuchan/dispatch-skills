@@ -529,6 +529,78 @@ test("a failing tree read credits nothing and warns without refusing", async () 
   assert.match(warned, /checks not credited: /u);
 });
 
+// SECTION: Runtime scenarios
+
+const SCENARIOS = [
+  "- Open a plan saved before the change, then a",
+  "  share link made from it.",
+  "  - Repeat offline.",
+].join("\n");
+
+const FENCED_SCENARIO = ["```sh", "node app.js --state old.json", "```"].join(
+  "\n"
+);
+
+const scenarioPlan = (body: string) =>
+  PLAN.replace(
+    "## Agent Details",
+    `## Runtime Scenarios\n\n${body}\n\n## Agent Details`
+  );
+
+test("the brief holds the bound plan's runtime scenarios as written, on a first brief and on a continuation", async () => {
+  for (const scenarios of [SCENARIOS, FENCED_SCENARIO]) {
+    const f = sessionFixture({ memory: true });
+
+    await bindPlan(f, scenarioPlan(scenarios));
+
+    const first = await render(f, values(f));
+
+    put(f, "verification/1/report.txt", "# Report");
+
+    const next = await render(f, values(f));
+
+    for (const { brief } of [first, next]) {
+      assert.ok(brief.includes(`\n\n${scenarios}\n`), brief);
+    }
+
+    assert.doesNotMatch(first.brief, /still answers its scenario/u);
+    assert.match(next.brief, /still answers its scenario/u);
+  }
+});
+
+test("a bound plan without visible scenarios adds nothing about them", async () => {
+  for (const plan of [PLAN, scenarioPlan("<!-- none -->")]) {
+    const f = sessionFixture({ memory: true });
+
+    await bindPlan(f, plan);
+
+    const { brief, warned } = await render(f, values(f));
+
+    assert.doesNotMatch(brief, /scenario/iu);
+    assert.doesNotMatch(warned, /scenario/iu);
+  }
+});
+
+test("a bound plan that is missing or cannot be parsed warns that its runtime scenarios are missing", async () => {
+  for (const missing of [true, false]) {
+    const f = sessionFixture({ memory: true });
+
+    await bindPlan(f, scenarioPlan(SCENARIOS));
+
+    const plan = f.artifact("work.plan.md", "# Plan");
+
+    if (missing) {
+      fs.rmSync(plan);
+    }
+
+    const { exit, brief, warned } = await render(f, values(f));
+
+    assert.equal(exit, 0);
+    assert.doesNotMatch(brief, /## Runtime scenarios/u);
+    assert.match(warned, /runtime scenarios missing: /u);
+  }
+});
+
 // SECTION: Carried and retired claims
 
 /** Records cycle 1 with a failed first row that holds `first` and a second row that a correction retires. */

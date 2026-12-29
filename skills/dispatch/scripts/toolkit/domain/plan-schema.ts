@@ -24,7 +24,7 @@ export const PLAN_HEADINGS = {
   outOfScope: "## Out of Scope",
   rollback: "## Rollback & Blast Radius",
   criteria: "## Success Criteria",
-  verification: "## Verification Plan",
+  scenarios: "## Runtime Scenarios",
   agentDetails: "## Agent Details",
 } as const;
 
@@ -35,7 +35,7 @@ export const PLAN_SKIPPABLE: SkippableText = {
 /** The `###` subsections of `## Agent Details`. */
 export const AGENT_CONSTRAINTS_HEADING = "### Constraints";
 export const CHECKS_HEADING = "### Checks & Seams";
-export const TRACEABILITY_HEADING = "### Technical-Design Traceability";
+export const TRACEABILITY_HEADING = "### Design Traceability";
 
 export const TRACE_FIELDS = {
   revision: "Approved revision",

@@ -100,6 +100,7 @@ export const parsePlan = (source: string): PlanResult => {
   }
 
   const [trace] = agentSubsections(lines, TRACEABILITY_HEADING);
+  const scenarios = runtimeScenarios(lines);
 
   const plan: ParsedPlan = {
     title: header.title,
@@ -114,6 +115,7 @@ export const parsePlan = (source: string): PlanResult => {
       : null,
     sharedContext: sharedPlanContext(lines),
     taskMapHead: taskMap.head,
+    ...(scenarios !== undefined && { scenarios }),
   };
 
   return { ok: true, plan, warnings };
@@ -145,6 +147,18 @@ const unfoldedLines = (entries: readonly StructuralLine[]) => {
   }
 
   return kept.join("\n").trimEnd();
+};
+
+const runtimeScenarios = (lines: readonly StructuralLine[]) => {
+  const body = sectionsNamed(lines, PLAN_HEADINGS.scenarios)[0]?.body ?? [];
+
+  const visible = body.some((entry) => {
+    const shown = entry.fenced ? entry.original : entry.prose;
+
+    return shown.trim() !== "" && !isDetailWrapper(shown);
+  });
+
+  return visible ? unfoldedLines(body) : undefined;
 };
 
 const sharedPlanContext = (lines: readonly StructuralLine[]) => {
