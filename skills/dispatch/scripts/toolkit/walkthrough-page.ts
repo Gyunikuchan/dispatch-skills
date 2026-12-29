@@ -407,47 +407,54 @@ const claimFigures = (view: WalkthroughView) => {
   const placed = new Set<string>();
   let spent = 0;
 
-  const figure = (entry: string, claim: string) => {
-    const bytes = view.screenshots.get(entry);
-    let left: string;
-
-    if (!bytes) {
-      left = "the file could not be read";
-    } else if (bytes.length > IMAGE_BYTES) {
-      left = "it is too large to include";
-    } else if (spent + bytes.length > PAGE_IMAGE_BYTES) {
-      left = "the screenshots before it use all the room for images";
-    } else {
-      spent += bytes.length;
-
-      return el(
-        "figure",
-        {},
-        el("img", {
-          alt: claim,
-          src: `data:image/${imageType(entry)};base64,${Buffer.from(bytes).toString("base64")}`,
-        }),
-        el("figcaption", {}, claim)
-      );
-    }
-
-    return p(`Screenshot left out: ${left}.`);
-  };
-
   for (const row of [
     ...cited.flatMap((ref) => rows.filter(({ id }) => id === ref)),
     ...rows,
   ]) {
-    for (const entry of row.evidence.filter(isScreenshot)) {
-      if (!placed.has(entry)) {
-        placed.add(entry);
+    const captioned = new Map<string, HtmlElement[]>();
+    const leftOut: HtmlElement[] = [];
 
-        figures.set(row.id, [
-          ...(figures.get(row.id) ?? []),
-          figure(entry, row.claim),
-        ]);
+    for (const entry of row.evidence.filter(isScreenshot)) {
+      if (placed.has(entry)) {
+        continue;
       }
+
+      placed.add(entry);
+
+      const bytes = view.screenshots.get(entry);
+      let left: string;
+
+      if (!bytes) {
+        left = "the file could not be read";
+      } else if (bytes.length > IMAGE_BYTES) {
+        left = "it is too large to include";
+      } else if (spent + bytes.length > PAGE_IMAGE_BYTES) {
+        left = "the screenshots before it use all the room for images";
+      } else {
+        spent += bytes.length;
+
+        const caption = row.captions?.[entry] ?? row.claim;
+
+        captioned.set(caption, [
+          ...(captioned.get(caption) ?? []),
+          el("img", {
+            alt: caption,
+            src: `data:image/${imageType(entry)};base64,${Buffer.from(bytes).toString("base64")}`,
+          }),
+        ]);
+        continue;
+      }
+
+      leftOut.push(p(`Screenshot left out: ${left}.`));
     }
+
+    figures.set(row.id, [
+      ...(figures.get(row.id) ?? []),
+      ...[...captioned].map(([caption, images]) =>
+        el("figure", {}, ...images, el("figcaption", {}, caption))
+      ),
+      ...leftOut,
+    ]);
   }
 
   return (ref: string) => {
@@ -1450,6 +1457,26 @@ const header = (view: WalkthroughView) => {
   ];
 };
 
+/** Three radios that the style reads, so the reader picks a theme without a script. */
+const themeSwitch = () =>
+  el(
+    "div",
+    { class: "theme", role: "radiogroup", "aria-label": "Colour theme" },
+    ...["Auto", "Light", "Dark"].flatMap((label, index) => {
+      const id = `theme-${label.toLowerCase()}`;
+
+      return [
+        el("input", {
+          type: "radio",
+          name: "theme",
+          id,
+          ...(index === 0 && { checked: true as const }),
+        }),
+        el("label", { for: id }, label),
+      ];
+    })
+  );
+
 const head = (title: string) =>
   el(
     "head",
@@ -1488,6 +1515,7 @@ export const walkthroughPage = (
         el(
           "main",
           {},
+          themeSwitch(),
           ...header(view),
           status(view, open.count),
           ...why(view),

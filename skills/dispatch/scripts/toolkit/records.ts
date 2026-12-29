@@ -375,6 +375,13 @@ const storedRows = listOf(
     observed: optional(text),
     reason: optional(text),
     issue: optional(text),
+    captions: optional(
+      check(
+        "an object of non-blank captions",
+        (value): value is Record<string, string> =>
+          isRecord(value) && Object.values(value).every(isNonBlank)
+      )
+    ),
   } satisfies StoredShape<ClaimRow>),
   "an array of claim rows"
 );

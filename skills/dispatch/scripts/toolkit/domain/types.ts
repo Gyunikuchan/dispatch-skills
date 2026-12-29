@@ -260,6 +260,8 @@ export interface ClaimRow {
   observed?: string;
   reason?: string;
   issue?: string;
+  /** By screenshot path of `evidence`. */
+  captions?: Record<string, string>;
 }
 
 const CRITERION_STATES = [

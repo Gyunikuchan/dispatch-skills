@@ -310,7 +310,7 @@ test("a split bar tells the three parts apart, also as text", () => {
   assert.match(page, /class="vh">1 others found it too, 1 not accepted</u);
 });
 
-test("the sentence claims no winner on a tie or with one replying reviewer", () => {
+test("the sentence claims no winner on a tie or, for several issues, with one replying reviewer", () => {
   const tied = textOf(
     run(
       [row("beta"), row("beta", { platform: "codex" })],
@@ -324,11 +324,39 @@ test("the sentence claims no winner on a tie or with one replying reviewer", () 
   assert.ok(!tied.includes("found the most"));
   assert.ok(!tied.includes("cost the least"));
 
-  const alone = textOf(run([row("beta")], [{ rows: [0], ...ok }]));
+  const alone = textOf(
+    run(
+      [row("beta")],
+      [
+        { rows: [0], ...ok },
+        { rows: [0], ...ok },
+      ]
+    )
+  );
 
   assert.ok(!alone.includes("found the most"));
+  assert.ok(!alone.includes("found the only"));
   assert.ok(!alone.includes("Found by only one"));
   assert.ok(!alone.includes("Only this reviewer"));
+});
+
+test("one accepted issue names its only finder, without counts", () => {
+  const amongSeveral = run(
+    [row("beta"), row("gamma")],
+    [{ rows: [1], ...ok }, { rows: [0] }]
+  );
+
+  assert.match(textOf(amongSeveral), /gamma found the only accepted issue\./u);
+  assert.ok(!textOf(amongSeveral).includes("found the most"));
+  assert.match(
+    textOf(run([row("beta")], [{ rows: [0], ...ok }])),
+    /beta found the only accepted issue\./u
+  );
+  assert.ok(
+    !textOf(
+      run([row("beta"), row("gamma")], [{ rows: [0, 1], ...ok }])
+    ).includes("found the")
+  );
 });
 
 const three = (over: Partial<RunFacts> = {}) =>

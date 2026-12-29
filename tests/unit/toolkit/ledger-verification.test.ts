@@ -266,6 +266,49 @@ test("row contract refuses each broken row naming file, index, id and field", as
   });
 });
 
+test("row contract stores captions by screenshot path, and no empty map", async () => {
+  const captions = { "verification/1/login.png": "Phone width" };
+
+  await withFixture(async (f) => {
+    put(f, "verification/1/claims.json", {
+      rows: [
+        { ...SAMPLE.observed, captions },
+        { ...SAMPLE.tested, captions: {} },
+      ],
+    });
+    await append(f, { outcome: "proved" });
+
+    const { rows } = storedTable(lastRecord(f).data);
+    assert.deepEqual(rows[0]?.captions, captions);
+    assert.ok(rows[1] && !("captions" in rows[1]));
+  });
+});
+
+test("row contract refuses captions that name no screenshot of the row or are blank", async () => {
+  const cases: unknown[] = [
+    "Phone width",
+    ["Phone width"],
+    { "verification/1/login.png": " " },
+    { "verification/1/logni.png": "Phone width" },
+    { "verification/1/check.json": "Phone width" },
+  ];
+
+  await withFixture(async (f) => {
+    for (const captions of cases) {
+      put(
+        f,
+        "verification/1/claims.json",
+        claims({
+          ...SAMPLE.observed,
+          evidence: ["verification/1/login.png", "verification/1/check.json"],
+          captions,
+        })
+      );
+      await refused(f, {}, "invalid-record", "id C1", "field captions");
+    }
+  });
+});
+
 test("row contract refuses repeated ids in one file but lets a later file of the record replace the row", async () => {
   await withFixture(async (f) => {
     put(

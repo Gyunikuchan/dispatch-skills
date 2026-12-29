@@ -8,6 +8,7 @@ import {
   HTTPS_LINK,
   isEvidencePath,
   isPlainPath,
+  isScreenshot,
 } from "./domain/relative-path.ts";
 import { GRADES } from "./domain/types.ts";
 import type { ClaimRow, Grade } from "./domain/types.ts";
@@ -80,6 +81,7 @@ const ROW_KEYS = [
   "evidence",
   "source",
   ...ROW_TEXT_KEYS,
+  "captions",
   "cycle",
 ];
 
@@ -167,6 +169,35 @@ const refuseStrayFields = (given: JsonObject, refuse: Refuse) => {
       refuse(key, "a non-blank string");
     }
   }
+};
+
+/** A key that names no screenshot of the row would drop its caption unseen. */
+const takeCaptions = (
+  given: Json,
+  evidence: readonly string[],
+  refuse: Refuse
+): Record<string, string> | undefined => {
+  const fits = (value: Json): value is Record<string, string> =>
+    isRecord(value) &&
+    Object.entries(value).every(
+      ([entry, caption]) =>
+        evidence.includes(entry) && isScreenshot(entry) && isNonBlank(caption)
+    );
+
+  if (given === undefined) {
+    return undefined;
+  }
+
+  if (!fits(given)) {
+    refuse(
+      "captions",
+      "an object of non-blank captions by screenshot path of the row's evidence"
+    );
+
+    return undefined;
+  }
+
+  return Object.keys(given).length > 0 ? given : undefined;
 };
 
 interface ClaimSource {
@@ -259,6 +290,12 @@ const parseRow = (
 
   refuseStrayFields(given, refuse);
 
+  const captions = takeCaptions(
+    given["captions"],
+    parts.evidence ?? [],
+    refuse
+  );
+
   if (parts.grade !== undefined) {
     refuseGradeGaps(
       parts.grade,
@@ -295,6 +332,7 @@ const parseRow = (
     ...(isNonBlank(observed) && { observed }),
     ...(isNonBlank(reason) && { reason }),
     ...(isNonBlank(issue) && { issue }),
+    ...(captions && { captions }),
   };
 };
 

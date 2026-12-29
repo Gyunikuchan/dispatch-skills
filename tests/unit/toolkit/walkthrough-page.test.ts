@@ -23,6 +23,7 @@ import {
   walkthroughPage,
 } from "../../../skills/dispatch/scripts/toolkit/walkthrough-page.ts";
 import type { WalkthroughView } from "../../../skills/dispatch/scripts/toolkit/walkthrough-page.ts";
+import { WALKTHROUGH_CSS } from "../../../skills/dispatch/scripts/toolkit/walkthrough-style.ts";
 import { EMPTY_RUN } from "../../helpers/run-facts.ts";
 
 const textFile = (path: string, body = "@@ -1 +1 @@\n-old\n+new") => ({
@@ -1024,14 +1025,141 @@ test("an image shows once, beside its claim in the citing idea, and cited images
   assertOrder(page, [
     "Proof of first",
     '<img alt="claim A1"',
-    "<figcaption>claim A1</figcaption>",
     '<img alt="claim A1"',
+    "<figcaption>claim A1</figcaption>",
     "Proof of second",
     "How it was checked",
     '<img alt="claim A2"',
     '<img alt="claim A2"',
     "Screenshot left out",
   ]);
+});
+
+test("screenshots of a claim share one caption per text, each as its image's alternative", () => {
+  const shots = ["a", "b", "c", "d", "gone"].map((name) => `shots/${name}.png`);
+
+  const rows = [
+    claim("A1", "observed", {
+      evidence: shots,
+      captions: {
+        "shots/a.png": "wide",
+        "shots/b.png": "phone",
+        "shots/c.png": "wide",
+      },
+    }),
+    claim("A2", "observed", {
+      evidence: ["shots/e.png", "shots/f.png", "shots/g.png"],
+    }),
+  ];
+
+  const screenshots = new Map(
+    rows
+      .flatMap((row) => row.evidence)
+      .flatMap((entry) =>
+        entry === "shots/gone.png"
+          ? []
+          : [[entry, new Uint8Array([1])] as const]
+      )
+  );
+
+  const page = html({ proof: proof({ rows }), screenshots });
+
+  const figures = [...page.matchAll(/<figure>(?<inside>.*?)<\/figure>/gu)].map(
+    ({ groups }) =>
+      [
+        ...(groups?.["inside"] ?? "").matchAll(
+          /<img alt="(?<alt>[^"]*)"|<figcaption>(?<caption>[^<]*)/gu
+        ),
+      ].map((part) => part.groups?.["alt"] ?? `= ${part.groups?.["caption"]}`)
+  );
+
+  assert.deepEqual(figures, [
+    ["wide", "wide", "= wide"],
+    ["phone", "= phone"],
+    ["claim A1", "= claim A1"],
+    ["claim A2", "claim A2", "claim A2", "= claim A2"],
+  ]);
+  assertOrder(page, [
+    "<figcaption>claim A1</figcaption>",
+    "Screenshot left out: the file could not be read.",
+  ]);
+});
+
+test("the theme switch offers three named choices and starts on Auto", () => {
+  const page = html();
+
+  assert.match(
+    page,
+    /<main><div class="theme" role="radiogroup" aria-label="Colour theme">/u
+  );
+  assert.deepEqual(
+    [
+      ...page.matchAll(
+        /<input type="radio" name="theme" id="(?<id>[^"]+)"(?<checked> checked)?><label for="\k<id>">(?<label>[^<]+)<\/label>/gu
+      ),
+    ].map(({ groups }) => [groups?.["label"], groups?.["checked"] ?? ""]),
+    [
+      ["Auto", " checked"],
+      ["Light", ""],
+      ["Dark", ""],
+    ]
+  );
+  assert.ok(!page.includes("<script"));
+});
+
+test("every palette colour has a light and a dark value, and other rules take theirs from the palette", () => {
+  const colour = "#(?:[0-9a-f]{6}|[0-9a-f]{3})";
+  const palette = /:root\{[^}]*\}/u.exec(WALKTHROUGH_CSS)?.[0] ?? "";
+  const variables = [...WALKTHROUGH_CSS.matchAll(/--[\w-]+:[^;}]+/gu)];
+
+  const pair = new RegExp(
+    `^--[\\w-]+:light-dark\\(${colour},${colour}\\)$`,
+    "u"
+  );
+
+  assert.ok(variables.length > 0);
+
+  for (const [declaration] of variables) {
+    assert.match(declaration, pair);
+  }
+
+  // The translucent shadow suits both themes.
+  const allowed = new Set([
+    "#0003",
+    "color-mix",
+    "in",
+    "inset",
+    "repeating-linear-gradient",
+    "solid",
+    "srgb",
+  ]);
+
+  const others = WALKTHROUGH_CSS.replace(palette, "");
+
+  const values = [
+    ...others.matchAll(
+      /(?<![\w-])(?:[\w-]*color|[\w-]*shadow|fill|stroke|(?:background|border|outline)[\w-]*):(?<value>[^;}]+)/gu
+    ),
+  ].map(({ groups }) => groups?.["value"] ?? "");
+
+  const words = values.flatMap(
+    (value) =>
+      value
+        .replaceAll(/var\(--[\w-]+\)/gu, "")
+        .match(/(?<![\w.#-])(?:#\w+|[a-z][\w-]*)/giu) ?? []
+  );
+
+  // Hex and colour functions count in every property, colour names only in `values`.
+  const literals =
+    others.match(
+      /#[0-9a-f]{3,8}(?![\w-])|\b(?:rgba?|hsla?|hwb|lab|lch|oklab|oklch)\(/giu
+    ) ?? [];
+
+  assert.ok(values.length > 0);
+  assert.deepEqual(
+    [...words, ...literals].filter((word) => !allowed.has(word)),
+    []
+  );
 });
 
 test("a settled fix or finding and an unplanned file leave the risks", () => {

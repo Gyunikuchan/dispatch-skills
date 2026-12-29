@@ -238,14 +238,17 @@ const claims = (
   const parts: HtmlNode[] = [];
   const [first, second] = reviewers;
 
-  if (first && second && first.value.accepted > second.value.accepted) {
+  const credited = reviewers.filter(({ value }) => value.accepted > 0);
+  const [sole] = credited;
+
+  if (accepted === 1 && sole && credited.length === 1) {
+    parts.push(el("b", {}, sole.name), " found the only accepted issue.");
+  } else if (first && second && first.value.accepted > second.value.accepted) {
     parts.push(
       el("b", {}, first.name),
       ` found the most: ${first.value.accepted} of the ${plural(accepted, "accepted issue")}, ${first.only} of them reported by no other reviewer.`
     );
   }
-
-  const credited = reviewers.filter(({ value }) => value.accepted > 0);
 
   const priced = credited
     .flatMap(({ value, name }) =>
