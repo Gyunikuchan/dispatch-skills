@@ -1485,6 +1485,10 @@ describe("lint run --fix", () => {
       ]);
 
       assert.equal(refused.reason, "invalid-input", label);
+
+      if (label === "non-plan") {
+        assert.match(refused.summary, /\.plan\.md or \.context\.md/u);
+      }
     }
 
     assert.equal(source(), before);

@@ -11,7 +11,13 @@ import type { RoleLabel } from "./dispatch-role.ts";
 import { DASH, formatDuration, pct, num } from "./format.ts";
 import type { HostUsageFacts } from "./host-usage.ts";
 import { attemptIdOf } from "./invocation-rows.ts";
-import { isLaunchedCli, isFreeRefusal, measured } from "./launch-facts.ts";
+import {
+  isAccepted,
+  isLaunchedCli,
+  isFreeRefusal,
+  measured,
+  recoveredByResume,
+} from "./launch-facts.ts";
 import { phaseName } from "./phase-names.ts";
 import { reviewCapOf } from "./recovery.ts";
 import type {
@@ -81,7 +87,7 @@ const PREFLIGHT = [
 
 const DEFAULT_FIX = [
   "references/platforms.md",
-  "Consider replacing the model or platform of that slot; if the cause is unclear, ask the user for the delegate's last output.",
+  "Consider asking the user to replace the model or platform of that slot; if the cause is unclear, ask the user for the delegate's last output.",
 ] as const;
 
 // Keyed by a recorded tool action, so any string may be looked up.
@@ -97,11 +103,11 @@ const FAILURE_FIXES: Readonly<Record<FailureClass, readonly [string, string]>> =
     ],
     "model-not-loaded": [
       "references/platforms.md",
-      "Check that the configured model is installed and loadable on the platform, or replace it in config.",
+      "Check that the configured model is installed and loadable on the platform, or ask the user to replace it in config.",
     ],
     quota: [
       "references/platforms.md",
-      "Reorder or remove the exhausted model alias, or check its quota; quota limits may be shared.",
+      "Check the quota of the exhausted model alias (quota limits may be shared), or ask the user to reorder or remove the alias.",
     ],
     capacity: [
       "references/platforms.md",
@@ -117,13 +123,16 @@ const FAILURE_FIXES: Readonly<Record<FailureClass, readonly [string, string]>> =
     ],
     blocked: [
       "references/platforms.md",
-      "Fix the denied path or brief that the blocked reason names, or replace the model; if the reason is not in the finding, ask the user for it.",
+      "Fix the denied path or brief that the blocked reason names, or ask the user to replace the model; if the reason is not in the finding, ask the user for it.",
     ],
     "context-overflow": [
       "scripts/toolkit/prompts.ts",
       "Bound prompt and attachment bytes per voice before launch so prompts fit the model context.",
     ],
-    auth: PREFLIGHT,
+    auth: [
+      "references/platforms.md",
+      "Ask the user to restore the sign-in or access for the models that the attempts name; only the user decides to change them in the config.",
+    ],
     "cli-outdated": PREFLIGHT,
     "not-found": PREFLIGHT,
     "sandbox-unsupported": PREFLIGHT,
@@ -168,13 +177,6 @@ const TOOL_MODULES: ToolModules = {
   // END GENERATED: tool modules
 };
 
-const isOk = (i: InvocationFacts) =>
-  i.outcome === "ok" &&
-  (i.validationOutcome === undefined || i.validationOutcome === "ok");
-
-const attemptIdentity = (i: InvocationFacts) =>
-  [i.subject ?? i.phase, i.slot, i.platform, i.model].join("\0");
-
 const failureClass = (i: InvocationFacts) =>
   i.outcome === "ok" ? defined(i.validationOutcome) : i.outcome;
 
@@ -183,37 +185,6 @@ const rejection = (item: { tool: string; action: string; cls: string }) =>
 
 const idList = (values: readonly string[]) =>
   values.length ? ` (${values.slice(0, 5).join(", ")})` : "";
-
-// A stall or missing report that a resume chain recovers is not waste.
-const recoveredByResume = (
-  row: InvocationFacts,
-  cli: readonly InvocationFacts[]
-) => {
-  if (row.slot === undefined || row.attempt === undefined) {
-    return false;
-  }
-
-  const key = attemptIdentity(row);
-  let { attempt } = row;
-
-  for (const next of cli.slice(cli.indexOf(row) + 1)) {
-    if (attemptIdentity(next) !== key) {
-      continue;
-    }
-
-    if (next.nudge !== true || next.attempt !== attempt + 1) {
-      return false;
-    }
-
-    ({ attempt } = next);
-
-    if (isOk(next)) {
-      return true;
-    }
-  }
-
-  return false;
-};
 
 // A later answer for the same subject, from the slot or its reserve, proves the recovery.
 const recoveredByFallback = (
@@ -227,7 +198,7 @@ const recoveredByFallback = (
     .some(
       (later) =>
         later.subject === failed.subject &&
-        isOk(later) &&
+        isAccepted(later) &&
         (later.slot === failed.slot || later.targetSlot === failed.slot)
     );
 
@@ -238,7 +209,7 @@ const h1Failures = (
   costOf: InvocationCost | undefined
 ) => {
   const failed = cli.filter(
-    (row) => !isOk(row) && !recoveredByResume(row, cli)
+    (row) => !isAccepted(row) && !recoveredByResume(row, cli)
   );
 
   const count = (key: (i: InvocationFacts) => string) => {
@@ -534,7 +505,7 @@ const h5DominantInvocation = (
     impact:
       "One invocation dominates token spend; its own repository exploration likely drives most of it.",
     proposedFix:
-      "Lower that slot's turn budget or effort, or assign it a cheaper model.",
+      "Lower that slot's turn budget, or ask the user to lower its effort or assign it a cheaper model.",
     sources: { attempts: [attemptIdOf(run, top)] },
   });
 };
@@ -707,7 +678,7 @@ const h11CostHotspots = (costs: CostContext, add: AddFinding) => {
         impact:
           "One subagent group dominates the run's priced spend; its context or turn count likely drives most of it.",
         proposedFix:
-          "Narrow what that role reads and repeats, lower its effort, or route that work to a cheaper model.",
+          "Narrow what that role reads and repeats, or ask the user to lower its effort or route that work to a cheaper model.",
         sources: { recordKind: "host usage" },
       });
 
@@ -725,7 +696,7 @@ const h11CostHotspots = (costs: CostContext, add: AddFinding) => {
       impact:
         "One agent dominates the run's priced spend, in its group and across its stages; its brief, context or turn count likely drives most of it.",
       proposedFix:
-        "Narrow that agent's brief and scope, lower its effort, cap its turns, or assign it a cheaper model.",
+        "Narrow that agent's brief and scope, cap its turns, or ask the user to lower its effort or assign it a cheaper model.",
       sources: { agents: [same.id], recordKind: "host usage" },
     });
   }
@@ -740,7 +711,7 @@ const h11CostHotspots = (costs: CostContext, add: AddFinding) => {
       impact:
         "One agent dominates the run's priced spend across its stages; its brief or exploration scope likely drives most of it.",
       proposedFix:
-        "Narrow that agent's brief and scope, cap its turns, or assign it a cheaper model.",
+        "Narrow that agent's brief and scope, cap its turns, or ask the user to assign it a cheaper model.",
       sources: { agents: [a.id] },
     });
   }

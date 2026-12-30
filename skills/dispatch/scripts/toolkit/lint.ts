@@ -12,6 +12,7 @@ import {
   citedPaths,
   lintContextMap,
   parseContextMap,
+  repairContextMap,
 } from "./domain/context.ts";
 import type { ContextPathStatus } from "./domain/context.ts";
 import {
@@ -294,31 +295,42 @@ export const assertLintClean = (file: string, options: LintArtifactOptions) =>
 
 // SECTION: Context maps
 
+/** `repair` completes short references in the file before the lint. */
 export const lintContextMapFile = async (
   deps: GitDeps,
   file: string,
-  repositoryRoot: string
+  repositoryRoot: string,
+  repair: boolean
 ) => {
-  const source = readArtifact(file);
+  let source = readArtifact(file);
+  let fixed: string[] = [];
   const readRepoFile = repositoryReader(repositoryRoot);
-  const map = parseContextMap(source, readRepoFile);
+
+  const isRepoFolder = (at: string) =>
+    repositoryEntry(repositoryRoot, at)?.stats.isDirectory() === true;
+
+  let map = parseContextMap(source, readRepoFile);
   const { commit } = map;
 
   const lintWith = (
-    pathStatus: ReadonlyMap<string, ContextPathStatus> | null
+    pathStatus: ReadonlyMap<string, ContextPathStatus> | null,
+    files: readonly string[] = []
   ) => {
     const { defects: errors, warnings } = lintContextMap(map, {
       readRepoFile,
-      isRepoFolder: (at) =>
-        repositoryEntry(repositoryRoot, at)?.stats.isDirectory() === true,
+      isRepoFolder,
+      files,
       pathStatus,
     });
 
     return {
-      kind: "context" as const,
-      hash: artifactHash("context", source),
-      errors,
-      warnings,
+      value: {
+        kind: "context" as const,
+        hash: artifactHash("context", source),
+        errors,
+        warnings,
+      },
+      fixed,
     };
   };
 
@@ -327,9 +339,8 @@ export const lintContextMapFile = async (
   }
 
   const sha = await commitOf(deps, repositoryRoot, commit);
-  const cited = citedPaths(map);
 
-  if (sha === undefined || cited.length === 0) {
+  if (sha === undefined || citedPaths(map).length === 0) {
     return lintWith(sha === undefined ? null : new Map());
   }
 
@@ -337,6 +348,22 @@ export const lintContextMapFile = async (
     gitPaths(deps, repositoryRoot, ["ls-tree", "-r", "--name-only", "-z", sha]),
     diffPaths(deps, repositoryRoot, { from: sha }),
   ]);
+
+  if (repair) {
+    const repaired = repairContextMap(source, {
+      files: entries,
+      readRepoFile,
+      isRepoFolder,
+    });
+
+    ({ fixed } = repaired);
+
+    if (fixed.length > 0) {
+      ({ source } = repaired);
+      writeAtomic(fs.realpathSync(file), source);
+      map = parseContextMap(source, readRepoFile);
+    }
+  }
 
   const tree = new Set(entries);
   const changed = new Set(differing);
@@ -366,7 +393,10 @@ export const lintContextMapFile = async (
       : "uncommitted";
   };
 
-  return lintWith(new Map(cited.map((at) => [at, status(at)])));
+  return lintWith(
+    new Map(citedPaths(map).map((at) => [at, status(at)])),
+    entries
+  );
 };
 
 // SECTION: Plan repair
@@ -374,7 +404,7 @@ export const lintContextMapFile = async (
 /** `locked` names why an approved or reviewed plan must not move. */
 export const fixPlan = (file: string, locked: () => string | undefined) => {
   if (artifactKind(file) !== "plan") {
-    refuse("--fix applies to a .plan.md artifact");
+    refuse("--fix applies to a .plan.md or .context.md artifact");
   }
 
   const { source, fixed } = syncTaskMapTitles(readArtifact(file));

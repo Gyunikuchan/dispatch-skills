@@ -90,7 +90,7 @@ Assign each explorer a partial map path in the session directory `<session>` and
 
 ## Reply
 
-After you write the map, run `node "<skill-root>/scripts/dispatch.ts" lint run "<repo>/fixture.context.md" --session "<session>"` and fix every reported defect before returning. Reply with only these fields, in this order, because the caller reads nothing else:
+After you write the map, run `node "<skill-root>/scripts/dispatch.ts" lint run "<repo>/fixture.context.md" --session "<session>" --fix`. `--fix` completes short file references; fix every defect that is still reported before returning. Reply with only these fields, in this order, because the caller reads nothing else:
 
 - the map path
 - the lint status

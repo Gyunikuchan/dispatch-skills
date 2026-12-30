@@ -624,7 +624,7 @@ const recoveryLines = ({
       : []),
     ...Object.entries(recovery.byCause).map(
       ([cause, { count, cost, partial, driverMs }]) =>
-        `- ${cause}: ${plural(count, "launch")}, ${partialText(cost, partial)}, driver ${timeText(driverMs)}`
+        `- ${cause}: ${plural(count, "launch")} (accepted ones included), ${partialText(cost, partial)}, driver ${timeText(driverMs)}`
     ),
     ...(other.length > 0 ? [`- ${other.join(", ")}`] : []),
     ...(quotaRefusals > 0

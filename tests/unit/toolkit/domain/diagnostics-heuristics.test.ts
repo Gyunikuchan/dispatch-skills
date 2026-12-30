@@ -1,12 +1,14 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
+import type { PricedCost } from "../../../../skills/dispatch/scripts/lib/cost.ts";
 import { TOOL_ACTIONS } from "../../../../skills/dispatch/scripts/toolkit/contracts.ts";
 import { sanitizeFacts } from "../../../../skills/dispatch/scripts/toolkit/domain/diagnostics-facts.ts";
 import type {
   InvocationFacts,
   RunFacts,
 } from "../../../../skills/dispatch/scripts/toolkit/domain/diagnostics-facts.ts";
+import { heuristics } from "../../../../skills/dispatch/scripts/toolkit/domain/diagnostics-heuristics.ts";
 import { defined } from "../../../helpers/guards.ts";
 import {
   assertStructure,
@@ -696,6 +698,103 @@ test("no finding tells the reader to read a local log, transcript, brief or ledg
     if (readsLocalEvidence.test(item.proposedFix)) {
       assert.match(item.proposedFix, /ask the user for/u, item.source);
     }
+  }
+});
+
+test("auth advice asks the user for access and names no preflight check", () => {
+  const { component, proposedFix } = h1(repeated({ outcome: "auth" }));
+
+  assert.equal(component, "references/platforms.md");
+  assert.match(proposedFix, /ask the user/iu);
+  assert.doesNotMatch(proposedFix, /preflight/iu);
+});
+
+const usd = (value: number): PricedCost => ({
+  low: value,
+  high: value,
+  priced: true,
+  reasons: new Set(),
+});
+
+test("every failure or cost finding that advises a model, effort or config change names the user", () => {
+  const outcomes: InvocationFacts["outcome"][] = [
+    "quota",
+    "model-not-loaded",
+    "blocked",
+    "auth",
+    "buffer",
+    "empty-output",
+    "refusal",
+    "launch-error",
+  ];
+
+  const group = (agent: string | undefined) => ({
+    stage: "code review",
+    platform: "claude",
+    role: "subagent",
+    model: "sonnet",
+    effort: "high",
+    dispatchRole: "writer" as const,
+    agent,
+    cost: usd(40),
+  });
+
+  const agentRow = (id: string) => ({
+    run: 1,
+    id,
+    dispatchRole: "writer" as const,
+    cost: usd(40),
+    costPartial: false,
+  });
+
+  // A group inside an agent, a group alone and an agent alone give the three hotspot findings.
+  const hotspots = only(
+    heuristics(facts(), 1, undefined, {
+      total: usd(100),
+      groups: [group("subagent-1"), group(undefined)],
+      agents: [agentRow("subagent-1"), agentRow("subagent-2")],
+      nameOf: (id) => id,
+    }),
+    "H11"
+  );
+
+  const failures = only(
+    unpricedFindings(
+      facts({
+        invocations: outcomes.flatMap((outcome) => repeated({ outcome })),
+      })
+    ),
+    "H1"
+  );
+
+  const dominant = only(
+    unpricedFindings(
+      facts({
+        invocations: [
+          invocation({ usage: { input: 9000, output: 100 } }),
+          invocation(),
+          invocation(),
+        ],
+      })
+    ),
+    "H5"
+  );
+
+  assert.equal(hotspots.length, 3);
+  assert.equal(failures.length, outcomes.length);
+  assert.equal(dominant.length, 1);
+
+  const advisesChange =
+    /\b(?:replac|reorder|remov|assign|rout)\w*\b[^.;]*\b(?:model|alias|it in config)\b|\blower\b[^.;]*\beffort\b/iu;
+
+  const advised = [...hotspots, ...failures, ...dominant].filter((item) =>
+    advisesChange.test(item.proposedFix)
+  );
+
+  assert.notEqual(advised.length, 0);
+
+  for (const item of advised) {
+    assert.match(item.proposedFix, /ask(?:ing)? the user/iu, item.proposedFix);
   }
 });
 

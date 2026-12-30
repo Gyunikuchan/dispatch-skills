@@ -6,7 +6,12 @@ import type { OverridePricer, Pricer } from "../../lib/pricing.ts";
 import type { CostCoverage } from "./cost-coverage.ts";
 import { costCoverage, hasPartialCaptures } from "./cost-coverage.ts";
 import type { InvocationFacts, RunFacts } from "./diagnostics-facts.ts";
-import { isLaunchedCli, isFreeRefusal } from "./launch-facts.ts";
+import {
+  isAccepted,
+  isLaunchedCli,
+  isFreeRefusal,
+  recoveredByResume,
+} from "./launch-facts.ts";
 import { phaseName, reviewSubjectKey } from "./phase-names.ts";
 import {
   UNAVAILABLE_COUNT,
@@ -262,6 +267,21 @@ interface CauseGroup {
   driverMs: (number | undefined)[];
 }
 
+/** The units of the launches whose work the run lost: superseded, or a reply neither accepted nor recovered by a resume. */
+const wasteUnitsOf = ({ run, units }: PricedRun) => {
+  const cli = run.invocations.filter(isLaunchedCli);
+
+  const lost = new Set(
+    cli.filter(
+      (i) =>
+        i.superseded === true ||
+        (!isAccepted(i) && !recoveredByResume(i, cli, { anyModel: true }))
+    )
+  );
+
+  return units.filter(({ launch }) => launch !== undefined && lost.has(launch));
+};
+
 /** `failedAttempts` and `failedDriverMs` cover every launched CLI attempt that did not end `ok`; `byCause` covers the cause groups, so the two sets differ. `wasteCostPartial` marks a waste cost that lacks a part. */
 export const recoveryOf = (
   priced: readonly PricedRun[],
@@ -323,7 +343,7 @@ export const recoveryOf = (
 
   const { total } = cover;
   const coverage = recoveryCoverageOf(priced.map(({ run }) => run));
-  const wasteUnits = [...groups.values()].flatMap((group) => group.units);
+  const wasteUnits = priced.flatMap(wasteUnitsOf);
 
   const unitsPartial = wasteUnits.some(hasPartialCost);
   const wastePartial = unitsPartial || cover.coverage.partial;

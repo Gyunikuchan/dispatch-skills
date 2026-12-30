@@ -133,6 +133,7 @@ Coverage and cost reasons, in `coverage` and `costNotes`:
 - `tier unknown`, `cache TTL unknown`: read the range as bounds, or set both cache lifetime rates.
 - Host read notes: `no adapter`, `no host id`, `invalid host id`, `host id file missing`, `invalid session start`, `zstd unavailable`, `no usage records`, `read-error:*`.
 - `host sessions unread <n>`: render on the machine that holds the transcripts, else accept the lower bound. A host that deleted old transcripts loses that spend on a new render.
+- `retries` (`recovery.wasteCost`): the cost of the launched platform delegate attempts whose reply was not accepted or that belong to a superseded generation; a failed attempt that a resume of the same session recovered is no waste. `recovery.byCause` counts launches by cause, accepted ones too, so its costs do not add up to it.
 
 ## Writing
 

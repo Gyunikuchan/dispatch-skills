@@ -242,7 +242,48 @@ describe("lint run on a context map", () => {
     }
   });
 
-  test("lint run refuses --edit and --fix on a context map", async () => {
+  test("lint run --fix completes short references in the map file", async () => {
+    const short = contextMap("file.ts");
+    const file = scoped.artifact("short.context.md", short);
+
+    const run = async () => {
+      const { exit, value } = await callTool(scoped, [
+        "lint",
+        "run",
+        file,
+        "--fix",
+      ]);
+
+      return {
+        exit,
+        ...narrow(value, withFields({ hash: text, fixed: listOf(text) })),
+      };
+    };
+
+    const repaired = {
+      exit: 0,
+      hash: artifactHash("context", CONTEXT_MAP),
+      fixed: ["file.ts -> src/file.ts"],
+    };
+
+    const first = await run();
+    assert.deepEqual(
+      { exit: first.exit, hash: first.hash, fixed: first.fixed },
+      repaired
+    );
+    assert.equal(fs.readFileSync(file, "utf-8"), CONTEXT_MAP);
+    const second = await run();
+    assert.deepEqual(second.fixed, []);
+
+    // Without a resolvable Commit the file stays.
+    const unknown = contextMap("file.ts", "", "a".repeat(40));
+    fs.writeFileSync(file, unknown);
+    const unresolved = await run();
+    assert.equal(unresolved.exit, 4);
+    assert.equal(fs.readFileSync(file, "utf-8"), unknown);
+  });
+
+  test("lint run refuses --edit on a context map", async () => {
     const file = scoped.artifact("edit.context.md", CONTEXT_MAP);
     const fields = scoped.artifact("edit.json", JSON.stringify(EDIT_FIELDS));
 
@@ -256,16 +297,6 @@ describe("lint run on a context map", () => {
 
     assert.equal(output.reason, "invalid-input");
     assert.match(output.summary, /--edit cannot record a context map/u);
-
-    const { output: fixed } = await expectCall(scoped, 1, [
-      "lint",
-      "run",
-      file,
-      "--fix",
-    ]);
-
-    assert.equal(fixed.reason, "invalid-input");
-    assert.match(fixed.summary, /--fix applies to a \.plan\.md artifact/u);
   });
 
   test("lint run classifies citations through directory links on a real filesystem", async () => {

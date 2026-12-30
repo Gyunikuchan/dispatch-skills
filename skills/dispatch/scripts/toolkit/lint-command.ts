@@ -238,7 +238,7 @@ const appendLintEdit = async (
 interface LintOutcome {
   value:
     | ReturnType<typeof lintArtifact>
-    | Awaited<ReturnType<typeof lintContextMapFile>>;
+    | Awaited<ReturnType<typeof lintContextMapFile>>["value"];
   fixed?: string[];
   edit?: AppendResult & { before: string; after: string };
   confirm?: AppendResult;
@@ -494,18 +494,22 @@ export const lintRun = async (ctx: HandlerContext) => {
       checked = await appendLintEdit(session, artifactPath, editFields, deps);
     } else if (typeof quote === "string") {
       checked = await confirmSpec(ctx, artifactPath, quote);
+    } else if (isContext) {
+      // A map has no ledger record, so its repair takes no lease.
+      checked = await lintContextMapFile(
+        deps,
+        artifactPath,
+        manifest.repositoryRoot,
+        fix
+      );
     } else if (fix) {
       checked = await lintFixed(ctx, artifactPath);
     } else {
       const { repositoryRoot } = manifest;
 
-      checked = isContext
-        ? {
-            value: await lintContextMapFile(deps, artifactPath, repositoryRoot),
-          }
-        : {
-            value: lintBound(foldLedger(session), artifactPath, repositoryRoot),
-          };
+      checked = {
+        value: lintBound(foldLedger(session), artifactPath, repositoryRoot),
+      };
     }
   } catch (error) {
     throw withBrief ? inStep(error, "edit") : error;

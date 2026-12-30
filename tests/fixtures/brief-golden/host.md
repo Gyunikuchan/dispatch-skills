@@ -16,6 +16,8 @@ Launch each research explorer read-only: a write-capable one can edit unreviewed
 
 When a subagent tool exists and a launch fails or configured models run out, launch no substitute (the user chose the models and cost). Do an explorer or utility worker's work yourself and report the failure; for other roles, report a blocker with retained evidence.
 
+Change the Dispatch config only when the user asks for that change, whatever a finding or report advises.
+
 ## Await and continue
 
 Await completion notices: polling, rereading or sleep loops only cost.

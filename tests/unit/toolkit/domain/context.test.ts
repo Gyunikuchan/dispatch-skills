@@ -6,6 +6,7 @@ import {
   lintContextMap,
   mapEntries,
   parseContextMap,
+  repairContextMap,
 } from "../../../../skills/dispatch/scripts/toolkit/domain/context.ts";
 import type { ContextPathStatus } from "../../../../skills/dispatch/scripts/toolkit/domain/context.ts";
 import { defined } from "../../../helpers/guards.ts";
@@ -49,6 +50,19 @@ const repoFiles = new Map([
   ["README.md", "1\n2\n3\n"],
 ]);
 
+// Two committed files that the checkout lacks share a name; seven share another.
+const COMMITTED = [
+  ...repoFiles.keys(),
+  "lib/a/shared.ts",
+  "lib/b/shared.ts",
+  "lib/deep/only.ts",
+  "root.ts",
+  "packages/x/root.ts",
+  "lib/gone.ts",
+  "packages/x/lib/gone.ts",
+  ...Array.from({ length: 7 }, (_, at) => `pkg/${at}/index.ts`),
+];
+
 const parse = (source: string) =>
   parseContextMap(source, (ref) => repoFiles.get(ref) ?? null);
 
@@ -62,6 +76,7 @@ const lint = (
   lintContextMap(parse(source), {
     readRepoFile: (ref) => repoFiles.get(ref) ?? null,
     isRepoFolder: (ref) => ref === "src",
+    files: COMMITTED,
     pathStatus,
   });
 
@@ -446,4 +461,84 @@ test("an invariant quote may sit in any cited range of its entry", () => {
   assert.deepEqual(codes(lint(quoting("export const enabled = false;"))), [
     "context-quote-mismatch",
   ]);
+});
+
+const repair = (source: string) =>
+  repairContextMap(source, {
+    files: COMMITTED,
+    readRepoFile: (ref) => repoFiles.get(ref) ?? null,
+    isRepoFolder: (ref) => ref === "src",
+  });
+
+test("repair completes each reference that one committed file ends with, once", () => {
+  const short = MAP.replace("`src/parser.ts:1-2`", "`parser.ts:1-2`")
+    .replace(
+      '`src/parser.ts:1` — "export const enabled = true;"',
+      '`parser.ts:L1` — "export const enabled = true; // `parser.ts:1`"'
+    )
+    .replace(
+      "- Parser helper: `src/parser.ts`",
+      "- Parser helper: `deep\\only.ts` `parser.ts` `gone/entry.ts`"
+    )
+    .replaceAll("\n", "\r\n");
+
+  const { source, fixed } = repair(short);
+
+  assert.deepEqual(fixed.toSorted(), [
+    "deep/only.ts -> lib/deep/only.ts",
+    "parser.ts -> src/parser.ts",
+  ]);
+  assert.equal(
+    source,
+    short
+      .replace("`parser.ts:1-2`", "`src/parser.ts:1-2`")
+      .replace("`parser.ts:L1`", "`src/parser.ts:L1`")
+      .replace(
+        "`deep\\only.ts` `parser.ts`",
+        "`lib/deep/only.ts` `src/parser.ts`"
+      )
+  );
+  assert.deepEqual(repair(source), { source, fixed: [] });
+});
+
+test("repair leaves a reference that exists, claims no path or is not reported", () => {
+  const kept = MAP.replace(
+    "- Parser helper: `src/parser.ts`",
+    "- Parser helper: `README.md` `src` `npm test` `@a/only.ts` `/deep/only.ts` `Parser.parse` `lib/*.ts`"
+  ).replace("- Dynamic dispatch", "- Dynamic dispatch of `only.ts`");
+
+  assert.deepEqual(repair(kept), { source: kept, fixed: [] });
+});
+
+const covering = (token: string) =>
+  MAP.replace("- entry-points: `src/entry.ts:1`", `- x: \`${token}\``);
+
+test("a bare file name in Coverage is checked when committed files have it", () => {
+  assert.deepEqual(repair(covering("only.ts")).fixed, [
+    "only.ts -> lib/deep/only.ts",
+  ]);
+  assert.deepEqual(codes(lint(covering("only.ts"))), ["context-ref-missing"]);
+
+  const several = covering("shared.ts");
+  assert.deepEqual(repair(several), { source: several, fixed: [] });
+  assert.match(
+    defined(lint(several).defects[0]).message,
+    /lib\/a\/shared\.ts, lib\/b\/shared\.ts\.$/u
+  );
+
+  const many = defined(lint(covering("index.ts")).defects[0]).message;
+  assert.match(many, /pkg\/4\/index\.ts and 2 more\.$/u);
+  assert.doesNotMatch(many, /pkg\/5\//u);
+
+  // Without a committed match it can be a symbol.
+  assert.deepEqual(codes(lint(covering("none.ts"))), ["context-missing-ref"]);
+});
+
+test("a committed path that the checkout lacks is missing, not completed", () => {
+  for (const token of ["root.ts", "lib/gone.ts"]) {
+    const source = covering(token);
+
+    assert.deepEqual(repair(source), { source, fixed: [] }, token);
+    assert.deepEqual(codes(lint(source)), ["context-ref-missing"], token);
+  }
 });

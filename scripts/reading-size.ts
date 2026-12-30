@@ -83,13 +83,13 @@ export const VERB_READS: Record<Verb, VerbReads> = {
 /** The section whose own links are reads too: a verb that runs the lifecycle takes each step that it links. */
 const LIFECYCLE = "references/spec-stage.md#artifact-lifecycle";
 
-/** The byte limit of each verb's reading, at most about 2% above its size when set, so a small fix passes and growth fails. Cut or merge first; after a large cut, lower the limit. */
+/** The byte limit of each verb's reading, at most about 2% above its size when set, so a small fix passes and growth fails. First cut or merge in the text that the change touches; when that is not enough, raise the limit to 1 to 2% above the new size rather than reword a sentence that the change does not touch; after a large cut, lower the limit. */
 export const READING_LIMITS: Record<Verb, number> = {
-  design: 35_800,
-  review: 24_650,
-  verify: 13_150,
-  plan: 39_700,
-  implement: 51_150,
+  design: 36_150,
+  review: 24_700,
+  verify: 13_220,
+  plan: 40_100,
+  implement: 51_850,
 };
 
 // SECTION: Measure

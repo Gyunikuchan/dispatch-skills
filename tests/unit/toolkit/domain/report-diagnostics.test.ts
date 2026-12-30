@@ -3075,7 +3075,7 @@ test("bounded-range waste cost, midpoint share, wrapUp, and writerRelaunches rea
   const { cost } = summary.waste;
   const { wasteShare: share } = recovery;
   assert.ok("low" in cost && cost.low < cost.high);
-  assert.ok(share.state === "exact" && Math.round(share.value * 100) === 67);
+  assert.ok(share.state === "exact" && Math.round(share.value * 100) === 33);
   assert.equal(recovery.wastePartial, true);
   assert.deepEqual(
     [
@@ -5398,6 +5398,52 @@ test("recovery: failed attempts and driver time count every failed launch, apart
     state: "exact",
     value: 10_000,
   });
+});
+
+const launch = (
+  slot: string,
+  input: number,
+  overrides: Partial<InvocationFacts> = {}
+) =>
+  slottedLaunch({
+    slot,
+    attempt: 1,
+    reportedModels: ["gpt-6-sol"],
+    usage: { input, output: 0 },
+    ...overrides,
+  });
+
+const costOfInput = (runs: InvocationFacts[]) =>
+  recoveryOfRun([
+    facts({ startedAt: "2026-11-23T12:00:00Z", invocations: runs }),
+  ]).wasteCost;
+
+test("recovery: the waste cost holds only the launches whose work was lost", () => {
+  const lost = [
+    // A failed attempt that an accepted fallback replaced.
+    launch("codex[0]", 1000, { outcome: "timeout" }),
+    // A reply that failed validation.
+    launch("codex[1]", 2000, { validationOutcome: "invalid" }),
+    // A failed model before the next one started a session of its own.
+    launch("codex[5]", 3000, { outcome: "capacity", model: "first" }),
+  ];
+
+  const kept = [
+    launch("claude[0]", 4000, { targetSlot: "codex[0]" }),
+    launch("codex[5]", 5000, { attempt: 2, model: "second" }),
+    // A stall that a resume of the same session recovered.
+    launch("codex[2]", 8000, { outcome: "timeout" }),
+    launch("codex[2]", 16_000, { attempt: 2, nudge: true }),
+    launch("codex[3]", 32_000, { wrapUp: true }),
+    // A failed model whose session the next model of the slot continued.
+    launch("codex[4]", 64_000, { outcome: "capacity", model: "first" }),
+    launch("codex[4]", 128_000, { attempt: 2, nudge: true, model: "second" }),
+  ];
+
+  const cost = costOfInput([...lost, ...kept]);
+
+  assert.ok("low" in cost && cost.low > 0);
+  assert.deepEqual(cost, costOfInput(lost));
 });
 
 test("recovery: a cause with a retry that has no usage marks its cost partial", () => {

@@ -7,6 +7,50 @@ import { totals } from "./usage-math.ts";
 export const isLaunchedCli = ({ surface, launched }: InvocationFacts) =>
   surface === "cli" && launched;
 
+export const isAccepted = (i: InvocationFacts) =>
+  i.outcome === "ok" &&
+  (i.validationOutcome === undefined || i.validationOutcome === "ok");
+
+/** Whether a resume chain of the row's session ends in an accepted reply. `anyModel` follows the session to the next model of the slot, which continues the work of a failed one. */
+export const recoveredByResume = (
+  row: InvocationFacts,
+  cli: readonly InvocationFacts[],
+  { anyModel = false } = {}
+) => {
+  if (row.slot === undefined || row.attempt === undefined) {
+    return false;
+  }
+
+  const identity = (i: InvocationFacts) =>
+    [
+      i.subject ?? i.phase,
+      i.slot,
+      i.platform,
+      ...(anyModel ? [] : [i.model]),
+    ].join("\0");
+
+  const key = identity(row);
+  let { attempt } = row;
+
+  for (const next of cli.slice(cli.indexOf(row) + 1)) {
+    if (identity(next) !== key) {
+      continue;
+    }
+
+    if (next.nudge !== true || next.attempt !== attempt + 1) {
+      return false;
+    }
+
+    ({ attempt } = next);
+
+    if (isAccepted(next)) {
+      return true;
+    }
+  }
+
+  return false;
+};
+
 /** The provider refused the launch before any response, so it spent nothing; an `unknown` response row records none. A capacity failure whose session could not be read may hide spending. */
 export const isFreeRefusal = (i: InvocationFacts) =>
   isLaunchedCli(i) &&

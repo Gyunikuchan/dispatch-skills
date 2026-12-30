@@ -1071,7 +1071,7 @@ const renderExplorer = async (
 
 // The lint command quotes its paths and names the CLI with forward slashes, so it runs in every shell.
 const MAP_LINT =
-  /`node "[^"\\]+\/scripts\/dispatch\.ts" lint run "[^"]+" --session "[^"]+"`/u;
+  /`node "[^"\\]+\/scripts\/dispatch\.ts" lint run "[^"]+" --session "[^"]+" --fix`/u;
 
 // Text that only a non-solo render holds.
 const NESTING_TEXT = [
