@@ -43,12 +43,14 @@ interface Idea {
   code: Citation[];
   /** Without `text` the page prints each cited record itself. */
   proof: { refs: string[]; text?: string }[];
+  diagram?: DiagramRow[];
   detail?: Detail;
 }
 
-interface Flow {
-  before: string[];
-  after: string[];
+export interface DiagramRow {
+  name?: string;
+  /** A list holds parts that stand side by side in one step. */
+  steps: (string | string[])[];
 }
 
 interface Gap {
@@ -60,7 +62,7 @@ export interface Story {
   title: string;
   outcome: string;
   why: { text: string; detail?: Detail };
-  flow?: Flow;
+  diagram?: DiagramRow[];
   ideas: Idea[];
   risks: { text: string; effect: string; detail?: Detail }[];
   undo: { text: string; detail?: Detail };
@@ -100,6 +102,17 @@ export interface StoryFacts extends ProofRecords {
 }
 
 const wordCount = (text: string) => text.trim().split(/\s+/u).length;
+
+export type PartMark = "new" | "gone";
+
+/** A diagram part without its mark; a sign with no space after it, as in `--flag`, is text. */
+export const markedPart = (part: string): { text: string; mark?: PartMark } => {
+  const sign = /^[+-] /u.exec(part)?.[0];
+
+  return sign === undefined
+    ? { text: part }
+    : { text: part.slice(2).trim(), mark: sign === "+ " ? "new" : "gone" };
+};
 
 /** The rows of the cited lines and their place in the one hunk that holds both ends; undefined outside the diff. */
 export const excerptRows = (
@@ -151,7 +164,7 @@ export const citedRecord = <
   return criterion && { criterion };
 };
 
-/** The words of a cited record, each with its lead word, as the page prints them. */
+/** The words of a cited record as the page prints them: the result first, then how it was obtained. */
 export const recordedWords = (
   record: CitedRecord<
     ProofRecords["claims"][number],
@@ -166,10 +179,7 @@ export const recordedWords = (
     const { claim, action, observed } = record.claim;
 
     return action !== undefined && observed !== undefined
-      ? [
-          { lead: "We did", words: action },
-          { lead: "We saw", words: observed },
-        ]
+      ? [{ words: observed }, { lead: "How:", words: action }]
       : [{ words: claim }];
   }
 
@@ -469,6 +479,44 @@ const checkRef = (
   }
 };
 
+const checkDiagram = (
+  reader: Reader,
+  value: unknown,
+  part: string,
+  shown: boolean
+) => {
+  const label = (item: unknown, at: string) => {
+    const text = typeof item === "string" ? markedPart(item).text : item;
+    reader.prose(text, at, shown);
+  };
+
+  reader.list(
+    value,
+    part,
+    (item, at) => {
+      const row = reader.object<DiagramRow>(item, at, {
+        name: false,
+        steps: true,
+      });
+
+      reader.prose(row?.["name"], `${at}.name`, shown);
+      reader.list(
+        row?.["steps"],
+        `${at}.steps`,
+        (step, stepAt) => {
+          if (Array.isArray(step)) {
+            reader.list(step, stepAt, label, { max: 3 });
+          } else {
+            label(step, stepAt);
+          }
+        },
+        { max: 5 }
+      );
+    },
+    { max: 4 }
+  );
+};
+
 const checkIdea = (
   reader: Reader,
   value: unknown,
@@ -482,6 +530,7 @@ const checkIdea = (
     after: true,
     code: true,
     proof: true,
+    diagram: false,
     detail: false,
   });
 
@@ -492,6 +541,7 @@ const checkIdea = (
   reader.prose(idea["title"], `${part}.title`);
   reader.prose(idea["before"], `${part}.before`, main);
   reader.prose(idea["after"], `${part}.after`, main);
+  checkDiagram(reader, idea["diagram"], `${part}.diagram`, main);
   reader.detail(idea["detail"], `${part}.detail`, main);
 
   reader.list(
@@ -560,8 +610,20 @@ const checkUpdates = (reader: Reader, value: unknown, followUps: number) => {
   }
 };
 
+/** Names the replacement of `flow`, which the unknown-key report would not. */
+const withoutFlow = (reader: Reader, value: unknown) => {
+  if (!isRecord(value) || !Object.hasOwn(value, "flow")) {
+    return value;
+  }
+
+  reader.report("flow", 'is no longer read; use "diagram", a list of rows');
+  const { flow: _, ...rest } = value;
+
+  return rest;
+};
+
 const checkParts = (reader: Reader, value: unknown, facts: StoryFacts) => {
-  const story = reader.object<Story>(value, "story", {
+  const story = reader.object<Story>(withoutFlow(reader, value), "story", {
     title: true,
     outcome: true,
     why: true,
@@ -569,7 +631,7 @@ const checkParts = (reader: Reader, value: unknown, facts: StoryFacts) => {
     risks: true,
     undo: true,
     checks: true,
-    flow: false,
+    diagram: false,
     gaps: false,
     updates: false,
   });
@@ -591,18 +653,7 @@ const checkParts = (reader: Reader, value: unknown, facts: StoryFacts) => {
     reader.detail(why?.["detail"], "why.detail");
   }
 
-  if (story["flow"] !== undefined) {
-    const flow = reader.object<Flow>(story["flow"], "flow", {
-      before: true,
-      after: true,
-    });
-
-    for (const side of ["before", "after"]) {
-      reader.list(flow?.[side], `flow.${side}`, (step, at) => {
-        reader.prose(step, at);
-      });
-    }
-  }
+  checkDiagram(reader, story["diagram"], "diagram", true);
 
   reader.list(story["ideas"], "ideas", (idea, at, index) => {
     checkIdea(reader, idea, facts, at, index < MAIN_IDEAS);

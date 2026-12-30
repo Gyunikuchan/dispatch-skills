@@ -36,8 +36,14 @@ import {
   MAIN_IDEAS,
   PATH_SOURCE,
   recordedWords,
+  markedPart,
 } from "./domain/story.ts";
-import type { Story, StoryProblem } from "./domain/story.ts";
+import type {
+  DiagramRow,
+  PartMark,
+  Story,
+  StoryProblem,
+} from "./domain/story.ts";
 import type { ClaimRow, CriterionStatus } from "./domain/types.ts";
 import { markedRows } from "./domain/word-diff.ts";
 import type { RowPart } from "./domain/word-diff.ts";
@@ -701,23 +707,23 @@ const proofLines = (
 ) => {
   const line = (proofs: readonly RefProof[], words: readonly HtmlNode[]) => {
     const reasons = proofs.flatMap((item) => item.reasons);
+    const [result, ...how] = words;
 
     return el(
       "li",
       {},
-      chip(
-        LABELS.find((label) => proofs.some((item) => item.label === label)) ??
-          "Not proved"
+      p(
+        chip(
+          LABELS.find((label) => proofs.some((item) => item.label === label)) ??
+            "Not proved"
+        ),
+        ...(result === undefined ? [] : [" ", result])
       ),
-      el(
-        "div",
-        {},
-        ...words,
-        ...(reasons.length > 0
-          ? [p(`Reason for the waiver: ${reasons.join("; ")}`)]
-          : []),
-        ...proofs.flatMap((item) => figuresOf(item.ref))
-      )
+      ...how,
+      ...(reasons.length > 0
+        ? [p(`Reason for the waiver: ${reasons.join("; ")}`)]
+        : []),
+      ...proofs.flatMap((item) => figuresOf(item.ref))
     );
   };
 
@@ -733,12 +739,12 @@ const proofLines = (
               [item],
               item.words.map(({ lead, words }) =>
                 lead === undefined
-                  ? p(words)
-                  : p(el("b", {}, lead), ` ${words}`)
+                  ? words
+                  : el("p", { class: "how" }, el("b", {}, lead), ` ${words}`)
               )
             )
           )
-        : [line(proofs, [p(text)])];
+        : [line(proofs, [text])];
     })
   );
 };
@@ -1325,46 +1331,111 @@ const unsettled = (view: WalkthroughView) => {
 
 const TIERS = { low: "Low risk", med: "Medium risk", high: "High risk" };
 
+const COUNT_WORDS: Readonly<Record<Label, string>> = {
+  "Tried live": "tried live",
+  "Confirmed by the user": "confirmed by the user",
+  "Automated test": "shown by an automated test",
+  "Read, not run": "read but not run",
+  "Waived by the user": "waived by the user",
+  "Not proved": "not proved",
+  Failed: "failed",
+};
+
+/** "2 tried live", strongest first; a label that nothing carries is left out. */
+const labelCounts = (labels: readonly Label[]) =>
+  LABELS.toReversed().flatMap((label) => {
+    const count = labels.filter((entry) => entry === label).length;
+
+    return count > 0 ? [`${count} ${COUNT_WORDS[label]}`] : [];
+  });
+
+/** A claim or check with one of these labels is not counted as checked. */
+const UNCHECKED: ReadonlySet<Label> = new Set([
+  "Failed",
+  "Not proved",
+  "Waived by the user",
+]);
+
+/** The space keeps the two apart in the plain text of the cold read. */
+const cell = (title: string, ...line: HtmlNode[]) =>
+  el("div", {}, el("b", {}, title), " ", el("span", {}, ...line));
+
+const checkedCell = (view: WalkthroughView) => {
+  const claims = view.proof?.rows ?? [];
+
+  const labels =
+    claims.length > 0
+      ? claims.map((row) => CLAIM_LABELS[row.grade])
+      : view.criteria
+          .filter((row) => row.criterion !== CONTRACT_CRITERION)
+          .map((row) => CRITERION_LABELS[row.state]);
+
+  if (labels.length === 0) {
+    return cell(
+      "No checks recorded",
+      "No claim and no acceptance check is recorded."
+    );
+  }
+
+  const checked = labels.filter((label) => !UNCHECKED.has(label)).length;
+
+  const [unit, done] =
+    claims.length > 0 ? ["claim", "checked"] : ["acceptance check", "done"];
+
+  const all = plural(labels.length, unit);
+  const live = claims.some((row) => row.grade === "observed");
+
+  return cell(
+    checked === labels.length
+      ? `${all} ${done}`
+      : `${checked} of ${all} ${done}`,
+    `${labelCounts(labels).join(", ")}.${live ? "" : " Nothing was tried live."}`
+  );
+};
+
+const reviewCell = (view: WalkthroughView) => {
+  if (reviewsUnreadable(view)) {
+    return cell("Code review unknown", "The review records cannot be read.");
+  }
+
+  if (view.reviewRounds === 0) {
+    return cell("No code review", "No independent review ran.");
+  }
+
+  const findings = view.findings.filter((finding) => finding.integration);
+  const open = findings.filter(isOpenFinding).length;
+
+  return cell(
+    findings.length > 0
+      ? `${plural(findings.length, "finding")}, ${open > 0 ? `${open} open` : "none open"}`
+      : "No findings",
+    `${plural(view.reviewRounds, "round")} of code review by AI agents.`
+  );
+};
+
 const status = (view: WalkthroughView, count: number) => {
   const open = blockers(view).length;
 
   return el(
     "div",
     { class: "status" },
-    el(
-      "div",
-      {},
+    open > 0
+      ? cell(
+          `Needs your decision (${open})`,
+          "Each item is listed under the risks."
+        )
+      : cell(
+          "No open blockers",
+          "No open decision, open finding, failed claim or check without a result."
+        ),
+    checkedCell(view),
+    reviewCell(view),
+    cell(
+      TIERS[view.risk.tier],
       el(
-        "b",
-        {},
-        open > 0 ? `Needs your decision (${open})` : "No open blockers"
-      ),
-      el(
-        "span",
-        {},
-        open > 0
-          ? "Each item is listed under the risks."
-          : "No open decision or review finding, no failed claim and no acceptance check without a result."
-      )
-    ),
-    el(
-      "div",
-      {},
-      el("b", {}, TIERS[view.risk.tier]),
-      el("span", {}, view.risk.reason ?? "No reason recorded.")
-    ),
-    el(
-      "div",
-      {},
-      el(
-        "b",
-        {},
+        "a",
+        { href: "#wrong" },
         count > 0 ? `${plural(count, "thing")} to know` : "Nothing unsettled"
-      ),
-      el(
-        "span",
-        {},
-        el("a", { href: "#wrong" }, "See what could still go wrong")
       )
     )
   );
@@ -1372,17 +1443,62 @@ const status = (view: WalkthroughView, count: number) => {
 
 // SECTION: story parts
 
-const flowRow = (name: string, side: string, steps: readonly string[]) =>
-  el(
-    "div",
-    { class: "row" },
-    el("b", {}, name),
+const MARK_WORDS: Readonly<Record<PartMark, string>> = {
+  new: "New or changed",
+  gone: "Problem or removed",
+};
+
+/** Parts, names and legend entries are blocks, so the plain text of the cold read keeps them apart. */
+const diagram = (rows: readonly DiagramRow[] | undefined) => {
+  if (!rows) {
+    return [];
+  }
+
+  const used = new Set<PartMark>();
+
+  const box = (part: string) => {
+    const { text, mark } = markedPart(part);
+
+    if (mark === undefined) {
+      return el("div", {}, text);
+    }
+
+    used.add(mark);
+
+    return el("div", { class: mark }, hidden(`${MARK_WORDS[mark]}: `), text);
+  };
+
+  const drawn = rows.map(({ name, steps }) =>
     el(
-      "ol",
-      { class: `flow ${side}` },
-      ...steps.map((step) => el("li", {}, step))
+      "div",
+      { class: "dr" },
+      ...(name === undefined ? [] : [el("b", {}, name)]),
+      el(
+        "ol",
+        {},
+        ...steps.map((step) => el("li", {}, ...[step].flat().map(box)))
+      )
     )
   );
+
+  const legend = (["new", "gone"] as const).flatMap((mark) =>
+    used.has(mark)
+      ? [el("li", {}, el("i", { class: mark }), MARK_WORDS[mark])]
+      : []
+  );
+
+  return [
+    el(
+      "div",
+      {
+        class: rows.some((row) => row.name !== undefined) ? "dg lab" : "dg",
+        style: `--cols:${Math.max(...rows.map((row) => row.steps.length))}`,
+      },
+      ...drawn,
+      ...(legend.length === 0 ? [] : [el("ul", { class: "legend" }, ...legend)])
+    ),
+  ];
+};
 
 const ideas = (
   view: WalkthroughView,
@@ -1402,6 +1518,7 @@ const ideas = (
         el("dt", {}, "After"),
         el("dd", {}, idea.after)
       ),
+      ...diagram(idea.diagram),
       ...idea.code.map((citation) => excerpt(view, anchors, citation)),
       proofLines(view, idea, figuresOf),
       ...detailFold(idea.detail),
@@ -1456,90 +1573,8 @@ const whatChanged = (
   return [
     el("h2", {}, "What changed"),
     ...(story
-      ? [
-          ...(story.flow
-            ? [
-                flowRow("Before", "before", story.flow.before),
-                flowRow("After", "after", story.flow.after),
-              ]
-            : []),
-          ...ideas(view, story, anchors, figuresOf),
-        ]
+      ? [...diagram(story.diagram), ...ideas(view, story, anchors, figuresOf)]
       : [p("Not written. The changed files are listed under Full detail.")]),
-  ];
-};
-
-// SECTION: how it was checked
-
-const COUNT_WORDS: Readonly<Record<Label, string>> = {
-  "Tried live": "tried live",
-  "Confirmed by the user": "confirmed by the user",
-  "Automated test": "shown by an automated test",
-  "Read, not run": "read but not run",
-  "Waived by the user": "waived by the user",
-  "Not proved": "not proved",
-  Failed: "failed",
-};
-
-/** "2 tried live", strongest first; a label that nothing carries is left out. */
-const labelCounts = (labels: readonly Label[]) =>
-  LABELS.toReversed().flatMap((label) => {
-    const count = labels.filter((entry) => entry === label).length;
-
-    return count > 0 ? [`${count} ${COUNT_WORDS[label]}`] : [];
-  });
-
-const proofCounts = (view: WalkthroughView) => {
-  const claims = view.proof?.rows ?? [];
-
-  const labels =
-    claims.length > 0
-      ? claims.map((row) => CLAIM_LABELS[row.grade])
-      : view.criteria
-          .filter((row) => row.criterion !== CONTRACT_CRITERION)
-          .map((row) => CRITERION_LABELS[row.state]);
-
-  const counts = labelCounts(labels);
-  const unit = claims.length > 0 ? "claim" : "acceptance check";
-
-  return counts.length > 0
-    ? `${plural(labels.length, unit)} for this change: ${counts.join(", ")}.`
-    : "No claim and no acceptance check is recorded.";
-};
-
-const reviewResult = (view: WalkthroughView) => {
-  if (reviewsUnreadable(view)) {
-    return "The review records cannot be read.";
-  }
-
-  if (view.reviewRounds === 0) {
-    return "No independent review ran.";
-  }
-
-  const findings = view.findings.filter((finding) => finding.integration);
-  const open = findings.filter(isOpenFinding).length;
-
-  return `${plural(view.reviewRounds, "round")} of code review, ${plural(findings.length, "finding")}, ${open > 0 ? `${open} open` : "none open"}.`;
-};
-
-const howChecked = (view: WalkthroughView) => {
-  const live =
-    view.proof?.rows.some((row) => row.grade === "observed") === true;
-
-  return [
-    el("h2", {}, "How it was checked"),
-    el(
-      "div",
-      { class: "checked" },
-      p(proofCounts(view)),
-      ...(live ? [] : [p("Nothing was tried live.")]),
-      p(reviewResult(view)),
-      p(
-        view.reviewRounds > 0
-          ? "AI agents did the work, the tests and the reviews."
-          : "AI agents did the work and the tests."
-      )
-    ),
   ];
 };
 
@@ -1573,6 +1608,10 @@ const undo = (view: WalkthroughView) => {
 
 const couldGoWrong = (view: WalkthroughView, open: readonly HtmlNode[]) => [
   el("h2", { id: "wrong" }, "What could still go wrong"),
+  p(
+    el("b", {}, `${TIERS[view.risk.tier]}: `),
+    view.risk.reason ?? "No reason recorded."
+  ),
   ...(view.story?.risks.map((item) =>
     risk(p(item.text), p(item.effect), ...detailFold(item.detail))
   ) ?? []),
@@ -2075,24 +2114,44 @@ const header = (view: WalkthroughView) => {
   ];
 };
 
-/** Three radios that the style reads, so the reader picks a theme without a script. */
+/** An icon of the theme switch; the colour is an SVG attribute because the style holds palette colours only. */
+const themeIcon = (name: "moon" | "sun", ...shapes: HtmlNode[]) =>
+  el(
+    "svg",
+    {
+      class: name,
+      viewBox: "0 0 24 24",
+      "aria-hidden": "true",
+      fill: "none",
+      stroke: "currentColor",
+      "stroke-width": "2",
+      "stroke-linecap": "round",
+      "stroke-linejoin": "round",
+    },
+    ...shapes
+  );
+
+/** One checkbox that the style reads, so the reader switches the theme without a script; checked means the theme that the browser does not report. */
 const themeSwitch = () =>
   el(
-    "div",
-    { class: "theme", role: "radiogroup", "aria-label": "Colour theme" },
-    ...["Auto", "Light", "Dark"].flatMap((label, index) => {
-      const id = `theme-${label.toLowerCase()}`;
-
-      return [
-        el("input", {
-          type: "radio",
-          name: "theme",
-          id,
-          ...(index === 0 && { checked: true as const }),
-        }),
-        el("label", { for: id }, label),
-      ];
-    })
+    "label",
+    { class: "theme" },
+    el("input", {
+      type: "checkbox",
+      id: "theme",
+      "aria-label": "Switch between light and dark theme",
+    }),
+    themeIcon(
+      "moon",
+      el("path", { d: "M21 12.8A9 9 0 1 1 11.2 3 7 7 0 0 0 21 12.8z" })
+    ),
+    themeIcon(
+      "sun",
+      el("circle", { cx: "12", cy: "12", r: "4" }),
+      el("path", {
+        d: "M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4",
+      })
+    )
   );
 
 const head = (title: string) =>
@@ -2138,11 +2197,10 @@ const page = (
           status(view, open.count),
           ...why(view),
           ...whatChanged(view, files.anchors, figuresOf),
-          ...howChecked(view),
           ...couldGoWrong(view, open.nodes),
           ...checkYourself(view, files.anchors),
-          ...measured,
-          ...(detailed ? fullDetail(view, files.node, figuresOf) : [])
+          ...(detailed ? fullDetail(view, files.node, figuresOf) : []),
+          ...measured
         )
       )
     ),

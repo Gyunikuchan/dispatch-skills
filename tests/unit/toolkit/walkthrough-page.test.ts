@@ -178,23 +178,55 @@ test("the page shows its parts in the reader's order", () => {
     "An extra review now runs.",
     "Commit 1234567890ab on main",
     "No open blockers",
+    "1 claim checked",
+    "No findings",
     "Medium risk",
     "Nothing unsettled",
     "Why this change",
     "What changed",
-    "How it was checked",
-    "1 claim for this change: 1 shown by an automated test.",
-    "Nothing was tried live.",
-    "1 round of code review, 0 findings, none open.",
-    "AI agents did the work, the tests and the reviews.",
     // The user guide names this heading.
     "What could still go wrong",
+    "Medium risk: A shared rule changes.",
     "A repeat run costs money.",
     "To undo it",
     "Check it yourself",
     "Full detail",
     "All 1 changed file",
   ]);
+});
+
+test("a diagram draws its rows, names and side-by-side parts, and explains only the marks it uses", () => {
+  const drawn = story({
+    diagram: [
+      { name: "Before", steps: ["Review ends", "- Asking is refused"] },
+      {
+        steps: ["Run --flag", ["Old result stays", "+ A round starts"], "Done"],
+      },
+    ],
+    ideas: [{ ...idea("The cap warns"), diagram: [{ steps: ["+ Warns"] }] }],
+  });
+
+  const page = html({ story: drawn });
+  const read = visibleText(coldReadPage(view({ story: drawn })));
+
+  assert.match(page, /<div class="dg lab" style="--cols:3">/u);
+  assert.match(page, /<li><div>Old result stays<\/div><div class="new">/u);
+
+  // The diagram of the change opens its section; the one of an idea follows its before and after.
+  assertOrder(read, [
+    "What changed",
+    "Before\nReview ends\nProblem or removed: Asking is refused\n",
+    "Run --flag\nOld result stays\nNew or changed: A round starts\nDone\n",
+    "New or changed\nProblem or removed\n",
+    "1. The cap warns",
+    "It works.\nNew or changed: Warns\nNew or changed\n",
+  ]);
+  assert.equal(read.split("Problem or removed").length, 3);
+
+  const plain = html({ story: story({ diagram: [{ steps: ["One"] }] }) });
+
+  assert.match(plain, /<div class="dg" style="--cols:1">/u);
+  assert.doesNotMatch(plain, /New or changed|Problem or removed/u);
 });
 
 const spendPage = (model: string) =>
@@ -228,10 +260,10 @@ const spendPage = (model: string) =>
     )
   );
 
-test("the cost section stands before the full detail, without scripts, links or private paths", () => {
+test("the cost section stands after the full detail, without scripts, links or private paths", () => {
   const page = spendPage("D:\\secret\\model");
 
-  assertOrder(page, ["Check it yourself", "Cost and time", "Full detail"]);
+  assertOrder(page, ["Check it yourself", "Full detail", "Cost and time"]);
   assert.ok(page.includes("Costliest agents"));
   assert.ok(!page.includes("<script"));
   assert.ok(!page.includes("secret"), "the model name is cleaned");
@@ -260,11 +292,11 @@ test("the reviews section follows cost and time, and reviewer names stay out of 
 
   assertOrder(page, [
     "Check it yourself",
-    "Cost and time",
-    "<h2>Reviews</h2>",
     "Full detail",
     'id="all-findings"',
     "Found by alpha-model, beta-model",
+    "Cost and time",
+    "<h2>Reviews</h2>",
   ]);
   assert.ok(!visibleText(coldReadPage(named)).includes("alpha-model"));
 });
@@ -345,7 +377,7 @@ test("a story citation flags its file only when several plan tasks group the pag
 });
 
 test("each reason stands before the diff or under a row without one, and no line explains the flag", () => {
-  assert.ok(!html({ files: twoFiles }).includes("<svg"));
+  assert.ok(!html({ files: twoFiles }).includes('class="flag"'));
 
   const page = html({
     files: twoFiles,
@@ -661,10 +693,7 @@ test("a proof line takes its label from the records, the weakest one first", () 
       }),
     });
 
-    assert.ok(
-      text.includes(`${label}\nthe line`),
-      `${refs.join(",")}: ${text}`
-    );
+    assert.ok(text.includes(`${label} the line`), `${refs.join(",")}: ${text}`);
   }
 
   assert.ok(
@@ -678,19 +707,183 @@ test("a proof line takes its label from the records, the weakest one first", () 
   );
 });
 
-test("counts use criteria when the verification holds no claim", () => {
-  const text = seen({
-    proof: proof({ rows: [] }),
-    criteria: [
-      { criterion: "SC1", state: "verified", title: "a" },
-      { criterion: "SC2", state: "inspected", title: "b" },
-      { criterion: "contract", state: "verified", title: "" },
-    ],
-  });
+/** The title and line of each cell of the top box. */
+const statusCells = (overrides: Overrides) =>
+  [
+    ...html(overrides).matchAll(
+      /<div><b>(?<title>[^<]*)<\/b> <span>(?<line>.*?)<\/span><\/div>/gu
+    ),
+  ].map(({ groups }) => [groups?.["title"], groups?.["line"]]);
 
-  assert.match(
-    text,
-    /2 acceptance checks for this change: 1 shown by an automated test, 1 read but not run\./u
+const reviewFinding = (ruling: Finding["ruling"]): Overrides => ({
+  findings: [
+    {
+      integration: true,
+      summary: "a",
+      severity: "SHOULD",
+      ruling,
+      rationale: "",
+    },
+  ],
+});
+
+const link = (text: string) => `<a href="#wrong">${text}</a>`;
+
+const boxCases: [string, Overrides, number, string, string][] = [
+  [
+    "nothing open",
+    {},
+    0,
+    "No open blockers",
+    "No open decision, open finding, failed claim or check without a result.",
+  ],
+  [
+    "an open finding",
+    reviewFinding(null),
+    0,
+    "Needs your decision (1)",
+    "Each item is listed under the risks.",
+  ],
+  [
+    "claims that all count",
+    {
+      proof: proof({
+        rows: [
+          claim("A1", "observed"),
+          claim("A2", "observed"),
+          claim("A3", "tested"),
+        ],
+      }),
+    },
+    1,
+    "3 claims checked",
+    "2 tried live, 1 shown by an automated test.",
+  ],
+  [
+    "claims of which some do not count",
+    {
+      proof: proof({
+        rows: [
+          claim("A1", "observed"),
+          claim("A2", "inspected"),
+          claim("A3", "not proved"),
+          claim("A4", "failed"),
+        ],
+      }),
+    },
+    1,
+    "2 of 4 claims checked",
+    "1 tried live, 1 read but not run, 1 not proved, 1 failed.",
+  ],
+  [
+    "acceptance checks that all count",
+    {
+      proof: proof({ rows: [] }),
+      criteria: [
+        { criterion: "SC1", state: "manual", title: "a" },
+        { criterion: "SC2", state: "inspected", title: "b" },
+        { criterion: "contract", state: "verified", title: "" },
+      ],
+    },
+    1,
+    "2 acceptance checks done",
+    "1 confirmed by the user, 1 read but not run. Nothing was tried live.",
+  ],
+  [
+    "a waived and a missing acceptance check",
+    {
+      proof: proof({ rows: [] }),
+      criteria: [
+        { criterion: "SC1", state: "verified", title: "a" },
+        { criterion: "SC2", state: "waived", title: "b" },
+        { criterion: "SC3", state: "missing", title: "c" },
+      ],
+    },
+    1,
+    "1 of 3 acceptance checks done",
+    "1 shown by an automated test, 1 waived by the user, 1 not proved. Nothing was tried live.",
+  ],
+  [
+    "no record at all",
+    { proof: proof({ rows: [] }) },
+    1,
+    "No checks recorded",
+    "No claim and no acceptance check is recorded.",
+  ],
+  [
+    "a review without findings",
+    { reviewRounds: 2 },
+    2,
+    "No findings",
+    "2 rounds of code review by AI agents.",
+  ],
+  [
+    "a review with a settled finding",
+    reviewFinding("accepted"),
+    2,
+    "1 finding, none open",
+    "1 round of code review by AI agents.",
+  ],
+  [
+    "a review of the integration and of a task",
+    {
+      reviewRounds: 3,
+      findings: [true, false].map((integration) => ({
+        integration,
+        summary: String(integration),
+        severity: "SHOULD",
+        ruling: null,
+        rationale: "",
+      })),
+    },
+    2,
+    "1 finding, 1 open",
+    "3 rounds of code review by AI agents.",
+  ],
+  [
+    "no review",
+    { reviewRounds: 0 },
+    2,
+    "No code review",
+    "No independent review ran.",
+  ],
+  [
+    "unreadable review records",
+    { reviewsUnreadable: true },
+    2,
+    "Code review unknown",
+    "The review records cannot be read.",
+  ],
+  ["nothing unsettled", {}, 3, "Medium risk", link("Nothing unsettled")],
+  [
+    "things to know",
+    { deferred: ["a", "b"] },
+    3,
+    "Medium risk",
+    link("2 things to know"),
+  ],
+];
+
+for (const [name, overrides, at, title, line] of boxCases) {
+  test(`the top box states ${name}`, () => {
+    const cells = statusCells(overrides);
+
+    assert.equal(cells.length, 4);
+    assert.deepEqual(cells[at], [title, line]);
+  });
+}
+
+test("AI agents are named only for a review that ran", () => {
+  assert.equal(seen().split("AI agents").length, 2);
+  assert.ok(!seen({ reviewRounds: 0 }).includes("AI agents"));
+  assert.ok(!seen({ reviewsUnreadable: true }).includes("AI agents"));
+});
+
+test("a risk without a recorded reason says so above the risks", () => {
+  assert.ok(
+    seen({ risk: { tier: "high", reason: null } }).includes(
+      "What could still go wrong\nHigh risk: No reason recorded."
+    )
   );
 });
 
@@ -950,7 +1143,7 @@ test("the page holds no script, no outside link and no session data", () => {
       title: s,
       outcome: s,
       why: { text: s, detail },
-      flow: { before: [s], after: [s] },
+      diagram: [{ name: s, steps: [s, [`+ ${s}`, `- ${s}`]] }],
       ideas: [
         {
           title: s,
@@ -1135,9 +1328,9 @@ test("each record that an idea cites prints what was tried and seen, else its cl
   });
 
   assertOrder(text, [
-    "Tried live\nWe did ran undo\nWe saw files back",
-    "Automated test\nclaim A2",
-    "Confirmed by the user\nTotals add up",
+    "Tried live files back\nHow: ran undo",
+    "Automated test claim A2",
+    "Confirmed by the user Totals add up",
   ]);
   assert.ok(!text.includes("claim A1"), text);
   assert.ok(!text.includes("Nothing was tried live."), text);
@@ -1175,7 +1368,7 @@ test("an image shows once, beside its claim in the citing idea, and cited images
     '<img alt="claim A1"',
     "<figcaption>claim A1</figcaption>",
     "Proof of second",
-    "How it was checked",
+    "What could still go wrong",
     '<img alt="claim A2"',
     '<img alt="claim A2"',
     "Screenshot left out",
@@ -1273,26 +1466,47 @@ test("each screenshot stands once in a closed popover that named buttons open an
   );
 });
 
-test("the theme switch offers three named choices and starts on Auto", () => {
+test("one checkbox switches the theme away from the system theme, with intact icons and a focus outline", () => {
   const page = html();
 
-  assert.match(
-    page,
-    /<main><div class="theme" role="radiogroup" aria-label="Colour theme">/u
+  const found = /<main><label class="theme">(?<inside>.*?)<\/label>/u.exec(
+    page
   );
+
+  const inside = found?.groups?.["inside"] ?? "";
+
+  assert.ok(
+    inside.startsWith(
+      '<input type="checkbox" id="theme" aria-label="Switch between light and dark theme">'
+    ),
+    inside
+  );
+  assert.equal(page.split('type="checkbox"').length, 2);
+  // The cleaner rewrites attribute values that look like a hash or a path.
   assert.deepEqual(
+    [...inside.matchAll(/ d="(?<d>[^"]*)"/gu)].map(
+      ({ groups }) => groups?.["d"]
+    ),
     [
-      ...page.matchAll(
-        /<input type="radio" name="theme" id="(?<id>[^"]+)"(?<checked> checked)?><label for="\k<id>">(?<label>[^<]+)<\/label>/gu
-      ),
-    ].map(({ groups }) => [groups?.["label"], groups?.["checked"] ?? ""]),
-    [
-      ["Auto", " checked"],
-      ["Light", ""],
-      ["Dark", ""],
+      "M21 12.8A9 9 0 1 1 11.2 3 7 7 0 0 0 21 12.8z",
+      "M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4",
     ]
   );
-  assert.ok(!page.includes("<script"));
+
+  for (const [system, other] of [
+    ["light", "dark"],
+    ["dark", "light"],
+  ]) {
+    assert.ok(
+      WALKTHROUGH_CSS.includes(
+        `(prefers-color-scheme:${system}){:root:has(#theme:checked){color-scheme:${other}}`
+      ),
+      system
+    );
+  }
+
+  assert.match(WALKTHROUGH_CSS, /\.theme:has\(:focus-visible\)\{outline:/u);
+  assert.doesNotMatch(WALKTHROUGH_CSS, /content:"(?:Enlarge|Close)"/u);
 });
 
 /** The relative luminance of the light and the dark value of a palette colour. */
@@ -1358,6 +1572,7 @@ test("every palette colour has a light and a dark value, and other rules take th
     "in",
     "inherit",
     "inset",
+    "dashed",
     "none",
     "repeating-linear-gradient",
     "solid",
@@ -1461,35 +1676,6 @@ test("each unsettled item counts once, also when two sources name it", () => {
   for (const overrides of cases) {
     assert.match(seen(overrides), /\b1 thing to know/u);
   }
-});
-
-test("the review result counts the integration code review only, and says when none ran", () => {
-  const finding = {
-    summary: "a",
-    severity: "SHOULD",
-    ruling: null,
-    rationale: "",
-  };
-
-  assert.match(
-    seen({
-      reviewRounds: 3,
-      findings: [
-        { ...finding, integration: true },
-        { ...finding, integration: false, summary: "b" },
-      ],
-    }),
-    /3 rounds of code review, 1 finding, 1 open\./u
-  );
-
-  const none = seen({ reviewRounds: 0 });
-
-  assertOrder(none, [
-    "How it was checked",
-    "No independent review ran.",
-    "AI agents did the work and the tests.",
-    "No independent review ran on this change.",
-  ]);
 });
 
 test("recorded text shows no internal ID, hash or session file name, while paths, commands and delivered commits stay", () => {

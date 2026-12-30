@@ -14,10 +14,13 @@ The reader has not seen the task, the repository or this session, and decides fr
     "text": "A late doubt had no way back into review.",
     "detail": { "label": "How it showed", "text": "The request was refused." }
   },
-  "flow": {
-    "before": ["Review ends", "A second request is refused"],
-    "after": ["Review ends", "A second request starts a new round"]
-  },
+  "diagram": [
+    { "name": "Before", "steps": ["Review ends", "- A request is refused"] },
+    {
+      "name": "After",
+      "steps": ["Review ends", ["Old result stays", "+ A new round starts"]]
+    }
+  ],
   "ideas": [
     {
       "title": "An extra round is allowed",
@@ -50,7 +53,7 @@ The reader has not seen the task, the repository or this session, and decides fr
 | --- | --- |
 | `title`, `outcome` | What can I now do or expect? One sentence each. |
 | `why` | What problem made the change necessary? |
-| `flow` (optional) | How did the steps go before, and how do they go now? |
+| `diagram` (optional, in the story and in an idea) | How did the steps go before and how do they go now, where does the change fit, or what happens in each case? |
 | `ideas` | What changed, which lines show it and what proves it? |
 | `risks` | What could still go wrong, and who feels it (`effect`)? |
 | `undo` | What else must I know to take the change back? |
@@ -58,6 +61,7 @@ The reader has not seen the task, the repository or this session, and decides fr
 
 - Shape: at least one idea and one risk, 1 to 3 checks. A check takes `run` (a command), `path` (a file to read) or neither. Unknown keys are refused.
 - Ideas: the first three show in full, each later one as a title that expands.
+- Diagram: add one only where it explains faster than the text, and never repeat one. It takes 1 to 4 rows `{name, steps}`, `name` optional; a row takes 1 to 5 steps in order; a step is one short label or a list of 1 to 3 labels side by side. Start a label with `+ ` when it is new or changed, and with `- ` when it is the problem or removed.
 - Word target: at most 500 visible words, split on whitespace; `detail.text`, `updates` and the folded part of an idea do not count. `report render` reports an excess, and nothing refuses it.
 - Detail: `why`, an idea, a risk, `undo` and a check take `detail: {label, text}`. Use it to explain a visible point, never as the only sign of a problem.
 - Undo: point at no list, command or number of commits: a squash changes them, and the page adds its own revert command.

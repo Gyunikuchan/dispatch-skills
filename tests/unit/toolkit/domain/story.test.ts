@@ -267,6 +267,70 @@ test("each follow-up needs one line in plain words, which stays out of the story
   }
 });
 
+/** The valid story with one diagram at the top and in its idea. */
+const withDiagrams = (diagram: unknown) => ({
+  ...story(),
+  diagram,
+  ideas: [{ ...idea(), diagram }],
+});
+
+test("a diagram takes 1 to 4 rows of 1 to 5 steps, and a step 1 to 3 parts", () => {
+  const row = {
+    name: "Now",
+    steps: ["a", "b", "c", "d", ["+ e", "- f", "--g"]],
+  };
+
+  assert.deepEqual(problemsOf(withDiagrams([row, row, row, row])), []);
+
+  const cases: [string, unknown, string][] = [
+    ["no row", [], ""],
+    ["five rows", [row, row, row, row, row], ""],
+    ["no step", [{ steps: [] }], "[0].steps"],
+    ["six steps", [{ steps: ["a", "b", "c", "d", "e", "f"] }], "[0].steps"],
+    ["no part", [{ steps: [[]] }], "[0].steps[0]"],
+    ["four parts", [{ steps: [["a", "b", "c", "d"]] }], "[0].steps[0]"],
+    ["a mark alone", [{ steps: ["+ "] }], "[0].steps[0]"],
+    ["a list in a list", [{ steps: [[["a"]]] }], "[0].steps[0][0]"],
+    ["an internal ID", [{ steps: [["a", "- T7"]] }], "[0].steps[0][1]"],
+    ["an internal ID as name", [{ name: "REQ-1", steps: ["a"] }], "[0].name"],
+  ];
+
+  for (const [name, diagram, part] of cases) {
+    assert.deepEqual(
+      problemsOf(withDiagrams(diagram)),
+      [`diagram${part}`, `ideas[0].diagram${part}`],
+      name
+    );
+  }
+});
+
+test("a story with flow is refused once, and the message names diagram", () => {
+  const result = checked({
+    ...story(),
+    flow: { before: ["a"], after: ["b"] },
+  });
+
+  assert.ok("problems" in result);
+  assert.deepEqual(
+    result.problems.map(({ part }) => part),
+    ["flow"]
+  );
+  assert.match(defined(result.problems[0]).message, /"diagram"/u);
+});
+
+test("diagram words count without their marks, except in a folded idea", () => {
+  const diagram = [{ name: "Now", steps: [["+ one", "- two"]] }];
+
+  // Three more words take the story from two below the limit to one above it.
+  const shown = sized(STORY_WORD_LIMIT - 20);
+  shown.diagram = diagram;
+  assert.match(defined(checked(shown).notice), /\b501\b/u);
+
+  const folded = sized(STORY_WORD_LIMIT - 20);
+  Object.assign(folded.ideas[3] ?? {}, { diagram });
+  assert.equal(checked(folded).notice, undefined);
+});
+
 test("a citation may name the old side, a whole excerpt, or a file without a shown diff", () => {
   for (const code of [
     [{ path: "src/a.ts", lines: "2", side: "old" as const }],

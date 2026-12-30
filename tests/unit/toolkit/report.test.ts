@@ -133,7 +133,7 @@ test("report render writes every missing criterion without Git and rewrites the 
   assert.match(initial, /This change is not delivered yet\./u);
   assert.match(initial, /The written explanation of this change is missing\./u);
   assert.match(initial, /Needs your decision \(5\)/u);
-  assert.match(initial, /4 acceptance checks for this change: /u);
+  assert.match(initial, /0 of 4 acceptance checks done/u);
 
   fs.writeFileSync(path.join(f.session, "report.walkthrough.html"), "stale");
   const second = await invoke(f, "report", "render");
@@ -702,7 +702,10 @@ test("report render counts a fix that got a light review as reviewed, and a late
 
   const after = await rule("accepted");
   assert.doesNotMatch(after, /put off|unreviewed fix/u);
-  assert.match(after, /1 round of code review, 1 finding, none open\./u);
+  assert.match(
+    after,
+    /<b>1 finding, none open<\/b> <span>1 round of code review by AI agents\.<\/span>/u
+  );
 });
 
 test("report refuses to complete without an integration and to render with a positional argument", async () => {
@@ -1188,10 +1191,10 @@ test("review fix status: no current verification leaves the fix not verified", a
 
 test("report render states the plan risk tier alone when its Risk field has no em-dash reason", async () => {
   for (const [risk, expected] of [
-    ["high", /<b>High risk<\/b><span>No reason recorded\.<\/span>/u],
+    ["high", /<b>High risk: <\/b>No reason recorded\.<\/p>/u],
     [
       "low — keeps old layout — and more",
-      /<b>Low risk<\/b><span>keeps old layout — and more<\/span>/u,
+      /<b>Low risk: <\/b>keeps old layout — and more<\/p>/u,
     ],
   ] as const) {
     const f = await fixture(1);
@@ -1829,7 +1832,7 @@ test("report render shows a claim's recorded image beside the claim in the idea 
 
     assert.match(
       defined(page),
-      /We did<\/b> ran the flow<\/p><p><b>We saw<\/b> it worked<\/p><figure><div class="shot"><div class="viewer" id="shot-1" popover><img alt="claim an internal reference" src="data:image\/png;base64,cG5n">/u
+      /it worked<\/p><p class="how"><b>How:<\/b> ran the flow<\/p><figure><div class="shot"><div class="viewer" id="shot-1" popover><img alt="claim an internal reference" src="data:image\/png;base64,cG5n">/u
     );
   });
 });
