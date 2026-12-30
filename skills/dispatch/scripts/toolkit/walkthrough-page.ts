@@ -119,6 +119,8 @@ export interface WalkthroughView {
     ruling: FindingRuling | null;
     rationale: string;
     fix?: { proposed: boolean; text: string };
+    /** What each fix commit that names an accepted finding did. */
+    fixesMade?: readonly string[];
     /** True once the reviewer confirmed the rejection of a `MUST` finding. */
     confirmed?: boolean;
     downgradedFrom?: string;
@@ -1754,6 +1756,7 @@ const findingEntry = (finding: Finding) => {
           fix.text,
         ]
       : [],
+    ["Fix made", (finding.fixesMade ?? []).join("; ")],
     ["Where", where],
   ].flatMap(([label = "", text = ""]) =>
     text.trim() === "" ? [] : [el("dt", {}, label), el("dd", {}, text)]

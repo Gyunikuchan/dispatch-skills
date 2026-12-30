@@ -2307,6 +2307,55 @@ test("report render standalone summary returns its write fault after the page an
   });
 });
 
+test("report render shows the fix made on each accepted finding that a fix commit names", async () => {
+  const f = await fixture(1);
+  const repo = await completeFixture(f);
+
+  saveRound(f.session, "code-integration", 3, {
+    findings: ["R3-F001", "R3-F002"].map((id, index) => ({
+      id,
+      severity: "SHOULD",
+      defect: `Fault ${id}`,
+      proposedFix: `Repair ${["one", "two"][index]}`,
+    })),
+  });
+
+  for (const id of ["R3-F001", "R3-F002"]) {
+    await appendRecords(
+      f.session,
+      {
+        kind: "ruling",
+        by: "orchestrator",
+        key: `accept-${id}`,
+        data: {
+          subject: `review:code-integration:${id}`,
+          ruling: "accepted",
+          fix: "proposed",
+          rationale: "The harm is real",
+        },
+      },
+      f.deps
+    );
+  }
+
+  await commitReviewFix(f, repo, 3, "cap the rounds");
+
+  const result = await invoke(f, "report", "render");
+  assert.equal(result.exit, 0, result.output.summary);
+
+  assert.deepEqual(
+    [
+      ...pageOf(f).matchAll(
+        /<dd>(?<chosen>Repair [^<]*)<\/dd>(?<after>.*?)<\/dl>/gu
+      ),
+    ].map(({ groups }) => [groups?.["chosen"], groups?.["after"]]),
+    [
+      ["Repair one", "<dt>Fix made</dt><dd>cap the rounds</dd>"],
+      ["Repair two", ""],
+    ]
+  );
+});
+
 test("report render shows the fix that each recorded ruling chose", async () => {
   const f = await fixture();
 

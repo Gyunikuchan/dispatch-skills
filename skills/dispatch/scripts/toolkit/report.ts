@@ -100,6 +100,26 @@ const walkthroughPaths = (session: string, snapshot: Snapshot) => {
   return { file, relative: toPosixPath(path.relative(session, file)) };
 };
 
+/** The reasons of the fix commits that name this finding, oldest first. */
+const fixesMade = (
+  fold: Fold,
+  {
+    review,
+    generation,
+    id,
+  }: Pick<
+    ReturnType<typeof reviewRows>["rows"][number],
+    "review" | "generation" | "id"
+  >
+) =>
+  rowsOf(fold, "integrate", "fix").flatMap(({ data: { reason, reviewFix } }) =>
+    reviewFix?.review === review &&
+    reviewFix.generation === generation &&
+    reviewFix.findings.includes(id)
+      ? [reason]
+      : []
+  );
+
 // oxlint-disable-next-line eslint/complexity -- capture branches per bind state, integration presence, and fix-record kind.
 const capture = async (ctx: HandlerContext, fold: Fold) => {
   const integrationPath = integrationCheckout(ctx.session, fold);
@@ -406,6 +426,9 @@ const materialize = (
       ruling: row.ruling,
       rationale: row.rationale,
       ...(row.fix !== undefined && { fix: row.fix }),
+      ...(row.ruling === "accepted" && {
+        fixesMade: fixesMade(snapshot.fold, row),
+      }),
       ...(row.downgradedFrom !== undefined && {
         downgradedFrom: row.downgradedFrom,
       }),

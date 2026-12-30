@@ -1899,6 +1899,30 @@ test("a chosen fix shows under the label for its source, cleaned", () => {
   );
 });
 
+test("the fixes made follow the chosen fix, cleaned, and no commit adds no entry", () => {
+  const accepted = {
+    ruling: "accepted" as const,
+    fix: { proposed: true, text: "Cap it." },
+  };
+
+  const page = html({
+    ids: ["T7"],
+    findings: [
+      fault({
+        ...accepted,
+        fixesMade: ["cap the rounds of T7", "test the cap"],
+      }),
+      fault({ ...accepted, fixesMade: [] }),
+      fault(accepted),
+    ],
+  });
+
+  assert.deepEqual(page.match(/<dd>Cap it\.<\/dd><dt>Fix made<.*?<\/dd>/gu), [
+    "<dd>Cap it.</dd><dt>Fix made</dt><dd>cap the rounds of a task; test the cap</dd>",
+  ]);
+  assert.equal(page.match(/Fix made/gu)?.length, 1);
+});
+
 test("the titles name the duplicates of the list and of each round", () => {
   const overrides = {
     completedRounds: [
