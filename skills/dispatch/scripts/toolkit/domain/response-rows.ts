@@ -1,9 +1,8 @@
 import { sumCostIfAll } from "../../lib/cost.ts";
 import type { PricedCost } from "../../lib/cost.ts";
 import { hasText } from "../../lib/json.ts";
-import type { Pricer } from "../../lib/pricing.ts";
+import type { OverridePricer, Pricer } from "../../lib/pricing.ts";
 import { splitUsageKey } from "../../lib/usage/counters.ts";
-import type { DiagnosticModelUsage } from "../../lib/usage/counters.ts";
 import { readGap } from "../../lib/usage/store.ts";
 import type { ResponseCoverage } from "../../lib/usage/store.ts";
 import { isDelegateChild } from "./agent-ids.ts";
@@ -66,7 +65,7 @@ export const agentValuesOf = (agentRow: AgentRow) => ({
 
 export type ResponseEvidence = Omit<DelegateResponseFacts, "role" | "agent"> & {
   role: "host" | "subagent" | "delegate";
-  models?: Record<string, DiagnosticModelUsage>;
+  models?: import("./host-usage.ts").HostResponseAggregate["models"];
   /** Absent without a label. */
   ref?: AgentRef;
   // The platform of the entry's host record; a delegate entry has no counters to price.
@@ -248,14 +247,23 @@ const groupResponseRows = (
 
 const entriesCostOf = (
   entries: readonly ResponseEvidence[],
-  pricer: Pricer | undefined
+  pricer: Pricer | undefined,
+  overridePricer?: OverridePricer
 ) =>
   sumCostIfAll(
     entries.map((entry) =>
       entry.coverage === "complete"
         ? sumCostIfAll(
             Object.entries(entry.models ?? {}).map(([model, usage]) =>
-              priceUnit(pricer, model, usage, entry.platform, entry.startedAt)
+              priceUnit(
+                pricer,
+                model,
+                usage,
+                entry.platform,
+                entry.startedAt,
+                usage.evidence,
+                overridePricer
+              )
             )
           )
         : undefined
@@ -287,7 +295,8 @@ const modelOfEntries = (entries: readonly ResponseEvidence[]): TextValue => {
 
 const entriesUsageOf = (
   entries: readonly ResponseEvidence[],
-  pricer: Pricer | undefined
+  pricer: Pricer | undefined,
+  overridePricer?: OverridePricer
 ) => {
   const samples = entries.map((entry) =>
     Object.values(entry.models ?? {}).map((usage) => ({
@@ -302,7 +311,7 @@ const entriesUsageOf = (
   ).length;
 
   return {
-    cost: entriesCostOf(entries, pricer),
+    cost: entriesCostOf(entries, pricer, overridePricer),
     tokens: countOf(
       samples.map((own) =>
         own.length > 0
@@ -334,6 +343,7 @@ export const responseTableRows = (
   rows: readonly ResponseEvidence[],
   agents?: {
     pricer: Pricer | undefined;
+    overridePricer?: OverridePricer | undefined;
     units: readonly Unit[];
     runCount: number;
   }
@@ -372,7 +382,7 @@ export const responseTableRows = (
     const usage =
       role === "delegate"
         ? launchUsageOf(delegateUnitsOf(ref, stage))
-        : entriesUsageOf(entries, agents?.pricer);
+        : entriesUsageOf(entries, agents?.pricer, agents?.overridePricer);
 
     return {
       stage,
@@ -420,7 +430,8 @@ export const responseTableRows = (
 /** A delegate's subagent has no cost. */
 export const agentRowsOf = (
   rows: readonly ResponseEvidence[],
-  pricer: Pricer | undefined
+  pricer: Pricer | undefined,
+  overridePricer?: OverridePricer
 ): AgentRow[] =>
   [
     ...Map.groupBy(
@@ -433,7 +444,7 @@ export const agentRowsOf = (
 
     const cost = isDelegateChild(ref.id)
       ? undefined
-      : entriesCostOf(entries, pricer);
+      : entriesCostOf(entries, pricer, overridePricer);
 
     return {
       ...ref,

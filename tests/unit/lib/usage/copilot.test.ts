@@ -2,8 +2,13 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import type { JsonObject } from "../../../../skills/dispatch/scripts/lib/json.ts";
+import { mergeEvidence } from "../../../../skills/dispatch/scripts/lib/usage/folds.ts";
 import { launchDigest } from "../../../../skills/dispatch/scripts/toolkit/domain/dispatch-role.ts";
-import { readHostUsage, readStore } from "../../../helpers/host-usage.ts";
+import {
+  readHostUsage,
+  readRaw,
+  readStore,
+} from "../../../helpers/host-usage.ts";
 import { lines, usageFs, query } from "../../../helpers/usage-fs.ts";
 
 test("Copilot receipts preserve canonical counters and verified or unknown lineage", () => {
@@ -82,7 +87,7 @@ test("Copilot receipts preserve canonical counters and verified or unknown linea
   assert.equal(result.rows.length, 3);
   assert.deepEqual(
     readStore("copilot", { ...query, sessionId: "host" }, fs).childSessionIds,
-    ["child", "nested", "orphan"]
+    ["child", "nested", "orphan", "accounting"]
   );
   assert.deepEqual(
     result.rows.map((r) => [
@@ -188,12 +193,15 @@ test("Copilot skips a sound conversation event, and notes a broken line, one wit
     return result.notes?.host;
   };
 
-  assert.equal(notesOf(lines(conversation)), undefined);
+  assert.equal(
+    notesOf(lines(conversation, { type: "session.usage_checkpoint" })),
+    undefined
+  );
 
   for (const bad of [
     lines(conversation).slice(0, -5),
     lines({ data: { type: "assistant.message" } }),
-    lines({ type: "session.usage_checkpoint", data: {} }),
+    lines({ type: "session.usage_mystery", data: {} }),
   ]) {
     assert.deepEqual(notesOf(bad), { "unparsed lines": 1 }, bad);
   }
@@ -591,4 +599,207 @@ test("dispatch role: a subagent takes the role of the first user message of its 
       ["subagent", "other", "unknown"],
     ]
   );
+});
+
+const tokenDetail = (
+  tokenType: string,
+  tokenCount: number,
+  costPerBatch: number
+) => ({
+  tokenType,
+  tokenCount,
+  costPerBatch,
+  batchSize: 1,
+});
+
+const billedReceipt = (sequence: number, tokenDetails?: JsonObject[]) =>
+  receipt(sequence, {
+    copilotUsage: { totalNanoAiu: 160, tokenDetails },
+    aiCreditsStatus: "complete",
+    cost: 1,
+  });
+
+const readReceipts = (...events: JsonObject[]) =>
+  readStore(
+    "copilot",
+    query,
+    usageFs({
+      "/home/.copilot/session-state/host/events.jsonl": lines(...events),
+    })
+  );
+
+const exactDetails = [
+  tokenDetail("input", 100, 1),
+  tokenDetail("output", 30, 2),
+];
+
+test("Copilot checkpoints preserve complete billing and exact token classes", () => {
+  const result = readReceipts(billedReceipt(1, exactDetails), {
+    type: "session.usage_checkpoint",
+  });
+
+  assert.equal(result.notes?.host?.["unparsed lines"], undefined);
+  assert.equal(result.rows[0]?.evidence?.tokens, "complete");
+  assert.deepEqual(result.rows[0]?.evidence?.billing, {
+    coverage: "complete",
+    totalNanoAiu: 160,
+    statuses: ["complete"],
+    multipliers: [1],
+    parts: { input: 100, output: 60, cacheRead: 0, cacheWrite: 0 },
+    rates: { input: 1, output: 2 },
+  });
+});
+
+test("Copilot does not infer a rate from details that omit zero-charge tokens", () => {
+  const result = readReceipts(
+    receipt(1, {
+      cacheWriteTokens: 100,
+      copilotUsage: {
+        totalNanoAiu: 260,
+        tokenDetails: [...exactDetails, tokenDetail("cache_write", 25, 4)],
+      },
+      aiCreditsStatus: "complete",
+      cost: 1,
+    })
+  );
+
+  const billing = result.rows[0]?.evidence?.billing;
+  assert.equal(billing?.rates?.cacheWrite, null);
+  assert.equal(billing?.totalNanoAiu, 260);
+});
+
+test("Copilot folds missing and disagreeing receipt rates without borrowing", () => {
+  const split = [
+    tokenDetail("input", 25, 4),
+    tokenDetail("input", 75, 0),
+    tokenDetail("output", 30, 2),
+    tokenDetail("cache_read", 0, 3),
+  ];
+
+  const result = readReceipts(
+    billedReceipt(1, split),
+    billedReceipt(2, exactDetails),
+    billedReceipt(3)
+  );
+
+  const evidence = result.rows.map((row) => row.evidence);
+
+  assert.deepEqual(evidence[0]?.billing.parts, {
+    input: 100,
+    output: 60,
+    cacheRead: 0,
+    cacheWrite: 0,
+  });
+  assert.deepEqual(evidence[0]?.billing.rates, {
+    input: null,
+    output: 2,
+    cacheRead: 3,
+  });
+  assert.deepEqual(mergeEvidence(evidence.slice(0, 2), true)?.billing.rates, {
+    input: null,
+    output: 2,
+    cacheRead: 3,
+  });
+  assert.deepEqual(mergeEvidence(evidence, true)?.billing.rates, {
+    input: null,
+    output: null,
+    cacheRead: 3,
+  });
+  assert.equal(mergeEvidence(evidence, true)?.billing.parts, undefined);
+});
+
+test("Copilot deduplicates replayed details with reordered keys", () => {
+  const reordered = exactDetails
+    .toReversed()
+    .map(({ tokenType, tokenCount, costPerBatch, batchSize }) => ({
+      batchSize,
+      costPerBatch,
+      tokenCount,
+      tokenType,
+    }));
+
+  const result = readReceipts(
+    billedReceipt(1, exactDetails),
+    billedReceipt(1, reordered)
+  );
+
+  assert.equal(result.rows.length, 1);
+  assert.equal(result.rows[0]?.evidence?.billing.totalNanoAiu, 160);
+  assert.equal(result.notes?.host?.["unverified candidates"], undefined);
+});
+
+test("Copilot incomplete token classes retain the receipt total but no breakdown or rates", () => {
+  const result = readReceipts(
+    billedReceipt(1, [tokenDetail("input", 100, 1.6)])
+  );
+
+  const billing = result.rows[0]?.evidence?.billing;
+  assert.equal(billing?.totalNanoAiu, 160);
+  assert.equal(billing?.parts, undefined);
+  assert.deepEqual(billing?.rates, { input: null, output: null });
+});
+
+test("Copilot differing receipt details invalidate the replay and its child id", () => {
+  const result = readReceipts(
+    billedReceipt(1, exactDetails),
+    billedReceipt(1, [tokenDetail("input", 100, 1)])
+  );
+
+  assert.deepEqual(result.rows, []);
+  assert.equal(result.childSessionIds, undefined);
+  assert.equal(result.notes?.host?.["unverified candidates"], 1);
+});
+
+const user = (at: number, agentId?: string) => ({
+  type: "user.message",
+  timestamp: new Date(at).toISOString(),
+  agentId,
+  data: { content: "not retained" },
+});
+
+test("Copilot records dated main turns without counting launch prompts", () => {
+  const result = readReceipts(
+    user(100),
+    billedReceipt(1),
+    user(2000, "actor"),
+    user(9000)
+  );
+
+  assert.deepEqual(result.userMessageTimes, [100, 9000]);
+  assert.equal(result.userTurns, 2);
+});
+
+test("Copilot sibling ownership removes both the receipt's accounting and actor ids", () => {
+  const fs = usageFs({
+    "/home/.copilot/session-state/host/events.jsonl": lines(
+      receipt(1, {}, "accounting"),
+      receipt(2, {}, "alias"),
+      receipt(
+        3,
+        {
+          accounting: { sourceSessionId: "kept", sequence: 3, usageId: "kept" },
+        },
+        "kept-actor"
+      )
+    ),
+  });
+
+  const result = readRaw(
+    "copilot",
+    {
+      ...query,
+      excludeWindows: [
+        {
+          platform: "copilot",
+          hostId: "accounting",
+          startMs: 1000,
+          endMs: 1002,
+        },
+      ],
+    },
+    fs
+  );
+
+  assert.equal(result.rows.length, 1);
+  assert.deepEqual(result.childSessionIds, ["kept-actor", "kept"]);
 });

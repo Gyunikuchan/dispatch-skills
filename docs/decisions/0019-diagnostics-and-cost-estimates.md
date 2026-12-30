@@ -26,7 +26,7 @@ Maintainers tune routing (cheaper explorer, utility and writer models) for effic
 - **One usage layer:** It parses host, platform delegate and nested subagent usage per request, without persisting raw requests.
 - **Tokens by band, not dollars:** Counters are stored per model, effort and prompt-size band, so historical runs stay repriceable when rate tables change.
 - **Cut output is never a source:** A delegate launch whose output passed the capture limit reads its session, because cut output holds partial totals.
-- **Transcripts and the rate table are the only cost source:** A CLI's own cost figure would add a second source with no accuracy gain: Claude's figure equals the estimate, and OpenCode stores 0 for subscription launches, so old sessions could not be repriced either. Cost is therefore a list-price equivalent, and the report says so.
+- **Cost sources:** For Copilot, a `config.jsonc` pricing override that covers the counters wins. Otherwise, use complete `copilotUsage` billing telemetry at $0.01 per AIU, then fall back to `pricing.json`. The table alone cannot represent Copilot gateway cache-write billing or price unlisted models. Other platforms use rate-table estimates: Claude’s own cost figure matches the estimate, and OpenCode stores zero for subscription launches. Neither telemetry nor list prices prove account charges.
 - **No limit on reads:** The readers have no size or count limit and hold one file at a time, because a limit hid most of the cost of two long runs, and their reports showed only `partial`.
 - **Rejected: higher limits.** Sessions grow into them.
 - **A free refusal costs $0:** A quota or capacity refusal without usage or response counts as $0, except a capacity refusal whose session could not be read, because counting it as unknown marked almost every report partial and so hid real gaps.
@@ -128,7 +128,7 @@ Maintainers tune routing (cheaper explorer, utility and writer models) for effic
   - Attempts that a server-side model fallback declined are not priced; none occurs in the local records.
   - DeepSeek charges double at peak hours (01:00–04:00 and 06:00–10:00 UTC, Monday to Friday, except Chinese public holidays); the report prices at the off-peak rate, so peak-hour spend reads low.
   - Fast mode, regional processing, and web search fees are not priced, so a run that uses them reads low.
-  - A model that reports nonzero `cacheWrite` tokens without `cacheWrite5m`/`cacheWrite1h` rates (such as OpenAI cache writes) leaves that unit unpriced rather than reading low.
+  - Table-based pricing leaves a unit with nonzero `cacheWrite` tokens unpriced when it lacks the required `cacheWrite5m`/`cacheWrite1h` rates. Complete Copilot billing telemetry can price such a unit; when telemetry is incomplete, the shipped fallback has the same rate requirement.
   - A failed OpenCode launch can leave a step with no token record; only that step is absent from the total.
   - Claude CLI output gives an incomplete cache-lifetime split when the advisor ran, so a launch that falls back to it can show a range.
   - A transcript gives no effort for an advisor call, so its effort shows as not reported.

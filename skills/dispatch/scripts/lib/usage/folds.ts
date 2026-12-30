@@ -1,7 +1,13 @@
+import { PART_KEYS } from "../cost.ts";
 import { hasText } from "../json.ts";
 import type { ActivityKey, Surcharges } from "./counters.ts";
 import { MAX_BILLING_VALUES } from "./store.ts";
-import type { CallEvidence, ModelCall } from "./store.ts";
+import type {
+  BillingParts,
+  BillingRates,
+  CallEvidence,
+  ModelCall,
+} from "./store.ts";
 
 export const MAX_RESPONSE_AGENTS = 32;
 
@@ -11,6 +17,42 @@ export const isActorId = (id: string) => {
   const serial = /^actor-(?<n>[1-9]\d*)$/u.exec(id)?.groups?.["n"];
 
   return serial !== undefined && Number(serial) <= MAX_RESPONSE_AGENTS;
+};
+
+const mergeBillingDetails = (
+  billing: readonly (CallEvidence["billing"] | undefined)[],
+  total: number
+) => {
+  const sums: BillingParts = {
+    input: 0,
+    output: 0,
+    cacheRead: 0,
+    cacheWrite: 0,
+  };
+
+  const rates: BillingRates = {};
+
+  for (const key of PART_KEYS) {
+    for (const member of billing) {
+      sums[key] += member?.parts?.[key] ?? 0;
+      const rate = member?.rates?.[key];
+
+      if (rate !== undefined) {
+        rates[key] =
+          rates[key] === undefined || rates[key] === rate ? rate : null;
+      }
+    }
+  }
+
+  const completeParts =
+    billing.every((member) => member?.parts !== undefined) &&
+    PART_KEYS.every((key) => Number.isSafeInteger(sums[key])) &&
+    Number.isSafeInteger(total);
+
+  return {
+    ...(completeParts && { parts: sums }),
+    ...(Object.keys(rates).length && { rates }),
+  };
 };
 
 /** Without a label for its agent, the group proves neither one agent nor its place. */
@@ -41,6 +83,7 @@ export const mergeEvidence = (
   );
 
   const total = measured.reduce((sum, nanoAiu) => sum + nanoAiu, 0);
+  const details = mergeBillingDetails(billing, total);
   const allStatuses = [...new Set(billing.flatMap((b) => b?.statuses ?? []))];
 
   const allMultipliers = [
@@ -76,6 +119,7 @@ export const mergeEvidence = (
       coverage: billingCoverage(),
       ...(measured.length &&
         Number.isSafeInteger(total) && { totalNanoAiu: total }),
+      ...details,
       ...(statuses.length && { statuses }),
       ...(multipliers.length && { multipliers }),
     },

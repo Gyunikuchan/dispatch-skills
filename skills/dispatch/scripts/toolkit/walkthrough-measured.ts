@@ -1,4 +1,4 @@
-import type { Pricer } from "../lib/pricing.ts";
+import type { OverridePricer, Pricer } from "../lib/pricing.ts";
 import { hasPartialCaptures } from "./domain/cost-coverage.ts";
 import type { RunFacts } from "./domain/diagnostics-facts.ts";
 import { reportData } from "./domain/diagnostics-model.ts";
@@ -40,13 +40,24 @@ const orNothing = <T>(build: () => T) => {
 /** The sections that a measurement of the run gives the walkthrough page, and the reviewer names of each finding by its issue key. */
 export const measuredSections = (
   measurement:
-    | { runs: readonly RunFacts[]; pricer: Pricer | undefined }
+    | {
+        runs: readonly RunFacts[];
+        pricer: Pricer | undefined;
+        overridePricer?: OverridePricer;
+      }
     | { failure: string }
 ) => {
   const data =
     "failure" in measurement
       ? undefined
-      : orNothing(() => reportData(measurement.runs, measurement.pricer));
+      : orNothing(() =>
+          reportData(
+            measurement.runs,
+            measurement.pricer,
+            undefined,
+            measurement.overridePricer
+          )
+        );
 
   const spend = data && orNothing(() => spendOf(data));
   const reviews = data && orNothing(() => reviewsSection(data));

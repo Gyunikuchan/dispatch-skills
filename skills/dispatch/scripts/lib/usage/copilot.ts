@@ -1,6 +1,7 @@
 import path from "node:path";
 
-import { hasText, isCount, row } from "../json.ts";
+import { PART_KEYS } from "../cost.ts";
+import { hasText, isCount, row, sortedJson } from "../json.ts";
 import type { JsonObject } from "../json.ts";
 import {
   mapNullableCounters,
@@ -14,6 +15,8 @@ import {
 import type { FieldMap, RecordTime } from "./read.ts";
 import { billingCoverageOf } from "./store.ts";
 import type {
+  BillingParts,
+  BillingRates,
   CallEvidence,
   HostNotes,
   HostRole,
@@ -71,6 +74,7 @@ const readCopilotStore = (query: StoreQuery, fs: HostUsageFs): StoreRead => {
   const sourceSequences = new Map<string, string>();
   const links = new Map<string, Link>();
   const launchPrompts = new Map<string, string>();
+  const userMessages: number[] = [];
   const conflicting = new Set<string>();
 
   for (const event of transcriptRows(text)) {
@@ -96,6 +100,22 @@ const readCopilotStore = (query: StoreQuery, fs: HostUsageFs): StoreRead => {
         launchPrompts.set(actor, content);
       }
 
+      if (
+        event["agentId"] === undefined ||
+        event["agentId"] === null ||
+        event["agentId"] === ""
+      ) {
+        const time = recordTime(event["timestamp"]);
+
+        if (time) {
+          userMessages.push(time.atMs);
+        }
+      }
+
+      continue;
+    }
+
+    if (type === "session.usage_checkpoint") {
       continue;
     }
 
@@ -167,12 +187,20 @@ const readCopilotStore = (query: StoreQuery, fs: HostUsageFs): StoreRead => {
       ].map((k) => [k, raw[k]])
     );
 
-    usage["copilotUsage"] = {
-      totalNanoAiu: row(raw["copilotUsage"])?.["totalNanoAiu"],
-    };
+    const copilotUsage = row(raw["copilotUsage"]);
+    const nano = copilotUsage?.["totalNanoAiu"];
+    const counters = mapNullableCounters(usage, COPILOT_FIELDS);
+
+    const details = billingDetails(
+      copilotUsage?.["tokenDetails"],
+      nano,
+      counters
+    );
+
+    usage["copilotUsage"] = { totalNanoAiu: nano, ...details };
     const actorSupplied = Object.hasOwn(event, "agentId");
     const actor = identity(event["agentId"]);
-    const signature = JSON.stringify([actor ?? null, actorSupplied, usage]);
+    const signature = sortedJson([actor ?? null, actorSupplied, usage]);
     const key = JSON.stringify([source, sequence, id]);
     const prior = receipts.get(key);
 
@@ -188,6 +216,8 @@ const readCopilotStore = (query: StoreQuery, fs: HostUsageFs): StoreRead => {
         time,
         ...(hasText(actor) && { actor }),
         actorSupplied,
+        source,
+        details,
         usage,
         signature,
       };
@@ -335,6 +365,7 @@ const readCopilotStore = (query: StoreQuery, fs: HostUsageFs): StoreRead => {
 
     const billed = {
       ...(isCount(nano) && { totalNanoAiu: nano }),
+      ...receipt.details,
       ...(hasText(status) && { statuses: [status] }),
       ...(validMultiplier && { multipliers: [multiplier] }),
     };
@@ -355,6 +386,9 @@ const readCopilotStore = (query: StoreQuery, fs: HostUsageFs): StoreRead => {
       model,
       effort,
       turns: 1,
+      ...(receipt.source !== query.sessionId && {
+        sourceSessionId: receipt.source,
+      }),
       ...responseActorFor(actor, receipt.actorSupplied, query.sessionId),
       ...(hasText(graph.parent) && { parentActor: graph.parent }),
       evidence: {
@@ -386,6 +420,7 @@ const readCopilotStore = (query: StoreQuery, fs: HostUsageFs): StoreRead => {
       id,
       launchPrompt: launchPrompts.get(id),
     })),
+    ...(userMessages.length > 0 && { userMessages }),
     ...(Object.keys(notes).length && { notes }),
   };
 };
@@ -404,6 +439,101 @@ const COPILOT_FIELDS: FieldMap = {
   inputHolds: ["cacheRead", "cacheWrite"],
 };
 
+const nonnegative = (value: unknown): value is number =>
+  typeof value === "number" && Number.isFinite(value) && value >= 0;
+
+const tokenClass = (value: unknown): keyof BillingParts | undefined => {
+  if (value === "input" || value === "output") {
+    return value;
+  }
+
+  if (value === "cache_read") {
+    return "cacheRead";
+  }
+
+  return value === "cache_write" ? "cacheWrite" : undefined;
+};
+
+const billingEntry = (entry: unknown) => {
+  const detail = row(entry);
+  const key = tokenClass(detail?.["tokenType"]);
+  const tokens = detail?.["tokenCount"];
+  const cost = detail?.["costPerBatch"];
+  const size = detail?.["batchSize"];
+
+  if (
+    key === undefined ||
+    !nonnegative(tokens) ||
+    !nonnegative(cost) ||
+    !nonnegative(size) ||
+    size === 0
+  ) {
+    return null;
+  }
+
+  return { key, tokens, charge: (tokens * cost) / size, rate: cost / size };
+};
+
+const billingDetails = (
+  raw: unknown,
+  total: unknown,
+  counters: ReturnType<typeof mapNullableCounters>
+) => {
+  const parts: BillingParts = {
+    input: 0,
+    output: 0,
+    cacheRead: 0,
+    cacheWrite: 0,
+  };
+
+  const covered = { ...parts };
+  const rates: BillingRates = {};
+  const seen = new Set<keyof BillingParts>();
+  const entries: unknown[] = Array.isArray(raw) ? raw : [];
+  let valid = entries.length > 0;
+
+  for (const entry of entries) {
+    const parsed = billingEntry(entry);
+
+    if (!parsed) {
+      valid = false;
+      continue;
+    }
+
+    const { key, tokens, charge, rate } = parsed;
+    seen.add(key);
+    covered[key] += tokens;
+    parts[key] += charge;
+    rates[key] =
+      nonnegative(rate) && (rates[key] === undefined || rates[key] === rate)
+        ? rate
+        : null;
+  }
+
+  const complete =
+    valid &&
+    isCount(total) &&
+    PART_KEYS.every((key) => isCount(parts[key])) &&
+    PART_KEYS.reduce((sum, key) => sum + parts[key], 0) === total &&
+    PART_KEYS.every((key) => (counters?.[key] ?? 0) === 0 || seen.has(key));
+
+  for (const key of PART_KEYS) {
+    const count = counters?.[key] ?? 0;
+
+    if (
+      count > covered[key] ||
+      (!complete && (count !== 0 || rates[key] !== undefined))
+    ) {
+      rates[key] = null;
+    }
+  }
+
+  return {
+    ...(complete && { parts }),
+    ...(Object.keys(rates).length && { rates }),
+  };
+};
+
 interface Link {
   parent?: string;
 }
@@ -412,6 +542,8 @@ interface Receipt {
   time: RecordTime;
   actor?: string;
   actorSupplied: boolean;
+  source: string;
+  details: ReturnType<typeof billingDetails>;
   usage: JsonObject;
   signature: string;
   conflict?: true;

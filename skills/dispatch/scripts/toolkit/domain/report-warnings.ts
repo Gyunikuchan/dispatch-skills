@@ -58,7 +58,7 @@ const surchargeLines = ({
 export const warningsOf = ({
   runs,
   pricer,
-  cover: { coverage, rateBasis },
+  cover: { coverage, rateBasis, priced, unpriced },
   reconcile,
   provenance: { collection, retroState, hosts },
   summaryValues,
@@ -66,7 +66,7 @@ export const warningsOf = ({
   const overrides = rateBasis.originCounts.override;
 
   return [
-    ...(pricer
+    ...(pricer || (priced > 0 && unpriced === 0)
       ? []
       : [
           {

@@ -288,6 +288,15 @@ export const placeCalls = (
       ? "walkthrough"
       : (pinned.get(call.responseActor ?? "") ?? stageAt(stages, call.atMs));
 
+  const childSessionIds = [
+    ...new Set([
+      ...agents.map(({ id }) => id),
+      ...calls.flatMap(({ sourceSessionId }) =>
+        sourceSessionId === undefined ? [] : [sourceSessionId]
+      ),
+    ]),
+  ];
+
   return {
     rows: calls.map((call) => {
       const followUp = followUpAt(followUpStartMs, call.atMs);
@@ -304,7 +313,7 @@ export const placeCalls = (
         ...(dispatchRole !== undefined && { dispatchRole }),
       };
     }),
-    ...(agents.length > 0 && { childSessionIds: agents.map(({ id }) => id) }),
+    ...(childSessionIds.length > 0 && { childSessionIds }),
     ...(subagentSpans.length > 0 && { subagentSpans }),
     ...(followUpStarts.length > 0 && { followUpStarts }),
     activity: activityOf(calls),

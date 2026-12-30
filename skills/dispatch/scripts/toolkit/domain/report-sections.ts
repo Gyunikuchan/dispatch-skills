@@ -1,6 +1,6 @@
 import { sumCost } from "../../lib/cost.ts";
 import type { Cost } from "../../lib/cost.ts";
-import type { Pricer } from "../../lib/pricing.ts";
+import type { OverridePricer, Pricer } from "../../lib/pricing.ts";
 import { HOST_ROLES } from "../../lib/usage/store.ts";
 import type { CallEvidence } from "../../lib/usage/store.ts";
 import {
@@ -311,7 +311,8 @@ export const sectionsOf = (
   runs: readonly RunFacts[],
   responses: readonly ResponseEvidence[],
   runUnits: readonly (readonly Unit[])[],
-  pricer?: Pricer
+  pricer?: Pricer,
+  overridePricer?: OverridePricer
 ) => {
   const allUnits = runUnits.flat();
   const phaseRows: PhaseRow[] = [];
@@ -801,6 +802,7 @@ export const sectionsOf = (
     rows: {
       responses: responseTableRows(responses, {
         pricer,
+        overridePricer,
         units: allUnits,
         runCount: runs.length,
       }),

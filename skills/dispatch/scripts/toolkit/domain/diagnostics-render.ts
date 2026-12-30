@@ -1,4 +1,4 @@
-import type { Pricer } from "../../lib/pricing.ts";
+import type { OverridePricer, Pricer } from "../../lib/pricing.ts";
 import { runPrefixOf } from "./agent-names.ts";
 import { spenderText } from "./agent-spends.ts";
 import type { Spender } from "./cost-drivers.ts";
@@ -62,6 +62,13 @@ const restTimeText = (rows: readonly { wallMs: CountValue }[]) =>
 // SECTION: head and summary
 
 const headLines = (data: ReportData, model: ReportModel) => {
+  let costBasis = data.pricer ? "Costs are list-price estimates. " : "";
+
+  if (data.provenance.rateBasis.originCounts.billing > 0) {
+    costBasis =
+      "Costs use Copilot billing telemetry ($0.01/AIU) or list-price estimates. ";
+  }
+
   const { summary, provenance } = model;
   const { runs } = data;
   const hosts = provenance.hosts.join(", ");
@@ -82,7 +89,7 @@ const headLines = (data: ReportData, model: ReportModel) => {
   return [
     `# Dispatch diagnostics${what.length > 0 ? `: ${what.join(", ")}` : ""}`,
     "",
-    `${origin.join(" · ")}. ${data.pricer ? "Costs are list-price estimates. " : ""}\`—\` not measured, \`≥\` lower bound. Component paths are below the shipped \`dispatch\` skill folder. All rows: \`diagnostics.json\`, under the key in [brackets]; ask for it if it was not shared. This report holds no project content.`,
+    `${origin.join(" · ")}. ${costBasis}\`—\` not measured, \`≥\` lower bound. Component paths are below the shipped \`dispatch\` skill folder. All rows: \`diagnostics.json\`, under the key in [brackets]; ask for it if it was not shared. This report holds no project content.`,
   ];
 };
 
@@ -190,17 +197,14 @@ const warningLines = (data: ReportData) =>
     .filter(({ detail }) => !detail)
     .map(({ line }) => line);
 
-const summaryLines = (
-  data: ReportData,
-  model: ReportModel,
-  warnings: readonly string[]
-) => {
+const summaryLines = (model: ReportModel, warnings: readonly string[]) => {
   const { summary, contextSources } = model;
   const { delivered, workingTime, cacheHit, llmTurns, gaps } = summary;
 
-  const cost = data.pricer
-    ? `${partialText(summary.cost, summary.costPartial)}${medianText(summary.comparison, plainText(summary.verb))}`
-    : "not estimated";
+  const cost =
+    "low" in summary.cost
+      ? `${partialText(summary.cost, summary.costPartial)}${medianText(summary.comparison, plainText(summary.verb))}`
+      : "not estimated";
 
   const hit =
     cacheHit.state === "exact"
@@ -662,9 +666,10 @@ const actionLines = ({ phases, summary }: ReportModel) => {
 export const renderDiagnostics = (
   input: readonly RunFacts[],
   pricer?: Pricer,
-  comparison?: ComparisonValues
+  comparison?: ComparisonValues,
+  overridePricer?: OverridePricer
 ) => {
-  const data = reportData(input, pricer, comparison);
+  const data = reportData(input, pricer, comparison, overridePricer);
   const model = reportModel(data);
   const runCount = data.runs.length;
 
@@ -684,7 +689,7 @@ export const renderDiagnostics = (
     ...section(
       "Summary",
       summaryKeys.join(", "),
-      summaryLines(data, model, warnings)
+      summaryLines(model, warnings)
     ),
     ...section(
       "Findings",

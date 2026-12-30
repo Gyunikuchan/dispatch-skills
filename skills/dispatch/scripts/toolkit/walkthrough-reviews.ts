@@ -428,6 +428,28 @@ const result = (
 export const unmeasuredReviews = (reason: string) =>
   result([el("p", {}, `Reviews were not measured: ${reason}.`)]);
 
+const reviewerCostBasis = (entries: readonly Entry[]) => {
+  const origins = new Set(
+    entries.flatMap(({ units }) =>
+      units.map(({ cost }) =>
+        cost?.priced === true ? cost.rateBasis?.origin : undefined
+      )
+    )
+  );
+
+  const sources = [
+    origins.has("billing") ? "Copilot billing telemetry ($0.01/AIU)" : "",
+    origins.has("override") ? "configured pricing overrides" : "",
+    origins.has("shipped") ? "list-price estimates" : "",
+  ].filter(Boolean);
+
+  if (sources.length === 1 && origins.has("shipped")) {
+    return "Cost is an estimate at list price.";
+  }
+
+  return sources.length ? `Costs use ${sources.join(" or ")}.` : "";
+};
+
 /** The section, and the reviewer names of each finding by its issue key. */
 export const reviewsSection = ({ sections, runs }: ReportData) => {
   const { yieldEntries, distinctIssues, findingReviewers } = sections;
@@ -502,7 +524,8 @@ export const reviewsSection = ({ sections, runs }: ReportData) => {
         "p",
         { class: "meta" },
         [
-          "An issue that several reviewers reported counts once. Cost is an estimate at list price.",
+          "An issue that several reviewers reported counts once.",
+          reviewerCostBasis(yieldEntries),
           faults
             ? "Some review records could not be read, so the figures may be incomplete."
             : "",

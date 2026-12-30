@@ -1,3 +1,4 @@
+import { PART_KEYS } from "../../lib/cost.ts";
 import { isRecord } from "../../lib/json.ts";
 import type { JsonObject } from "../../lib/json.ts";
 import { boundModels, mergeModelUsage } from "../../lib/usage/bands.ts";
@@ -15,7 +16,7 @@ import type {
   Counters,
   DiagnosticModelUsage,
 } from "../../lib/usage/counters.ts";
-import { MAX_RESPONSE_AGENTS } from "../../lib/usage/folds.ts";
+import { MAX_RESPONSE_AGENTS, mergeEvidence } from "../../lib/usage/folds.ts";
 import type { ActorUsage } from "../../lib/usage/launch-usage.ts";
 import { baseCounters } from "../../lib/usage/read.ts";
 import {
@@ -27,7 +28,11 @@ import {
   MAX_BILLING_VALUES,
   RESPONSE_COVERAGES,
 } from "../../lib/usage/store.ts";
-import type { CallEvidence } from "../../lib/usage/store.ts";
+import type {
+  BillingParts,
+  BillingRates,
+  CallEvidence,
+} from "../../lib/usage/store.ts";
 import { hostRoleOf, isDelegateChild } from "./agent-ids.ts";
 import { COMPONENTS } from "./components.ts";
 import { opt } from "./defined.ts";
@@ -128,9 +133,11 @@ const modelKey: Gate<string> = (raw) => {
 };
 
 /** Per-`model#effort` counters of a saved map; all or none, so one bad entry never skews the sums. */
-export const modelMap: Gate<Record<string, DiagnosticModelUsage>> = (raw) => {
+type EvidenceModel = DiagnosticModelUsage & { evidence?: CallEvidence };
+
+const readModelMap = (raw: unknown, evidenceGate?: Gate<CallEvidence>) => {
   const entries = Object.entries(isRecord(raw) ? raw : {});
-  const models = new Map<string, DiagnosticModelUsage>();
+  const models = new Map<string, EvidenceModel>();
   let kept = 0;
 
   for (const [key, value] of entries) {
@@ -139,19 +146,109 @@ export const modelMap: Gate<Record<string, DiagnosticModelUsage>> = (raw) => {
 
     if (name !== undefined && row !== undefined) {
       const current = models.get(name);
-      models.set(name, current ? mergeModelUsage(current, row) : row);
+
+      const evidence = evidenceGate?.(
+        isRecord(value) ? value["evidence"] : undefined
+      );
+
+      models.set(
+        name,
+        current
+          ? {
+              ...mergeModelUsage(current, row),
+              ...opt(
+                "evidence",
+                mergeEvidence([current.evidence, evidence], true)
+              ),
+            }
+          : { ...row, ...opt("evidence", evidence) }
+      );
       kept += 1;
     }
   }
 
   return kept > 0 && kept === entries.length
-    ? boundModels(Object.fromEntries(models))
+    ? boundModels(
+        Object.fromEntries(models),
+        evidenceGate
+          ? (rows) => ({
+              ...sumCounters(rows),
+              ...opt(
+                "evidence",
+                mergeEvidence(
+                  rows.map((row) => row.evidence),
+                  true
+                )
+              ),
+            })
+          : undefined
+      )
     : undefined;
 };
+
+export const modelMap: Gate<Record<string, DiagnosticModelUsage>> = (raw) =>
+  readModelMap(raw);
 
 // SECTION: Store evidence
 
 const responseCoverage = orElse(oneOf(RESPONSE_COVERAGES), "unknown");
+
+const readBillingParts = (
+  raw: unknown,
+  total: number | undefined
+): BillingParts | undefined => {
+  if (!isRecord(raw) || total === undefined) {
+    return undefined;
+  }
+
+  const parts: BillingParts = {
+    input: 0,
+    output: 0,
+    cacheRead: 0,
+    cacheWrite: 0,
+  };
+
+  let sum = 0;
+
+  for (const key of PART_KEYS) {
+    const value = count(raw[key]);
+
+    if (value === undefined) {
+      return undefined;
+    }
+
+    parts[key] = value;
+    sum += value;
+  }
+
+  return sum === total ? parts : undefined;
+};
+
+const readBillingRates = (raw: unknown): BillingRates | undefined => {
+  if (!isRecord(raw)) {
+    return undefined;
+  }
+
+  const rates: BillingRates = {};
+
+  for (const key of PART_KEYS) {
+    const value = raw[key];
+
+    if (value === undefined) {
+      continue;
+    }
+
+    const rate = value === null ? null : factor(value);
+
+    if (rate === undefined) {
+      return undefined;
+    }
+
+    rates[key] = rate;
+  }
+
+  return Object.keys(rates).length ? rates : undefined;
+};
 
 const billing = refine(
   object({
@@ -160,10 +257,19 @@ const billing = refine(
     statuses: optional(someOf(token, MAX_BILLING_VALUES)),
     multipliers: optional(someOf(factor, MAX_BILLING_VALUES)),
   }),
-  (bill) =>
-    bill.coverage === "complete"
-      ? { ...bill, coverage: billingCoverageOf(bill) }
-      : bill
+  (bill, raw) => {
+    const source = isRecord(raw) ? raw : {};
+    const parts = readBillingParts(source["parts"], bill.totalNanoAiu);
+    const rates = readBillingRates(source["rates"]);
+
+    return {
+      ...bill,
+      coverage:
+        bill.coverage === "complete" ? billingCoverageOf(bill) : bill.coverage,
+      ...opt("parts", parts),
+      ...opt("rates", rates),
+    };
+  }
 );
 
 const callEvidence: Gate<CallEvidence> = object({
@@ -172,6 +278,9 @@ const callEvidence: Gate<CallEvidence> = object({
   actor: responseCoverage,
   billing,
 } satisfies FieldsOf<CallEvidence>);
+
+export const evidenceModelMap: Gate<Record<string, EvidenceModel>> = (raw) =>
+  readModelMap(raw, callEvidence);
 
 const DELEGATE_ROLES = ["delegate", "subagent"] as const;
 
@@ -270,7 +379,7 @@ const hostResponse: Gate<HostResponseAggregate> = refine(
     role: oneOf(HOST_ROLES),
     basis: oneOf(HOST_RESPONSE_BASES),
     agent: optional(responseAgent),
-    models: optional(modelMap),
+    models: optional(evidenceModelMap),
   } satisfies FieldsOf<Omit<HostResponseAggregate, keyof ResponseCounts>>),
   withCounts
 );

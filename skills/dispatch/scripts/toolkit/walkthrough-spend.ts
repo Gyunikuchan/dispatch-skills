@@ -628,7 +628,7 @@ export const spendSection = (data: ReportData) => {
     el(
       "p",
       { class: "meta" },
-      `Cost is an estimate at list price; a subscription may bill less.${countedUpTo(runs, "low" in summary.cost)} ${gapNotes(runs, summary, agents)}`
+      `${data.provenance.rateBasis.originCounts.billing > 0 ? "Costs use Copilot billing telemetry ($0.01/AIU) or list-price estimates." : "Cost is an estimate at list price; a subscription may bill less."}${countedUpTo(runs, "low" in summary.cost)} ${gapNotes(runs, summary, agents)}`
     ),
   ]);
 };

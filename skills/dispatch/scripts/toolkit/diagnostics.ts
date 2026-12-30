@@ -11,8 +11,8 @@ import { DEFAULT_LEVEL } from "../lib/level.ts";
 import type { Level } from "../lib/level.ts";
 import { writeAtomic, writeJsonAtomic } from "../lib/node-fs-ext.ts";
 import type { PlatformId } from "../lib/platform-registry.ts";
-import { loadPricing } from "../lib/pricing.ts";
-import type { Pricer } from "../lib/pricing.ts";
+import { loadPricing, resolveOverridePricer } from "../lib/pricing.ts";
+import type { OverridePricer, Pricer } from "../lib/pricing.ts";
 import { withoutSessionId } from "../lib/session-id.ts";
 import {
   DIAGNOSTICS_FILE,
@@ -721,12 +721,18 @@ const comparisonOf = (session: string, runs: readonly RunFacts[]) => {
 const writeDiagnosticsPair = (
   session: string,
   runs: readonly RunFacts[],
-  pricer?: Pricer
+  pricer?: Pricer,
+  overridePricer?: OverridePricer
 ): DiagnosticsWritten => {
   const output = path.join(session, DIAGNOSTICS_REPORT);
   const json = path.join(session, DIAGNOSTICS_FILE);
 
-  const rendered = renderDiagnostics(runs, pricer, comparisonOf(session, runs));
+  const rendered = renderDiagnostics(
+    runs,
+    pricer,
+    comparisonOf(session, runs),
+    overridePricer
+  );
 
   fs.rmSync(json, { force: true });
   writeAtomic(output, rendered.text);
@@ -745,7 +751,11 @@ const writeDiagnosticsPair = (
 
 /** What one render reads of the session, or the warning that says why it could not. */
 type Measurement =
-  | { runs: RunFacts[]; pricer: Pricer | undefined }
+  | {
+      runs: RunFacts[];
+      pricer: Pricer | undefined;
+      overridePricer?: OverridePricer;
+    }
   | { failure: string };
 
 export const measureRun = (
@@ -796,6 +806,9 @@ export const measureRun = (
         return repeated > 0 ? { ...facts, usageCountedOnce: repeated } : facts;
       }),
       pricer: loadPricing(host.deps.skillRoot, host.config),
+      overridePricer: resolveOverridePricer(
+        "config" in host.config ? host.config.config.pricing : undefined
+      ),
     };
   } catch (error) {
     return { failure: failureText("diagnostics render failed", error) };
@@ -812,7 +825,12 @@ export const writeMeasured = (
   }
 
   try {
-    return writeDiagnosticsPair(session, measurement.runs, measurement.pricer);
+    return writeDiagnosticsPair(
+      session,
+      measurement.runs,
+      measurement.pricer,
+      measurement.overridePricer
+    );
   } catch (error) {
     return { warning: failureText("diagnostics render failed", error) };
   }

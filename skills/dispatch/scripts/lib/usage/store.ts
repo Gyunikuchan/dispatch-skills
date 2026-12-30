@@ -1,5 +1,6 @@
 import type { DatabaseSync } from "node:sqlite";
 
+import type { PART_KEYS } from "../cost.ts";
 import { PLATFORMS, responseBasis } from "../platform-registry.ts";
 import type { Activity, Counters, Surcharges } from "./counters.ts";
 
@@ -87,7 +88,13 @@ export type HostResponseBasis = (typeof HOST_RESPONSE_BASES)[number];
 /** The most values one billing record keeps of each kind; a record that saw more is not complete. */
 export const MAX_BILLING_VALUES = 8;
 
-interface BillingFacts {
+export type BillingParts = Record<(typeof PART_KEYS)[number], number>;
+
+export type BillingRates = Partial<Record<keyof BillingParts, number | null>>;
+
+export interface BillingFacts {
+  parts?: BillingParts;
+  rates?: BillingRates;
   totalNanoAiu?: number;
   statuses?: string[];
   multipliers?: number[];
@@ -130,6 +137,7 @@ export type ModelCall = Counters &
     firstAtMs?: number;
     wholeSecond?: true;
     responseActor?: string;
+    sourceSessionId?: string;
     parentActor?: string;
     evidence?: CallEvidence;
     /** Why its tokens count although it is no response of its agent: it is a call of another context, a repeated record of one response, or a message that crosses the launch boundary. */

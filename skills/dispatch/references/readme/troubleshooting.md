@@ -115,7 +115,7 @@ On the walkthrough page, the `Cost and time` and `Reviews` sections work with di
 
 The waiting time is an estimate from the main agent's own records; [its limits](../diagnostics-format.md#time) say when it reads too long or too short.
 
-In `diagnostics.md`, `—` marks a value that was not measured and `≥` a lower bound; costs are list-price estimates. `partial` names a gap measured in the run, which the Summary `Measurement gaps` line states in words. A warning that the cost is too low means that some calls used a priced extra, such as fast mode, which Dispatch prices at the standard rate. For pricing or collection gaps, ask your host agent to read `provenance.rateBasis`, `provenance.collection` and the `costNotes` in `diagnostics.json`. A comparison with earlier runs counts only reports in the current format; render an older report again to count it.
+In `diagnostics.md`, `—` marks a value that was not measured and `≥` a lower bound; costs use Copilot billing telemetry or list prices, with configured overrides, and do not show account charges. `partial` names a gap measured in the run, which the Summary `Measurement gaps` line states in words. A warning that the cost is too low means that some calls used a priced extra, such as fast mode, which Dispatch prices at the standard rate. For pricing or collection gaps, ask your host agent to read `provenance.rateBasis`, `provenance.collection` and the `costNotes` in `diagnostics.json`. A comparison with earlier runs counts only reports in the current format; render an older report again to count it.
 
 Two gaps you can close:
 

@@ -10,7 +10,7 @@ import {
   CATEGORIES,
   MAX_OBSERVATIONS,
 } from "../../skills/dispatch/scripts/toolkit/domain/retro-notes.ts";
-import { EMPTY_RUN } from "../helpers/run-facts.ts";
+import { EMPTY_RUN, invocation } from "../helpers/run-facts.ts";
 import { readOverlay } from "./scan.ts";
 
 const read = (name: string) =>
@@ -68,4 +68,42 @@ test("diagnostics-format.md names each serialized JSON key and prompt band", () 
   ]) {
     assert.ok(format.includes(`\`${key}\``), key);
   }
+});
+
+test("diagnostics serializes the documented Copilot billing rate basis", () => {
+  const { model } = renderDiagnostics([
+    {
+      ...EMPTY_RUN,
+      invocations: [
+        invocation({
+          platform: "copilot",
+          model: "unlisted-model",
+          usage: {
+            input: 1000,
+            output: 100,
+            evidence: {
+              tokens: "complete",
+              lineage: "complete",
+              actor: "complete",
+              billing: {
+                coverage: "complete",
+                totalNanoAiu: 1e9,
+                statuses: ["complete"],
+                multipliers: [1],
+              },
+            },
+          },
+        }),
+      ],
+    },
+  ]);
+
+  const { rateBasis } = serializeDiagnostics(model).provenance;
+
+  assert.equal(rateBasis.originCounts.billing, 1);
+  assert.equal(rateBasis.matchCounts.billing, 1);
+  assert.match(
+    read("diagnostics-format.md"),
+    /`originCounts` and `matchCounts` each include a `billing` count/u
+  );
 });

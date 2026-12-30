@@ -204,7 +204,7 @@ Use the strongest available model for the orchestrator, because cheap explorers 
 
 ## Override rates for cost estimates
 
-The walkthrough page and `diagnostics.md` price token usage with the shipped table `references/pricing.json`; rendering reads no network resource. The optional `pricing` setting adds or replaces entries. An entry you leave out keeps its shipped rate.
+The walkthrough page and diagnostics estimate costs locally, without network access. For Copilot, Dispatch tries the `config.jsonc` override first. If it cannot price the counters, Dispatch tries complete `copilotUsage` billing data at $0.01 per AIU, then the shipped table `references/pricing.json`. Other platforms use the shipped table with overrides. These estimates do not show account charges.
 
 ```jsonc
 {
@@ -239,7 +239,7 @@ The walkthrough page and `diagnostics.md` price token usage with the shipped tab
 ```
 
 - **Key:** an exact `route/model`, a `route/*` wildcard, or a generic model id without the route prefix or version suffix. Keys match without regard to case. An override replaces the shipped key of the same name.
-- **`rates`:** USD per 1M tokens. `input` and `output` are required; `cacheRead`, `cacheWrite5m` and `cacheWrite1h` are optional. Each value is a number of 0 or more. List every counter rate that the model's route reports: usage with a nonzero counter that has no rate renders unpriced. A cache write that the source does not split by lifetime needs both `cacheWrite5m` and `cacheWrite1h`. Reasoning that a source reports apart from output (OpenCode) always bills at the output rate.
+- **`rates`:** USD per 1M tokens. `input` and `output` are required; `cacheRead`, `cacheWrite5m` and `cacheWrite1h` are optional. Each value is a number of 0 or more. List every counter rate that the model's route reports: a table entry cannot price a nonzero counter without a rate. A cache write that the source does not split by lifetime needs both `cacheWrite5m` and `cacheWrite1h`. Reasoning that a source reports apart from output (OpenCode) always bills at the output rate.
 - **`tiers`:** optional. Each tier holds `abovePromptTokens` (a positive integer, ascending across tiers) and `rates` with the same keys as the base `rates`. A request whose prompt (uncached input, cache read and cache write) is above the threshold takes that tier's rates for all its tokens.
 - **`periods`:** optional array of dated rate changes (`from`: `YYYY-MM-DD` UTC, ascending and unique; `rates` and optional `tiers` with the same shape as the base entry). Base `rates` and `tiers` apply before the first `from`; the latest period with `from` on or before the run's UTC start date applies (and a period without `tiers` has no tiers).
 
@@ -251,7 +251,7 @@ Dispatch matches each model id in this order:
 
 Usage sources that supply a bare model id use the generic lookup. OpenCode session data can supply the model provider and model together. The report labels configured model fallbacks separately from reported models.
 
-An id with no match is unpriced. For example, `bedrock.claude-opus-5-5`, `us.anthropic.claude-opus-5-5-v1:0` and `claude-opus-5-5@20261001` use the `claude-opus-5-5` rate, and `lmstudio/qwen3.8-27b-ridge` uses its exact entry above. Other qualified `lmstudio` models use `lmstudio/*`. Add a qualified entry when the observed route has partner-specific rates.
+An id with no table match is unpriced unless Copilot billing data can price it. For example, `bedrock.claude-opus-5-5`, `us.anthropic.claude-opus-5-5-v1:0` and `claude-opus-5-5@20261001` use the `claude-opus-5-5` rate, and `lmstudio/qwen3.8-27b-ridge` uses its exact entry above. Other qualified `lmstudio` models use `lmstudio/*`. Add a qualified entry when the observed route has partner-specific rates.
 
 Dispatch ignores a malformed entry (unknown key, missing `input` or `output`, negative or non-numeric rate, tiers out of order or with different keys, or invalid/non-ascending `periods`). `doctor run` lists each one in `config.warnings`; the configuration stays valid and no launch is blocked. For cost estimates, ranges and cost reasons, see the [diagnostics report format](../diagnostics-format.md#cost).
 

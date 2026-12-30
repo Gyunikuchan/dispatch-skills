@@ -2,7 +2,7 @@ import { sumCost } from "../../lib/cost.ts";
 import type { Cost } from "../../lib/cost.ts";
 import { isFailureClass } from "../../lib/failure-class.ts";
 import { hasText } from "../../lib/json.ts";
-import type { Pricer } from "../../lib/pricing.ts";
+import type { OverridePricer, Pricer } from "../../lib/pricing.ts";
 import type { CostCoverage } from "./cost-coverage.ts";
 import { costCoverage, hasPartialCaptures } from "./cost-coverage.ts";
 import type { InvocationFacts, RunFacts } from "./diagnostics-facts.ts";
@@ -105,7 +105,8 @@ export const reviewRoundsOf = (run: RunFacts) => {
 const churnOfRun = (
   priced: PricedRun,
   runNumber: number,
-  pricer: Pricer | undefined
+  pricer: Pricer | undefined,
+  overridePricer?: OverridePricer
 ) => {
   const { run, units, total } = priced;
   const reviews = new Set<string>();
@@ -150,28 +151,30 @@ const churnOfRun = (
       const workload = worked.find((w) => w.round === round);
       const host = Object.entries(workload?.hostModels ?? {});
 
-      const hostCosts = host.flatMap(
-        ([model, usage]) =>
-          priceUnit(
-            pricer,
-            model,
-            usage,
-            workload?.hostPlatform,
-            run.startedAt
-          ) ?? []
+      const hostCosts = host.map(([model, usage]) =>
+        priceUnit(
+          pricer,
+          model,
+          usage,
+          workload?.hostPlatform,
+          run.startedAt,
+          usage.evidence,
+          overridePricer
+        )
       );
 
       const delegates = units.filter(
         ({ launch }) => launch?.phase === key && launch.reviewRound === round
       );
 
-      const roundCosts = [...hostCosts, ...costsOf(delegates)];
+      const outcomes = [...hostCosts, ...delegates.map((unit) => unit.cost)];
 
       partial ||=
         host.length === 0 ||
-        hostCosts.some((c) => !c.priced) ||
+        outcomes.some((c) => c?.priced !== true) ||
         delegates.some(hasPartialCost);
 
+      const roundCosts = outcomes.filter((c) => c?.priced === true);
       costs.push(...roundCosts);
 
       if (past) {
@@ -211,10 +214,11 @@ const churnOfRun = (
 const reviewChurnOf = (
   priced: readonly PricedRun[],
   pricer: Pricer | undefined,
-  { total, coverage }: CostCoverage
+  { total, coverage }: CostCoverage,
+  overridePricer?: OverridePricer
 ) => {
   const byRun = priced.flatMap((run, idx) => {
-    const c = churnOfRun(run, idx + 1, pricer);
+    const c = churnOfRun(run, idx + 1, pricer, overridePricer);
 
     return c.rounds > 0 || c.unattributedReviewLaunches > 0 ? [c] : [];
   });
@@ -262,7 +266,8 @@ interface CauseGroup {
 export const recoveryOf = (
   priced: readonly PricedRun[],
   pricer: Pricer | undefined,
-  cover: CostCoverage
+  cover: CostCoverage,
+  overridePricer?: OverridePricer
 ) => {
   const groups = new Map<string, CauseGroup>();
   let extraLaunches = 0;
@@ -380,7 +385,7 @@ export const recoveryOf = (
           ];
         })
     ),
-    reviewChurn: reviewChurnOf(priced, pricer, cover),
+    reviewChurn: reviewChurnOf(priced, pricer, cover, overridePricer),
   };
 
   return { values, wasteCostPartial: "low" in wasteCost && unitsPartial };

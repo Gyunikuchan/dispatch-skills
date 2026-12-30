@@ -53,9 +53,25 @@ export interface HostResponseAggregate extends ResponseCounts {
   role: HostRole;
   dispatchRole?: DispatchRole;
   agent?: string;
-  models?: Record<string, DiagnosticModelUsage>;
+  models?: Record<string, DiagnosticModelUsage & { evidence?: CallEvidence }>;
   basis: HostResponseBasis;
 }
+
+const responseModelsOf = (members: readonly UsageRow[]) => {
+  const models = boundModels(foldRows(members).models);
+  const groups = Map.groupBy(members, (row) => boundedKeyOf(models, row));
+
+  return Object.fromEntries(
+    Object.entries(models).map(([key, usage]) => {
+      const evidence = mergeEvidence(
+        (groups.get(key) ?? []).map((row) => row.evidence),
+        false
+      );
+
+      return [key, { ...usage, ...(evidence && { evidence }) }];
+    })
+  );
+};
 
 export type HostUsageRow = DiagnosticModelUsage &
   Surcharges & {
@@ -359,7 +375,7 @@ const foldHostResponses = (
       ...(response.role === "subagent" && {
         dispatchRole: commonDispatchRole(members, response.agent !== undefined),
       }),
-      models: boundModels(foldRows(members).models),
+      models: responseModelsOf(members),
     })
   );
 

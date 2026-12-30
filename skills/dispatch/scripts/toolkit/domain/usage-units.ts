@@ -5,8 +5,12 @@ import {
   hasLimitedResponses,
   isPlatformId,
 } from "../../lib/platform-registry.ts";
-import { priceRebuilds } from "../../lib/pricing.ts";
-import type { Pricer } from "../../lib/pricing.ts";
+import {
+  priceBilling,
+  priceBillingRebuilds,
+  priceRebuilds,
+} from "../../lib/pricing.ts";
+import type { OverridePricer, Pricer } from "../../lib/pricing.ts";
 import {
   pickActivity,
   splitUsageKey,
@@ -20,6 +24,7 @@ import type {
 import { MAX_RESPONSE_AGENTS } from "../../lib/usage/folds.ts";
 import type { CoverageReason } from "../../lib/usage/launch-usage.ts";
 import { hasUsageTokens } from "../../lib/usage/read.ts";
+import type { CallEvidence } from "../../lib/usage/store.ts";
 import { agentIdOf, delegateKindOf, isDelegateChild } from "./agent-ids.ts";
 import { defined, opt } from "./defined.ts";
 import type { InvocationFacts, RunFacts } from "./diagnostics-facts.ts";
@@ -165,8 +170,34 @@ export const priceUnit = (
   model: string,
   usage: DiagnosticModelUsage | undefined,
   platform: string | null | undefined,
-  onDate: string | undefined
+  onDate: string | undefined,
+  evidence?: CallEvidence,
+  overridePricer?: OverridePricer
 ): Cost | undefined => {
+  if (platform === "copilot" && usage) {
+    const override =
+      model === DASH
+        ? undefined
+        : (pricer?.priceOverride ?? overridePricer)?.(
+            model,
+            usage,
+            platform,
+            onDate
+          );
+
+    if (override?.priced === true) {
+      return override;
+    }
+
+    return (
+      (evidence && priceBilling(evidence.billing)) ??
+      (pricer &&
+        (model === DASH
+          ? { priced: false, reasons: new Set(["unpriced model"]) }
+          : pricer.priceShipped(model, usage, platform, onDate)))
+    );
+  }
+
   if (!pricer) {
     return undefined;
   }
@@ -226,7 +257,8 @@ const invocationUnits = (
   i: InvocationFacts,
   stage: string,
   pricer: Pricer | undefined,
-  onDate: string | undefined
+  onDate: string | undefined,
+  overridePricer?: OverridePricer
 ) => {
   const out: Omit<Unit, "run">[] = [];
   const { usage } = i;
@@ -237,7 +269,8 @@ const invocationUnits = (
     model: string,
     effortName: string,
     part: DiagnosticModelUsage | undefined,
-    configured = false
+    configured = false,
+    evidence?: CallEvidence
   ) => {
     const cleanPart =
       part && i.usageSource === "stdout" ? withoutActivity(part) : part;
@@ -254,13 +287,28 @@ const invocationUnits = (
       ...opt("coverage", i.coverage),
       ...opt("usageSource", i.usageSource),
       ...opt("unrecorded", unrecorded),
-      cost: priceUnit(pricer, model, cleanPart, i.platform, onDate),
+      cost: priceUnit(
+        pricer,
+        model,
+        cleanPart,
+        i.platform,
+        onDate,
+        evidence,
+        overridePricer
+      ),
     };
   };
 
   if (usage?.actors) {
     for (const actor of usage.actors) {
-      const entry = unit(actor.model || DASH, actor.effort ?? DASH, actor);
+      const entry = unit(
+        actor.model || DASH,
+        actor.effort ?? DASH,
+        actor,
+        false,
+        actor.evidence
+      );
+
       entry.role = actor.role;
       out.push(entry);
     }
@@ -287,7 +335,8 @@ const invocationUnits = (
         ambiguous ? DASH : (observed ?? i.model),
         effort,
         usage && { ...usage, ...launchActivityOf(i) },
-        !ambiguous && observed === undefined
+        !ambiguous && observed === undefined,
+        usage?.evidence
       )
     );
   }
@@ -295,12 +344,50 @@ const invocationUnits = (
   return out;
 };
 
+const hostRebuildCost = (
+  platform: string,
+  h: HostUsageRow,
+  pricer: Pricer | undefined,
+  onDate: string | undefined,
+  overridePricer?: OverridePricer
+): Cost | undefined => {
+  if (!(h.rebuilds && h.rebuilds.count > 0)) {
+    return undefined;
+  }
+
+  const { rebuilds } = h;
+
+  if (platform !== "copilot") {
+    return pricer && priceRebuilds(pricer, h.model, rebuilds, onDate);
+  }
+
+  const price = pricer?.priceOverride ?? overridePricer;
+
+  const override =
+    price && h.model !== DASH
+      ? priceRebuilds({ price }, h.model, rebuilds, onDate, platform)
+      : undefined;
+
+  return override?.priced === true
+    ? override
+    : (priceBillingRebuilds(rebuilds, h.evidence?.billing) ??
+        (pricer &&
+          priceRebuilds(
+            { price: pricer.priceShipped },
+            h.model,
+            rebuilds,
+            onDate,
+            platform
+          )));
+};
+
 const hostUnitOf = (
   platform: string,
   h: HostUsageRow,
   pricer: Pricer | undefined,
   run: RunFacts,
-  runNumber: number
+  runNumber: number,
+  overridePricer?: OverridePricer
 ): Unit => ({
   platform,
   ...opt("followUp", h.followUp),
@@ -312,19 +399,22 @@ const hostUnitOf = (
   usage: h,
   run: runNumber,
   ...opt("rebuilds", h.rebuilds),
-  ...(pricer &&
-    (h.rebuilds?.count ?? 0) > 0 && {
-      rebuildCost: priceRebuilds(
-        pricer,
-        h.model,
-        defined(h.rebuilds),
-        run.startedAt
-      ),
-    }),
+  ...opt(
+    "rebuildCost",
+    hostRebuildCost(platform, h, pricer, run.startedAt, overridePricer)
+  ),
   ...opt("dispatchRole", h.dispatchRole),
   ...(hasText(h.agent) && { agent: h.agent }),
   ...(h.advisor === true && { advisor: true as const }),
-  cost: priceUnit(pricer, h.model, h, platform, run.startedAt),
+  cost: priceUnit(
+    pricer,
+    h.model,
+    h,
+    platform,
+    run.startedAt,
+    h.evidence,
+    overridePricer
+  ),
 });
 
 /** A host read already gave its agents their final labels, which its rows hold too; a delegate agent gets its number here. Both count against one cap. */
@@ -384,13 +474,21 @@ const followUpOfLaunch = (run: RunFacts, { startMs }: InvocationFacts) =>
 const unitsOf = (
   run: RunFacts,
   pricer: Pricer | undefined,
-  runNumber: number
+  runNumber: number,
+  overridePricer?: OverridePricer
 ): Unit[] => {
   const { labels } = agentLabelsOf(run);
 
   const hostUnits = (run.hostUsages ?? []).flatMap((record) =>
     record.rows.map((h) =>
-      hostUnitOf(record.platform ?? DASH, h, pricer, run, runNumber)
+      hostUnitOf(
+        record.platform ?? DASH,
+        h,
+        pricer,
+        run,
+        runNumber,
+        overridePricer
+      )
     )
   );
 
@@ -405,7 +503,8 @@ const unitsOf = (
       launch,
       stageForPhase(run, launch.phase),
       pricer,
-      run.startedAt
+      run.startedAt,
+      overridePricer
     ).map((unit) => ({
       ...unit,
       ...opt("followUp", followUpOfLaunch(run, launch)),
@@ -426,10 +525,11 @@ export interface PricedRun {
 
 export const pricedRunsOf = (
   runs: readonly RunFacts[],
-  pricer: Pricer | undefined
+  pricer: Pricer | undefined,
+  overridePricer?: OverridePricer
 ): PricedRun[] =>
   runs.map((run, index) => {
-    const units = unitsOf(run, pricer, index + 1);
+    const units = unitsOf(run, pricer, index + 1, overridePricer);
 
     return { run, units, total: sumCost(costsOf(units)) };
   });
@@ -573,7 +673,12 @@ export const unitTurnsOf = (units: readonly Unit[]) =>
   );
 
 export const hasPartialCost = (unit: Unit) =>
-  (unit.coverage?.length ?? 0) > 0 || unit.cost?.priced === false;
+  (unit.coverage?.length ?? 0) > 0 ||
+  unit.cost?.priced === false ||
+  isUnpricedMeasured(unit);
+
+export const isUnpricedMeasured = (unit: Unit): boolean =>
+  Boolean(unit.usage) && unit.cost?.priced !== true;
 
 export const unitGroupsOf = (
   units: readonly Unit[],

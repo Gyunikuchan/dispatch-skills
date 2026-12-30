@@ -217,6 +217,7 @@ test("Copilot qualified models survive public collection gates rendering and exa
   );
   assert.ok(tokensByStage.every((row) => row.model === model));
   assert.deepEqual(provenance.rateBasis.matchCounts, {
+    billing: 0,
     qualified: 4,
     wildcard: 0,
     generic: 0,
@@ -604,6 +605,47 @@ test("a render prices from the skill rate table and its override, and estimates 
     await costOf(),
     { low: 1, high: 1 },
     "an override replaces the shipped rate, and a malformed entry is ignored"
+  );
+
+  captureRuns(f.session, [
+    {
+      phase: "plan-review",
+      attempt: 2,
+      platform: "copilot",
+      model: "alpha",
+      mode: "cli",
+      surface: "cli",
+      launched: true,
+      outcome: "ok",
+      usageSource: "session",
+      usage: {
+        input: 1_000_000,
+        output: 0,
+        evidence: {
+          tokens: "complete",
+          lineage: "complete",
+          actor: "complete",
+          billing: {
+            coverage: "complete",
+            totalNanoAiu: 5e11,
+            statuses: ["complete"],
+            multipliers: [1],
+          },
+        },
+      },
+    },
+  ]);
+  fs.rmSync(table);
+  assert.deepEqual(
+    await costOf(),
+    { low: 1, high: 1 },
+    "Copilot override wins without the shipped table"
+  );
+  fs.writeFileSync(table, "{ not json");
+  assert.deepEqual(
+    await costOf(),
+    { low: 1, high: 1 },
+    "Copilot override wins with a corrupt shipped table"
   );
 });
 

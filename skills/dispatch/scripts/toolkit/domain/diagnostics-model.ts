@@ -1,7 +1,7 @@
 import { sumCost, sumCostIfAll } from "../../lib/cost.ts";
 import type { Cost } from "../../lib/cost.ts";
 import { hasText, sortedJson } from "../../lib/json.ts";
-import type { Pricer } from "../../lib/pricing.ts";
+import type { OverridePricer, Pricer } from "../../lib/pricing.ts";
 import { agentNameText, agentNamesOf } from "./agent-names.ts";
 import { agentSpendsOf } from "./agent-spends.ts";
 import {
@@ -292,7 +292,8 @@ const groupCoverageOf = (units: readonly Unit[]) => {
 export const reportData = (
   input: readonly RunFacts[],
   pricer?: Pricer,
-  comparison?: ComparisonValues
+  comparison?: ComparisonValues,
+  overridePricer?: OverridePricer
 ) => {
   const runs = input.map(sanitizeFacts);
 
@@ -302,7 +303,7 @@ export const reportData = (
       : retroObservations(run.observations)
   );
 
-  const priced = pricedRunsOf(runs, pricer);
+  const priced = pricedRunsOf(runs, pricer, overridePricer);
   const allUnits = priced.flatMap(({ units }) => units);
   const cover = costCoverage(priced, pricer);
 
@@ -310,8 +311,8 @@ export const reportData = (
 
   const allTurnRows = turnRowsByRun.flat();
   const { rows: responses, noLabel } = responseEvidence(runs);
-  const agentRows = agentRowsOf(responses, pricer);
-  const recovery = recoveryOf(priced, pricer, cover);
+  const agentRows = agentRowsOf(responses, pricer, overridePricer);
+  const recovery = recoveryOf(priced, pricer, cover, overridePricer);
 
   const agentNames = agentNamesOf(
     [
@@ -386,11 +387,10 @@ export const reportData = (
       ...heuristics(
         run.run,
         index + 1,
-        pricer &&
-          ((i) =>
-            sumCostIfAll(
-              run.units.flatMap((u) => (u.launch === i ? [u.cost] : []))
-            )),
+        (i) =>
+          sumCostIfAll(
+            run.units.flatMap((u) => (u.launch === i ? [u.cost] : []))
+          ),
         costContextOf(run, index)
       ),
       ...(retro[index]?.values ?? [])
@@ -652,7 +652,8 @@ export const reportData = (
     runs,
     responses,
     priced.map(({ units }) => units),
-    pricer
+    pricer,
+    overridePricer
   );
 
   const accountingRows = accountingRowsOf(runs);

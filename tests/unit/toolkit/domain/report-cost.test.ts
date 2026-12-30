@@ -4,11 +4,14 @@ import { test } from "node:test";
 import { resolvePricing } from "../../../../skills/dispatch/scripts/lib/pricing.ts";
 import type { Pricer } from "../../../../skills/dispatch/scripts/lib/pricing.ts";
 import { HOST_RESPONSE_BASES } from "../../../../skills/dispatch/scripts/lib/usage/store.ts";
+import type { CallEvidence } from "../../../../skills/dispatch/scripts/lib/usage/store.ts";
 import type {
   InvocationFacts,
   RunFacts,
 } from "../../../../skills/dispatch/scripts/toolkit/domain/diagnostics-facts.ts";
+import { reportData } from "../../../../skills/dispatch/scripts/toolkit/domain/diagnostics-model.ts";
 import { renderDiagnostics } from "../../../../skills/dispatch/scripts/toolkit/domain/diagnostics-render.ts";
+import { evidenceModelMap } from "../../../../skills/dispatch/scripts/toolkit/domain/diagnostics-usage.ts";
 import type { DispatchRole } from "../../../../skills/dispatch/scripts/toolkit/domain/dispatch-role.ts";
 import { costValueText } from "../../../../skills/dispatch/scripts/toolkit/domain/report-values.ts";
 import type {
@@ -16,7 +19,14 @@ import type {
   CountValue,
 } from "../../../../skills/dispatch/scripts/toolkit/domain/report-values.ts";
 import { defined } from "../../../helpers/guards.ts";
-import { bare, facts, invocation } from "../../../helpers/run-facts.ts";
+import { readHostUsage } from "../../../helpers/host-usage.ts";
+import {
+  bare,
+  facts,
+  invocation,
+  reviewRow,
+} from "../../../helpers/run-facts.ts";
+import { lines, query, usageFs } from "../../../helpers/usage-fs.ts";
 
 const PRICES = {
   asOf: "2026-11-14",
@@ -43,6 +53,294 @@ const reportOf = (runs: RunFacts[], priced: Pricer | null = pricer) =>
 type Model = ReturnType<typeof reportOf>;
 
 const summaryCost = (model: Model) => costValueText(model.summary.cost);
+
+test("capping a billed model map preserves merged evidence on other", () => {
+  const usage = {
+    input: 1,
+    output: 1,
+    evidence: {
+      tokens: "complete",
+      lineage: "complete",
+      actor: "complete",
+      billing: {
+        coverage: "complete",
+        totalNanoAiu: 5,
+        statuses: ["complete"],
+        multipliers: [1],
+      },
+    },
+  };
+
+  const models = evidenceModelMap(
+    Object.fromEntries(
+      Array.from({ length: 34 }, (_, i) => [`model-${i}`, usage])
+    )
+  );
+
+  assert.equal(defined(models)["other"]?.evidence?.billing.totalNanoAiu, 10);
+});
+
+test("Copilot launches with billing but no rate table supply dollar stakes to heuristics", () => {
+  const failed = invocation({
+    platform: "copilot",
+    outcome: "timeout",
+    usage: {
+      input: 100,
+      output: 1,
+      evidence: {
+        tokens: "complete",
+        lineage: "complete",
+        actor: "complete",
+        billing: {
+          coverage: "complete",
+          totalNanoAiu: 1e11,
+          statuses: ["complete"],
+          multipliers: [1],
+        },
+      },
+    },
+  });
+
+  const { findings } = reportData([facts({ invocations: [failed, failed] })]);
+
+  const finding = findings
+    .flatMap((f) => f.causes)
+    .find((f) => f.source === "H1");
+
+  assert.deepEqual(finding?.stake, { low: 2, high: 2 });
+});
+
+const copilotRebuildRun = (model: string, totalNanoAiu: number) => {
+  const receipts = [1, 2].map((sequence) => ({
+    type: "session.usage_record",
+    timestamp: new Date(2000 + sequence).toISOString(),
+    data: {
+      usage: {
+        accounting: {
+          sourceSessionId: "host",
+          sequence,
+          usageId: `usage-${sequence}`,
+        },
+        model,
+        inputTokens: 2_000_000,
+        outputTokens: 0,
+        cacheReadTokens: 1_000_000,
+        cacheWriteTokens: 1_000_000,
+        aiCreditsStatus: "complete",
+        cost: 1,
+        copilotUsage: {
+          totalNanoAiu,
+          tokenDetails: [
+            {
+              tokenType: "cache_read",
+              tokenCount: 1_000_000,
+              costPerBatch: 100_000,
+              batchSize: 1,
+            },
+            {
+              tokenType: "cache_write",
+              tokenCount: 1_000_000,
+              costPerBatch: 300_000,
+              batchSize: 1,
+            },
+          ],
+        },
+      },
+    },
+  }));
+
+  const usage = readHostUsage(
+    "copilot",
+    query,
+    usageFs({
+      "/home/.copilot/session-state/host/events.jsonl": lines(...receipts),
+    })
+  );
+
+  return facts({
+    invocations: [],
+    hostUsages: [usage],
+  });
+};
+
+test("reportData prices an unlisted Copilot rebuild from agreed receipts unless overridden", () => {
+  const run = copilotRebuildRun("unlisted", 4e11);
+
+  const table = defined(
+    resolvePricing(PRICES, {
+      unlisted: {
+        rates: {
+          input: 1,
+          output: 1,
+          cacheRead: 2,
+          cacheWrite5m: 7,
+          cacheWrite1h: 7,
+        },
+      },
+    })
+  );
+
+  const rebuildCost = (pricing?: Pricer) =>
+    costValueText(reportData([run], pricing).summaryValues.cacheRebuilds.cost);
+
+  assert.equal(rebuildCost(), "~$2.00");
+  assert.equal(rebuildCost(table), "~$5.00");
+});
+
+test("reportData falls back to shipped rebuild prices when Copilot detail charges do not reconcile", () => {
+  const run = copilotRebuildRun("alpha", 5e11);
+
+  const table = defined(
+    resolvePricing(
+      {
+        ...PRICES,
+        models: {
+          alpha: {
+            rates: {
+              input: 1,
+              output: 1,
+              cacheRead: 1,
+              cacheWrite5m: 5,
+              cacheWrite1h: 5,
+            },
+          },
+        },
+      },
+      undefined
+    )
+  );
+
+  assert.deepEqual(reportData([run], table).summaryValues.cacheRebuilds.cost, {
+    low: 4,
+    high: 4,
+  });
+});
+
+test("Copilot receipts price hosts, subagents and CLI delegates without a table", () => {
+  const evidence: CallEvidence = {
+    tokens: "complete",
+    lineage: "complete",
+    actor: "complete",
+    billing: {
+      coverage: "complete",
+      totalNanoAiu: 1e11,
+      statuses: ["complete"],
+      multipliers: [1],
+    },
+  };
+
+  const usage = { input: 100, output: 1, cacheWrite: 20, evidence };
+  const review = "review-aaaaaaaaaaaaaaaa";
+
+  const run = facts({
+    hostUsages: [
+      {
+        platform: "copilot",
+        rows: [
+          { ...host(undefined, "host", "gpt-6.1-terra", 100), ...usage },
+          { ...host(undefined, "subagent", "gpt-6.2-sol", 100), ...usage },
+        ],
+        responses: [
+          {
+            stage: "plan",
+            role: "host",
+            basis: "copilot-usage-record",
+            agent: "host-1",
+            coverage: "complete",
+            observed: 1,
+            uncachedInput: 100,
+            models: { "gpt-6.1-terra": usage },
+          },
+        ],
+      },
+    ],
+    invocations: [
+      invocation({ platform: "copilot", model: "gpt-6.2-sol", usage }),
+    ],
+    reviews: [
+      reviewRow({
+        phase: review,
+        round: 1,
+        fixInduced: 1,
+        accepted: 1,
+        rejected: 0,
+      }),
+    ],
+    roundWorkload: [
+      {
+        review,
+        round: 1,
+        hostPlatform: "copilot",
+        hostModels: {
+          "gpt-6.1-terra": usage,
+          "missing-bill": { input: 100, output: 1 },
+        },
+      },
+    ],
+  });
+
+  const model = reportOf([run], null);
+  assert.deepEqual(model.summary.cost, { low: 3, high: 3 });
+  assert.equal(model.provenance.rateBasis.originCounts.billing, 3);
+  assert.notEqual(model.provenance.rateBasis.effectiveDay.state, "value");
+  assert.deepEqual(
+    model.agents.responseRows.find(
+      (row) => row.basis === "copilot-usage-record"
+    )?.cost,
+    { low: 1, high: 1 }
+  );
+  assert.deepEqual(model.recovery.reviewChurn.cost, { low: 1, high: 1 });
+  assert.equal(model.recovery.reviewChurn.partial, true);
+});
+
+test("a Copilot override missing cache-write rates does not block shipped fallback", () => {
+  const table = defined(
+    resolvePricing(
+      {
+        ...PRICES,
+        models: {
+          alpha: {
+            rates: { input: 1, output: 1, cacheRead: 1, cacheWrite5m: 3 },
+          },
+        },
+      },
+      { alpha: { rates: { input: 9, output: 9 } } }
+    )
+  );
+
+  const run = facts({
+    invocations: [],
+    hostUsages: [
+      {
+        platform: "copilot",
+        rows: [
+          {
+            ...host(undefined, "host", "alpha", 1_000_000),
+            cacheWrite: 1_000_000,
+            cacheWrite5m: 1_000_000,
+            rebuilds: {
+              count: 1,
+              longestWaitMs: 0,
+              bands: {
+                le272k: {
+                  input: 0,
+                  output: 0,
+                  cacheWrite: 1_000_000,
+                  cacheWrite5m: 1_000_000,
+                },
+              },
+            },
+          },
+        ],
+      },
+    ],
+  });
+
+  const model = reportOf([run], table);
+  assert.deepEqual(model.summary.cost, { low: 4, high: 4 });
+  assert.deepEqual(model.summary.cacheRebuilds.cost, { low: 2, high: 2 });
+  assert.equal(model.provenance.rateBasis.originCounts.shipped, 1);
+});
 
 const phaseCost = (model: Model, phase: string) =>
   costValueText(

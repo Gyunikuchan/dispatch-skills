@@ -14,6 +14,7 @@ import {
   costsOf,
   sourceOfUsage,
   sourcesOf,
+  isUnpricedMeasured,
 } from "./usage-units.ts";
 import type { Unit, PricedRun } from "./usage-units.ts";
 
@@ -95,7 +96,7 @@ export const coverageCountsOf = (
     usageGroups: delegatesOnly
       ? NOT_APPLICABLE_COUNT
       : countCell(observed.filter((u) => u.role !== "delegate").length),
-    unpricedUnits: observed.filter((u) => u.cost?.priced === false).length,
+    unpricedUnits: observed.filter(isUnpricedMeasured).length,
     sources: launches
       ? sourcesOf(launches)
       : { state: "notApplicable" as const },
@@ -253,6 +254,10 @@ export const costCoverage = (
 
   const pricedUnits = costs.filter((c) => c.priced).length;
 
+  const unpriced =
+    costs.filter((c) => !c.priced).length +
+    units.filter((u) => Boolean(u.usage) && u.cost === undefined).length;
+
   const roles = ROLE_KEYS.map((role) => {
     const own = units.filter((u) => u.role === role);
 
@@ -269,12 +274,19 @@ export const costCoverage = (
   });
 
   const gaps = [
-    ...(pricer ? [] : [NO_RATE_TABLE]),
+    ...(!pricer && (units.some(isUnpricedMeasured) || pricedUnits === 0)
+      ? [
+          pricedUnits === 0
+            ? NO_RATE_TABLE
+            : {
+                ...NO_RATE_TABLE,
+                text: "no rate table for usage records without a price",
+              },
+        ]
+      : []),
     ...(hasPartialCaptures(runs) ? [PARTIAL_CAPTURES] : []),
     ...roles.flatMap((role) => role.gaps),
   ];
-
-  const unpriced = costs.length - pricedUnits;
 
   const reasons = new Set([
     ...total.reasons,
@@ -290,9 +302,15 @@ export const costCoverage = (
   ]);
 
   const bases = basesOf(units);
-  const days = [...new Set(bases.map((b) => b.effectiveDay))].toSorted(byText);
-  const originCounts = { shipped: 0, override: 0 };
-  const matchCounts = { qualified: 0, wildcard: 0, generic: 0 };
+
+  const days = [
+    ...new Set(
+      bases.filter((b) => b.origin !== "billing").map((b) => b.effectiveDay)
+    ),
+  ].toSorted(byText);
+
+  const originCounts = { shipped: 0, override: 0, billing: 0 };
+  const matchCounts = { qualified: 0, wildcard: 0, generic: 0, billing: 0 };
 
   for (const basis of bases) {
     originCounts[basis.origin] += 1;
@@ -328,7 +346,9 @@ export const rateNotes = (units: readonly Unit[]) => {
   const notes = new Set<string>();
 
   for (const basis of basesOf(units)) {
-    if (basis.origin === "override" || basis.match !== "generic") {
+    if (basis.origin === "billing") {
+      notes.add("copilot billing telemetry ($0.01/AIU)");
+    } else if (basis.origin === "override" || basis.match !== "generic") {
       notes.add(
         `${basis.origin} ${basis.match} rate (${basis.effectiveDay ?? "base fallback"})`
       );

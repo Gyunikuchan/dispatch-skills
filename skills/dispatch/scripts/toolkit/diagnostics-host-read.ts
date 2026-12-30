@@ -56,12 +56,15 @@ export const readHostRaw = (
   // A window names a host session by its own id or by a descendant's actor id, since Codex and OpenCode read children through the parent.
   const owned = ({
     responseActor,
+    sourceSessionId,
     atMs,
   }: Partial<UsageRow> & { atMs: number }) =>
     excludeWindows.some(
       (window) =>
         window.platform === platform &&
-        (window.hostId === sessionId || window.hostId === responseActor) &&
+        (window.hostId === sessionId ||
+          window.hostId === responseActor ||
+          (platform === "copilot" && window.hostId === sourceSessionId)) &&
         atMs >= window.startMs &&
         atMs <= window.endMs
     );
@@ -87,9 +90,32 @@ export const readHostRaw = (
 
   const placed = placeCalls(read, { ...input, sessionId });
 
+  const rows = placed.rows.filter((row) => !owned(row));
+
+  if (platform === "copilot" && rows.length !== placed.rows.length) {
+    const childSessionIds = [
+      ...new Set([
+        ...rows.flatMap(({ role, responseActor }) =>
+          role === "subagent" && responseActor !== undefined
+            ? [responseActor]
+            : []
+        ),
+        ...rows.flatMap(({ sourceSessionId }) =>
+          sourceSessionId === undefined ? [] : [sourceSessionId]
+        ),
+      ]),
+    ];
+
+    if (childSessionIds.length) {
+      placed.childSessionIds = childSessionIds;
+    } else {
+      delete placed.childSessionIds;
+    }
+  }
+
   return {
     ...placed,
-    rows: placed.rows.filter((row) => !owned(row)),
+    rows,
     ...(read.contextMessages && {
       contextSources: contextSources(read.contextMessages, query, owned),
     }),

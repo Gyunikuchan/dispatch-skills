@@ -13,8 +13,9 @@ import {
   usageKey,
 } from "../lib/usage/counters.ts";
 import type { DiagnosticModelUsage } from "../lib/usage/counters.ts";
+import { mergeEvidence } from "../lib/usage/folds.ts";
 import { readGap } from "../lib/usage/store.ts";
-import type { HostUnavailable } from "../lib/usage/store.ts";
+import type { CallEvidence, HostUnavailable } from "../lib/usage/store.ts";
 import { hostThreadOf, isCall } from "./capture-store.ts";
 import type { StoredCapture } from "./capture-store.ts";
 import { readHostRaw } from "./diagnostics-host-read.ts";
@@ -331,6 +332,95 @@ interface HostSlot {
   unreadable?: SessionUsage;
 }
 
+const verifiedCopilotChildren = (
+  slot: HostSlot,
+  endMs: number,
+  raw: HostUsageResult,
+  candidates: ReadonlyMap<string, { index: number; endMs: number }>,
+  readRaw: (session: HostSession, endMs: number) => HostUsageResult
+) => {
+  if (raw.unavailable !== undefined) {
+    return [];
+  }
+
+  return (raw.childSessionIds ?? []).flatMap((id) => {
+    const child = candidates.get(id);
+
+    if (!child || child.endMs <= slot.endMs) {
+      return [];
+    }
+
+    const proof =
+      child.endMs === endMs ? raw : readRaw(slot.session, child.endMs);
+
+    return proof.unavailable === undefined &&
+      proof.childSessionIds?.includes(id) === true
+      ? [child.index]
+      : [];
+  });
+};
+
+// A later capture can belong to a child whose only receipt lives in its parent.
+const probeCopilotParents = (
+  slots: readonly HostSlot[],
+  parentOf: Map<number, number>,
+  barred: ReadonlySet<number>,
+  probedEnds: Map<number, number>,
+  readRaw: (session: HostSession, endMs: number) => HostUsageResult
+) => {
+  const candidates = new Map<string, { index: number; endMs: number }>();
+
+  for (const [index, { session, endMs, raw, unreadable }] of slots.entries()) {
+    if (
+      unreadable === undefined &&
+      session.platform === "copilot" &&
+      session.id !== undefined &&
+      raw.unavailable !== undefined &&
+      !parentOf.has(index)
+    ) {
+      candidates.set(session.id, { index, endMs });
+    }
+  }
+
+  const endMs = Math.max(
+    0,
+    ...[...candidates.values()].map((child) => child.endMs)
+  );
+
+  for (const [index, slot] of slots.entries()) {
+    if (
+      slot.session.kind !== "known" ||
+      slot.session.platform !== "copilot" ||
+      slot.unreadable !== undefined ||
+      endMs <= Math.max(slot.endMs, probedEnds.get(index) ?? 0) ||
+      parentOf.has(index) ||
+      barred.has(index)
+    ) {
+      continue;
+    }
+
+    probedEnds.set(index, endMs);
+
+    const children = verifiedCopilotChildren(
+      slot,
+      endMs,
+      readRaw(slot.session, endMs),
+      candidates,
+      readRaw
+    );
+
+    if (children.length > 0) {
+      for (const child of children) {
+        parentOf.set(child, index);
+      }
+
+      return true;
+    }
+  }
+
+  return false;
+};
+
 /** A session whose read failed leaves no entry, so a later run keeps its spend. */
 const readLogOf = (
   slots: readonly HostSlot[],
@@ -499,6 +589,7 @@ const readHostSessions = (
   const parentOf = new Map<number, number>();
   // A parent whose extended read failed claims no more: its descendants stay host sessions rather than lose their tokens.
   const barred = new Set<number>();
+  const probedEnds = new Map<number, number>();
 
   const rootOf = (index: number) => {
     let root = index;
@@ -508,6 +599,18 @@ const readHostSessions = (
     }
 
     return root;
+  };
+
+  const releaseChildren = (root: number) => {
+    barred.add(root);
+
+    const group = [...parentOf.keys()].filter(
+      (child) => rootOf(child) === root
+    );
+
+    for (const child of group) {
+      parentOf.delete(child);
+    }
   };
 
   for (let changed = true; changed;) {
@@ -553,22 +656,22 @@ const readHostSessions = (
 
       const raw = readRaw(slot.session, endMs);
 
+      changed = true;
+
       if (raw.unavailable === undefined) {
         slots[root] = { ...slot, endMs, raw };
-        changed = true;
       } else {
-        barred.add(root);
-        changed = true;
-
-        const group = [...parentOf.keys()].filter(
-          (child) => rootOf(child) === root
-        );
-
-        for (const child of group) {
-          parentOf.delete(child);
-        }
+        releaseChildren(root);
       }
     }
+
+    changed ||= probeCopilotParents(
+      slots,
+      parentOf,
+      barred,
+      probedEnds,
+      readRaw
+    );
   }
 
   // SECTION: fold
@@ -645,18 +748,33 @@ const unreadHostSessionCount = (reads: readonly SessionUsage[]) =>
 
 /** A row without bands drops the bands of its key, since a partial band split would misprice. */
 const hostModelsOf = (rows: readonly HostUsageRow[]) => {
-  const models = new Map<string, DiagnosticModelUsage>();
+  const models = new Map<
+    string,
+    DiagnosticModelUsage & { evidence?: CallEvidence }
+  >();
 
   for (const row of rows) {
-    const usage: DiagnosticModelUsage = {
+    const usage = {
       ...pickCounters(row),
       ...opt("bands", row.bands),
       ...pickActivity(row),
+      ...opt("evidence", row.evidence),
     };
 
     const key = usageKey(row.model, row.effort);
     const current = models.get(key);
-    models.set(key, current ? mergeModelUsage(current, usage) : usage);
+    models.set(
+      key,
+      current
+        ? {
+            ...mergeModelUsage(current, usage),
+            ...opt(
+              "evidence",
+              mergeEvidence([current.evidence, row.evidence], false)
+            ),
+          }
+        : usage
+    );
   }
 
   return models.size > 0 && { hostModels: Object.fromEntries(models) };

@@ -45,8 +45,7 @@ A section without data is absent, as is a table column that is unmeasured in eve
 
 ## Cost
 
-- A cost is a list-price equivalent, so a subscription or free-tier launch shows a cost that was not billed. Reported billing units do not prove account charges.
-- Rates come from `references/pricing.json` and the config `pricing` override ([price overrides](readme/configuration.md#override-rates-for-cost-estimates)) at the run's UTC start date. A `-free` or `:free` model prices at the base model's rate. A rate change reprices stored usage at the next render.
+- Costs estimate spend, not account charges. Copilot uses the first source that prices the unit or rebuild: a `config.jsonc` [pricing override](readme/configuration.md#override-rates-for-cost-estimates), complete `copilotUsage` billing data ($0.01/AIU), then `pricing.json`. Other platforms use list prices with overrides. Table rates use the run’s UTC start date and the base rate for `-free` or `:free` models. Stored usage reprices on render.
 - Calls with fast mode, US-only inference or paid web search price at the standard rate; a warning gives their count.
 - Usage is stored per model and effort in prompt-size bands `le100k`, `le200k`, `le272k` and `gt272k` (uncached input + cache read + cache write). A range means a tier or cache lifetime that the data does not fix.
 - A transcript is read once per usage row, also for a host session spawned by another. An advisor call counts to its parent agent. A compaction call that Claude Code recorded counts to the agent that it compacted, as spend that is no turn.
@@ -80,7 +79,7 @@ A rebuild is a call that writes again what its agent had cached on the previous 
 ## Time
 
 - Stage time is the time that the run's clock read that stage; stage times of one run sum to its capture span: from the user's last message before session init (else the first toolkit record) to the last toolkit record. The turns from that message to init belong to the first stage. The closing reply after the last toolkit call is not in the report, because the report exists before that turn.
-- `Waited` is the part that waited for the user, from the end of running work to a user message. It needs a host that dates user messages (not Copilot) and every host session read.
+- `Waited` is the part that waited for the user, from the end of running work to a user message. It needs dated host user messages (including Copilot) and reads of all host sessions.
 - It reads too short for permission prompts and, outside Claude Code, question-tool waits, and after a resumed subagent; too long when the main agent ran a program as a message arrived or a subagent's records were read in part.
 - Working time (time minus waits) splits in this order: a subagent or platform delegate ran, else a toolkit call ran, else the main agent alone. So a toolkit action beside a subagent counts to the subagent, and one slow action can outlast the toolkit part. It needs one run with every host session read in full.
 
@@ -101,7 +100,7 @@ States: a measured value is `{"state":"exact","value":12}` or `{"state":"lowerBo
 | Question | Key |
 | --- | --- |
 | Run totals, clock, working-time split, delivery size, comparison | `summary` (`comparison.stages`, `workingTime`, `delivered`, `cacheRebuilds`) |
-| Which version, hosts, OS, rate table, rates used | `provenance`: `version`, `build`, `hosts`, `os`, `startedAt`, `rateBasis` |
+| Which version, hosts, OS, rate table, rates used | `provenance`: `version`, `build`, `hosts`, `os`, `startedAt`, `rateBasis` (`originCounts` and `matchCounts` each include a `billing` count for Copilot telemetry) |
 | Which models, effort, reviewers and round limits | `provenance`: `settings` (last snapshot, resolved at the run's level: the recorded one, else that of its last review round, else `medium`), `config` (each distinct snapshot) |
 | Is the collection or note list complete | `provenance`: `collection`, `retroState`, `retro` (accepted and rejected notes, `rejectedBy` reason) |
 | Warnings and identity checks | `warnings`, `reconcile` |

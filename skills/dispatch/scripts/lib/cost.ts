@@ -7,8 +7,8 @@ export type CostReason =
   | "cache TTL unknown";
 
 export interface AppliedRateBasis {
-  origin: "shipped" | "override";
-  match: "qualified" | "wildcard" | "generic";
+  origin: "shipped" | "override" | "billing";
+  match: "qualified" | "wildcard" | "generic" | "billing";
   effectiveDay: string | null;
   periodFrom: string | null;
 }

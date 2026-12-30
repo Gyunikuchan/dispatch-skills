@@ -184,7 +184,10 @@ export const boundedKeyOf = (
 };
 
 /** Keeps the largest keys by `tokenTotal`, ties by ascending key, and merges the rest into `other`. */
-export const boundModels = <T extends Counters>(models: Record<string, T>) => {
+export const boundModels = <T extends Counters>(
+  models: Record<string, T>,
+  foldOther: (rows: T[]) => Counters = sumCounters
+) => {
   const existingOther = models[OTHER_KEY];
   const entries = Object.entries(models).filter(([key]) => key !== OTHER_KEY);
 
@@ -214,7 +217,7 @@ export const boundModels = <T extends Counters>(models: Record<string, T>) => {
   }
 
   if (overflowCount > 0 || existingOther) {
-    out[OTHER_KEY] = sumCounters([
+    out[OTHER_KEY] = foldOther([
       ...(existingOther ? [existingOther] : []),
       ...entries.flatMap(([key, value]) => (dropped.has(key) ? [value] : [])),
     ]);

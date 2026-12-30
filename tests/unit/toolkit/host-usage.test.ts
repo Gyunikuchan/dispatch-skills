@@ -1896,3 +1896,72 @@ test("a read that does not date the user's messages gives no message times", () 
   assert.deepEqual(timesOf([1000]), [1000]);
   assert.equal(timesOf(), undefined);
 });
+
+test("saved Copilot host response and round models retain only valid billing parts", () => {
+  const billing = {
+    coverage: "complete",
+    totalNanoAiu: 5,
+    statuses: ["complete"],
+    multipliers: [1],
+    parts: { input: 4, output: 1, cacheRead: 0, cacheWrite: 0 },
+    rates: { input: 1, output: null },
+  };
+
+  const evidence = {
+    tokens: "complete",
+    lineage: "complete",
+    actor: "complete",
+    billing,
+  };
+
+  const models = { "m#high": { input: 4, output: 1, evidence } };
+  const mismatched = { ...billing, parts: { ...billing.parts, output: 2 } };
+
+  const facts = sanitizeFacts({
+    ...EMPTY_RUN,
+    roundWorkload: [
+      { review: `review-${"a".repeat(16)}`, round: 1, hostModels: models },
+    ],
+    hostUsages: [
+      {
+        platform: "copilot",
+        rows: [],
+        responses: [
+          {
+            stage: "spec",
+            role: "host",
+            coverage: "partial",
+            basis: "copilot-usage-record",
+            observed: 1,
+            models: {
+              "m#high": {
+                input: 4,
+                output: 1,
+                evidence: { ...evidence, billing: mismatched },
+              },
+            },
+          },
+        ],
+      },
+    ],
+  });
+
+  assert.deepEqual(
+    facts.roundWorkload?.[0]?.hostModels?.["m#high"]?.evidence,
+    evidence
+  );
+  assert.deepEqual(facts.hostUsages?.[0]?.responses?.[0]?.models?.["m#high"], {
+    input: 4,
+    output: 1,
+    evidence: {
+      ...evidence,
+      billing: {
+        coverage: "complete",
+        totalNanoAiu: 5,
+        statuses: ["complete"],
+        multipliers: [1],
+        rates: billing.rates,
+      },
+    },
+  });
+});

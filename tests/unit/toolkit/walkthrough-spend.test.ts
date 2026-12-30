@@ -270,6 +270,49 @@ test("without a price the cost is not measured and the longest stage leads", () 
   ]);
 });
 
+test("Copilot billing remains visible without a table, including a mixed lower bound", () => {
+  const billed = {
+    ...row("implementation", "host", 1, "host-1"),
+    evidence: {
+      tokens: "complete",
+      lineage: "complete",
+      actor: "complete",
+      billing: {
+        coverage: "complete",
+        totalNanoAiu: 2e11,
+        statuses: ["complete"],
+        multipliers: [1],
+      },
+    },
+  } satisfies NonNullable<RunFacts["hostUsages"]>[number]["rows"][number];
+
+  const text = (extra: boolean) =>
+    seen(
+      [
+        measuredRun({
+          hostUsages: [
+            {
+              platform: "copilot",
+              rows: extra
+                ? [
+                    billed,
+                    { ...row("plan", "host", 1, "host-1"), model: "unlisted" },
+                  ]
+                : [billed],
+            },
+          ],
+        }),
+      ],
+      null
+    );
+
+  assert.match(text(false), /\$2\.00/u);
+  assert.match(text(false), /Copilot billing telemetry/u);
+  assert.doesNotMatch(text(false), /no rate table/u);
+  assert.match(text(true), /\$2\.00 incomplete/u);
+  assert.match(text(true), /no rate table for usage records without a price/u);
+});
+
 const unmeasured: [string, RunFacts[] | undefined, string][] = [
   ["a failed measurement", undefined, "the calculation failed"],
   ["a session without recorded calls", [EMPTY_RUN], "no toolkit call"],

@@ -4,7 +4,13 @@ import path from "node:path";
 
 import type { ConfigFile, ReadFile } from "./config.ts";
 import { emptyParts, PART_KEYS } from "./cost.ts";
-import type { AppliedRateBasis, Cost, CostParts, CostReason } from "./cost.ts";
+import type {
+  AppliedRateBasis,
+  Cost,
+  CostParts,
+  CostReason,
+  PricedCost,
+} from "./cost.ts";
 import { isIsoDate, isRecord } from "./json.ts";
 import { readTextIfPresent } from "./node-fs-ext.ts";
 import { reasoningApart } from "./platform-registry.ts";
@@ -21,6 +27,7 @@ import type {
   CacheRebuilds,
   Counters,
 } from "./usage/counters.ts";
+import type { CallEvidence } from "./usage/store.ts";
 
 // SECTION: Price of one usage
 
@@ -179,7 +186,13 @@ export interface Pricer {
     platform?: string | null,
     onDate?: string
   ) => Cost;
+  priceShipped: Pricer["price"];
+  priceOverride: OverridePricer;
 }
+
+export type OverridePricer = (
+  ...args: Parameters<Pricer["price"]>
+) => Cost | undefined;
 
 // SECTION: Validation
 
@@ -404,14 +417,28 @@ export const resolvePricing = (
     return undefined;
   }
 
+  const shipped = rateLookup([["shipped", table["models"]]]);
+  const overrides = overrideEntries(override);
+
+  return {
+    meta: { asOf: table["asOf"], source: table["source"] },
+    price: modelPricer(
+      rateLookup([["shipped", table["models"]], ...overrides])
+    ),
+    priceShipped: modelPricer(shipped),
+    priceOverride: resolveOverridePricer(override),
+  };
+};
+
+const overrideEntries = (override: unknown) =>
+  [["override", isRecord(override) ? override : {}]] as const;
+
+const rateLookup = (
+  sources: readonly (readonly ["shipped" | "override", object])[]
+) => {
   const models = new Map<string, MatchedRate>();
   const qualified = new Map<string, MatchedRate>();
   const wildcards = new Map<string, MatchedRate>();
-
-  const sources = [
-    ["shipped", table["models"]],
-    ["override", isRecord(override) ? override : {}],
-  ] as const;
 
   for (const [origin, entries] of sources) {
     for (const [key, entry] of Object.entries(entries)) {
@@ -437,7 +464,7 @@ export const resolvePricing = (
     }
   }
 
-  const find = (id: string) => {
+  return (id: string) => {
     const full = id.toLowerCase();
     const slash = full.indexOf("/");
 
@@ -465,25 +492,89 @@ export const resolvePricing = (
 
     return best === undefined ? undefined : models.get(best);
   };
+};
+
+const matchedModel = (find: ReturnType<typeof rateLookup>, model: string) => {
+  const id = splitUsageKey(model).model;
+
+  return id === OTHER_KEY ? undefined : find(id);
+};
+
+const modelPricer =
+  (find: ReturnType<typeof rateLookup>): Pricer["price"] =>
+  (model, usage, platform, onDate) =>
+    priceUsage(matchedModel(find, model), usage, platform, onDate);
+
+export const resolveOverridePricer = (override: unknown): OverridePricer => {
+  const find = rateLookup(overrideEntries(override));
+
+  return (model, usage, platform, onDate) => {
+    const match = matchedModel(find, model);
+
+    return match && priceUsage(match, usage, platform, onDate);
+  };
+};
+
+export const NANO_AIU_PER_USD = 1e11;
+
+const billingCost = (nanoAiu: number, parts?: CostParts): PricedCost => {
+  const usd = nanoAiu / NANO_AIU_PER_USD;
 
   return {
-    meta: { asOf: table["asOf"], source: table["source"] },
-    price: (
-      model: string,
-      usage: BandedCounters,
-      platform?: string | null,
-      onDate?: string
-    ) => {
-      const id = splitUsageKey(model).model;
-
-      return priceUsage(
-        id === OTHER_KEY ? undefined : find(id),
-        usage,
-        platform,
-        onDate
-      );
+    low: usd,
+    high: usd,
+    priced: true,
+    reasons: new Set(),
+    rateBasis: {
+      origin: "billing",
+      match: "billing",
+      effectiveDay: null,
+      periodFrom: null,
     },
+    ...(parts && { parts }),
   };
+};
+
+export const priceBilling = (
+  billing: CallEvidence["billing"]
+): PricedCost | undefined => {
+  if (billing.coverage !== "complete" || billing.totalNanoAiu === undefined) {
+    return undefined;
+  }
+
+  const breakdown = billing.parts;
+  const parts = breakdown && emptyParts();
+
+  if (breakdown && parts) {
+    for (const key of PART_KEYS) {
+      const usd = breakdown[key] / NANO_AIU_PER_USD;
+      parts[key] = { low: usd, high: usd };
+    }
+  }
+
+  return billingCost(billing.totalNanoAiu, parts);
+};
+
+export const priceBillingRebuilds = (
+  rebuilds: CacheRebuilds,
+  billing: CallEvidence["billing"] | undefined
+): PricedCost | undefined => {
+  const { cacheWrite, cacheRead } = billing?.rates ?? {};
+
+  if (
+    billing?.coverage !== "complete" ||
+    typeof cacheWrite !== "number" ||
+    typeof cacheRead !== "number"
+  ) {
+    return undefined;
+  }
+
+  const tokens = BANDS.reduce(
+    (sum, band) => sum + (rebuilds.bands[band]?.cacheWrite ?? 0),
+    0
+  );
+
+  return billingCost(tokens * (cacheWrite - cacheRead));
 };
 
 /** Undefined only when the shipped table is unusable. */
@@ -620,10 +711,11 @@ const rated = (
 
 /** The cost of a rebuild tally: writing its tokens again minus reading them from the cache. */
 export const priceRebuilds = (
-  pricer: Pricer,
+  pricer: { price: OverridePricer },
   model: string,
   rebuilds: CacheRebuilds,
-  onDate?: string
+  onDate?: string,
+  platform?: string
 ): Cost => {
   const written: Counters = { input: 0, output: 0 };
   const read: Counters = { input: 0, output: 0 };
@@ -645,18 +737,18 @@ export const priceRebuilds = (
   const write = pricer.price(
     model,
     { ...written, bands: writtenBands },
-    undefined,
+    platform,
     onDate
   );
 
   const hit = pricer.price(
     model,
     { ...read, bands: readBands },
-    undefined,
+    platform,
     onDate
   );
 
-  return write.priced && hit.priced
+  return write?.priced === true && hit?.priced === true
     ? {
         low: write.low - hit.high,
         high: write.high - hit.low,

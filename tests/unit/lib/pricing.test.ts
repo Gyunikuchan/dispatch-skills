@@ -19,11 +19,62 @@ import type {
 import type { JsonObject } from "../../../skills/dispatch/scripts/lib/json.ts";
 import {
   loadPricing,
+  priceBilling,
+  priceBillingRebuilds,
   priceRebuilds,
   pricingProblems,
   resolvePricing,
 } from "../../../skills/dispatch/scripts/lib/pricing.ts";
 import { defined, pricedOf } from "../../helpers/guards.ts";
+
+test("Copilot billing prices complete totals and optionally splits token charges", () => {
+  const receipt = { coverage: "complete", totalNanoAiu: 1e9 } as const;
+  assert.equal(defined(priceBilling(receipt)).low, 0.01);
+  assert.equal(defined(priceBilling(receipt)).parts, undefined);
+  assert.deepEqual(
+    priceBilling({
+      ...receipt,
+      parts: { input: 1e8, cacheRead: 2e8, cacheWrite: 3e8, output: 4e8 },
+    })?.parts,
+    {
+      input: { low: 0.001, high: 0.001 },
+      cacheRead: { low: 0.002, high: 0.002 },
+      cacheWrite: { low: 0.003, high: 0.003 },
+      output: { low: 0.004, high: 0.004 },
+    }
+  );
+  assert.equal(priceBilling({ ...receipt, coverage: "partial" }), undefined);
+});
+
+test("Copilot rebuilds require complete billing and two agreed cache rates", () => {
+  const rebuilds = {
+    count: 1,
+    longestWaitMs: 0,
+    bands: { le272k: { input: 0, output: 0, cacheWrite: 100_000 } },
+  };
+
+  const receipt = {
+    coverage: "complete",
+    rates: { cacheWrite: 2000, cacheRead: 1000 },
+  } as const;
+
+  assert.equal(priceBillingRebuilds(rebuilds, receipt)?.low, 0.001);
+  assert.equal(
+    priceBillingRebuilds(rebuilds, { ...receipt, coverage: "partial" }),
+    undefined
+  );
+  assert.equal(
+    priceBillingRebuilds(rebuilds, {
+      ...receipt,
+      rates: { ...receipt.rates, cacheRead: null },
+    }),
+    undefined
+  );
+  assert.equal(
+    priceBillingRebuilds(rebuilds, { coverage: "complete" }),
+    undefined
+  );
+});
 
 const load = (read: (file: string) => string | null) =>
   loadPricing("/skill", readConfig("/skill", read), read);

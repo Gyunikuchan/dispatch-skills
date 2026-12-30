@@ -10,10 +10,11 @@ import type { Fold } from "../../../skills/dispatch/scripts/toolkit/records.ts";
 import { defined } from "../../helpers/guards.ts";
 import { readRaw } from "../../helpers/host-usage.ts";
 import { saveRound } from "../../helpers/review-round.ts";
+import { facts as runFacts } from "../../helpers/run-facts.ts";
 import { sessionFacts } from "../../helpers/session-facts.ts";
 import { sessionFixture } from "../../helpers/session-world.ts";
 import { opencodeDb } from "../../helpers/usage-db.ts";
-import { missingDb, query } from "../../helpers/usage-fs.ts";
+import { lines, missingDb, query, usageFs } from "../../helpers/usage-fs.ts";
 import {
   roundSubject,
   workloadCapture,
@@ -1002,4 +1003,135 @@ test("a store that filters by the window in its query still gives the request", 
     (facts.hostUsages ?? []).map((usage) => inputOf(usage, "host")),
     [2]
   );
+});
+
+const copilotMessage = (at: number, agentId?: string) => ({
+  type: "user.message",
+  timestamp: isoTime(at),
+  agentId,
+  data: { content: "prompt" },
+});
+
+const copilotReceipt = (
+  at: number,
+  sourceSessionId: string,
+  agentId?: string
+) => ({
+  type: "session.usage_record",
+  timestamp: isoTime(at),
+  agentId,
+  data: {
+    usage: {
+      model: "m",
+      inputTokens: 10,
+      outputTokens: 2,
+      accounting: { sourceSessionId, sequence: at, usageId: `usage-${at}` },
+    },
+  },
+});
+
+const copilotWaitingRun = (unread: boolean, extend = false) => {
+  const f = sessionFixture({ memory: true });
+
+  for (const [hostId, start, end] of [
+    ["parent", 1000, 1100],
+    ["child", 1200, 1300],
+    ...(extend
+      ? [["expired", 1200, 1400] as const, ["unrelated", 7000, 8000] as const]
+      : [["parent", 7000, 8000] as const]),
+    ...(unread ? [["gone", 1400, 1500] as const] : []),
+  ] as const) {
+    writeCapture(
+      f.session,
+      `${hostId}-${start}.json`,
+      captureBody("lint-run", { start, end, host: "copilot", hostId })
+    );
+  }
+
+  const measured = measureRun(
+    f.session,
+    { records: [], lastSeq: 0 },
+    "complete",
+    {
+      manifest: {
+        ...readManifest(f.session),
+        sessionId: "parent",
+        createdAt: isoTime(1000),
+      },
+      host: "copilot",
+      config: { state: "absent", message: "no config" },
+      deps: {
+        ...f.deps,
+        clock: () => 9000,
+        env: { HOME: "/home" },
+        skillRoot: path.resolve("skills/dispatch"),
+        hostUsageFs: usageFs({
+          "/home/.copilot/session-state/parent/events.jsonl": lines(
+            copilotMessage(200),
+            copilotReceipt(500, "parent"),
+            copilotMessage(1000, "actor"),
+            copilotReceipt(1250, "child", "actor"),
+            ...(extend ? [copilotReceipt(1275, "sibling", "other-actor")] : []),
+            copilotMessage(1500, "launch-only"),
+            copilotMessage(4000),
+            ...(extend ? [copilotReceipt(7400, "expired", "late-actor")] : []),
+            copilotReceipt(7500, "parent")
+          ),
+        }),
+      },
+    },
+    extend
+      ? [
+          {
+            facts: runFacts(),
+            hostLog: [
+              {
+                window: {
+                  platform: "copilot",
+                  hostId: "sibling",
+                  startMs: 1200,
+                  endMs: 1300,
+                },
+                rows: [],
+              },
+            ],
+          },
+        ]
+      : []
+  );
+
+  assert.ok(!("failure" in measured));
+
+  return defined(measured.runs[0]);
+};
+
+test("Copilot extends an older parent capture to absorb an unread child without charging sibling receipts", () => {
+  const facts = copilotWaitingRun(false, true);
+  const host = defined(facts.hostUsages?.[0]);
+
+  assert.equal(facts.hostUsages?.length, 3);
+  assert.equal(facts.unreadHostSessions, 2);
+  assert.equal(inputOf(host, "host"), 10);
+  assert.equal(inputOf(host, "subagent"), 10);
+});
+
+test("Copilot absorbs the accounting child and recovers the request and measured wait", () => {
+  const facts = copilotWaitingRun(false);
+  const host = defined(facts.hostUsages?.[0]);
+
+  assert.equal(facts.hostUsages?.length, 1);
+  assert.equal(facts.unreadHostSessions ?? 0, 0);
+  assert.equal(facts.captureSpan?.start, 200);
+  assert.equal(host.userTurns, 2);
+  assert.equal(inputOf(host, "host"), 20);
+  assert.equal(inputOf(host, "subagent"), 10);
+  // The child capture ends at 1300; the next main message arrives at 4000.
+  assert.deepEqual(facts.userWaits, { spec: 2700 });
+});
+
+test("Copilot wait remains unmeasured when a captured session is unread", () => {
+  const facts = copilotWaitingRun(true);
+
+  assert.equal(facts.unreadHostSessions, 1);
+  assert.equal(facts.userWaits, undefined);
 });

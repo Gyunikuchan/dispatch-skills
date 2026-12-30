@@ -23,20 +23,23 @@ import {
 import { defined } from "../../helpers/guards.ts";
 import { EMPTY_RUN, invocation } from "../../helpers/run-facts.ts";
 
-const pricer = defined(
-  resolvePricing(
-    {
-      asOf: "2026-11-16",
-      source: ["https://example.test/pricing"],
-      models: {
-        alpha: { rates: { input: 20, output: 100 } },
-        beta: { rates: { input: 2, output: 10 } },
-        gamma: { rates: { input: 4, output: 20 } },
+const pricing = (override?: unknown) =>
+  defined(
+    resolvePricing(
+      {
+        asOf: "2026-11-16",
+        source: ["https://example.test/pricing"],
+        models: {
+          alpha: { rates: { input: 20, output: 100 } },
+          beta: { rates: { input: 2, output: 10 } },
+          gamma: { rates: { input: 4, output: 20 } },
+        },
       },
-    },
-    undefined
-  )
-);
+      override
+    )
+  );
+
+const pricer = pricing();
 
 const reply = (
   model: string,
@@ -371,6 +374,99 @@ const three = (over: Partial<RunFacts> = {}) =>
     over
   );
 
+test("Copilot host billing does not change the note for list-price reviewers", () => {
+  const facts = three({
+    hostUsages: [
+      {
+        platform: "copilot",
+        agentsDropped: false,
+        rows: [
+          {
+            stage: "plan",
+            role: "host",
+            model: "alpha",
+            effort: null,
+            input: 100,
+            output: 1,
+            evidence: {
+              tokens: "complete",
+              lineage: "complete",
+              actor: "complete",
+              billing: {
+                coverage: "complete",
+                totalNanoAiu: 1e11,
+                statuses: ["complete"],
+                multipliers: [1],
+              },
+            },
+          },
+        ],
+      },
+    ],
+  });
+
+  const data = reportData([facts], pricer);
+  assert.ok(data.provenance.rateBasis.originCounts.billing > 0);
+  const page = visibleText(reviewsSection(data).section);
+  assert.match(page, /Cost is an estimate at list price\./u);
+  assert.doesNotMatch(page, /Copilot billing telemetry/u);
+});
+
+const copilotReviewer = reply("alpha", {
+  platform: "copilot",
+  usage: {
+    input: 100,
+    output: 1,
+    evidence: {
+      tokens: "complete",
+      lineage: "complete",
+      actor: "complete",
+      billing: {
+        coverage: "complete",
+        totalNanoAiu: 1e11,
+        statuses: ["complete"],
+        multipliers: [1],
+      },
+    },
+  },
+});
+
+test("the Reviews caption identifies Copilot billing telemetry", () => {
+  const facts = run([row("alpha", { platform: "copilot" })], [], {
+    invocations: [copilotReviewer],
+  });
+
+  assert.match(
+    textOf(facts),
+    /Costs use Copilot billing telemetry \(\$0\.01\/AIU\)\./u
+  );
+});
+
+test("the Reviews caption includes costs from a Copilot reviewer that did not reply", () => {
+  const facts = run(
+    [row("alpha", { platform: "copilot", rounds: 0 }), row("beta")],
+    [],
+    { invocations: [copilotReviewer, reply("beta")] }
+  );
+
+  assert.match(
+    textOf(facts),
+    /Costs use Copilot billing telemetry \(\$0\.01\/AIU\) or list-price estimates\./u
+  );
+});
+
+test("the Reviews caption identifies configured pricing overrides", () => {
+  const data = reportData(
+    [run([row("beta")], [])],
+    pricing({ beta: { rates: { input: 3, output: 10 } } })
+  );
+
+  assert.match(
+    visibleText(reviewsSection(data).section),
+    /Costs use configured pricing overrides\./u
+  );
+});
+
 test("the sentence names the cheapest only among reviewers with a complete cost", () => {
   assert.match(textOf(three()), /alpha found the most: 2 of the 4/u);
   assert.match(textOf(three()), /beta cost the least/u);
@@ -389,6 +485,7 @@ test("the sentence names the cheapest only among reviewers with a complete cost"
   assert.match(page, /Of the reviewers with a complete cost, gamma cost/u);
   assert.match(page, /not measured/u);
   assert.ok(!/~?\$0(?:\.00)?\b/u.test(page), page);
+  assert.match(page, /Cost is an estimate at list price\./u);
   assert.match(page, /incomplete/u);
 
   const lost = textOf(

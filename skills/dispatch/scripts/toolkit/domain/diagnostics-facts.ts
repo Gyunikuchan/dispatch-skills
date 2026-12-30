@@ -45,7 +45,7 @@ import {
   delegateResponsesOf,
   dispatchRole,
   hostUsage,
-  modelMap,
+  evidenceModelMap,
   normalizeUsage,
 } from "./diagnostics-usage.ts";
 import type { Usage } from "./diagnostics-usage.ts";
@@ -406,7 +406,7 @@ const roundWorkload = object({
   hostTurns: optional(count),
   hostTokens: optional(count),
   /** The round's host counters per `model#effort`, with bands; set whenever `hostTokens` is. */
-  hostModels: optional(modelMap),
+  hostModels: optional(evidenceModelMap),
   hostPlatform: optional(token),
   reviewerTurns: optional(count),
   /** Reviewer launches without a turn count; a native slot counts as one. */
