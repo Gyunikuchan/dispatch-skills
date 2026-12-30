@@ -42,7 +42,7 @@ export const followUpRowsOf = (
     )
   );
 
-  return followUps.map(({ startMs, state, landedMs }, index) => {
+  return followUps.map(({ startMs, state, landedMs, waitedMs }, index) => {
     const ownUnits = defined(unitGroups[index]);
     const ownRows = turnRows.filter((r) => r.followUp === index + 1);
     const basis = costBasisOf(ownUnits);
@@ -74,11 +74,13 @@ export const followUpRowsOf = (
             : (h?.userTurnsByFollowUp?.[index] ?? 0)
         )
       ),
-      /** `notApplicable` for one that did not land. */
-      requestToCommitMs:
+      /** The time from its start to its commit without the waits; `notApplicable` for one that did not land, unavailable when the waits are not measured. */
+      workedMs:
         landedMs === undefined
           ? NOT_APPLICABLE_COUNT
-          : countCell(landedMs - startMs),
+          : countCell(
+              waitedMs === undefined ? undefined : landedMs - startMs - waitedMs
+            ),
       /** Largest first; the stages that its cost and tokens split into. */
       stages: stages.map((s) => ({
         stage: namedStage(s.stage),
@@ -104,8 +106,8 @@ export const followUpLines = (
     ["Share", (f) => (f.share.state === "exact" ? `${f.share.value}%` : DASH)],
     ["Turns", (f) => countText(f.llmTurns)],
     [
-      "Request to commit",
-      ({ requestToCommitMs: span }) =>
+      "Worked",
+      ({ workedMs: span }) =>
         span.state === "notApplicable" ? "no commit" : timeText(span),
     ],
   ]);

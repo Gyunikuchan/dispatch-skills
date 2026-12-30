@@ -30,7 +30,10 @@ import {
   retroObservations,
   ruleOfForm,
 } from "../../../../skills/dispatch/scripts/toolkit/domain/retro-notes.ts";
-import { userWaitsOf } from "../../../../skills/dispatch/scripts/toolkit/domain/stages.ts";
+import {
+  userWaitSpansOf,
+  userWaitsOf,
+} from "../../../../skills/dispatch/scripts/toolkit/domain/stages.ts";
 import { defined, jsonObject, narrow } from "../../../helpers/guards.ts";
 import type { JsonObject } from "../../../helpers/guards.ts";
 import { readHostUsage } from "../../../helpers/host-usage.ts";
@@ -5987,7 +5990,7 @@ const pricedInvocation = () =>
     },
   });
 
-test("summary and provenance: Verb and Level come from the first run with a value; startedAt is the earliest valid instant", () => {
+test("summary and provenance: Verb and Level come from the first run with a value; startedAt is the earliest valid instant and endedAt the latest capture end", () => {
   const json = reportOf(
     [
       // An empty verb and level do not pass the gate, so the run holds neither.
@@ -6000,6 +6003,11 @@ test("summary and provenance: Verb and Level come from the first run with a valu
         verb: "design",
         level: "high",
         startedAtInstant: "2026-11-22T09:00:00.000Z",
+        captureSpan: {
+          start: Date.UTC(2026, 10, 22, 9),
+          end: Date.UTC(2026, 10, 22, 17),
+        },
+        idleMs: 3_600_000,
       }),
       facts({ verb: "review", level: "low", startedAtInstant: "not a date" }),
     ],
@@ -6012,6 +6020,10 @@ test("summary and provenance: Verb and Level come from the first run with a valu
   assert.deepEqual(json.provenance.startedAt, {
     state: "value",
     value: "2026-11-22T09:00:00.000Z",
+  });
+  assert.deepEqual(json.provenance.endedAt, {
+    state: "value",
+    value: "2026-11-22T17:00:00.000Z",
   });
 });
 
@@ -7000,9 +7012,11 @@ const waitedMinutes = (
     Object.entries(
       userWaitsOf(
         clock,
-        minuteSpan(start, end),
-        messages.map((at) => at * MINUTE),
-        work.map(([from, to]) => minuteSpan(from, to))
+        userWaitSpansOf(
+          minuteSpan(start, end),
+          messages.map((at) => at * MINUTE),
+          work.map(([from, to]) => minuteSpan(from, to))
+        ).waits
       )
     ).map(([stage, ms]) => [stage, ms / MINUTE])
   );

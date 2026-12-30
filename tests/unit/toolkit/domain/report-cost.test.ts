@@ -1874,7 +1874,7 @@ test("a lite review row shows in every row set that groups by stage", () => {
 const followUpRun = () =>
   facts({
     followUps: [
-      { startMs: 1000, state: "landed", landedMs: 61_000 },
+      { startMs: 1000, state: "landed", landedMs: 61_000, waitedMs: 15_000 },
       { startMs: 100_000, state: "dropped" },
       { startMs: 200_000, state: "open" },
     ],
@@ -1930,7 +1930,7 @@ test("each follow-up shows one row whose cost and tokens are the sum of its stag
       percentOf(row.share),
       row.tokens,
       row.userTurns,
-      row.requestToCommitMs,
+      row.workedMs,
       row.stages.map((s) => [s.stage, costValueText(s.cost), s.tokens]),
     ]),
     [
@@ -1941,7 +1941,7 @@ test("each follow-up shows one row whose cost and tokens are the sum of its stag
         "29%",
         exact(2_100_000),
         exact(2),
-        exact(60_000),
+        exact(45_000),
         [
           ["lite review", "~$2.00", exact(M)],
           ["code review", "~$2.00", exact(M)],

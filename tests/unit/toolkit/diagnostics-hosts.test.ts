@@ -620,7 +620,17 @@ const conversation = (name: string) => ({
   ],
 });
 
-test("only the host session that ran a reopening dates its follow-up from the user's request", () => {
+const delivered = (seq: number, at: number) =>
+  ledgerRow({
+    seq,
+    key: `delivered-${seq}`,
+    by: "tool",
+    kind: "integrate",
+    at: isoTime(at),
+    data: { phase: "delivered", noop: true, from: "a".repeat(40) },
+  });
+
+test("each host session dates a follow-up from its first message after the delivery", () => {
   const f = sessionFixture({ memory: true });
 
   hostCapture(f, "reopening", 200, 1800);
@@ -644,8 +654,9 @@ test("only the host session that ran a reopening dates its follow-up from the us
     }),
     {},
     [
+      delivered(1, 500),
       ledgerRow({
-        seq: 1,
+        seq: 2,
         key: "reopened",
         by: "tool",
         kind: "integrate",
@@ -657,9 +668,8 @@ test("only the host session that ran a reopening dates its follow-up from the us
 
   assert.deepEqual(
     (facts.hostUsages ?? []).map(({ rows }) => rows.map(({ stage }) => stage)),
-    [["implementation"], ["spec"]]
+    [["implementation"], ["implementation"]]
   );
-  // The follow-up starts at the request that the reopening session dated.
   assert.deepEqual(facts.followUps, [{ startMs: 1000, state: "open" }]);
 });
 
@@ -799,6 +809,60 @@ test("an answer and a message end a wait, and time with a running subagent is no
     toolkitMs: 1800,
     mainMs: 7500,
   });
+});
+
+const totalOf = (times: Partial<Record<string, number>> = {}) =>
+  Object.values(times).reduce((sum: number, ms = 0) => sum + ms, 0);
+
+test("time while the work is delivered is in no wait or stage time, and a follow-up's waits are counted", () => {
+  const f = sessionFixture({ memory: true });
+  hostCapture(f, "a", 200, 1000);
+  hostCapture(f, "a", 4000, 5000);
+  hostCapture(f, "a", 72_000, 73_000);
+  hostCapture(f, "a", 89_000, 90_000);
+
+  const facts = familyFacts(
+    f,
+    claudeFamilyFs({
+      a: {
+        lines: [
+          userLine(150),
+          usageLine("h1", 200, 1, 1),
+          // A short message with no work, then the pause.
+          userLine(6000),
+          userLine(50_000),
+          usageLine("h2", 51_000, 1, 1),
+          userLine(70_000),
+          usageLine("h3", 71_000, 1, 1),
+          userLine(80_000),
+          usageLine("h4", 81_000, 1, 1),
+        ],
+      },
+    }),
+    {},
+    [
+      delivered(1, 5000),
+      ledgerRow({
+        seq: 2,
+        key: "reopened",
+        by: "tool",
+        kind: "integrate",
+        at: isoTime(72_000),
+        data: { phase: "reopened" },
+      }),
+      delivered(3, 90_000),
+    ]
+  );
+
+  const { start, end } = defined(facts.captureSpan);
+
+  // 1000 to 6000 ms of delivered waits are idle, and so are 6000 to 50 000 and 51 000 to 70 000; the wait after the reopening stays.
+  assert.equal(facts.idleMs, 1000 + 44_000 + 19_000);
+  assert.equal(totalOf(facts.userWaits), 7000);
+  assert.equal(totalOf(facts.stageTimes), end - start - 64_000);
+  assert.deepEqual(facts.followUps, [
+    { startMs: 6000, state: "landed", landedMs: 90_000, waitedMs: 70_000 },
+  ]);
 });
 
 test("an unmeasured compaction leaves the waits and the working-time split measured", () => {

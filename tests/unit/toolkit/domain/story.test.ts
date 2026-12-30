@@ -61,6 +61,8 @@ const facts: StoryFacts = {
   ],
   ids: ["T7", "A1.1"],
   followUps: 0,
+  testFiles: [],
+  followUpTests: [],
 };
 
 const idea = () => ({
@@ -402,4 +404,54 @@ test("a proof line may leave its text to the records, unless their words name an
     }),
     ["ideas[0].proof[0].text"]
   );
+});
+
+const runChecks = (...commands: string[]) =>
+  commands.map((command) => ({ title: "Try", why: "To see", run: command }));
+
+test("a test file of a follow-up that the story's file-naming commands miss gets a notice", () => {
+  const old = "tests/old.test.ts";
+  const added = "tests/new/added.test.ts";
+
+  const noticeOf = (
+    checks: Story["checks"],
+    followUpTests: readonly string[] = [added]
+  ) =>
+    checkStory(
+      JSON.stringify(
+        edited((draft) => {
+          draft.checks = checks;
+        })
+      ),
+      { ...facts, testFiles: [old, ...followUpTests], followUpTests }
+    );
+
+  const stale = noticeOf(runChecks(`node --test ${old}`));
+  assert.ok("story" in stale);
+  assert.ok(defined(stale.notice).includes(added));
+
+  const silent = [
+    runChecks("npm test"),
+    runChecks("go test ./..."),
+    runChecks("pytest"),
+    runChecks("node --test other/else.test.ts"),
+    runChecks(`node --test ${old} ${added}`),
+    runChecks(`node --test ${old}`, 'pytest "tests\\new\\added.test.ts::case"'),
+    runChecks(`node --test ./${old}:12 tests/new/`),
+    runChecks(`node --test ${old} tests/**/*.test.ts`),
+    [
+      ...runChecks(`node --test ${old}`),
+      { title: "Read", why: "To see", path: added },
+    ],
+  ];
+
+  for (const checks of silent) {
+    assert.equal(noticeOf(checks).notice, undefined, JSON.stringify(checks));
+  }
+
+  // A folder that holds a test of the work names it; the rest of a long list is a count.
+  const many = [1, 2, 3, 4, 5].map((n) => `spec/${n}.test.ts`);
+  const { notice } = noticeOf(runChecks("node --test tests/"), many);
+  assert.match(defined(notice), /spec\/3\.test\.ts and 2 more/u);
+  assert.ok(!defined(notice).includes("spec/4"));
 });

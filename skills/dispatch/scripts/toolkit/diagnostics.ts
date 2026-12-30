@@ -54,6 +54,7 @@ import {
   roundTimingOf,
 } from "./diagnostics-rounds.ts";
 import {
+  deliveredPeriodsOf,
   followUpsOf,
   stageMilestones,
   isLiteBriefCall,
@@ -81,6 +82,7 @@ import type { DeliveredFile } from "./domain/patch.ts";
 import {
   DROPPED_PHASE,
   stageTimesOf,
+  coveredMs,
   userWaitSpansOf,
   userWaitsOf,
   workingTimeOf,
@@ -193,6 +195,66 @@ const designScopeOf = (
   } catch {
     return undefined;
   }
+};
+
+/** The waits and idle times of the run; absent when not measured. */
+const waitSpansOf = (
+  span: RunFacts["captureSpan"],
+  stages: readonly Milestone[],
+  messages: readonly number[] | undefined,
+  work: readonly { start: number; end: number }[],
+  delivered: readonly { start: number; end: number }[]
+) =>
+  span && stages.length > 0 && messages
+    ? userWaitSpansOf(span, messages, work, delivered)
+    : undefined;
+
+type WaitSpans = ReturnType<typeof waitSpansOf>;
+
+/** The stage times of the capture span, which hold no idle time, and the waits. */
+const stageFactsOf = (
+  span: RunFacts["captureSpan"],
+  stages: readonly Milestone[],
+  clock: readonly Milestone[],
+  waitSpans: WaitSpans
+) => {
+  if (!span || stages.length === 0) {
+    return {};
+  }
+
+  const idleMs = (waitSpans?.idle ?? []).reduce(
+    (total, { start, end }) => total + end - start,
+    0
+  );
+
+  return {
+    stageTimes: stageTimesOf(clock, span, waitSpans?.idle),
+    ...(waitSpans && { userWaits: userWaitsOf(clock, waitSpans.waits) }),
+    ...(idleMs > 0 && { idleMs }),
+  };
+};
+
+/** `waitedMs` counts the idle times too, so that the time worked holds no pause. */
+const followUpFactsOf = (
+  followUps: ReturnType<typeof followUpsOf>,
+  starts: HostReads["followUpStarts"],
+  waitSpans: WaitSpans
+) => {
+  const waits = waitSpans && [...waitSpans.waits, ...waitSpans.idle];
+
+  return followUps.map(({ reopenedMs, state, landedMs }) => {
+    const startMs = followUpStartOf(starts, reopenedMs);
+
+    return {
+      startMs,
+      state,
+      ...opt("landedMs", landedMs),
+      ...(waits &&
+        landedMs !== undefined && {
+          waitedMs: coveredMs(waits, { start: startMs, end: landedMs }),
+        }),
+    };
+  });
 };
 
 interface RunRead {
@@ -387,15 +449,14 @@ const allHostsRead = ({ unread, usages }: HostReads) =>
 /** Absent when the waits or the subagents are not measured. A platform delegate and a native slot run in the invocations, the other subagents in the host activity. */
 const splitOf = (
   span: RunFacts["captureSpan"],
-  stages: readonly Milestone[],
+  waitSpans: ReturnType<typeof userWaitSpansOf> | undefined,
   hosts: HostReads,
   invocations: RunFacts["invocations"],
   toolkit: readonly { start: number; end: number }[]
 ): RunFacts["workingTime"] => {
   if (
     span &&
-    stages.length > 0 &&
-    hosts.userMessageTimes &&
+    waitSpans &&
     allHostsRead(hosts) &&
     hosts.usages.every(({ notes }) => readGap(notes) === undefined)
   ) {
@@ -408,12 +469,12 @@ const splitOf = (
       ),
     ];
 
-    const waits = userWaitSpansOf(span, hosts.userMessageTimes, [
-      ...toolkit,
-      ...hosts.activity,
-    ]);
-
-    return workingTimeOf(span, waits, agents, toolkit);
+    return workingTimeOf(
+      span,
+      [...waitSpans.waits, ...waitSpans.idle],
+      agents,
+      toolkit
+    );
   }
 
   return undefined;
@@ -605,12 +666,20 @@ const readRun = (
 
   const level = levelOf(fold, rounds);
 
+  const waitSpans = waitSpansOf(
+    captureSpan,
+    stages,
+    hosts.userMessageTimes,
+    work,
+    deliveredPeriodsOf(fold, hostContext.manifest)
+  );
+
   const facts: RunFacts = {
     ...opt("level", level),
     ...opt("settings", runSettingsOf(captures, hostContext.host, level)),
     ...opt(
       "workingTime",
-      splitOf(captureSpan, stages, hosts, invocations, toolkit)
+      splitOf(captureSpan, waitSpans, hosts, invocations, toolkit)
     ),
     // NOTE: the ledger records no verb; the first artifact that exists names it, so a session with none omits it.
     ...opt(
@@ -619,18 +688,7 @@ const readRun = (
     ),
     outcome,
     ...opt("captureSpan", captureSpan),
-    ...(captureSpan &&
-      stages.length > 0 && {
-        stageTimes: stageTimesOf(clock, captureSpan),
-        ...(hosts.userMessageTimes && {
-          userWaits: userWaitsOf(
-            clock,
-            captureSpan,
-            hosts.userMessageTimes,
-            work
-          ),
-        }),
-      }),
+    ...stageFactsOf(captureSpan, stages, clock, waitSpans),
     ...opt("usageUntil", hosts.usageUntil),
     os: process.platform,
     ...(hostNames.length && { hosts: hostNames }),
@@ -650,11 +708,7 @@ const readRun = (
     ...(hosts.usages.length > 0 && { hostUsages: hosts.usages }),
     ...(hosts.unread > 0 && { unreadHostSessions: hosts.unread }),
     ...(followUps.length > 0 && {
-      followUps: followUps.map(({ reopenedMs, state, landedMs }) => ({
-        startMs: followUpStartOf(hosts.followUpStarts, reopenedMs),
-        state,
-        ...opt("landedMs", landedMs),
-      })),
+      followUps: followUpFactsOf(followUps, hosts.followUpStarts, waitSpans),
     }),
     ...(verifications.length > 0 && {
       verification: verificationOf(verifications),

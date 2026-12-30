@@ -6,6 +6,7 @@ import { planStem, storyName } from "../lib/session-paths.ts";
 import { ToolError } from "../lib/tool-error.ts";
 import { deliveredDiff } from "./delivered-diff.ts";
 import type { DeliveredFile } from "./domain/patch.ts";
+import { isTestFile } from "./domain/plan-paths.ts";
 import { checkStory } from "./domain/story.ts";
 import type { Story, StoryProblem } from "./domain/story.ts";
 import { criterionStatuses, currentTree } from "./evidence.ts";
@@ -268,6 +269,28 @@ const workDiff = async (
   };
 };
 
+/** None when Git cannot read a commit, because the paths only feed advice. */
+const followUpPaths = async (
+  deps: GitDeps,
+  cwd: string,
+  commits: readonly string[]
+) => {
+  if (commits.length === 0) {
+    return new Set<string>();
+  }
+
+  try {
+    const changes = await commitChanges(deps, cwd, [
+      "--no-walk=unsorted",
+      ...commits,
+    ]);
+
+    return new Set(changes.flatMap(({ paths }) => paths));
+  } catch {
+    return new Set<string>();
+  }
+};
+
 /** The files of the landed delivery; none without one, or when Git or the records cannot give them. */
 export const landedFiles = async (
   ctx: Context,
@@ -330,12 +353,25 @@ export const storyState = async (
     return { ...common, state: "missing", problems: [] };
   }
 
+  const testFiles = work.files.flatMap((entry) =>
+    entry.action !== "deleted" && isTestFile(entry.path, plan.testPaths ?? [])
+      ? [entry.path]
+      : []
+  );
+
+  const followedUp =
+    content && history
+      ? await followUpPaths(ctx.deps, content.cwd, history.followUpCommits)
+      : new Set<string>();
+
   const checked = checkStory(source, {
     files: content ? work.files : null,
     claims: proofs.integration?.rows ?? [],
     criteria: content ? criteria : [],
     ids,
     followUps: history?.followUps ?? 0,
+    testFiles,
+    followUpTests: testFiles.filter((name) => followedUp.has(name)),
   });
 
   return "story" in checked

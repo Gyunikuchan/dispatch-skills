@@ -95,24 +95,34 @@ export const parseSpanMs = (summary: unknown) => {
   return null;
 };
 
-export const parseStartMs = (provenance: unknown) => {
-  const started = isRecord(provenance) ? provenance["startedAt"] : null;
+const parseInstantMs = (
+  provenance: unknown,
+  field: "startedAt" | "endedAt"
+) => {
+  const instant = isRecord(provenance) ? provenance[field] : null;
 
-  if (!isRecord(started) || started["state"] !== "value") {
+  if (!isRecord(instant) || instant["state"] !== "value") {
     return null;
   }
 
   const ms =
-    typeof started["value"] === "string"
-      ? Date.parse(started["value"])
+    typeof instant["value"] === "string"
+      ? Date.parse(instant["value"])
       : Number.NaN;
 
   if (!Number.isFinite(ms)) {
-    throw new TypeError("provenance.startedAt is not a valid date");
+    throw new TypeError(`provenance.${field} is not a valid date`);
   }
 
   return ms;
 };
+
+export const parseStartMs = (provenance: unknown) =>
+  parseInstantMs(provenance, "startedAt");
+
+/** A report without it left no idle time out of its span, so its start plus its span is its end. */
+export const parseEndMs = (provenance: unknown) =>
+  parseInstantMs(provenance, "endedAt");
 
 export const newestRunEnd = (ends: (Date | null)[]) => {
   if (ends.length === 0 || ends.includes(null)) {

@@ -318,3 +318,47 @@ test("a delivered source that Git no longer holds refuses the story", async () =
     reason: "recovery-blocked",
   });
 });
+
+test("the story's test command is judged against the test files that follow-ups changed, also after a squash", async () => {
+  const f = await reportFixture(reportPlan(1));
+  const repo = await openIntegration(f);
+  await repo.commit({ "tests/first.test.ts": "first\n" });
+  await openFollowUpWork(f, repo);
+  const late = await repo.commit({ "tests/late.test.ts": "late\n" });
+
+  const record = async (data: JsonObject) => {
+    await append(f, { kind: "integrate", by: "tool", data });
+  };
+
+  await record({ phase: "fix", commit: late.head, reason: "a test" });
+
+  const file = path.join(f.session, "report.story.json");
+
+  fs.writeFileSync(
+    file,
+    JSON.stringify({
+      ...JSON.parse(story("1")),
+      checks: [
+        { title: "Try", why: "To see", run: "node tests/first.test.ts" },
+      ],
+    })
+  );
+
+  const notice = async () => {
+    const state = await stateOf(f, repo.checkout);
+
+    return defined(state.notice);
+  };
+
+  const open = await notice();
+  assert.ok(open.includes("tests/late.test.ts"));
+  assert.ok(!open.includes("tests/first.test.ts"));
+
+  await record({
+    phase: "squashed",
+    commit: "f".repeat(40),
+    replaced: [late.head],
+    ref: "refs/dispatch/squashed",
+  });
+  assert.equal(await notice(), open);
+});

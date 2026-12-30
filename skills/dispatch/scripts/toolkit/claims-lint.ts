@@ -73,6 +73,66 @@ const reqGapWarnings = (
     : [];
 };
 
+// SECTION: Process words
+// NOTE: longer phrases come first, so "another agent's" is named rather than "another agent".
+const PROCESS_PHRASES = [
+  "another agent's",
+  "a separate agent",
+  "the other agent",
+  "another agent",
+  "this lead",
+  "subagent",
+  "subagents",
+  "the brief",
+  "orchestrator",
+  "orchestrators",
+  "verification question",
+  "integration HEAD",
+] as const;
+
+const processPhraseIn = (text: string) =>
+  PROCESS_PHRASES.find((phrase) =>
+    new RegExp(`\\b${phrase}\\b`, "iu").test(text)
+  );
+
+/** Insider wording reads as noise to the page's reader, who has only the page. */
+const processWordWarnings = (document: ClaimDocument) => {
+  const places: string[] = [];
+
+  const check = (place: string, text: string | undefined) => {
+    const phrase = text === undefined ? undefined : processPhraseIn(text);
+
+    if (phrase !== undefined) {
+      places.push(`${place} "${phrase}"`);
+    }
+  };
+
+  for (const row of document.rows) {
+    check(`${row.id} claim`, row.claim);
+    check(`${row.id} action`, row.action);
+    check(`${row.id} observed`, row.observed);
+    check(`${row.id} reason`, row.reason);
+
+    for (const caption of Object.values(row.captions ?? {})) {
+      check(`${row.id} captions`, caption);
+    }
+  }
+
+  for (const [index, limit] of (document.limits ?? []).entries()) {
+    check(`limits[${index}]`, limit);
+  }
+
+  if (places.length === 0) {
+    return [];
+  }
+
+  const more = places.length > 5 ? `; ${places.length - 5} more` : "";
+
+  return [
+    `process words in claim text: ${places.slice(0, 5).join("; ")}${more}; repair: say in plain words what was tested or what stays unproved, and move method notes to the report`,
+  ];
+};
+
 type DocumentKind = "claims" | "corrections";
 
 export const documentKind = (file: string): DocumentKind | undefined => {
@@ -183,6 +243,8 @@ export const lintDocument = (
       ...reqGapWarnings(realSession, fold, relative, document, cycle)
     );
   }
+
+  warnings.push(...processWordWarnings(document));
 
   return {
     hash: `sha256:${sha256(bytes)}`,

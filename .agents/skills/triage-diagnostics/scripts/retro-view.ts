@@ -19,6 +19,7 @@ import {
   COMPONENT_ROOT,
   newestRunEnd,
   oneLine,
+  parseEndMs,
   parseSpanMs,
   parseStartMs,
   readSessionFile,
@@ -90,6 +91,12 @@ const storedEnd = (ports: Ports, file: string) => {
 
     if (!isRecord(report)) {
       return null;
+    }
+
+    const end = parseEndMs(report["provenance"]);
+
+    if (end !== null) {
+      return new Date(end);
     }
 
     const start = parseStartMs(report["provenance"]);

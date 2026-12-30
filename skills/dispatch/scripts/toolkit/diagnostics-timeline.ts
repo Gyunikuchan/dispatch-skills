@@ -1,3 +1,4 @@
+import type { Manifest } from "../lib/session.ts";
 import type { StoredCapture } from "./capture-store.ts";
 import { callStageOf, isCall } from "./capture-store.ts";
 import type { HostReads } from "./diagnostics-hosts.ts";
@@ -20,7 +21,11 @@ import { couldSpend } from "./domain/launch-facts.ts";
 import { REVIEW_STAGES, stageAt } from "./domain/stages.ts";
 import type { HostStage, Milestone, PhaseMilestone } from "./domain/stages.ts";
 import { launchActivityOf } from "./domain/usage-units.ts";
-import { followUpLandings } from "./integration-state.ts";
+import {
+  followUpLandings,
+  landedUpdates,
+  takesFollowUp,
+} from "./integration-state.ts";
 import { droppedSpans } from "./ledger.ts";
 import type { Fold } from "./records.ts";
 import { allRows, rowsOf, isPhase } from "./records.ts";
@@ -167,13 +172,25 @@ const deliveryMilestones = (
 
 interface FollowUp {
   reopenedMs: number;
+  /** The end of the landing or drop before it. */
+  deliveredMs?: number;
   state: FollowUpState;
   landedMs?: number;
 }
 
+/** A commit record dates a landing, else its delivery record does; from each of these times and each drop, the work is delivered. */
+const deliveredFromOf = (fold: Fold) => [
+  ...landedUpdates(fold).map(({ record, committed }) =>
+    Date.parse((committed ?? record).at)
+  ),
+  ...droppedSpans(fold).map(({ endMs }) => endMs),
+];
+
 /** The follow-ups in time order; one's ordinal is its position plus 1. */
-export const followUpsOf = (fold: Fold): FollowUp[] =>
-  [
+export const followUpsOf = (fold: Fold): FollowUp[] => {
+  const deliveredFrom = deliveredFromOf(fold);
+
+  return [
     ...followUpLandings(fold).map(({ row, landed }): FollowUp => {
       const reopenedMs = Date.parse(row.at);
 
@@ -190,7 +207,34 @@ export const followUpsOf = (fold: Fold): FollowUp[] =>
       reopenedMs: startMs,
       state: "dropped",
     })),
-  ].toSorted((a, b) => a.reopenedMs - b.reopenedMs);
+  ]
+    .toSorted((a, b) => a.reopenedMs - b.reopenedMs)
+    .map((followUp) => {
+      const before = deliveredFrom.filter((ms) => ms <= followUp.reopenedMs);
+
+      return {
+        ...followUp,
+        ...(before.length > 0 && { deliveredMs: Math.max(...before) }),
+      };
+    });
+};
+
+/** From each landing or drop to the next reopening, else open-ended; none for a session that takes no follow-up. */
+export const deliveredPeriodsOf = (
+  fold: Fold,
+  manifest: Pick<Manifest, "increment">
+) => {
+  if (!takesFollowUp(fold, manifest)) {
+    return [];
+  }
+
+  const reopened = followUpsOf(fold).map(({ reopenedMs }) => reopenedMs);
+
+  return deliveredFromOf(fold).map((start) => ({
+    start,
+    end: Math.min(...reopened.filter((ms) => ms >= start), Infinity),
+  }));
+};
 
 // SECTION: stage overlay
 

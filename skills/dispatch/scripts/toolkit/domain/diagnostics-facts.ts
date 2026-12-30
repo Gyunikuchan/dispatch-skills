@@ -583,6 +583,8 @@ const runFacts = object({
         startMs: millis,
         state: oneOf(FOLLOW_UP_STATES),
         landedMs: optional(millis),
+        /** The waits for the user from `startMs` to `landedMs`, idle ones too; absent without a landing or when not measured. */
+        waitedMs: optional(millis),
       })
     )
   ),
@@ -614,6 +616,8 @@ const runFacts = object({
   stageTimes: optional(stageMillis),
   /** Milliseconds that the run waited for the user, by the stage that the clock read; absent when not measured. */
   userWaits: optional(userWaits),
+  /** The idle time while the work was delivered, which no time figure holds; absent when none or not measured. */
+  idleMs: optional(millis),
   /** The latest time up to which a host session was read. */
   usageUntil: optional(millis),
   /** Verification cycles with a record; `untimed` counts cycles whose start no brief record marks. */

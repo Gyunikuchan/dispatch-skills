@@ -181,14 +181,15 @@ test("more agents than the fold lists share one line", () => {
   assertOrder(markup, ["The rest", "2 smaller agents", "~$2.00"]);
 });
 
-test("each change after delivery has its state, cost and time to commit", () => {
+test("each change after delivery has its state, cost and time worked", () => {
   const text = seen([
     measuredRun({
       followUps: [
         {
-          startMs: START + 20 * MINUTE,
+          startMs: START + 8 * MINUTE,
           state: "landed",
           landedMs: START + 32 * MINUTE,
+          waitedMs: 9 * MINUTE,
         },
         { startMs: START + 35 * MINUTE, state: "open" },
       ],
@@ -198,7 +199,7 @@ test("each change after delivery has its state, cost and time to commit", () => 
   assertOrder(text, [
     "Changes after delivery",
     "Change 1, delivered: cost",
-    "12m 0s from request to commit",
+    "15m 0s of work",
     "Change 2, still open: cost",
     "no commit",
   ]);
@@ -230,6 +231,26 @@ for (const [name, run, reason] of waitCases) {
     assert.ok(text.includes(`Waiting time was not measured: ${reason}`), text);
   });
 }
+
+test("the page says what idle time it left out or could not measure", () => {
+  const followUps = [
+    {
+      startMs: START,
+      state: "landed" as const,
+      landedMs: START + 24 * MINUTE,
+    },
+  ];
+
+  const unmeasured = seen([{ ...notDated, followUps }]);
+
+  assert.ok(unmeasured.includes("time not measured"), unmeasured);
+  assert.ok(unmeasured.includes("can include idle time after a delivery"));
+
+  const idle = seen([measuredRun({ followUps, idleMs: 20 * 60 * MINUTE })]);
+
+  assert.match(idle, /leave out 20h[^.]* the work was delivered/u);
+  assert.ok(!idle.includes("can include idle time"));
+});
 
 test("a wait of nothing reads as none", () => {
   assertOrder(seen([measuredRun({ userWaits: {} })]), [

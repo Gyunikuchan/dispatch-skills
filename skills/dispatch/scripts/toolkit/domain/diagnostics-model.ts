@@ -131,9 +131,11 @@ const captureSpanOf = (runs: readonly RunFacts[]): CountValue => {
     return UNAVAILABLE_COUNT;
   }
 
+  // Only a session that takes follow-ups has idle time, and a report of several runs, a design with its increments, holds none.
   const duration =
     Math.max(...spans.map((span) => span.end)) -
-    Math.min(...spans.map((span) => span.start));
+    Math.min(...spans.map((span) => span.start)) -
+    (sum(runs.map((run) => run.idleMs)) ?? 0);
 
   const open =
     runs.length - spans.length + spans.filter((span) => span.lowerBound).length;
@@ -181,6 +183,14 @@ const earliestStartOf = (runs: readonly RunFacts[]) =>
     )
     .filter((instant) => Number.isFinite(Date.parse(instant)))
     .toSorted((a, b) => Date.parse(a) - Date.parse(b))[0];
+
+const latestEndOf = (runs: readonly RunFacts[]) => {
+  const ends = runs.flatMap(({ captureSpan }) => captureSpan?.end ?? []);
+
+  return ends.length === 0
+    ? undefined
+    : new Date(Math.max(...ends)).toISOString();
+};
 
 /** What earlier reports are compared with: the verb and start that this report states; absent when it states either not. */
 export const comparedRunOf = (runs: readonly RunFacts[]) => {
@@ -706,10 +716,11 @@ export const reportData = (
         ) >= 0.005
     ).length,
     runsTimedWrong: runs.filter(
-      ({ stageTimes, captureSpan }) =>
+      ({ stageTimes, captureSpan, idleMs = 0 }) =>
         stageTimes !== undefined &&
         captureSpan !== undefined &&
-        sum(Object.values(stageTimes)) !== captureSpan.end - captureSpan.start
+        sum(Object.values(stageTimes)) !==
+          captureSpan.end - captureSpan.start - idleMs
     ).length,
   });
 
@@ -744,6 +755,8 @@ export const reportData = (
     hosts,
     os,
     startedAt: textOf(earliestStartOf(runs)),
+    /** Start plus capture span gives no end, because the span leaves out idle time. */
+    endedAt: textOf(latestEndOf(runs)),
     rateBasis: {
       tableAsOf: textOf(rateBasis.tableAsOf ?? undefined),
       effectiveDay: textOf(effectiveDayText(rateBasis.effectiveDays)),

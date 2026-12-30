@@ -1667,76 +1667,57 @@ test("a mark stays with the agent that ran the render, and an agent whose launch
   );
 });
 
-test("a follow-up starts at the last user message before its reopening, in the session that reopened it", () => {
-  const followUps = [
-    { reopenedMs: 3000, own: true },
-    { reopenedMs: 6000, own: true },
-  ];
-
-  const stagesOf = (
-    userMessages: number[] | undefined,
-    reopenings = followUps
-  ) => {
-    const read = readHostUsage(
-      "claude",
-      {
-        ...unnamedQuery,
-        endMs: 20_000,
-        env: () => "host",
-        stages: [
-          { stage: "code review", atMs: 0 },
-          ...reopenings.map(({ reopenedMs }) => ({
-            stage: "implementation" as const,
-            atMs: reopenedMs,
-          })),
-        ],
-        followUps: reopenings,
+/** A delivery from 0 and one follow-up, reopened at 3000; each call's input names it. */
+const stagesAfterDelivery = (userMessages: number[] | undefined) => {
+  const read = readHostUsage(
+    "claude",
+    {
+      ...unnamedQuery,
+      endMs: 20_000,
+      env: () => "host",
+      stages: [
+        { stage: "delivery", atMs: 0 },
+        { stage: "implementation", atMs: 3000 },
+      ],
+      followUps: [{ reopenedMs: 3000, deliveredMs: 1000 }],
+    },
+    usageFs({}),
+    {
+      claude: {
+        read: () => ({
+          calls: [1100, 1700, 2500, 2900, 3500].map((atMs, index) =>
+            turn(atMs, { input: 2 ** index })
+          ),
+          ...(userMessages && { userMessages }),
+        }),
       },
-      usageFs({}),
-      {
-        claude: {
-          read: () => ({
-            calls: [turn(1500, { input: 1 }), turn(2500, { input: 2 })],
-            ...(userMessages && { userMessages }),
-          }),
-        },
-      }
-    );
+    }
+  );
 
-    return {
-      rows: read.rows.map(({ stage, input }) => `${stage} ${input}`).toSorted(),
-      userTurns: read.userTurnsByStage,
-    };
+  return {
+    rows: read.rows
+      .map(
+        ({ followUp, stage, input }) => `${followUp ?? "-"} ${stage} ${input}`
+      )
+      .toSorted(),
+    userTurns: read.userTurnsByFollowUp,
   };
+};
 
-  assert.deepEqual(stagesOf([1000, 2000]), {
-    rows: ["code review 1", "implementation 2"],
-    userTurns: { "code review": 1, implementation: 1 },
+test("a follow-up starts at the first user message of the delivered period before its reopening", () => {
+  // A question, a steering commit and the finalising request; work before the question stays in the delivery.
+  assert.deepEqual(stagesAfterDelivery([900, 1500, 2000, 2800]), {
+    rows: ["- delivery 1", "1 implementation 30"],
+    userTurns: [3],
   });
 
-  const unmoved = ["code review 3"];
-
-  // Another host session, one on the same platform included.
-  assert.deepEqual(
-    stagesOf(
-      [1000, 2000],
-      followUps.map((followUp) => ({ ...followUp, own: false }))
-    ).rows,
-    unmoved
-  );
-  assert.deepEqual(stagesOf(undefined).rows, unmoved);
-
-  // A message before the previous reopening starts no later follow-up.
-  assert.deepEqual(
-    stagesOf(
-      [1000],
-      [
-        { reopenedMs: 1200, own: false },
-        { reopenedMs: 3000, own: true },
-      ]
-    ).rows,
-    ["implementation 3"]
-  );
+  // No dated message in the period: the follow-up starts at its reopening.
+  for (const messages of [undefined, [900]]) {
+    assert.deepEqual(stagesAfterDelivery(messages).rows, [
+      "- delivery 15",
+      "1 implementation 16",
+    ]);
+  }
 });
 
 /** The stages of one turn per step of a first delivery that verifies, and of its follow-up. */
@@ -1753,7 +1734,7 @@ const stagesAroundRequest = (request: number) => {
         { stage: "code review", atMs: 2000 },
         { stage: "implementation", atMs: 3000 },
       ],
-      followUps: [{ reopenedMs: 3000, own: true }],
+      followUps: [{ reopenedMs: 3000, deliveredMs: 0 }],
     },
     usageFs({}),
     {
@@ -1790,7 +1771,9 @@ test("a request during the first delivery keeps its verification and counts the 
   ]);
 });
 
-const readFollowUps = (followUps?: { reopenedMs: number; own: boolean }[]) =>
+const readFollowUps = (
+  followUps?: { reopenedMs: number; deliveredMs: number }[]
+) =>
   readHostUsage(
     "claude",
     {
@@ -1815,11 +1798,11 @@ const readFollowUps = (followUps?: { reopenedMs: number; own: boolean }[]) =>
 
 test("host calls and user messages of each follow-up fold apart", () => {
   const folded = readFollowUps([
-    { reopenedMs: 3000, own: true },
-    { reopenedMs: 5000, own: false },
+    { reopenedMs: 3000, deliveredMs: 1000 },
+    { reopenedMs: 5000, deliveredMs: 4200 },
   ]);
 
-  // The first follow-up starts at its request; the second, which another session reopened, at its reopening.
+  // The first follow-up starts at its request; the second, with no message in its period, at its reopening.
   assert.deepEqual(
     folded.rows.map(({ followUp, input }) => `${followUp ?? "-"} ${input}`),
     ["- 1", "1 6", "2 8"]

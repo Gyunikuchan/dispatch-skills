@@ -3,6 +3,7 @@ import { escapeRegExp } from "../../lib/escape-regexp.ts";
 import { errorMessage } from "../../lib/fs-ext.ts";
 import { isNonBlank, isRecord } from "../../lib/json.ts";
 import type { JsonObject } from "../../lib/json.ts";
+import { joinWarnings } from "./format.ts";
 import {
   CONTRACT_CRITERION,
   CRITERION_ID_SOURCE,
@@ -14,12 +15,14 @@ import {
 } from "./ids.ts";
 import { numberedRows } from "./patch.ts";
 import type { DeliveredFile } from "./patch.ts";
+import { atOrBelow } from "./plan-paths.ts";
 import { plural } from "./sanitize.ts";
 import type { ClaimRow, CriterionStatus } from "./types.ts";
 
 export const STORY_WORD_LIMIT = 500;
 export const UPDATE_WORD_LIMIT = 40;
 const EXCERPT_LINE_LIMIT = 25;
+const UNCOVERED_SHOWN = 3;
 
 /** The first ideas show in full; each further one shows its title only. */
 export const MAIN_IDEAS = 3;
@@ -99,6 +102,10 @@ export interface StoryFacts extends ProofRecords {
   ids: readonly string[];
   /** The follow-ups of the work, the open one included; each needs its line. */
   followUps: number;
+  /** The delivered test files of the work, deleted ones left out. */
+  testFiles: readonly string[];
+  /** Those among `testFiles` that a follow-up changed. */
+  followUpTests: readonly string[];
 }
 
 const wordCount = (text: string) => text.trim().split(/\s+/u).length;
@@ -720,6 +727,68 @@ const checkParts = (reader: Reader, value: unknown, facts: StoryFacts) => {
   checkUpdates(reader, story["updates"], facts.followUps);
 };
 
+/** A word of a command as a repository path; a wildcard stands for the folder before it. */
+const commandPath = (word: string) => {
+  const parts = word
+    .replaceAll(/\\?["'`]/gu, "")
+    .replaceAll(/\\+/gu, "/")
+    // A test name or a line number; the two characters before keep a drive letter.
+    .replace(/(?<=..):.*$/u, "")
+    .replace(/^(?:\.\/)+/u, "")
+    .split("/")
+    .filter((part) => part !== "");
+
+  const wild = parts.findIndex((part) => part === "..." || /[*?]/u.test(part));
+
+  return parts.slice(0, wild === -1 ? parts.length : wild).join("/") || ".";
+};
+
+const covers = (word: string, file: string) => {
+  const at = commandPath(word);
+
+  return at === "." || atOrBelow(file, at);
+};
+
+/** Only a story whose commands already name tests of the work can have outdated them. */
+const uncoveredNotice = (
+  value: unknown,
+  { testFiles, followUpTests }: StoryFacts
+) => {
+  const checks: unknown[] =
+    isRecord(value) && Array.isArray(value["checks"]) ? value["checks"] : [];
+
+  const records = checks.filter(isRecord);
+
+  const words = records.flatMap(({ run }) =>
+    isNonBlank(run) ? run.split(/[\s=;,&|]+/u).filter(Boolean) : []
+  );
+
+  // A bare word, such as the `test` of `npm test`, is more often a command than a path.
+  const namesTests = words.some(
+    (word) =>
+      /[/\\]|\.[A-Za-z]\w*(?::|["'`]|$)/u.test(word) &&
+      testFiles.some((file) => covers(word, file))
+  );
+
+  const covering = [
+    ...words,
+    ...records.flatMap(({ path }) => (isNonBlank(path) ? [path] : [])),
+  ];
+
+  const missed = namesTests
+    ? followUpTests.filter(
+        (file) => !covering.some((word) => covers(word, file))
+      )
+    : [];
+
+  const rest = missed.length - UNCOVERED_SHOWN;
+  const them = missed.length === 1 ? "it" : "them";
+
+  return missed.length === 0
+    ? undefined
+    : `no story check covers ${missed.slice(0, UNCOVERED_SHOWN).join(", ")}${rest > 0 ? ` and ${rest} more` : ""}, changed by a follow-up, so add ${them} to a check command or leave ${them} out on purpose`;
+};
+
 export const checkStory = (
   source: string,
   facts: StoryFacts
@@ -736,16 +805,21 @@ export const checkStory = (
   checkParts(reader, value, facts);
   const words = reader.words();
 
-  // Length is advice: a finished delivery does not wait for a text edit.
-  const long = words > STORY_WORD_LIMIT && {
-    notice: `the story shows ${words} words, above the limit of ${STORY_WORD_LIMIT}, so shorten it or move text into a detail`,
-  };
+  // Both are advice: a finished delivery does not wait for a text edit.
+  const notice = joinWarnings(
+    words > STORY_WORD_LIMIT
+      ? `the story shows ${words} words, above the limit of ${STORY_WORD_LIMIT}, so shorten it or move text into a detail`
+      : undefined,
+    uncoveredNotice(value, facts)
+  );
+
+  const advice = notice !== undefined && { notice };
 
   if (reader.problems.length > 0) {
-    return { problems: reader.problems, ...long };
+    return { problems: reader.problems, ...advice };
   }
 
   // SAFETY: no problem means that every part above has its stated shape.
   // oxlint-disable-next-line typescript/no-unsafe-type-assertion
-  return { story: value as Story, ...long };
+  return { story: value as Story, ...advice };
 };

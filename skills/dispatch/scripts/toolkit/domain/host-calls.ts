@@ -51,8 +51,8 @@ export interface RenderMark {
 export interface PlacementInput {
   endMs: number;
   stages: readonly Milestone[];
-  /** The follow-ups in time order, dropped ones included; `own` marks those that this host session reopened. */
-  followUps?: readonly { reopenedMs: number; own: boolean }[];
+  /** The follow-ups in time order, dropped ones included; `deliveredMs` ends the landing or drop before one. */
+  followUps?: readonly { reopenedMs: number; deliveredMs?: number }[];
   launches?: LaunchScope | undefined;
   /** The design session of an increment: its `child-orchestrator` launches also match. */
   parentLaunches?: LaunchScope | undefined;
@@ -94,20 +94,18 @@ const userTurnsOf = (
   };
 };
 
-/** A follow-up starts at the user's request: the last message before its reopening, in the session that reopened it. */
+/** A follow-up starts at the user's first message in the delivered period before its reopening, in each host session that has one. */
 const followUpStartsOf = (
   { userMessages = [] }: StoreRead,
   followUps: NonNullable<PlacementInput["followUps"]>
 ) =>
-  followUps.flatMap(({ reopenedMs, own }, index) => {
-    const after = followUps[index - 1]?.reopenedMs ?? -Infinity;
-
-    const requests = own
-      ? userMessages.filter((atMs) => atMs > after && atMs <= reopenedMs)
-      : [];
+  followUps.flatMap(({ reopenedMs, deliveredMs = Infinity }) => {
+    const requests = userMessages.filter(
+      (atMs) => atMs > deliveredMs && atMs <= reopenedMs
+    );
 
     return requests.length > 0
-      ? [{ reopenedMs, startMs: Math.max(...requests) }]
+      ? [{ reopenedMs, startMs: Math.min(...requests) }]
       : [];
   });
 
@@ -116,13 +114,17 @@ const keepsItsStage = (stage: HostStage) =>
 
 type FollowUpStart = NonNullable<HostUsageResult["followUpStarts"]>[number];
 
-/** A follow-up whose request no session dated starts at its reopening. */
+/** The earliest start that a session dated, else the reopening. */
 export const followUpStartOf = (
   starts: readonly FollowUpStart[],
   reopenedMs: number
 ) =>
-  starts.find((start) => start.reopenedMs === reopenedMs)?.startMs ??
-  reopenedMs;
+  Math.min(
+    reopenedMs,
+    ...starts.flatMap((start) =>
+      start.reopenedMs === reopenedMs ? [start.startMs] : []
+    )
+  );
 
 const clockFromRequest = (
   clock: readonly Milestone[],

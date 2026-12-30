@@ -78,8 +78,9 @@ A rebuild is a call that writes again what its agent had cached on the previous 
 
 ## Time
 
-- Stage time is the time that the run's clock read that stage; stage times of one run sum to its capture span: from the user's last message before session init (else the first toolkit record) to the last toolkit record. The turns from that message to init belong to the first stage. The closing reply after the last toolkit call is not in the report, because the report exists before that turn.
+- Stage time is the time that the run's clock read that stage; stage times of one run sum to its capture span: from the user's last message before session init (else the first toolkit record) to the last toolkit record, without idle time. The turns from that message to init belong to the first stage. The closing reply after the last toolkit call is not in the report, because the report exists before that turn.
 - `Waited` is the part that waited for the user, from the end of running work to a user message. It needs dated host user messages (including Copilot) and reads of all host sessions.
+- The work is delivered from a landing (its commit, else the delivery of a change already committed) or the drop of a follow-up until the next reopening. A wait whose message arrives then, also the pause after a message that got no work, is idle: no time figure holds it. The work then, such as an answer or a direct commit, still counts. A design and its increments have no idle time.
 - It reads too short for permission prompts and, outside Claude Code, question-tool waits, and after a resumed subagent; too long when the main agent ran a program as a message arrived or a subagent's records were read in part.
 - Working time (time minus waits) splits in this order: a subagent or platform delegate ran, else a toolkit call ran, else the main agent alone. So a toolkit action beside a subagent counts to the subagent, and one slow action can outlast the toolkit part. It needs one run with every host session read in full.
 
@@ -89,7 +90,7 @@ A rebuild is a call that writes again what its agent had cached on the previous 
 - `lite review`: light reviewers, and the turns from a fix-review-lite brief to the note that ends it. A full review holds its stage from `review run` to its last ruling; `verification` holds verification cycles outside both.
 - `implementation` starts at approval or the first writer launch. `delivery` starts when `worktree deliver` begins to write; a failed one returns to `implementation` at the next writer launch or `check run`.
 - `walkthrough` holds the cold-read agent and the story and render turns, counted by call, so it has cost and no time. It reads slightly low. Codex native agents are not role-identifiable, so theirs stay on the clock.
-- A follow-up starts at the user's last message before the reopening (else at the reopening) and ends at the next follow-up or capture end. Its turns are `implementation` unless a delivery, verification or review covers them.
+- A follow-up starts, in each host session, at the user's first message while the work was delivered before its reopening (else at the reopening), and ends at the next follow-up or capture end. So a question and a direct commit before the reopening belong to it, and the delivery stage ends at that message. Time worked is the time from the earliest such start to the commit without any wait or idle time. Its turns are `implementation` unless a delivery, verification or review covers them.
 
 ## JSON
 
@@ -100,7 +101,7 @@ States: a measured value is `{"state":"exact","value":12}` or `{"state":"lowerBo
 | Question | Key |
 | --- | --- |
 | Run totals, clock, working-time split, delivery size, comparison | `summary` (`comparison.stages`, `workingTime`, `delivered`, `cacheRebuilds`) |
-| Which version, hosts, OS, rate table, rates used | `provenance`: `version`, `build`, `hosts`, `os`, `startedAt`, `rateBasis` (`originCounts` and `matchCounts` each include a `billing` count for Copilot telemetry) |
+| Which version, hosts, OS, rate table, rates used | `provenance`: `version`, `build`, `hosts`, `os`, `startedAt`, `endedAt`, `rateBasis` (`originCounts` and `matchCounts` each include a `billing` count for Copilot telemetry) |
 | Which models, effort, reviewers and round limits | `provenance`: `settings` (last snapshot, resolved at the run's level: the recorded one, else that of its last review round, else `medium`), `config` (each distinct snapshot) |
 | Is the collection or note list complete | `provenance`: `collection`, `retroState`, `retro` (accepted and rejected notes, `rejectedBy` reason) |
 | Warnings and identity checks | `warnings`, `reconcile` |

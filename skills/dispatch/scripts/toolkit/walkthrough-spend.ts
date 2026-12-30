@@ -167,6 +167,21 @@ const gapNotes = (
     : "Nothing was left unmeasured in this run.";
 };
 
+/** What the times leave out, or can hold, of the time while the work was delivered. */
+const idleNote = (runs: readonly RunFacts[]) => {
+  const idleMs = runs.reduce((total, run) => total + (run.idleMs ?? 0), 0);
+
+  if (idleMs > 0) {
+    return ` The times leave out ${formatDuration(idleMs)} in which the work was delivered and nothing ran.`;
+  }
+
+  return runs.some(
+    (run) => run.followUps !== undefined && run.userWaits === undefined
+  )
+    ? " The total time can include idle time after a delivery."
+    : "";
+};
+
 const latestOf = (values: readonly number[]) =>
   values.length > 0 ? UTC_TIME.format(Math.max(...values)) : undefined;
 
@@ -459,22 +474,24 @@ const followUps = ({ followUps: all }: ReportData) => {
 
   const lines = all
     .slice(0, FOLLOW_UPS_LISTED)
-    .map(
-      ({ value: { followUp, state, cost, requestToCommitMs }, lowerBound }) => {
-        const span =
-          requestToCommitMs.state === "notApplicable"
-            ? "no commit"
-            : `${countText(requestToCommitMs, formatDuration)} from request to commit`;
+    .map(({ value: { followUp, state, cost, workedMs }, lowerBound }) => {
+      let span = "no commit";
 
-        return el(
-          "li",
-          {},
-          `Change ${followUp}, ${FOLLOW_UP_WORDS[state]}: cost `,
-          ...markedCost(cost, lowerBound),
-          `, ${span}`
-        );
+      if (workedMs.state !== "notApplicable") {
+        span =
+          "value" in workedMs
+            ? `${countText(workedMs, formatDuration)} of work`
+            : "time not measured";
       }
-    );
+
+      return el(
+        "li",
+        {},
+        `Change ${followUp}, ${FOLLOW_UP_WORDS[state]}: cost `,
+        ...markedCost(cost, lowerBound),
+        `, ${span}`
+      );
+    });
 
   return [
     el("h3", {}, "Changes after delivery"),
@@ -628,7 +645,7 @@ export const spendSection = (data: ReportData) => {
     el(
       "p",
       { class: "meta" },
-      `${data.provenance.rateBasis.originCounts.billing > 0 ? "Costs use Copilot billing telemetry ($0.01/AIU) or list-price estimates." : "Cost is an estimate at list price; a subscription may bill less."}${countedUpTo(runs, "low" in summary.cost)} ${gapNotes(runs, summary, agents)}`
+      `${data.provenance.rateBasis.originCounts.billing > 0 ? "Costs use Copilot billing telemetry ($0.01/AIU) or list-price estimates." : "Cost is an estimate at list price; a subscription may bill less."}${countedUpTo(runs, "low" in summary.cost)}${idleNote(runs)} ${gapNotes(runs, summary, agents)}`
     ),
   ]);
 };

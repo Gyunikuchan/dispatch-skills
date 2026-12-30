@@ -531,7 +531,12 @@ test("follow-up work counts as implementation unless a review, verification or l
 
   assert.deepEqual(followUps, [
     { reopenedMs: stageMin(20), state: "dropped" },
-    { reopenedMs: stageMin(50), state: "landed", landedMs: stageMin(110) },
+    {
+      reopenedMs: stageMin(50),
+      deliveredMs: stageMin(40),
+      state: "landed",
+      landedMs: stageMin(110),
+    },
   ]);
 
   const stages = stageMilestones(

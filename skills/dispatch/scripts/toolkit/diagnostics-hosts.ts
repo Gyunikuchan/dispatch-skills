@@ -16,7 +16,7 @@ import type { DiagnosticModelUsage } from "../lib/usage/counters.ts";
 import { mergeEvidence } from "../lib/usage/folds.ts";
 import { readGap } from "../lib/usage/store.ts";
 import type { CallEvidence, HostUnavailable } from "../lib/usage/store.ts";
-import { hostThreadOf, isCall } from "./capture-store.ts";
+import { hostThreadOf } from "./capture-store.ts";
 import type { StoredCapture } from "./capture-store.ts";
 import { readHostRaw } from "./diagnostics-host-read.ts";
 import type { HostWindow } from "./diagnostics-host-read.ts";
@@ -471,7 +471,7 @@ interface HostRun {
   /** Moves the read of its session back to the request. */
   request: RunRequest | undefined;
   stages: readonly Milestone[];
-  followUps: readonly { reopenedMs: number }[];
+  followUps: NonNullable<HostInput["followUps"]>;
   launches: LaunchScope;
   parentLaunches: LaunchScope | undefined;
   /** `host` is the platform that ran the render, when it was detected. */
@@ -485,11 +485,7 @@ interface HostRun {
  * A session that an other session of its platform lists as a descendant is absorbed: its transcript already sits in that parent's read, so it is not a host session of its own.
  * The parent's window grows to the absorbed sessions' ends and its read repeats, since a window can reveal more descendants; `absorbed` maps each absorbed session to its kept root.
  */
-const readHostSessions = (
-  sessions: readonly HostSession[],
-  run: HostRun,
-  reopeners: readonly (HostSession | undefined)[]
-) => {
+const readHostSessions = (sessions: readonly HostSession[], run: HostRun) => {
   const startOfRead = ({ platform, id }: HostSession) =>
     run.request?.platform === platform && run.request.hostId === id
       ? run.request.atMs
@@ -500,10 +496,7 @@ const readHostSessions = (
     startMs: startOfRead(session),
     endMs,
     stages: run.stages,
-    followUps: run.followUps.map(({ reopenedMs }, index) => ({
-      reopenedMs,
-      own: reopeners[index] === session,
-    })),
+    followUps: run.followUps,
     launches: run.launches,
     parentLaunches: run.parentLaunches,
     // A mark without a host id belongs to the rendering host's session.
@@ -813,18 +806,7 @@ export const readHosts = (
     run.deps
   );
 
-  const reopeners = run.followUps.map(({ reopenedMs }) => {
-    const call = captures.findLast(
-      (capture) =>
-        isCall(capture, "worktree reopen") &&
-        capture.start <= reopenedMs &&
-        (capture.result === undefined || capture.result.end >= reopenedMs)
-    );
-
-    return call && owner.get(call);
-  });
-
-  const { reads, absorbed, ...found } = readHostSessions(order, run, reopeners);
+  const { reads, absorbed, ...found } = readHostSessions(order, run);
 
   const readOf = (owned: HostSession | undefined) => {
     const kept = owned && (absorbed.get(owned) ?? owned);

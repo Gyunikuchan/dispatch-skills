@@ -57,97 +57,10 @@ export const stageAt = (stages: readonly Milestone[], ms: number) => {
   return selected?.stage ?? "spec";
 };
 
-/** The milliseconds that the clock reads each stage from `start` to `end`; a stage that it never reads has no entry, and the entries sum to the span. */
-export const stageTimesOf = (
-  clock: readonly Milestone[],
-  { start, end }: { start: number; end: number }
-) => {
-  const cuts = [
-    start,
-    ...clock
-      .flatMap(({ atMs }) => (atMs > start && atMs < end ? [atMs] : []))
-      .toSorted((a, b) => a - b),
-    end,
-  ];
-
-  const times: Partial<Record<HostStage, number>> = {};
-
-  for (const [index, from] of cuts.slice(0, -1).entries()) {
-    const ms = (cuts[index + 1] ?? end) - from;
-
-    if (ms > 0) {
-      const stage = stageAt(clock, from);
-      times[stage] = (times[stage] ?? 0) + ms;
-    }
-  }
-
-  return times;
-};
-
 type Span = Readonly<{ start: number; end: number }>;
 
-/**
- * The times within `span` that the run waited for the user.
- * A wait runs to a message from the end of the work that had started before it. There is none while that work still runs, or after an earlier message of the same gap.
- */
-export const userWaitSpansOf = (
-  span: Span,
-  messages: readonly number[],
-  work: readonly Span[]
-) => {
-  const waits: Span[] = [];
-  let previous = -Infinity;
-
-  for (const atMs of messages.toSorted((a, b) => a - b)) {
-    let workEnd = -Infinity;
-
-    for (const { start, end } of work) {
-      if (start < atMs && end > workEnd) {
-        workEnd = end;
-      }
-    }
-
-    if (previous < workEnd) {
-      const start = Math.max(workEnd, span.start);
-      const end = Math.min(atMs, span.end);
-
-      if (end > start) {
-        waits.push({ start, end });
-      }
-    }
-
-    previous = atMs;
-  }
-
-  return waits;
-};
-
-/** The milliseconds of the waits for the user within `span`, by the stage that the clock reads. */
-export const userWaitsOf = (
-  clock: readonly Milestone[],
-  span: Span,
-  messages: readonly number[],
-  work: readonly Span[]
-) => {
-  const waits: Partial<Record<HostStage, number>> = {};
-
-  for (const wait of userWaitSpansOf(span, messages, work)) {
-    const times = stageTimesOf(clock, wait);
-
-    for (const stage of STAGE_ORDER) {
-      const ms = times[stage];
-
-      if (ms !== undefined) {
-        waits[stage] = (waits[stage] ?? 0) + ms;
-      }
-    }
-  }
-
-  return waits;
-};
-
 /** The milliseconds of `span` that at least one of `spans` covers. */
-const coveredMs = (spans: readonly Span[], span: Span) => {
+export const coveredMs = (spans: readonly Span[], span: Span) => {
   let covered = 0;
   let until = span.start;
 
@@ -162,6 +75,99 @@ const coveredMs = (spans: readonly Span[], span: Span) => {
   }
 
   return covered;
+};
+
+/** The milliseconds that the clock reads each stage from `start` to `end` outside `idle`; a stage that it never reads has no entry, and the entries sum to the span without `idle`. */
+export const stageTimesOf = (
+  clock: readonly Milestone[],
+  { start, end }: Span,
+  idle: readonly Span[] = []
+) => {
+  const cuts = [
+    start,
+    ...clock
+      .flatMap(({ atMs }) => (atMs > start && atMs < end ? [atMs] : []))
+      .toSorted((a, b) => a - b),
+    end,
+  ];
+
+  const times: Partial<Record<HostStage, number>> = {};
+
+  for (const [index, from] of cuts.slice(0, -1).entries()) {
+    const to = cuts[index + 1] ?? end;
+    const ms = to - from - coveredMs(idle, { start: from, end: to });
+
+    if (ms > 0) {
+      const stage = stageAt(clock, from);
+      times[stage] = (times[stage] ?? 0) + ms;
+    }
+  }
+
+  return times;
+};
+
+/**
+ * The times within `span` that the run waited for the user, and the idle times, whose message arrived in a `delivered` period.
+ * A wait runs to a message from the end of the work that had started before it. There is none while that work still runs, or after an earlier message of the same gap, except that an idle time then runs from that earlier message.
+ */
+export const userWaitSpansOf = (
+  span: Span,
+  messages: readonly number[],
+  work: readonly Span[],
+  delivered: readonly Span[] = []
+) => {
+  const waits: Span[] = [];
+  const idle: Span[] = [];
+  let previous = -Infinity;
+
+  for (const atMs of messages.toSorted((a, b) => a - b)) {
+    let workEnd = -Infinity;
+
+    for (const { start, end } of work) {
+      if (start < atMs && end > workEnd) {
+        workEnd = end;
+      }
+    }
+
+    const isIdle = delivered.some(
+      ({ start, end }) => atMs > start && atMs <= end
+    );
+
+    if (previous < workEnd || isIdle) {
+      const start = Math.max(previous, workEnd, span.start);
+      const end = Math.min(atMs, span.end);
+
+      if (end > start) {
+        (isIdle ? idle : waits).push({ start, end });
+      }
+    }
+
+    previous = atMs;
+  }
+
+  return { waits, idle };
+};
+
+/** The milliseconds of the `spans` of waits, by the stage that the clock reads. */
+export const userWaitsOf = (
+  clock: readonly Milestone[],
+  spans: readonly Span[]
+) => {
+  const waits: Partial<Record<HostStage, number>> = {};
+
+  for (const wait of spans) {
+    const times = stageTimesOf(clock, wait);
+
+    for (const stage of STAGE_ORDER) {
+      const ms = times[stage];
+
+      if (ms !== undefined) {
+        waits[stage] = (waits[stage] ?? 0) + ms;
+      }
+    }
+  }
+
+  return waits;
 };
 
 /** The time of `span` without the waits, split in this order: an agent ran, else a toolkit call ran, else the main agent alone. */

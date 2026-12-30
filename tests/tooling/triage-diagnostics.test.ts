@@ -35,7 +35,7 @@ const ok = (
   folder: string,
   findings: ReturnType<typeof finding>[],
   spanMs: number | null = null
-): Session => ({ folder, findings, spanMs, startMs: null });
+): Session => ({ folder, findings, spanMs, startMs: null, endMs: null });
 
 const diagnosticsJson = (findings: ReturnType<typeof finding>[]) =>
   JSON.stringify({
@@ -266,6 +266,7 @@ test("triage reads the run start from provenance and falls back to the folder ti
     findings: [finding("H8", "scripts/a.ts")],
     spanMs: 60_000,
     startMs: Date.UTC(2026, 11, 1, 13, 7, 30),
+    endMs: null,
   });
   assert.equal(
     unavailable && "startMs" in unavailable ? unavailable.startMs : "skipped",
@@ -901,6 +902,40 @@ test("triage --view retro ranks component groups and reports a change after the 
   assert.ok(
     since.includes("skills/dispatch/SKILL.md --since=2026-12-02T10:01:00.000Z")
   );
+});
+
+test("triage looks for changes after the stored end, which start plus span misses by the idle time", () => {
+  const report = JSON.stringify({
+    schemaVersion,
+    truncated: false,
+    provenance: {
+      startedAt: { state: "value", value: "2026-12-01T10:00:00.000Z" },
+      endedAt: { state: "value", value: "2026-12-01T18:00:00.000Z" },
+    },
+    summary: { captureSpanMs: { state: "exact", value: 60_000 } },
+    findings: [finding("H8", "SKILL.md")],
+  });
+
+  for (const view of [["--view", "retro"], []]) {
+    const since: string[] = [];
+
+    const { ports } = fakePorts({
+      files: {
+        "root/a/.state/retro.json": JSON.stringify([
+          retroNote("first", "SKILL.md"),
+        ]),
+        "root/a/diagnostics.json": report,
+      },
+      git: (args) => {
+        since.push(String(args[3]));
+
+        return "";
+      },
+    });
+
+    assert.equal(main(["--dir", "root", ...view], ports), 0);
+    assert.deepEqual(since, ["--since=2026-12-01T18:00:00.000Z"]);
+  }
 });
 
 test("triage --view retro prints refused notes, grounding rounds by phase and skipped sessions", () => {

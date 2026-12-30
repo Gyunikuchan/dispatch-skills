@@ -125,6 +125,15 @@ export const followUpLandings = (fold: Fold) =>
     landed: landingBetween(fold, row.seq, all[index + 1]?.seq),
   }));
 
+/** The deliveries that landed, of the first update and of each follow-up. */
+export const landedUpdates = (fold: Fold) => {
+  const rows = reopenings(fold);
+
+  return [openingSeq(fold), ...rows.map(({ seq }) => seq)].flatMap(
+    (after, index) => landingBetween(fold, after, rows[index]?.seq) ?? []
+  );
+};
+
 const lastReopening = (fold: Fold) => reopenings(fold).at(-1)?.seq ?? 0;
 
 export const landedDelivery = (fold: Fold): LandedDelivery | undefined => {
@@ -206,17 +215,42 @@ interface WorkHistory {
   perUpdate: string[][];
   /** For display: every commit of the work once, oldest first. */
   commits: string[];
+  /** What the follow-ups committed, as before any squash, without the commits of the first delivery. */
+  followUpCommits: string[];
   /** Every commit that ever belonged to the work, the replaced ones too. */
   ownCommits: ReadonlySet<string>;
   /** Includes the open one. */
   followUps: number;
 }
 
+/** `perUpdate` holds the commits of each update as before any squash. */
+const committedByFollowUps = (
+  fold: Fold,
+  [first = [], ...later]: readonly string[][]
+) => {
+  const since = reopenings(fold)[0]?.seq ?? Number.POSITIVE_INFINITY;
+
+  const fixed = openingFixes(fold).flatMap(({ seq, commit }) =>
+    seq >= since ? [commit] : []
+  );
+
+  // A squashed commit holds the whole work, so it says nothing of what a follow-up changed.
+  const without = new Set([
+    ...first,
+    ...openingRows(fold, "squashed").map(({ data }) => data.commit),
+  ]);
+
+  return [...new Set([...later.flat(), ...fixed])].filter(
+    (commit) => !without.has(commit)
+  );
+};
+
 export const workHistory = (fold: Fold): WorkHistory => {
   const followUps = reopenings(fold);
   const fixes = openingFixes(fold);
   const landings: Landing[] = [];
   const perUpdate: string[][] = [];
+  const unsquashed: string[][] = [];
   let base: string | undefined;
 
   const ownCommits = new Set(
@@ -266,6 +300,8 @@ export const workHistory = (fold: Fold): WorkHistory => {
       ownCommits.add(commit);
     }
 
+    unsquashed.push(commits);
+
     perUpdate.push([
       ...new Set(commits.map((commit) => squashedInto(fold, commit))),
     ]);
@@ -284,6 +320,7 @@ export const workHistory = (fold: Fold): WorkHistory => {
   }
 
   return {
+    followUpCommits: committedByFollowUps(fold, unsquashed),
     base: base ?? landings[0]?.from ?? currentBase(fold),
     landings,
     perUpdate,

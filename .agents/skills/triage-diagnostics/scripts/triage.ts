@@ -37,6 +37,7 @@ import {
   gitChangedSince,
   newestRunEnd,
   oneLine,
+  parseEndMs,
   parseSpanMs,
   parseStartMs,
   readSessionFile,
@@ -78,13 +79,14 @@ interface TriageFinding {
   run: number;
 }
 
-/** `spanMs` is the stored capture span when it is exact or a lower bound, else `null`. `startMs` is the stored run start, else `null` (the folder timestamp then applies). */
+/** `spanMs` is the stored capture span when it is exact or a lower bound, else `null`. `startMs` is the stored run start, else `null` (the folder timestamp then applies). `endMs` is the stored run end, else `null` (start plus span then applies). */
 export type Session =
   | {
       folder: string;
       findings: TriageFinding[];
       spanMs: number | null;
       startMs: number | null;
+      endMs: number | null;
     }
   | { folder: string; skipped: string };
 
@@ -148,11 +150,16 @@ const SECTION_MAP = new Map<string, (report: StoredReport) => unknown>([
   ],
 ]);
 
-const runEnd = (
-  folder: string,
-  spanMs: number | null,
-  startMs: number | null
-) => {
+const runEnd = ({
+  folder,
+  spanMs,
+  startMs,
+  endMs,
+}: Exclude<Session, { skipped: string }>) => {
+  if (endMs !== null) {
+    return new Date(endMs);
+  }
+
   const start = startMs ?? folderTime(folder)?.ms ?? null;
 
   return start === null ? null : new Date(start + (spanMs ?? 0));
@@ -210,6 +217,7 @@ const parseSession = (folder: string, text: string): Session => {
       findings: findings.map(parseFinding),
       spanMs: parseSpanMs(summary),
       startMs: parseStartMs(report.provenance),
+      endMs: parseEndMs(report.provenance),
     };
   } catch (error) {
     return {
@@ -413,7 +421,7 @@ export const aggregate = (
 
     counted += 1;
 
-    const end = runEnd(session.folder, session.spanMs, session.startMs);
+    const end = runEnd(session);
 
     for (const item of session.findings) {
       const isCopy =

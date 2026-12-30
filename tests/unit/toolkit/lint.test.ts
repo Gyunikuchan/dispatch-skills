@@ -932,6 +932,80 @@ describe("lint run claims files", () => {
     assert.equal(foldLedger(f.session).records.length, ledger);
   });
 
+  test("lint run warns once, naming each insider phrase, and still passes", async () => {
+    const { write, run } = claimsFixture();
+
+    write("verification/1/test.log", "ok\n");
+
+    const file = write("verification/1/claims.json", {
+      rows: [
+        { ...TESTED, claim: "REQ-2 holds, per this lead" },
+        {
+          ...TESTED,
+          id: "A3",
+          req: "REQ-3",
+          claim: "REQ-3 holds with the session plan, HEAD and the lead",
+        },
+      ],
+      limits: ["subagent output is unchecked"],
+    });
+
+    const { exit, ok, value } = await run(file);
+
+    assert.equal(exit, 0);
+    assert.equal(ok, true);
+
+    const { warnings } = narrow(value, withFields({ warnings: listOf(text) }));
+
+    assert.deepEqual(
+      warnings.filter((warning) => warning.startsWith("process words")),
+      [
+        'process words in claim text: A2 claim "this lead"; limits[0] "subagent"; repair: say in plain words what was tested or what stays unproved, and move method notes to the report',
+      ]
+    );
+  });
+
+  test("lint run looks for insider phrases in every text of a row that the page shows", async () => {
+    const { write, run } = claimsFixture();
+
+    write("verification/1/page.png", "image");
+
+    const file = write("verification/1/claims.json", {
+      rows: [
+        {
+          ...TESTED,
+          grade: "observed",
+          evidence: ["verification/1/page.png"],
+          action: "Asked two subagents",
+          observed: "The Orchestrator saw it",
+          captions: {
+            "verification/1/page.png": "Page of another agent's run",
+          },
+        },
+        {
+          id: "A3",
+          req: "REQ-3",
+          claim: "REQ-3 holds",
+          grade: "not proved",
+          reason: "The brief leaves it out",
+        },
+      ],
+    });
+
+    const { value } = await run(file);
+    const { warnings } = narrow(value, withFields({ warnings: listOf(text) }));
+    const warning = warnings.join("\n");
+
+    for (const place of [
+      'A2 action "subagents"',
+      'A2 observed "orchestrator"',
+      'A2 captions "another agent\'s"',
+      'A3 reason "the brief"',
+    ]) {
+      assert.ok(warning.includes(place), place);
+    }
+  });
+
   test("lint run warns of each in-scope REQ that no row of the cycle names", async () => {
     const third = { ...INSPECTED, id: "A3", req: "REQ-3" };
     const lacking = [INSPECTED, TESTED];

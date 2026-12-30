@@ -1064,6 +1064,7 @@ interface FollowUpView {
   landings: object[];
   perUpdate: string[][];
   commits: string[];
+  followUpCommits: string[];
   own: string[];
   followUps: number;
   landed: string | undefined;
@@ -1079,6 +1080,7 @@ const DELIVERED: FollowUpView = {
   landings: [FIRST_LANDING],
   perUpdate: [[L1]],
   commits: [L1],
+  followUpCommits: [],
   own: [L1],
   followUps: 0,
   landed: L1,
@@ -1092,6 +1094,7 @@ const LANDED: FollowUpView = {
   landings: [FIRST_LANDING, { from: H1, source: S2, commit: L2, followUp: 1 }],
   perUpdate: [[L1], [L2]],
   commits: [L1, L2],
+  followUpCommits: [L2, S2],
   own: [L1, L2],
   followUps: 1,
   landed: L2,
@@ -1102,6 +1105,7 @@ const OPEN: FollowUpView = {
   followUp: 1,
   bases: [H1],
   fixes: [[S2, false]],
+  followUpCommits: [S2],
   perUpdate: [[L1], []],
   followUps: 1,
   landed: undefined,
@@ -1228,6 +1232,7 @@ const FOLLOW_UPS: [name: string, rows: Row[], expected: FollowUpView][] = [
     {
       ...LANDED,
       fixes: [[NAMED, true]],
+      followUpCommits: [NAMED],
       landings: [FIRST_LANDING, { from: H1, source: M1, followUp: 1 }],
       perUpdate: [[L1], [NAMED]],
       commits: [L1, NAMED],
@@ -1250,6 +1255,7 @@ const FOLLOW_UPS: [name: string, rows: Row[], expected: FollowUpView][] = [
       ],
       perUpdate: [[L1], [NAMED, H1]],
       commits: [L1, NAMED, H1],
+      followUpCommits: [NAMED, H1, S2],
       own: [L1, H1, NAMED],
       landed: H1,
     },

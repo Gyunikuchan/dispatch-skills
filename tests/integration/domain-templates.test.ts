@@ -138,6 +138,8 @@ test("the story example of the walkthrough template passes the story check", () 
     criteria: [],
     ids: [],
     followUps: 0,
+    testFiles: [],
+    followUpTests: [],
   });
 
   assert.ok("story" in checked, JSON.stringify(checked));
