@@ -37,7 +37,7 @@ A section without data is absent, as is a table column that is unmeasured in eve
 | `H3` | A round that rejected more than half of 3 or more findings |
 | `H4`, `H10` | Under half of input and cache tokens read from cache: a platform delegate's platform (`H4`), or a host or subagent role with at least 100,000 such tokens (`H10`) |
 | `H5` | One launch of 3 or more with over half, and over twice an even share, of the measured uncached tokens |
-| `H8` | The same toolkit refusal twice or more |
+| `H8` | The same avoidable toolkit refusal twice or more |
 | `H9` | Writer relaunches |
 | `H11` | A subagent group or agent, never the main agent, above 35% of priced run cost and $1 |
 | `H12` | Review rounds past the cap above 20% of priced run cost and $1 |

@@ -40,7 +40,9 @@ The first command groups the findings of every `diagnostics.json` under `<sessio
 
 `--view retro` reads the `.state/retro.json` of each session and groups the notes by component: first the groups ranked by distinct sessions, then each note with its rule, evidence, impact, proposed fix and, when the report gate refused it, the reason. A rule prints only when its heading exists in the current file, never for a refused note. Grounding notes are listed apart, one row per round, by phase and then date. `changed since` is `n/a` when a session of the group stores no run start and span, or when the component is not a shipped file. A session without a readable note list is listed as skipped. A refused note prints its raw text, which can be private.
 
-The groups name a file, not a cause. Judge which notes share a cause, within a group and across groups (notes that cite one rule are the first candidates), and check each note against the current file before you propose a fix, because the file can have changed and a note can be wrong.
+The groups name a file, not a cause. Judge which notes share a cause, within a group and across groups (notes that cite one rule are the first candidates), and check each note against the current file before you propose a fix, because the file can have changed and a note can be wrong. Read the spec of the latest earlier triage session, when one exists, and reopen a fault that it settled only on newer evidence.
+
+Test each fix before you propose it, because every run pays for a shipped rule. A rule that already covers the fault, or a deletion or rewording that does the same, replaces the fix. A cause that does not recur across the repositories whose sessions you have (`--dir`) needs a harm that outweighs that cost. Name each dropped fix with the reason.
 
 The [note rules](../dispatch/references/diagnostics.md) define `changed` and `missed` of the grounding rounds. A phase whose `changed` stays low while `missed` stays low is a candidate for a trial run without that round; the counts alone do not prove that the round is not needed. `—` marks a value that an older note does not give.
 

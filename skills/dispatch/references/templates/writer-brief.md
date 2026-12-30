@@ -15,7 +15,7 @@ Before writing, read the references that Shared plan context or Task scope requi
 1. `Constraints:`, `Overlap:`, `Invariants:` and exact algorithms bind you (binding decisions sit there); decide routine choices yourself. Report out-of-scope paths and wrong or infeasible plan details. Search the plan for an unlisted test before changing it; leave and report one that another task lists, unless the Task Map orders the two, even transitively.
 2. Apply Quality below; coverage is no gate. Format only with worktree configuration, as defaults reformat whole files; revert and report churn on untouched lines.
 3. Iterate on fast targeted tests. When edits settle, clean your production diff once against Quality, keeping intent, correctness, the simplicity floor, trust-boundary validation, scope, external contracts and `Shortcut:` records.
-4. Then run full modified test files, impacted consumers and each plan check listed as yours, except one that `### Constraints` reserves for integration; a later edit repeats them. Before any reply, review fixes included, end every command or process you started, because a reply ends your launch.
+4. Then run full modified test files, impacted tests in every layer (also those that only assert the old text or output) and each plan check listed as yours, except one that `### Constraints` reserves for integration; a later edit repeats them. Before any reply, review fixes included, end every command or process you started, because a reply ends your launch.
 5. For the ordinary task, reply only with status `DONE`, `BLOCKED` or `NEEDS_CONTEXT`; `{{reportPath}}`; a one-line summary; and `concerns: <n>`{{friction}}.
 
 ## Writer report

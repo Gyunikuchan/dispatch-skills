@@ -751,7 +751,14 @@ const rejectedClasses = (
 
 test("a refused request counts as a rejected tool, and a workflow state or a fault does not", () => {
   const f = diagnosedSession();
-  const reasons = ["out-of-scope", "coverage-required", "fault"] as const;
+
+  const reasons = [
+    "out-of-scope",
+    "coverage-required",
+    "checks-required",
+    "checks-required",
+    "fault",
+  ] as const;
 
   for (const reason of reasons) {
     defined(observe(f, "delegate run")).finish({

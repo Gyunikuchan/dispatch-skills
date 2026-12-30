@@ -34,7 +34,7 @@ export const REFUSALS = {
   "caller-dirty": { exit: 4, avoidable: true },
   "caller-moved": { exit: 4, avoidable: true },
   "candidate-pending": { exit: 4, avoidable: false },
-  "checks-required": { exit: 4, avoidable: true },
+  "checks-required": { exit: 4, avoidable: false },
   "commit-differs": { exit: 4, avoidable: false },
   "commit-failed": { exit: 4, avoidable: false },
   "coverage-decision": { exit: 4, avoidable: false },
