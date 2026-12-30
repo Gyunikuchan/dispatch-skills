@@ -44,7 +44,7 @@ import type { RowPart } from "./domain/word-diff.ts";
 import type { LateFixScope } from "./late-fix-paths.ts";
 import type { ProofView } from "./proof-view.ts";
 import { VERIFICATION_DIR } from "./verification-layout.ts";
-import { collapsible } from "./walkthrough-parts.ts";
+import { collapsible, hidden } from "./walkthrough-parts.ts";
 import { WALKTHROUGH_CSS } from "./walkthrough-style.ts";
 
 export const FILE_DIFF_BYTES = 65_536;
@@ -700,10 +700,10 @@ const proofLines = (
 
 // SECTION: code
 
-const diffBlock = (rows: readonly RowPart[][], attributes = {}) =>
+const diffBlock = (rows: readonly RowPart[][]) =>
   el(
     "pre",
-    { ...attributes, class: "diff" },
+    { class: "diff" },
     el(
       "code",
       {},
@@ -799,7 +799,6 @@ interface FileContent {
 const fileContent = (
   view: WalkthroughView,
   file: DeliveredFile,
-  anchor: string,
   spent: { bytes: number }
 ): FileContent => {
   if (file.kind === "binary") {
@@ -828,7 +827,7 @@ const fileContent = (
       markedRows(hunk.body.split("\n"))
     );
 
-    return { note: "", body: [diffBlock(marked, { id: anchor })] };
+    return { note: "", body: [diffBlock(marked)] };
   }
 
   const { base, commit } = view.diffRange;
@@ -841,20 +840,93 @@ const fileContent = (
   };
 };
 
+/** A period inside a file name or a version has no space after it, so it ends nothing; nor does one after an initial or a common abbreviation. */
+const SENTENCE_END =
+  /(?<!\b(?:[Ee]\.g|[Ii]\.e|vs|cf|[Ff]igs?|[Aa]pprox|[Ii]ncl|[A-Z]))(?<=\S)[.!?]["'`)\]]*(?=\s|$)/u;
+
+const firstSentence = (text: string) => {
+  const trimmed = text.trim();
+  const end = SENTENCE_END.exec(trimmed);
+
+  return end ? trimmed.slice(0, end.index + end[0].length) : trimmed;
+};
+
+/** The one sentence that stands for a finding. */
+const headlineOf = ({ ruling, rationale, summary }: Finding) =>
+  firstSentence(
+    rationale.trim() !== "" && (ruling === "accepted" || ruling === "deferred")
+      ? rationale
+      : summary
+  );
+
+/** Why each changed file is worth special attention; a file without a reason is absent. */
+const flagReasons = (view: WalkthroughView, cited: readonly string[]) => {
+  const problems = view.findings.flatMap((finding) => {
+    const { integration, ruling, severity, locus = "" } = finding;
+    const code = parseCodeLocus(locus);
+
+    return integration &&
+      (ruling === "accepted" || ruling === "deferred") &&
+      (severity === "MUST" || severity === "SHOULD") &&
+      code
+      ? [
+          {
+            path: toPosixPath(code.file),
+            text: `Review found a problem here: ${headlineOf(finding)}`,
+          },
+        ]
+      : [];
+  });
+
+  // A page without task groups already lists the cited files first.
+  const keyFiles = new Set(view.taskGroups.length > 0 ? cited : []);
+
+  return new Map(
+    view.files.flatMap(({ path }) => {
+      const reasons = new Set([
+        ...(keyFiles.has(path) ? ["Key file of this change"] : []),
+        ...problems
+          .filter((found) => found.path === path)
+          .map((found) => found.text),
+      ]);
+
+      return reasons.size > 0 ? [[path, [...reasons]] as const] : [];
+    })
+  );
+};
+
+const flag = () =>
+  el(
+    "svg",
+    { class: "flag", viewBox: "0 0 12 12", "aria-hidden": "true" },
+    el("polygon", {
+      points: "2,1 11,1 8.5,4 11,7 3.5,7 3.5,11 2,11",
+      fill: "currentColor",
+    })
+  );
+
 const fileEntry = (
   view: WalkthroughView,
   file: DeliveredFile,
   anchor: string,
-  spent: { bytes: number }
+  spent: { bytes: number },
+  reasons: readonly string[]
 ) => {
   const action = file.action === "changed" ? "" : ` (${file.action})`;
 
   const head = [
-    el("span", { class: "path" }, `${file.path}${action}`),
+    el(
+      "span",
+      { class: "path" },
+      ...(reasons.length > 0
+        ? [flag(), hidden("Worth special attention"), " "]
+        : []),
+      `${file.path}${action}`
+    ),
     ...lineCounts(file),
   ];
 
-  const { note, body } = fileContent(view, file, anchor, spent);
+  const { note, body } = fileContent(view, file, spent);
 
   const mark = view.shared.includes(file.path)
     ? [
@@ -864,24 +936,32 @@ const fileEntry = (
       ]
     : [];
 
+  const why = reasons.map((reason) => p(reason));
+
   if (body === undefined) {
     return el(
       "div",
       { class: "file", id: anchor },
       el("div", { class: "flat" }, ...head),
+      ...why,
       p(note),
       ...mark
     );
   }
 
-  // NOTE: the anchor sits inside the fold, so that following a link to it opens the fold.
+  // NOTE: the anchor sits inside the fold, so that following a link to it opens the fold, and above the reasons, so that they stay in view.
   return el(
     "details",
     { class: "file" },
     el("summary", {}, ...head),
-    ...mark,
-    ...(note ? [el("p", { id: anchor }, note)] : []),
-    ...body
+    el(
+      "div",
+      { id: anchor },
+      ...why,
+      ...mark,
+      ...(note ? [p(note)] : []),
+      ...body
+    )
   );
 };
 
@@ -903,6 +983,7 @@ const changedFiles = (view: WalkthroughView) => {
     view.story?.ideas.flatMap((idea) => idea.code.map((item) => item.path)) ??
     [];
 
+  const flagged = flagReasons(view, cited);
   const anchors = new Map<string, string>();
   const spent = { bytes: 0 };
 
@@ -910,7 +991,7 @@ const changedFiles = (view: WalkthroughView) => {
     const anchor = `f-${anchors.size}`;
     anchors.set(file.path, anchor);
 
-    return fileEntry(view, file, anchor, spent);
+    return fileEntry(view, file, anchor, spent, flagged.get(file.path) ?? []);
   };
 
   const taskGroup = ({
@@ -918,6 +999,7 @@ const changedFiles = (view: WalkthroughView) => {
     files: names,
   }: WalkthroughView["taskGroups"][number]) => {
     const files = view.files.filter((file) => names.includes(file.path));
+    const marked = files.filter((file) => flagged.has(file.path)).length;
 
     return files.length > 0
       ? [
@@ -926,6 +1008,16 @@ const changedFiles = (view: WalkthroughView) => {
             [
               ...groupHeading(title, files),
               " ",
+              ...(marked > 0
+                ? [
+                    flag(),
+                    ` ${marked}`,
+                    hidden(
+                      ` ${marked === 1 ? "file" : "files"} worth special attention`
+                    ),
+                    " ",
+                  ]
+                : []),
               ...lineCounts({
                 added: lineTotal(files, "added"),
                 removed: lineTotal(files, "removed"),
@@ -1548,17 +1640,6 @@ const RULING_WORDS: Readonly<Record<FindingRuling, string>> = {
   deferred: "Deferred",
 };
 
-/** A period inside a file name or a version has no space after it, so it ends nothing; nor does one after an initial or a common abbreviation. */
-const SENTENCE_END =
-  /(?<!\b(?:[Ee]\.g|[Ii]\.e|vs|cf|[Ff]igs?|[Aa]pprox|[Ii]ncl|[A-Z]))(?<=\S)[.!?]["'`)\]]*(?=\s|$)/u;
-
-const firstSentence = (text: string) => {
-  const trimmed = text.trim();
-  const end = SENTENCE_END.exec(trimmed);
-
-  return end ? trimmed.slice(0, end.index + end[0].length) : trimmed;
-};
-
 const SECTION_ID =
   /^(?:(?:Task|Increment|Decision)\s+)?(?:T|I|AD-)\d+\b[\s:.)\u2013\u2014-]*/iu;
 
@@ -1607,11 +1688,6 @@ const findingEntry = (finding: Finding) => {
     kind = isKind(category) ? KIND_NAMES[category] : OTHER_KIND;
   }
 
-  const headline =
-    answered && (ruling === "accepted" || ruling === "deferred")
-      ? rationale
-      : summary;
-
   const where = whereText(finding.locus);
 
   const said = [
@@ -1647,7 +1723,7 @@ const findingEntry = (finding: Finding) => {
           .join(" \u00B7 ")
       )
     ),
-    p(firstSentence(headline)),
+    p(headlineOf(finding)),
     collapsible(
       { class: "detail" },
       ["Full report and answer"],

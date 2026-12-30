@@ -20,6 +20,7 @@ import {
   costText,
   figure,
   gapMark,
+  hidden,
   legendKey,
   measuredSection,
   segment,
@@ -48,8 +49,6 @@ const severityParts = (issues: readonly Issue[]) =>
 type Part = ReturnType<typeof severityParts>[number];
 
 // SECTION: rows
-
-const hidden = (text: string) => el("span", { class: "vh" }, text);
 
 /** One bar per row, each as wide as its share of the longest one. */
 const chart = (

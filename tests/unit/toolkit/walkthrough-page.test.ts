@@ -280,6 +280,126 @@ test("only a file that other commits also changed carries the mark", () => {
   assertOrder(text, ["src/a.ts", "src/b.ts", mark]);
 });
 
+const FLAG = "Worth special attention";
+const PROBLEM = "Review found a problem here: ";
+
+const accepted = (overrides: Partial<Finding> = {}) => ({
+  integration: true,
+  summary: "The retry never stops.",
+  severity: "SHOULD",
+  ruling: "accepted" as const,
+  rationale: "",
+  locus: "src/b.ts:L3",
+  ...overrides,
+});
+
+const twoFiles = [textFile("src/a.ts"), textFile("src/b.ts")];
+
+/** The paths of the rows that carry the flag. */
+const flaggedRows = (overrides: Overrides) =>
+  elementsOf(walkthroughPage(view({ files: twoFiles, ...overrides })))
+    .filter((node) => node.attributes["class"] === "path")
+    .map((node) => visibleText(node))
+    .filter((text) => text.startsWith(FLAG))
+    .map((text) => text.slice(FLAG.length).trim());
+
+test("an accepted or deferred, serious or moderate integration finding at a line flags its file", () => {
+  for (const finding of [
+    accepted(),
+    accepted({ severity: "MUST", ruling: "deferred" }),
+    accepted({ locus: "src\\b.ts:L3" }),
+  ]) {
+    assert.deepEqual(flaggedRows({ findings: [finding] }), ["src/b.ts"]);
+  }
+
+  for (const finding of [
+    accepted({ severity: "CONSIDER" }),
+    accepted({ severity: "CONSIDER", downgradedFrom: "SHOULD" }),
+    accepted({ ruling: "rejected" }),
+    accepted({ ruling: "duplicate" }),
+    accepted({ ruling: null }),
+    accepted({ integration: false }),
+    accepted({ locus: "src/b.ts" }),
+    accepted({ locus: "\u00A7 src/b.ts" }),
+    accepted({ locus: "src/other.ts:L3" }),
+  ]) {
+    assert.deepEqual(
+      flaggedRows({ findings: [finding] }),
+      [],
+      JSON.stringify(finding)
+    );
+  }
+});
+
+test("a story citation flags its file only when several plan tasks group the page", () => {
+  assert.deepEqual(flaggedRows({}), []);
+  assert.deepEqual(
+    flaggedRows({
+      taskGroups: [
+        { title: "Add totals", files: ["src/a.ts"] },
+        { title: "Show totals", files: ["src/b.ts"] },
+      ],
+    }),
+    ["src/a.ts"]
+  );
+});
+
+test("each reason stands before the diff or under a row without one, and no line explains the flag", () => {
+  assert.ok(!html({ files: twoFiles }).includes("<svg"));
+
+  const page = html({
+    files: twoFiles,
+    taskGroups: [{ title: "Add totals", files: ["src/a.ts", "src/b.ts"] }],
+    findings: [
+      accepted({ locus: "src/a.ts:L1", rationale: "Runs pile up. Fixed." }),
+    ],
+  });
+
+  assertOrder(page, [
+    "Add totals",
+    "<svg",
+    "file worth special attention",
+    "<svg",
+    "src/a.ts</span>",
+    'id="f-0"',
+    "Key file of this change",
+    `${PROBLEM}Runs pile up.</p>`,
+    'class="diff"',
+  ]);
+  assert.match(page, /in reading order<\/summary><div class="nest"><details/u);
+  assert.ok(!page.includes("<script"));
+
+  const flat = html({
+    files: [
+      {
+        path: "src/b.ts",
+        action: "added",
+        kind: "binary",
+        added: 0,
+        removed: 0,
+        hunks: [],
+      },
+    ],
+    findings: [accepted()],
+  });
+
+  assertOrder(flat, ['class="flat"', "src/b.ts", `${PROBLEM}The retry`]);
+});
+
+test("a closed task group gives the number of its flagged files", () => {
+  const overrides = {
+    files: twoFiles,
+    taskGroups: [{ title: "Add totals", files: ["src/a.ts", "src/b.ts"] }],
+  };
+
+  assertOrder(seen({ ...overrides, findings: [accepted()] }), [
+    "[+] Add totals 2 files  2 files worth special attention +2 −2",
+  ]);
+  assertOrder(seen({ ...overrides, story: null }), [
+    "[+] Add totals 2 files +2 −2",
+  ]);
+});
+
 const openCases: [string, Overrides, string][] = [
   [
     "an open decision",
@@ -1369,7 +1489,7 @@ test("several plan tasks group the files in closed folds with their counts, and 
   const text = seen(overrides);
 
   assertOrder(text, [
-    "[+] Add totals 2 files +2 −2",
+    "[+] Add totals 2 files  1 file worth special attention +2 −2",
     "[+] Other changes 1 file +1 −1",
   ]);
   assert.ok(!text.includes("Nothing delivered"), text);

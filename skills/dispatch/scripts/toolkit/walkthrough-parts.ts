@@ -45,6 +45,9 @@ export const bar = (css: string, segments: readonly HtmlNode[]) =>
 export const legendKey = (css: string, label: string) =>
   el("span", {}, el("i", { class: css }), label);
 
+/** Text for screen readers only. */
+export const hidden = (text: string) => el("span", { class: "vh" }, text);
+
 export const figure = (
   label: string,
   value: string,
