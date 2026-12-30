@@ -576,6 +576,35 @@ const refProof = (view: WalkthroughView, ref: string): RefProof => {
 
 // SECTION: screenshots
 
+/** An image in a popover: the style keeps it in the page while closed and lays it over the window while open, so no script and no second copy. */
+const enlargeable = (image: HtmlElement, caption: string, number: number) => {
+  const id = `shot-${number}`;
+
+  return el(
+    "div",
+    { class: "shot" },
+    el(
+      "div",
+      { class: "viewer", id, popover: true },
+      image,
+      el("button", {
+        type: "button",
+        class: "close",
+        popovertarget: id,
+        popovertargetaction: "hide",
+        "aria-label": "Close",
+        autofocus: true,
+      })
+    ),
+    el("button", {
+      type: "button",
+      class: "enlarge",
+      popovertarget: id,
+      "aria-label": `Enlarge screenshot ${number}: ${caption}`,
+    })
+  );
+};
+
 /** The figures of each claim's images, handed out once; the claims that an idea cites spend the page's image budget first. */
 const claimFigures = (view: WalkthroughView) => {
   const rows = view.proof?.rows ?? [];
@@ -588,6 +617,14 @@ const claimFigures = (view: WalkthroughView) => {
   const figures = new Map<string, HtmlElement[]>();
   const placed = new Set<string>();
   let spent = 0;
+  let shots = 0;
+
+  // Numbered as the figures are built, so that two images with one caption get different names.
+  const numbered = (image: HtmlElement, caption: string) => {
+    shots += 1;
+
+    return enlargeable(image, caption, shots);
+  };
 
   for (const row of [
     ...cited.flatMap((ref) => rows.filter(({ id }) => id === ref)),
@@ -633,7 +670,12 @@ const claimFigures = (view: WalkthroughView) => {
     figures.set(row.id, [
       ...(figures.get(row.id) ?? []),
       ...[...captioned].map(([caption, images]) =>
-        el("figure", {}, ...images, el("figcaption", {}, caption))
+        el(
+          "figure",
+          {},
+          ...images.map((image) => numbered(image, caption)),
+          el("figcaption", {}, caption)
+        )
       ),
       ...leftOut,
     ]);

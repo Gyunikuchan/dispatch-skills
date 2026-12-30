@@ -1232,6 +1232,47 @@ test("screenshots of a claim share one caption per text, each as its image's alt
   ]);
 });
 
+test("each screenshot stands once in a closed popover that named buttons open and close", () => {
+  const evidence = ["shots/a.png", "shots/b.png"];
+  const rows = [claim("A1", "observed", { evidence })];
+
+  const screenshots = new Map(
+    evidence.map((entry, at) => [entry, new Uint8Array([at])])
+  );
+
+  const overrides = { proof: proof({ rows }), screenshots };
+  const page = html(overrides);
+
+  const shots = [
+    ...page.matchAll(
+      /<div class="viewer" id="(?<id>[^"]+)" popover><img alt="(?<alt>[^"]*)" src="(?<src>[^"]*)"><button type="button" class="close" popovertarget="(?<close>[^"]+)" popovertargetaction="hide" aria-label="Close" autofocus><\/button><\/div><button type="button" class="enlarge" popovertarget="(?<open>[^"]+)" aria-label="(?<name>[^"]*)">/gu
+    ),
+  ].map(({ groups }) => ({ ...groups }));
+
+  assert.deepEqual(
+    shots,
+    ["AA==", "AQ=="].map((data, at) => ({
+      id: `shot-${at + 1}`,
+      alt: "claim A1",
+      src: `data:image/png;base64,${data}`,
+      close: `shot-${at + 1}`,
+      open: `shot-${at + 1}`,
+      name: `Enlarge screenshot ${at + 1}: claim A1`,
+    }))
+  );
+  assert.equal(page.split("<img").length - 1, shots.length);
+  assert.ok(!page.includes("<script"));
+  assert.ok(
+    page.includes(
+      `content="default-src 'none'; style-src 'unsafe-inline'; img-src data:"`
+    )
+  );
+  assert.doesNotMatch(
+    visibleText(coldReadPage(view(overrides))),
+    /enlarge|close|zoom/iu
+  );
+});
+
 test("the theme switch offers three named choices and starts on Auto", () => {
   const page = html();
 
@@ -1315,7 +1356,9 @@ test("every palette colour has a light and a dark value, and other rules take th
     "#0003",
     "color-mix",
     "in",
+    "inherit",
     "inset",
+    "none",
     "repeating-linear-gradient",
     "solid",
     "srgb",

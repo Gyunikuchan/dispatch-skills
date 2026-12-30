@@ -1826,7 +1826,7 @@ test("report render shows a claim's recorded image beside the claim in the idea 
 
     assert.match(
       defined(page),
-      /We did<\/b> ran the flow<\/p><p><b>We saw<\/b> it worked<\/p><figure><img alt="claim an internal reference" src="data:image\/png;base64,cG5n">/u
+      /We did<\/b> ran the flow<\/p><p><b>We saw<\/b> it worked<\/p><figure><div class="shot"><div class="viewer" id="shot-1" popover><img alt="claim an internal reference" src="data:image\/png;base64,cG5n">/u
     );
   });
 });
