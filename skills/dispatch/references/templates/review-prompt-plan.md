@@ -21,7 +21,7 @@ Review this unimplemented plan rigorously and in proportion: verify that it is n
 ## against
 
 - Governing targets: every spec REQ and DEC for a standalone plan, or inherited acceptance criteria and applicable REQs for an increment plan (using the approved design's increment mapping for remaining coverage), plus the plan summary, success criteria and task graph.
-- A user quote stating intent outranks the spec's paraphrase; prioritize `intent` and `spec` (locus `§ Spec: <heading>`) over other tags.
+- Prioritize `intent` and `spec` (locus `§ Spec: <heading>`) over other tags.
 
 ## inspection
 

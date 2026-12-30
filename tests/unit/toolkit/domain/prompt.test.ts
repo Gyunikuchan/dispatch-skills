@@ -658,6 +658,11 @@ test("each review kind prompt fills the spec hash and states the reviewer bar on
       prompt.includes("Read the whole spec at Spec Path first"),
       `${kind}: full-spec read preserved`
     );
+    assert.equal(
+      occurrences(prompt, "a user quote outranks its paraphrase"),
+      1,
+      `${kind}: quote ranking`
+    );
     assert.match(
       prompt,
       /Apply Proportionality: host-rule and reachable intent or correctness defects qualify, preference never\./u,

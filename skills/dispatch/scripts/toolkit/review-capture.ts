@@ -8,7 +8,6 @@ import { artifactHash } from "./artifacts.ts";
 import { governedText } from "./domain/document-lint.ts";
 import { literalSpec } from "./domain/pathspec.ts";
 import { taskMarkdown } from "./domain/plan-views.ts";
-import { specIntent } from "./domain/spec.ts";
 import type { ReviewKind } from "./domain/types.ts";
 import {
   commitOf,
@@ -72,7 +71,6 @@ export const isGitTarget = (target: CodeTarget | undefined) =>
 
 interface CaptureBase {
   spec: ReviewSnapshot["spec"];
-  taskSummary: string;
   cwd: string;
 }
 
@@ -88,6 +86,7 @@ interface CodeCapture extends CaptureBase {
   kind: "code";
   target: { base: string; head: string };
   changed: string[];
+  taskSummary: string;
   /** The bound artifacts; absent for a Git target. */
   artifacts?: Hashes;
 }
@@ -259,10 +258,6 @@ export const captureReviewTarget = async (
     manifest.repositoryRoot
   );
 
-  const intent =
-    // oxlint-disable-next-line typescript/prefer-nullish-coalescing, typescript/strict-boolean-expressions -- an empty Intent section falls back to the default review text.
-    specIntent(specText) || "Review the selected changes.";
-
   if (kind !== "code") {
     const source = fs.readFileSync(artifact, "utf-8");
 
@@ -273,7 +268,6 @@ export const captureReviewTarget = async (
       specSource: specText,
       target: artifactHash(kind, source),
       source,
-      taskSummary: intent,
       cwd: manifest.repositoryRoot,
     };
   }
@@ -380,7 +374,7 @@ export const captureReviewTarget = async (
       }),
     spec,
     target: { base, head },
-    taskSummary: `${intent}\n\n${summary}`,
+    taskSummary: summary,
     cwd,
     changed,
   };

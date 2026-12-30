@@ -23,7 +23,14 @@ Text summary: Today's behaviour changes to the intended outcome.
 
 ## Intent & Problem
 
-_The problem, who has it, the intended outcome and, after a critique, the strongest case against the work and why it does not win._
+_A short plain paraphrase of the problem, who has it and the intended outcome; after a critique, the strongest case against the work and why it does not win._
+
+<details>
+<summary>User's words</summary>
+
+- "<ask, reason and limits>"
+
+</details>
 
 ## Background
 
@@ -63,7 +70,7 @@ _Optional when empty; required once a DEC exists._
 - Options:
   - <option: trade-off, limitation, risk>
   - <rejected option: trade-off, limitation, risk> (rejected: <why>)
-- User quote: <verbatim quote when the user made the decision>
+- User quote: <optional quote>
 
 </details>
 
@@ -97,6 +104,4 @@ _Optional when empty._
 - IDs: headings under Requirements are `### REQ-<n> — <title>`; under Decisions, `### DEC-<n> — <title>`. Each number appears once and keeps its meaning: when you remove one, leave the gap, because renumbering breaks every reference. Plan, criterion, increment, and finding IDs (`T<n>`, `SC<n>`, `I<nn>`, `R<n>`, `R<n>-F<nnn>`) are forbidden as headings there; prose may cite them.
 - Summarizing drops no decision or constraint.
 - Folds: Discussion Record folds only dated, intent-settling exchanges that produced no DEC. Omitting the `Spec constraints` fold is an `unfolded-section` warning.
-- Decisions: Choice and Rationale stay visible above the fold. Record each rejected option's reason inline as `(rejected: <why>)`. Keep a verbatim user quote in the DEC beside a `(user)` choice.
-- Assumptions and open questions go where [spec authoring](../spec-authoring.md#resolve-and-author) puts them; assumptions carry the `(assumption)` tag.
 - Acceptance bullets may use EARS form (`WHEN <trigger>, the system SHALL <response>`) where it improves verifiability. EARS is optional and unlinted.

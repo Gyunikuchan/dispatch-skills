@@ -153,7 +153,7 @@ const fanOutRound = async (
         target: round.target,
         cwd: current.cwd,
         scope: round.scope,
-        taskSummary: current.taskSummary,
+        ...(current.kind === "code" && { taskSummary: current.taskSummary }),
         ...(planPath !== undefined && { planPath }),
         requests: slotRequests(round.requests, slot.slot),
         settled: decisions,
@@ -167,7 +167,7 @@ const fanOutRound = async (
       spec: round.spec,
       artifact: reviewerArtifact,
       scope: round.scope,
-      taskSummary: current.taskSummary,
+      ...(current.kind === "code" && { taskSummary: current.taskSummary }),
       ...(round.contextMapPath !== undefined && {
         contextMapPath: round.contextMapPath,
       }),

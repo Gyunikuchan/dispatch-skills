@@ -158,6 +158,13 @@ test("confirmation-only: a revision-range rejection renders the base..head revis
   assert.ok(prompt.includes(`- Target Revision: ${base}..${head}`), prompt);
   assert.match(prompt, /- Plan: .*work\.plan\.md/u);
   assert.match(prompt, /- Task: /u);
+  assert.ok(!prompt.includes("Keep captured work recoverable."), prompt);
+  assert.ok(prompt.includes("Read the whole spec at Spec Path first"), prompt);
+  assert.equal(
+    prompt.split("a user quote outranks its paraphrase").length - 1,
+    1,
+    prompt
+  );
 });
 
 for (const severity of ["MUST", "SHOULD"] as const) {

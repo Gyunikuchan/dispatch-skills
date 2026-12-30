@@ -345,7 +345,7 @@ const integratedTask = async (files: string) => {
   return f;
 };
 
-test("a task review prompt carries the spec intent and the raw task section, and keeps findings on every changed file", async () => {
+test("a task review prompt carries the raw task section alone, and keeps findings on every changed file", async () => {
   const f = await integratedTask("src/first.ts\0src/second.ts\0");
 
   scriptDelegate(f, (platform) =>
@@ -366,7 +366,7 @@ test("a task review prompt carries the spec intent and the raw task section, and
 
   assert.equal(
     summary,
-    "Keep captured work recoverable.\n\n### T1 — First\n#### [NEW] src/first.ts\n- Purpose: implements behavior.\n\n- [SC1] First works (REQ-1 · check)"
+    "### T1 — First\n#### [NEW] src/first.ts\n- Purpose: implements behavior.\n\n- [SC1] First works (REQ-1 · check)"
   );
 
   const { findings } = readJson(

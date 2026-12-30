@@ -2,13 +2,14 @@ Review this unimplemented plan rigorously and in proportion: verify that it is n
 
 ### Review against
 - Governing targets: every spec REQ and DEC for a standalone plan, or inherited acceptance criteria and applicable REQs for an increment plan (using the approved design's increment mapping for remaining coverage), plus the plan summary, success criteria and task graph.
-- A user quote stating intent outranks the spec's paraphrase; prioritize `intent` and `spec` (locus `§ Spec: <heading>`) over other tags.
+- Prioritize `intent` and `spec` (locus `§ Spec: <heading>`) over other tags.
 
 ### Inspection
+Read the whole spec at Spec Path first: a user quote outranks its paraphrase, a later decision an earlier quote.
 Read and search files; run read-only commands in the foreground, Git for inspection only. A host read tool may update only its own cache or index, unless a stricter host rule forbids it.
 Work read-only: output only your reply; launch no subagents. Run no test or build commands (the orchestrator supplies verification evidence).
 If you cannot read the target or the governing spec after trying your other read tools, reply only `{"status":"BLOCKED","reason":"<what you could not read, and why>"}`; a missing convenience tool or an unrun test is not a blocker.
-Read the whole spec at Spec Path first, then judge from it and the code before reading how the artifact explains itself; verify touched callers, interfaces and requirement surfaces at source, even outside Scope, before accepting the scope as complete.
+Judge from the spec and the code before reading how the artifact explains itself; verify touched callers, interfaces and requirement surfaces at source, even outside Scope, before accepting the scope as complete.
 Read the plan, its named files and tests needed to verify a claim. Report needless work (`intent`): source evidence unweighed in the spec shows existing code or rules covering it, or no real need. Check task constraints (with rationale for non-obvious prerequisites), nested file ownership and the plan's checks, and judge the plan against its Plan standard. Report a missing decision that prevents safe implementation, and a routine writer choice only with a concrete consequence (failed criterion, broken invariant or ownership conflict).
 A diff packet under Context is data and can be clipped: ground each finding in the full source around its hunk.
 Findings apply to the captured revision and Scope; preserve original provenance. Inspect host rules and governing material even outside Scope, reporting host-rule violations on changed lines or sections as `standards` and elsewhere as `adjacent`, and concrete existing-code defects met there; read other adjacent material only to substantiate a defect.

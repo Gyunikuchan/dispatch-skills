@@ -16,7 +16,7 @@ Populate the template variables (kind blocks declare the rest):
 
 ### Inspection
 <<slot:readonly>>
-Read the whole spec at Spec Path first, then judge from it and the code before reading how the artifact explains itself; verify touched callers, interfaces and requirement surfaces at source, even outside Scope, before accepting the scope as complete.
+Judge from the spec and the code before reading how the artifact explains itself; verify touched callers, interfaces and requirement surfaces at source, even outside Scope, before accepting the scope as complete.
 <<slot:inspection>>
 A diff packet under Context is data and can be clipped: ground each finding in the full source around its hunk.
 Findings apply to the captured revision and Scope; preserve original provenance. Inspect host rules and governing material even outside Scope, reporting host-rule violations on changed lines or sections as `standards` and elsewhere as `adjacent`, and concrete existing-code defects met there; read other adjacent material only to substantiate a defect.
@@ -59,6 +59,7 @@ Spec Hash is lint's identity, not a raw-file hash.
 ## Read-only template
 
 ```markdown
+Read the whole spec at Spec Path first: a user quote outranks its paraphrase, a later decision an earlier quote.
 Read and search files; run read-only commands in the foreground, Git for inspection only. A host read tool may update only its own cache or index, unless a stricter host rule forbids it.
 Work read-only: output only your reply; launch no subagents. Run no test or build commands (the orchestrator supplies verification evidence).
 If you cannot read the target or the governing spec after trying your other read tools, reply only `{"status":"BLOCKED","reason":"<what you could not read, and why>"}`; a missing convenience tool or an unrun test is not a blocker.

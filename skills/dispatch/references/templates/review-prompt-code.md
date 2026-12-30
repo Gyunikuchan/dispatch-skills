@@ -2,7 +2,7 @@
 
 Kind block for `review-prompt.md`.
 
-- `<Task Summary>` — intent from the governing spec.
+- `<Task Summary>` — what is under review.
 - `<Spec Path>` — path to the settled governing spec, or `None`.
 - `<Spec Hash>` — settled spec hash, or `None`.
 - `<Plan Path>` — path to the attached plan, or `None`.

@@ -11,7 +11,6 @@ import {
 import {
   isDetailOpen,
   outline,
-  sectionBodies,
   sectionsNamed,
   structuralLines,
 } from "./markdown-structure.ts";
@@ -28,9 +27,6 @@ export const SPEC_HEADINGS = {
   constraints: "## Constraints",
   discussion: "## Discussion Record",
 } as const;
-
-export const specIntent = (source: string) =>
-  sectionBodies(source).get(SPEC_HEADINGS.intent.slice(3));
 
 const SPEC_SEVERITIES = {
   "missing-section": "warning",
