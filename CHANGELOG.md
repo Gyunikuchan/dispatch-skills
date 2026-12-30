@@ -4,6 +4,23 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.9.7] - 2026-12-31
+
+Finish any open session on the version that started it.
+
+- Changes after delivery are quicker: your agent makes each one directly in your checkout as its own commit with its affected tests. When you are done, say "finalise the walkthrough", and one follow-up checks, reviews and proves them all and updates the page. You can still ask for proof at once ([change something after delivery](skills/dispatch/references/readme/implement.md#change-something-after-delivery)).
+- The walkthrough page puts the evidence first: a box at the top gives the blockers, what was checked, the code review result and the risk, and each proof leads with its result ([the walkthrough page](skills/dispatch/references/readme/implement.md#the-walkthrough-page)).
+- The page is easier to review: diffs mark the changed words, flags show the files that deserve attention, findings are grouped by review round with the chosen fix and the fix made, diagrams show what is new or removed, screenshots open over the whole window, and an icon switches between light and dark.
+- Cost and time are more accurate: a change after delivery counts from your request, idle time after a delivery is left out, another conversation's earlier work is not charged to the run, and Copilot costs use its own billing data when that is complete.
+- A must-fix finding accepted in a plan or design review now always gets another review round, unless you skip it. Smaller accepted fixes get one light review instead of waiting for a round.
+- The spec quotes your own words once, and reviewers put them above the agent's paraphrase.
+- Writers can add or change tests that the plan did not list, so landing no longer refuses them.
+- **Breaking:** Plans list unusual cases to try under `## Runtime Scenarios`, and the verifier must prove each one or state why it could not. This replaces `## Verification Plan` and `### Manual Verification`; `### Design Traceability` replaces `### Technical-Design Traceability`.
+- **Breaking:** A walkthrough story uses `diagram` instead of `flow`, which is refused by name.
+- **Breaking:** `check run` exits with code 4 when it proves no pass, instead of 0, so a chained command stops.
+- `lint run <map> --fix` completes a short file reference in a context map when only one committed file matches.
+- Fixes: approval messages no longer show raw HTML tags in chat, native and CLI reviewers start together, a continuing verifier no longer raises old concerns again, and diagnostics no longer count accepted fallbacks or planned stops as waste.
+
 ## [0.9.6] - 2026-12-29
 
 Finish any open session on the version that started it. A session that already holds a review round now reads `review-corrupt`.
