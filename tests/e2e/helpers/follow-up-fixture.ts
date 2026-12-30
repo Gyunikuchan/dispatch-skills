@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 
-import { currentBase } from "../../../skills/dispatch/scripts/toolkit/integration-state.ts";
+import { reviewBase } from "../../../skills/dispatch/scripts/toolkit/integration-state.ts";
 import { appendRecords } from "../../../skills/dispatch/scripts/toolkit/ledger-append.ts";
 import {
   currentHashes,
@@ -23,6 +23,7 @@ import { doneSlot, saveRound } from "../../helpers/review-round.ts";
 import { writeStory } from "../../helpers/story.ts";
 import { prepared, ref as sourceRef } from "./deliver-fixture.ts";
 import {
+  callerCommit,
   gitHook,
   head,
   integrationHead,
@@ -118,7 +119,7 @@ export const reviewRound = (r: ToolkitRepo, round: number) => {
       spec: { path: path.join(r.root, "work.spec.md"), hash: hashes.spec },
       artifacts: hashes,
       target: {
-        base: currentBase(fold),
+        base: reviewBase(fold),
         head: integrationHead(r),
       },
       roster: [{ slot, platform: "codex", native: false, reserve: false }],
@@ -175,6 +176,55 @@ export const finished = snapshot("follow-up-finished", async () => {
 
   return { r };
 });
+
+/** A direct commit after a delivery and the note that records it, with the number that the append returns. */
+export const steer = async (
+  r: ToolkitRepo,
+  files: Readonly<Record<string, string>>,
+  subject: string
+) => {
+  const commit = callerCommit(r, files, subject);
+  const value = await note(r, commit);
+
+  return { commit, pending: value.pendingSteering };
+};
+
+export const note = async (r: ToolkitRepo, commit: string) =>
+  narrow(
+    await succeeds(r, [
+      "ledger",
+      "append",
+      "--json",
+      JSON.stringify({
+        kind: "note",
+        by: "orchestrator",
+        key: `steering:${commit}`,
+        data: { text: "steered" },
+      }),
+    ]),
+    withFields({ pendingSteering: numeric })
+  );
+
+/** The proof decision for commits that no verification tested. */
+export const ruleUnaffected = async (
+  r: ToolkitRepo,
+  commits: readonly string[]
+) => {
+  await appendRecords(
+    r.session,
+    commits.map((commit) => ({
+      kind: "ruling",
+      by: "orchestrator",
+      key: `late-fix-ruling:${commit}`,
+      data: {
+        subject: `late-fix:${commit}`,
+        ruling: "unaffected",
+        rationale: "The proof still holds",
+      },
+    })),
+    r.deps
+  );
+};
 
 export const tweak = async (r: ToolkitRepo, content: string) => {
   writeFiles(r.integration, { "src/file.ts": content });

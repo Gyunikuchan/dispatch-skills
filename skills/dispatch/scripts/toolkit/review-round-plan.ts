@@ -7,10 +7,11 @@ import type { RosterSlot } from "../policy/roster.ts";
 import { rejectionRequest } from "./confirmations.ts";
 import { canonical } from "./contained-path.ts";
 import { governedText } from "./domain/document-lint.ts";
-import { isArtifactReviewKind } from "./domain/ids.ts";
+import { INTEGRATION_REVIEW, isArtifactReviewKind } from "./domain/ids.ts";
 import { changedHeadings } from "./domain/markdown-structure.ts";
 import { acceptedFindings, effectiveSeverity } from "./domain/severity.ts";
 import { diffPaths, inputDiff } from "./git.ts";
+import { openFollowUp } from "./integration-state.ts";
 import { assertLintClean } from "./lint.ts";
 import { present } from "./narrow.ts";
 import { binding } from "./records.ts";
@@ -138,6 +139,21 @@ const unchangedTarget = (
   return previous !== null && sameReviewCapture(previous, captured);
 };
 
+/** Whether no finished round has read the commits that the open follow-up included. */
+const readsIncludedFirst = ({ env: { cache, review }, earlier }: RoundView) => {
+  if (review !== INTEGRATION_REVIEW) {
+    return false;
+  }
+
+  const open = openFollowUp(cache.fold());
+
+  return (
+    open !== undefined &&
+    open.data.included.length > 0 &&
+    earlier.every(({ metadata }) => (metadata.startSeq ?? 0) < open.seq)
+  );
+};
+
 const staffing = (
   view: RoundView,
   round: Round | null,
@@ -147,7 +163,10 @@ const staffing = (
   const { n, rerun, coverageSlots } = view;
   const optional = optionalMark(view, round) !== undefined;
   const unchanged = unchangedTarget(view, captured);
-  const mode = n === 1 || rerun || optional || unchanged ? "full" : "rereview";
+  const fresh = readsIncludedFirst(view);
+
+  const mode =
+    n === 1 || fresh || rerun || optional || unchanged ? "full" : "rereview";
 
   // The whole-target full roster of an optional round also covers a rerun and every open slot.
   if (pins || optional) {
@@ -155,7 +174,7 @@ const staffing = (
   }
 
   const previous = latestReview(view.earlier);
-  const repeated = rerun ? rerunSlots(view) : [];
+  const repeated = rerun && !fresh ? rerunSlots(view) : [];
 
   if (repeated.length) {
     return { targets: repeated, mode };
@@ -168,7 +187,7 @@ const staffing = (
     (slot) => !slot.reserve && !skipped.includes(slot.slot)
   );
 
-  const narrowed = isDecisive(view) ? undefined : target;
+  const narrowed = fresh || isDecisive(view) ? undefined : target;
 
   if (open.length && n > 1) {
     return {

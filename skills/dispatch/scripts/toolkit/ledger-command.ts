@@ -1,6 +1,8 @@
 import fs from "node:fs";
 
 import { ToolError } from "../lib/tool-error.ts";
+import { STEERING_KEY } from "./domain/ids.ts";
+import { pendingSteeringCount } from "./follow-up.ts";
 import type { HandlerContext } from "./handler.ts";
 import { readJsonPayload } from "./input.ts";
 import { assertHandWritten, withPostFold } from "./ledger-append.ts";
@@ -88,7 +90,7 @@ export const ledgerAppend = async ({
     }
   };
 
-  const { results, refreshed, stored, postFold, ...appended } =
+  const { results, refreshed, stored, steered, postFold, ...appended } =
     await withPostFold(session, deps, async ({ appendBatch }) => {
       const { rows, ...batch } = await appendBatch(items, admit);
 
@@ -105,6 +107,9 @@ export const ledgerAppend = async ({
           .map((review) => refreshFindingsSection(session, manifest, review))
           .at(-1),
         stored: present(rows.at(-1), "an appended record"),
+        steered: rows.some(
+          ({ kind, key }) => kind === "note" && STEERING_KEY.has(key)
+        ),
       };
     });
 
@@ -115,6 +120,10 @@ export const ledgerAppend = async ({
     ? stored.data.outcome
     : undefined;
 
+  const pendingSteering = steered
+    ? await pendingSteeringCount(deps, manifest, postFold)
+    : null;
+
   const value = {
     seq: stored.seq,
     deduped,
@@ -123,6 +132,7 @@ export const ledgerAppend = async ({
     ...(warnings.length > 0 && { warnings }),
     ...(lintWarnings.length > 0 && { lintWarnings }),
     ...refreshed,
+    ...(pendingSteering !== null && { pendingSteering }),
   };
 
   const outcome = Array.isArray(input)

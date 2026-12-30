@@ -6,8 +6,11 @@ import {
   baseMoves,
   landedDelivery,
   openFollowUp,
+  openingBases,
   openingFixes,
   pendingMove,
+  reviewBase,
+  steeringCommits,
   unlandedWrite,
   workHistory,
 } from "../../../skills/dispatch/scripts/toolkit/integration-state.ts";
@@ -1317,5 +1320,47 @@ test("a reopening keeps the proof and a re-check that rulings closed before it",
   assert.equal(
     closed(ledger(...again, proofAt(2, M1, { covers: [NAMED] }))),
     true
+  );
+});
+
+test("the review starts before the included commits while their follow-up is open, and its base still applies afterwards", () => {
+  const rows: Row[] = [
+    ["integrate", { phase: "opened", base: A }],
+    [
+      "integrate",
+      {
+        phase: "reopened",
+        from: A,
+        to: B,
+        included: [{ commit: C, reason: "by hand" }],
+        reviewFrom: D,
+      },
+    ],
+  ];
+
+  assert.equal(reviewBase(ledger(...rows)), D);
+  assert.equal(
+    reviewBase(ledger(...rows, ["integrate", { phase: "synced", to: E }])),
+    D
+  );
+
+  const landed = ledger(...rows, [
+    "integrate",
+    { phase: "delivered", noop: true, from: B, source: B },
+  ]);
+
+  assert.equal(reviewBase(landed), B);
+  assert.ok(openingBases(landed).includes(D));
+});
+
+test("steering notes of dropped follow-ups still name their commits", () => {
+  const note: Row = ["note", { text: "steered" }, `steering:${A}`];
+  const other: Row = ["note", { text: "steered" }, `steering:${B}`];
+  const fold = ledger(note, ["note", { text: "unrelated" }, "note:1"]);
+  const [dropped] = ledger(other).records;
+
+  assert.deepEqual(
+    steeringCommits({ ...fold, dropped: [defined(dropped)] }),
+    new Set([A, B])
   );
 });

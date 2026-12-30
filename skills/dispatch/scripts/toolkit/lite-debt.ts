@@ -290,13 +290,10 @@ export const fixOf = ({
 
 export type Fix = ReturnType<typeof fixOf>;
 
-/** The fix commits of the open integration after `reviewedSeq` that are no sync repair, and every included commit, because no full round's diff holds one; oldest first. */
+/** The fix commits of the open integration after `reviewedSeq` that are no sync repair, included commits among them; oldest first. */
 export const codeFixes = (fold: Fold, reviewedSeq: number) =>
   openingFixes(fold)
-    .filter(
-      (fix) =>
-        (fix.included || fix.seq > reviewedSeq) && !isSyncRepair(fold, fix)
-    )
+    .filter((fix) => fix.seq > reviewedSeq && !isSyncRepair(fold, fix))
     .map((fix) => fixOf(fix));
 
 /** The code fixes that no lite review note covers. */

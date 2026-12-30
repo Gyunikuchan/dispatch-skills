@@ -21,9 +21,11 @@ import {
 import type { GitDeps } from "./git.ts";
 import type { SessionScope } from "./handler.ts";
 import {
-  currentBase,
   integratedTasks,
   integrationRecord,
+  openFollowUp,
+  reviewBase,
+  workHistory,
 } from "./integration-state.ts";
 import { currentHashes, foldLedger } from "./ledger.ts";
 import { refuse } from "./output.ts";
@@ -218,6 +220,23 @@ export const worktreeSnapshot = async (
   return { base, head };
 };
 
+const short = (commit: string) => commit.slice(0, 12);
+
+/** What a reviewer of the integration needs to tell the work's commits from the others in its range. */
+const includedSummary = (fold: Fold) => {
+  const included = openFollowUp(fold)?.data.included ?? [];
+
+  if (included.length === 0) {
+    return "";
+  }
+
+  const changes = included
+    .map(({ commit, reason }) => `${short(commit)} ${reason}`)
+    .join("; ");
+
+  return `\nChanges made after the delivery, part of this work: ${changes}.\nThe work's own commits are ${workHistory(fold).commits.map(short).join(", ")}; any other commit of the caller branch in this range is outside this work.`;
+};
+
 interface CaptureRequest {
   readonly kind: ReviewKind;
   readonly artifact: string;
@@ -277,9 +296,9 @@ export const captureReviewTarget = async (
     }
 
     cwd = path.resolve(session, integration.data.path);
-    base = currentBase(current);
+    base = reviewBase(current);
     head = await headCommit(deps, cwd);
-    summary = `Integrated tasks: ${tasks.join(", ")}`;
+    summary = `Integrated tasks: ${tasks.join(", ")}${includedSummary(current)}`;
   } else if (target === "task") {
     requireBoundPlan(current, "Review of a task needs a bound plan");
 

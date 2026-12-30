@@ -19,6 +19,7 @@ import {
   completionRecorded,
   integrationClosed,
   integrationRecord,
+  takesFollowUp,
 } from "./integration-state.ts";
 import type { land } from "./land.ts";
 import type { ledgerAppend } from "./ledger-command.ts";
@@ -300,6 +301,11 @@ const withApproval = (
   );
 };
 
+const changes = (count: number) => `${count} change${count === 1 ? "" : "s"}`;
+
+/** The offer words the trigger exactly, because the guide of the follow-up listens for it. */
+const FINALISE = '"finalise the walkthrough"';
+
 // SECTION: Hint rules
 
 const landable = (fold: Fold, plan: ReturnType<typeof loadPlan>) => {
@@ -457,6 +463,15 @@ const approvalHint = (view: HintView) => {
 };
 
 export const ledgerAppendHint: HintRule<typeof ledgerAppend> = (view) => {
+  const behind =
+    "pendingSteering" in view.value ? view.value.pendingSteering : 0;
+
+  if (behind > 0) {
+    return formatHint(
+      `Tell the user: the page is ${changes(behind)} behind, steering can go on, and ${FINALISE} updates it before it is shared`
+    );
+  }
+
   const hint =
     (view.value.deduped ? undefined : freshRecordHint(view)) ??
     approvalHint(view) ??
@@ -499,10 +514,16 @@ export const worktreeDeliverHint: HintRule<typeof deliver> = (view) => {
     : landHint(view);
 };
 
-export const worktreeReopenHint: HintRule<typeof reopen> = ({ value }) =>
-  formatHint(
-    `Change ${value.path} under <session> — worktree commit --reason "<reason>" --session <session>`
+export const worktreeReopenHint: HintRule<typeof reopen> = ({ value }) => {
+  const change = `Change ${value.path} under <session> — worktree commit --reason "<reason>" --session <session>`;
+
+  // A commit joins at the reopening only, so one that was left out needs a drop first.
+  return formatHint(
+    value.reused !== true && value.othersTotal > 0
+      ? `${change}; one of others can join before any change: worktree drop --reason "<reason>", then worktree reopen --include <commit>`
+      : change
   );
+};
 
 /** A drop returns the session to its delivered state, completed or not. */
 export const worktreeDropHint: HintRule<typeof drop> = ({ fold }) =>
@@ -520,13 +541,21 @@ export const reportCompleteHint: HintRule<typeof reportComplete> = (view) => {
     return landHint(view);
   }
 
-  const { value } = view;
+  const { value, fold, manifest } = view;
+  const behind = "pendingSteering" in value ? value.pendingSteering : 0;
 
-  return "squash" in value
-    ? formatHint(
-        `${CLEAN_UP}; then offer the user in one line of the final report to squash the ${value.squash.commits} commits (help worktree squash)`
-      )
-    : CLEAN_UP;
+  const state = behind > 0 ? `the page is ${changes(behind)} behind, ` : "";
+
+  const offered = takesFollowUp(fold, manifest)
+    ? `; end the final report with one line: ${state}steering can go on, ${FINALISE} updates the page before sharing`
+    : "";
+
+  const squash =
+    "squash" in value
+      ? `; offer to squash ${value.squash.commits} commits (help worktree squash)`
+      : "";
+
+  return formatHint(`${CLEAN_UP}${offered}${squash}`);
 };
 
 export const stepHint = (

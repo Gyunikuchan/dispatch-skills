@@ -82,23 +82,27 @@ Removing a task from the plan does not remove its code. For example, dropping a 
 
 ## Change something after delivery
 
-Ask your host agent in the same chat, or name the session from another one. It reopens the session, makes the change in its own worktree and lands it as a second local commit. The first commit stays as it is.
+Ask your host agent in the same chat, or name the session from another one. By default it makes the change directly in your checkout, runs the affected tests and commits that change alone, so you can try it at once. It records the commit in the session and tells you that the walkthrough page is behind. When you are done, say "finalise the walkthrough": one follow-up proves everything recorded and updates the page.
 
 ```text
 Make the export button say "Download CSV" instead.
-Commit 4f2a91c is part of this work too: include it and update the walkthrough.
+Also move it to the right of the toolbar.
+Finalise the walkthrough.
+Make the button blue, and prove it now.
+Commit 4f2a91c is part of this work too: include it and finalise the walkthrough with a full review.
 Drop the change you are working on; I no longer want it.
 Take back the last change that you delivered.
 Squash the commits of this work into one.
 ```
 
-- **Approval:** your request is the approval, for the commit too, while it stays within the approved scope. A request that changes a requirement or decision first updates the spec with your words. Work that needs its own design or several tasks is proposed as a new plan. Requests that you make before the change lands join it.
-- **Cost:** one full run of the plan's checks and one light review of the change, also for one line. A change to proved behaviour is proved again. A level that staffs no code review has no light review either.
+- **Approval:** your request is the approval, for the commit too. Your own uncommitted edits stay out of it, and nothing is pushed. Where a request changes a requirement, a settled decision or the scope, your words are saved, and finalising updates the spec, and any plan criterion or command that they make wrong. Work that needs its own design or several tasks is proposed as a new plan.
+- **Cost of finalising:** one run of the plan's checks, one review, one proof decision and one page update, however many changes there are. A change to proved behaviour is proved again.
+- **Review:** light (one light review) or full (one full code review round). Full applies when the changes together touch security, stored data, a public interface or concurrency, or change how parts work together. Your host agent says which and why, without waiting; you can override it either way, but an accepted serious defect is still fixed and reviewed again. A level that staffs no code review has no light review.
+- **Proof at once:** ask for it with a change, and Dispatch reopens the session first, makes the change in its own worktree and lands it as its own commit. Requests that you make before it lands join it.
 - **The page:** the same file is rewritten for the work as it now stands. A list, "Updated since the first version", says what each update changed and why, with its commit.
-- **Your own commits:** Dispatch includes a commit made outside it only when you name it, and reports the others that landed since. The commit must be on the delivery branch, newer than the first delivery, and no merge commit. Commit your uncommitted edits first. When you name commits and ask for nothing else, Dispatch checks and reviews them and updates the page, without a new commit.
-- **Drop:** until the change lands, you can drop it. The delivered work and its page are then as before, and a Git ref keeps the dropped commits. Once it landed, ask your host agent to take it back: that is a new change, with its own checks, commit and line on the page.
+- **Your own commits:** Dispatch includes a commit made outside it only when you name it, and reports the others that landed since; the ones it recorded need no name. A named commit must be on the delivery branch, newer than the first delivery, and no merge commit. Commit your uncommitted edits first.
+- **Drop:** until a follow-up lands, you can drop it. The delivered work and its page are then as before, and a Git ref keeps the dropped commits. Once it landed, ask your host agent to take the change back: that is a new change.
 - **Squash:** the final report offers it when it is safe: no remote branch that your local Git knows holds the commits, and they are the newest on your branch with no other commit between them. You get one commit with the same content, the page names it, and a Git ref keeps the old ones. Dispatch squashes only when you say so. A squash that you make yourself leaves the session unable to reopen.
-- **Without the session:** say that you want a direct edit. It is faster, but the page does not show it.
 - **Limits:** this works for a standalone plan, not for a design or its increments, and only for sessions of this Dispatch version. A session that you closed cannot reopen, and your checkout must be on the branch that got the delivery.
 
 ## Design delivery

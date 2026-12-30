@@ -33,6 +33,7 @@ import {
   LATE_FIX_SUBJECT,
   REPOSITORY_CHANGES_KEY,
   REPOSITORY_RERUN_KEY,
+  STEERING_KEY,
   REVIEW_SUBJECT,
   STEP_BACK_SUBJECT,
   SLOT_LABEL_SOURCE,
@@ -758,6 +759,7 @@ const reopenedFields = {
     nested({ commit: git, reason: text }),
     "an array of objects with commit, reason"
   ),
+  reviewFrom: optional(git),
 };
 
 const droppedFields = { reason: text, head: git, ref: text };
@@ -897,7 +899,12 @@ const LEDGER_KINDS = {
 
       checkLiteNotePlaceholder(record);
 
-      for (const grammar of [REPOSITORY_RERUN_KEY, REPOSITORY_CHANGES_KEY]) {
+      // A malformed steering key would leave its commit out without a sign.
+      for (const grammar of [
+        REPOSITORY_RERUN_KEY,
+        REPOSITORY_CHANGES_KEY,
+        STEERING_KEY,
+      ]) {
         if (grammar.has(key) && grammar.parse(key) === null) {
           invalid("record.key", grammar.grammar);
         }

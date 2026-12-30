@@ -1,7 +1,9 @@
 import { sha256 } from "../lib/hash.ts";
+import type { Manifest } from "../lib/session.ts";
 import { containedSessionPath } from "./contained-path.ts";
+import { STEERING_KEY } from "./domain/ids.ts";
 import { textValue } from "./narrow.ts";
-import { allRows, isPhase, rowsOf } from "./records.ts";
+import { allRows, binding, isPhase, rowsOf } from "./records.ts";
 import type { Fold, LedgerRecord, PhaseOf, ReviewFix } from "./records.ts";
 
 export type IntegrateRow<P extends PhaseOf<"integrate">> = Extract<
@@ -291,6 +293,20 @@ export const workHistory = (fold: Fold): WorkHistory => {
   };
 };
 
+/** A session of a design or of one of its increments takes none. */
+export const takesFollowUp = (
+  fold: Fold,
+  { increment }: Pick<Manifest, "increment">
+) => increment === undefined && binding(fold)?.design === undefined;
+
+/** The commits that steering notes name, those of dropped follow-ups too, because a drop must not lose a note. */
+export const steeringCommits = (fold: Fold): ReadonlySet<string> =>
+  new Set(
+    rowsOf({ records: allRows(fold) }, "note").flatMap(
+      ({ key }) => STEERING_KEY.parse(key)?.["commit"] ?? []
+    )
+  );
+
 // SECTION: Caller sync
 
 /** The rows that moved the caller commit that the integration holds, in order. */
@@ -303,9 +319,15 @@ export const currentBase = (fold: Fold) =>
     baseMoves(fold).at(-1)?.data.to ?? integrationRecord(fold)?.data.base
   );
 
+/** Where the integration review starts: before the commits that the open follow-up included, else `currentBase`. */
+export const reviewBase = (fold: Fold) =>
+  openFollowUp(fold)?.data.reviewFrom ?? currentBase(fold);
+
+/** Every base that a review round of this integration can have. */
 export const openingBases = (fold: Fold) => [
   textValue(integrationRecord(fold)?.data.base),
   ...baseMoves(fold).map((row) => row.data.to),
+  ...reopenings(fold).flatMap(({ data }) => data.reviewFrom ?? []),
 ];
 
 export const pendingSync = (fold: Fold) => {

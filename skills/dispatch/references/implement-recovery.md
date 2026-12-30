@@ -24,7 +24,7 @@ On-demand guide for re-entry into `implement` or `implement-finish` after interr
 - `review-pending`: check whether a verifier lead is still running before making any checkout edit.
 - `inspection-pending`, `manual-complete-pending`: resume final inspection in [implement finish](verbs/implement-finish.md); note that any repair invalidates prior inspection rulings.
 - `native-pending`: match each live handle or saved reply before consuming or reporting it failed.
-- `complete`: finish any remaining [worktree cleanup](worktree-cleanup.md) and stop. Rerun `report complete` only after a squash, chained before that cleanup. Route any new change request through [follow-up](follow-up.md).
+- `complete`: finish any remaining [worktree cleanup](worktree-cleanup.md) and stop. Rerun `report complete` only after a squash, chained before that cleanup. Route a new change request, or one to finalise the walkthrough, through [follow-up](follow-up.md).
 
 ## Resuming reviews and handles
 

@@ -31,6 +31,7 @@ import {
   integrationClosed,
   integrationRecord,
   openFollowUp,
+  reviewBase,
   unlandedWrite,
 } from "./integration-state.ts";
 import { foldLedger } from "./ledger.ts";
@@ -801,7 +802,7 @@ export const resumeStatus = async (ctx: SessionScope) => {
 
     const { plan } = read;
     const { head } = integration;
-    const base = currentBase(fold);
+    const base = reviewBase(fold);
     const cwd = integrationCheckout(session, fold);
 
     if (cwd === null || !isGitObjectId(head) || !isGitObjectId(base)) {

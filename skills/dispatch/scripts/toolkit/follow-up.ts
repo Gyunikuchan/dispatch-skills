@@ -11,6 +11,7 @@ import {
   writeJsonAtomic,
 } from "../lib/node-fs-ext.ts";
 import { planStem, rewrittenFiles, statePath } from "../lib/session-paths.ts";
+import type { Manifest } from "../lib/session.ts";
 import { ToolError } from "../lib/tool-error.ts";
 import {
   offBranch,
@@ -43,6 +44,8 @@ import {
   integrationRecord,
   landedDelivery,
   openFollowUp,
+  steeringCommits,
+  takesFollowUp,
   unlandedWrite,
   workHistory,
 } from "./integration-state.ts";
@@ -91,7 +94,7 @@ const integrationOf = (
   { session, manifest }: HandlerContext,
   fold: Fold
 ): Integration => {
-  if (manifest.increment !== undefined || binding(fold)?.design !== undefined) {
+  if (!takesFollowUp(fold, manifest)) {
     invalid(
       "A session of a design or of one of its increments takes no follow-up; make a new plan for the change"
     );
@@ -399,10 +402,73 @@ const commitsSince = async (
 
       return {
         commit,
-        merge: parents.includes(" "),
+        // Only a commit with exactly one parent can join the work.
+        ...(/^\S+$/u.test(parents) && { parent: parents }),
         reason: subject.trim() || commit,
       };
     });
+};
+
+/** What follows the first landing up to `head`, ancestors first; nothing before that landing. */
+const sinceFirstLanding = async (
+  deps: CliDeps,
+  fold: Fold,
+  root: string,
+  head: string
+) => {
+  const [first] = workHistory(fold).landings;
+
+  return first
+    ? await commitsSince(deps, root, first.commit ?? first.from, head)
+    : [];
+};
+
+/** The noted commits among `reachable` that the work does not hold yet and that can join it. */
+const steeringAmong = (
+  fold: Fold,
+  reachable: Awaited<ReturnType<typeof commitsSince>>
+) => {
+  const noted = steeringCommits(fold);
+  const { ownCommits } = workHistory(fold);
+
+  return reachable.filter(
+    ({ commit, parent }) =>
+      noted.has(commit) && parent !== undefined && !ownCommits.has(commit)
+  );
+};
+
+/** How many commits the next reopening takes by itself; null when Git cannot tell, so that the call that asked still succeeds. */
+export const pendingSteeringCount = async (
+  deps: CliDeps,
+  manifest: Pick<Manifest, "increment">,
+  fold: Fold
+) => {
+  const record = integrationRecord(fold);
+
+  if (
+    !record ||
+    integrationClosed(fold) ||
+    !takesFollowUp(fold, manifest) ||
+    steeringCommits(fold).size === 0
+  ) {
+    return 0;
+  }
+
+  const { path: root, branch } = record.data.dest;
+
+  try {
+    // By name, because the user may have another branch checked out.
+    const reachable = await sinceFirstLanding(
+      deps,
+      fold,
+      root,
+      `refs/heads/${branch}`
+    );
+
+    return steeringAmong(fold, reachable).length;
+  } catch {
+    return null;
+  }
 };
 
 /** Null without `--include`. */
@@ -430,34 +496,25 @@ const requireSameIncludes = (
   requested: ReadonlySet<string> | null,
   included: readonly NamedCommit[]
 ) => {
-  if (
-    requested &&
-    (requested.size !== included.length ||
-      included.some(({ commit }) => !requested.has(commit)))
-  ) {
+  const held = new Set(included.map(({ commit }) => commit));
+
+  if (requested && [...requested].some((commit) => !held.has(commit))) {
     invalid(
       "A follow-up is already open with other commits; land this follow-up, then reopen with --include"
     );
   }
 };
 
-/** An included commit joins the work only when the user could still have made it for this work: after the first landing, on the caller's branch and not counted yet. */
+/** An included commit joins the work only when the user could still have made it for this work: after the first landing, on the caller's branch and not counted yet. A steering note names its commit in advance. */
 const includedCommits = async (
   deps: CliDeps,
   fold: Fold,
   root: string,
   head: string,
   requested: ReadonlySet<string>
-): Promise<NamedCommit[]> => {
-  const { landings, ownCommits } = workHistory(fold);
-  const first = present(landings[0], "the first landing");
-
-  const reachable = await commitsSince(
-    deps,
-    root,
-    first.commit ?? first.from,
-    head
-  );
+) => {
+  const { ownCommits } = workHistory(fold);
+  const reachable = await sinceFirstLanding(deps, fold, root, head);
 
   for (const commit of requested) {
     const found = reachable.find((row) => row.commit === commit);
@@ -466,18 +523,28 @@ const includedCommits = async (
       invalid(
         `--include ${commit} is not a commit that the caller HEAD ${head} holds and that follows the first delivery`
       );
-    } else if (found.merge) {
+    } else if (found.parent === undefined) {
       invalid(
-        `--include ${commit} is a merge commit; name the commits it merged`
+        `--include ${commit} needs exactly one parent; for a merge, name the commits it merged`
       );
     } else if (ownCommits.has(commit)) {
       invalid(`--include ${commit} already belongs to this work`);
     }
   }
 
-  return reachable
-    .filter(({ commit }) => requested.has(commit))
-    .map(({ commit, reason }) => ({ commit, reason }));
+  const taken = new Set([
+    ...requested,
+    ...steeringAmong(fold, reachable).map(({ commit }) => commit),
+  ]);
+
+  const rows = reachable.filter(({ commit }) => taken.has(commit));
+  const [oldest] = rows;
+
+  return {
+    included: rows.map(({ commit, reason }) => ({ commit, reason })),
+    // Ancestors come first, so no included commit is in the history of this parent.
+    ...(oldest?.parent !== undefined && { reviewFrom: oldest.parent }),
+  };
 };
 
 const requireReopenable = async (
@@ -586,7 +653,7 @@ const startReopening = async (
   const root = integration.dest.path;
   const { source, head } = await requireReopenable(deps, tx.fold, integration);
 
-  const included = await includedCommits(
+  const taken = await includedCommits(
     deps,
     tx.fold,
     root,
@@ -617,7 +684,7 @@ const startReopening = async (
     to: head,
     head: source,
     merge,
-    included,
+    ...taken,
   };
 
   await tx.event("integrate", {

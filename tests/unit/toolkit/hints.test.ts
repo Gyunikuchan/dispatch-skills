@@ -637,7 +637,7 @@ describe("stepHint state machine and router hint envelope", () => {
         more: [syncing(5), synced, noopAt(7)],
       },
     })) {
-      assert.equal(report(change), cleanup, name);
+      assert.equal(report(change)?.slice(0, cleanup.length), cleanup, name);
     }
 
     for (const [name, change] of Object.entries({
@@ -1054,6 +1054,19 @@ describe("stepHint state machine and router hint envelope", () => {
   });
 });
 
+const reopenedHint = (othersTotal: number, reused = false) =>
+  hintOf({
+    phases: {},
+    fold: makeFold(),
+    current: baseHashes,
+    action: "worktree reopen",
+    result: okResult({
+      path: ".state/worktrees/integration",
+      othersTotal,
+      reused,
+    }),
+  }) ?? "";
+
 describe("stepHint intake, approval, worktree and delivery rows", () => {
   const SCOPE_ROUND =
     'Scope Round map — wait for it, update it if the reply changed the spec; launch only if none started — brief explorer --objective "<objective>" --questions "<questions>" --output-path <path> --session <session>';
@@ -1325,6 +1338,82 @@ describe("stepHint intake, approval, worktree and delivery rows", () => {
       hint("worktree squash", { commit: COMMIT_B }) ?? "",
       /report complete/u
     );
+  });
+
+  test("a completed report and a steering note offer to finalise the walkthrough, and a design session does not", () => {
+    const delivered = rec(5, "integrate", {
+      phase: "delivered",
+      dest: { path: "/repo", branch: "main" },
+      from: COMMIT_B,
+      source: COMMIT_B,
+      noop: true,
+    });
+
+    const FINALISE = /"finalise the walkthrough"/u;
+
+    const hint = (value: unknown, bind = planBind, manifest = NO_MANIFEST) =>
+      hintOf({
+        phases: {},
+        manifest,
+        fold: makeFold(
+          confirm,
+          bind,
+          planApproval,
+          openedIntegrate(4),
+          delivered
+        ),
+        current: baseHashes,
+        action: "report complete",
+        result: okResult(value),
+      }) ?? "";
+
+    const plain = hint({ pendingSteering: 0 });
+    const behind = hint({ pendingSteering: 99_999 });
+
+    const squashed = hint({ squash: { commits: 99_999 } });
+
+    for (const offer of [plain, behind, squashed]) {
+      assert.match(offer, /^Clean up worktrees — worktree cleanup /u);
+      assert.match(offer, FINALISE);
+      assert.ok(isBounded(offer) && !offer.endsWith("…"), offer);
+    }
+
+    assert.match(behind, /99999 changes behind/u);
+    assert.doesNotMatch(plain, /behind/u);
+    assert.match(squashed, /worktree squash\)$/u);
+
+    const designed = rec(2, "bind", {
+      spec: "s.spec.md",
+      design: "d.design.md",
+      plan: "p.plan.md",
+    });
+
+    for (const none of [
+      hint({}, designed),
+      hint({}, planBind, { ...NO_MANIFEST, increment: "I01" }),
+    ]) {
+      assert.doesNotMatch(none, FINALISE);
+    }
+
+    const noted =
+      append(makeFold(planBind), baseHashes, { pendingSteering: 99_999 }) ?? "";
+
+    assert.match(noted, /99999 changes behind/u);
+    assert.match(noted, FINALISE);
+    assert.ok(isBounded(noted) && !noted.endsWith("…"), noted);
+    assert.doesNotMatch(
+      append(makeFold(planBind), baseHashes, { pendingSteering: 0 }) ?? "",
+      FINALISE
+    );
+  });
+
+  test("a new reopening that left commits out says how one joins", () => {
+    const left = reopenedHint(2);
+
+    assert.match(left, /worktree drop.*--include/u);
+    assert.ok(isBounded(left) && !left.endsWith("…"), left);
+    assert.doesNotMatch(reopenedHint(0), /--include/u);
+    assert.doesNotMatch(reopenedHint(2, true), /--include/u);
   });
 
   test("a retried delivery that made no commit has no hint", () => {

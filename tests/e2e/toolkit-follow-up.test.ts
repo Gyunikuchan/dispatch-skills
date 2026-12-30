@@ -24,6 +24,7 @@ import {
   REOPEN,
   DROP,
   reopen,
+  ruleUnaffected,
   resumesAt,
   rejects,
   stopAt,
@@ -167,6 +168,21 @@ describe("follow-up of a delivered session", { concurrency: true }, () => {
 
     r.git(["merge", "-q", "--no-ff", "-m", "merge side", "side"]);
     await rejects(r, [...REOPEN, "--include", "HEAD"]);
+
+    const merged = head(r);
+    const root = r.git(["commit-tree", "HEAD^{tree}", "-m", "unrelated root"]);
+
+    r.git([
+      "merge",
+      "-q",
+      "--allow-unrelated-histories",
+      "-s",
+      "ours",
+      "-m",
+      "merge root",
+      root,
+    ]);
+    await rejects(r, [...REOPEN, "--include", root]);
     assert.equal(rows(r, "move-started").length, 0);
 
     const before = head(r);
@@ -177,7 +193,7 @@ describe("follow-up of a delivered session", { concurrency: true }, () => {
     ]);
     assert.deepEqual(
       new Set(reopened.others.map(({ commit }) => commit)),
-      new Set([later, side, before])
+      new Set([later, side, merged, root, before])
     );
     assert.deepEqual(await reopen(r, "--include", named), {
       ...reopened,
@@ -201,20 +217,7 @@ describe("follow-up of a delivered session", { concurrency: true }, () => {
       r.deps
     );
     await resumesAt(r, "review-settled");
-    await appendRecords(
-      r.session,
-      {
-        kind: "ruling",
-        by: "orchestrator",
-        key: `late-fix-ruling:${named}`,
-        data: {
-          subject: `late-fix:${named}`,
-          ruling: "unaffected",
-          rationale: "The proof still holds",
-        },
-      },
-      r.deps
-    );
+    await ruleUnaffected(r, [named]);
     await writeStory(r);
 
     const landed = narrow(await succeeds(r, DELIVER), deliveredGuard);

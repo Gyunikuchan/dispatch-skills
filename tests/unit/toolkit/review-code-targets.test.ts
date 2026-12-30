@@ -4,6 +4,7 @@ import path from "node:path";
 import { test } from "node:test";
 
 import { appendRecords } from "../../../skills/dispatch/scripts/toolkit/ledger-append.ts";
+import { appendOne } from "../../helpers/append-one.ts";
 import {
   defined,
   listOf,
@@ -23,6 +24,7 @@ import {
 import type { ReviewFixture } from "../../helpers/review-fixture.ts";
 import { findingsJsonOf, isRoundFile } from "../../helpers/session-results.ts";
 import {
+  coverageReview,
   launchTask,
   modelRepository,
   integrationOver,
@@ -283,4 +285,70 @@ test("an integration review reports recurrence after the owner task changes", as
 
 test("an integration review reports an unresolved finding, not a recurrence, when no owner change landed", async () => {
   await recurrenceScope(false);
+});
+
+/** Reviews the integration once, lets it change, and reopens with `included`, which start the range at the reviewed head. */
+const reopenedAfterReview = async (
+  rounds: number,
+  included: { commit: string; reason: string }[]
+) => {
+  const c = await coverageReview(rounds);
+  const first = await c.review();
+
+  assert.equal(first.exit, 0, JSON.stringify(first.output));
+
+  const { base, head } = c.round(1).target;
+
+  await c.change();
+  await appendOne(
+    c.f.session,
+    {
+      kind: "integrate",
+      by: "tool",
+      data: {
+        phase: "reopened",
+        from: base,
+        to: base,
+        head,
+        merge: head,
+        included,
+        ...(included.length > 0 && { reviewFrom: head }),
+      },
+    },
+    c.f.deps
+  );
+
+  const review = async (round: number) => {
+    const result = await c.review();
+
+    assert.equal(result.exit, 0, JSON.stringify(result.output));
+
+    return { base: c.round(round).target.base, slots: c.targets(round).length };
+  };
+
+  return { c, base, head, review };
+};
+
+const BY_HAND = [{ commit: "c".repeat(40), reason: "fix by hand" }];
+
+test("the first round after a reopening with included commits reads them all with the full roster, and a later one narrows", async () => {
+  const { c, head, review } = await reopenedAfterReview(3, BY_HAND);
+
+  assert.deepEqual(await review(2), { base: head, slots: 3 });
+  assert.match(c.calls.at(-1)?.prompt ?? "", /cccccccccccc fix by hand/u);
+
+  await c.change();
+  assert.deepEqual(await review(3), { base: head, slots: 1 });
+});
+
+test("that first round reads them with the full roster also when the review used its capped rounds", async () => {
+  const { head, review } = await reopenedAfterReview(1, BY_HAND);
+
+  assert.deepEqual(await review(2), { base: head, slots: 3 });
+});
+
+test("a reopening without included commits keeps the target and the staffing", async () => {
+  const { base, review } = await reopenedAfterReview(3, []);
+
+  assert.deepEqual(await review(2), { base, slots: 1 });
 });

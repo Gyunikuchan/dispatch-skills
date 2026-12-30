@@ -1,45 +1,43 @@
 # Follow-up of a delivered session
 
-A follow-up is one more change to work that already landed. It lands as its own commit and takes the path of a late fix, because the approved plan, the reviews and the proof of the first delivery still count.
+A *follow-up* reopens a delivered session to prove what changed since. The earlier plan, reviews and proof still count.
 
 ## Take the request
 
-Take this conversation's session, else find it with `session list`, and run `session reactivate --session-dir <session> --host <platform>`. Then choose by the request:
+Take this conversation's session, else find it with `session list`, and run `session reactivate --session-dir <session> --host <platform>`. Then work by these principles:
 
-- **A change within the approved scope:** run `worktree reopen` before any edit. The request is the approval, the commit included, so ask for no other.
-- **A changed requirement or settled decision:** reopen first, because `worktree drop` restores the files as they were at the reopening. Then, before the code, update the spec with the user's words, and the plan criteria that it makes wrong, under the [revision protocol](spec-stage.md#revision-protocol). The request is the quote for the new `confirm` and `approval`; ask only where it can be read in more than one way.
-- **Work that needs its own design or several tasks:** propose a new plan instead, because one light review cannot carry it.
-- **The user opts out of the session:** edit the files directly, and say that the walkthrough page will not show the change.
+- **Steer directly, prove once,** so that the user can try each change at once and pays for its proof once. Make the change in their checkout, on the delivery branch (ask them to switch when it is on another), run the affected tests and commit that change alone, never their uncommitted edits. Record the commit in a `note` under `steering:<full commit ID>`, and again when an amend or rebase replaces it. The request approves the commit; push nothing. While a follow-up is open, the change goes into its checkout instead, shares its proof and needs no note.
+- **Save intent when it is said, apply it when it is proved,** because a compaction loses the chat, a drop undoes what changed after a reopening, and reviewers judge by spec and plan. The note says what changed, and quotes the user where a requirement, a settled decision or the scope changes. Apply those words once, after the reopening and before its checks and review: update the spec under the [revision protocol](spec-stage.md#revision-protocol), quoting them for `confirm` and `approval`, and only the plan criteria and commands that they make wrong. Add no plan task and start no plan review.
+- **Finalise everything recorded in one follow-up.** On "finalise the walkthrough", or when the user wants a change proved at once, run `worktree reopen`, naming with `--include` only outside commits that the user claims for this work. Tell them the `others`, read the notes (`ledger query --kind note`) and take the [steps](#steps).
+
+Cases that these leave open:
+
+- **Work that needs its own design or several tasks:** propose a new plan before you change anything.
 - **Nothing has landed yet:** treat the request as a late fix under the [finish guide](verbs/implement-finish.md).
-- **A follow-up is already open:** the request joins it, so both share one check run and one review.
-
-A commit made outside Dispatch joins only when the user says that it belongs to this work: name it with `--include`. Uncommitted edits cannot join, so ask the user to commit theirs first. Tell the user the result's `others` commits. An open follow-up takes no more names: land it, then reopen with them.
-
-When `worktree reopen` refuses, its message gives the next step. A session of a design or of an earlier Dispatch version cannot reopen, so propose a new plan.
+- **The session cannot reopen** (a design, its increment or an earlier Dispatch version): propose a new plan.
+- **The user wants to share the page or open a pull request while it is behind:** offer to finalise first.
 
 ## Steps
 
-Run `status show --resume` and take the step of its `reason`; an interrupted follow-up continues the same way. Start no first verification and, unless the user asks, no full review round: the first delivery had both, and a light review covers a late fix. Edits to the spec or plan start no plan review.
+Run `status show --resume` and take the step of its `reason`. Start no first verification: the first delivery had one.
 
 1. **`move-pending`**: first rerun the action that the result names.
-2. **`follow-up-empty`**: make the change in the integration checkout, yourself or through a writer under [fix routing](review-rules.md#fix), with its tests. Run the affected tests, then `worktree commit` with a reason that names the request. If it repairs a finding that a review put off, append a new `accepted` ruling, or the page still lists it as put off. Rerun the setup command first when the checkout is new or its dependencies changed.
-3. **`checks-pending`**: `check run` on the new tree; repair a failure and rerun. Meanwhile start step 4's light review where commands run in the background, as both read one commit.
-4. **`fix-review-lite-pending`**: `brief fix-review-lite`, then its light review and note under [check the fix](review-rules.md#check-the-fix) (`help brief fix-review-lite` for a refused note). It covers the commits that the user named too. A level that staffs no code review owes none. A repair is a new fix: check and review it as well.
-5. **`review-settled`, `verification-pending`** (action `re-check` or `brief verifier`): decide for each late fix, a named commit included, whether it changes proved behaviour. If it does, open a re-check and continue or launch the verifier on a new brief; else append an `unaffected` ruling with the reason that the proof still holds. `help verification re-check` holds the records.
+2. **`follow-up-empty`**: make the change in the integration checkout, yourself or through a writer under [fix routing](review-rules.md#fix), with its tests, run the affected ones, then `worktree commit` with a reason that names the request. When finalising finds nothing to change, because the user claims none of the `others`, the page is current: drop the follow-up.
+3. **`checks-pending`**: a new checkout, or one with changed dependencies, first needs the setup command. `check run` on the new tree; repair a failure and rerun. Meanwhile start step 4's review where commands run in the background, as both read one commit.
+4. **`fix-review-lite-pending`**: match the review to the risk of all the changes together. Run one full round, `review run integration --kind code`, when they touch security, stored data, a public interface or concurrency, or change how parts work together; else the light review, `brief fix-review-lite` and its note under [check the fix](review-rules.md#check-the-fix). Say which and why in one line and go on; the user can override it. A level that staffs no code review owes none. A repair is a new fix: check and review it too.
+5. **`review-settled`, `verification-pending`** (action `re-check` or `brief verifier`): decide for each late fix, an included commit too, whether it changes proved behaviour. If it does, open a re-check and continue or launch the verifier on a new brief; else append an `unaffected` ruling with the reason that the proof still holds. `help verification re-check` holds the records. For a repaired finding that a review put off, append a new `accepted` ruling, or the page still lists it as put off.
 6. **`inspection-pending`, `manual-complete-pending`**: rule each `inspect` criterion again on the current tree; the user confirms each `review` criterion again.
-7. **`story-required`**: rewrite the [story](templates/walkthrough.md#story) for a reader who never saw the first version, and add its [update line](templates/walkthrough.md#after-a-follow-up) in your own words, never as a chat quote. Then run `report render` and repair what it names. Launch no second cold read, because the first tested it on a newcomer.
-8. **`delivery-pending`**: `worktree deliver` with a message for this change only; rerun it until it returns `ok`. It makes one new commit and leaves the earlier ones alone; a follow-up of named commits alone makes none.
-   - `sync-conflict`: resolve and stage each path within the intent of both sides, then rerun. `sync-review-pending`: give the merge its light review as in step 4.
-9. **`delivered`**: once no agent uses the worktrees and you copied out what you need, chain `report complete` and [`worktree cleanup`](worktree-cleanup.md); stop at a refusal. When `report complete` returns `squash`, offer the [squash](#squash-the-commits) in one line of the final report.
+7. **`story-required`**: rewrite the [story](templates/walkthrough.md#story) and add its [update line](templates/walkthrough.md#after-a-follow-up). Then run `report render` and repair what it names. Launch no second cold read, because the first tested it on a newcomer.
+8. **`delivery-pending`**: `worktree deliver` with a message for this follow-up only; rerun it until it returns `ok`. It makes one new commit and leaves the earlier ones alone; a follow-up of included commits alone makes none.
+   - `sync-conflict`: resolve and stage each path within the intent of both sides, then rerun. `sync-review-pending`: give the merge its light review.
+9. **`delivered`**: once no agent uses the worktrees and you copied out what you need, chain `report complete` and [`worktree cleanup`](worktree-cleanup.md); stop at a refusal.
 
 For any other reason, first clear what its `evidence` names.
 
 ## Drop a follow-up
 
-A landed follow-up cannot be dropped: to undo it, [reopen](#take-the-request) and take the change back as a new follow-up.
-
-Only when the user gives up an open follow-up, run `worktree drop --reason "<reason>"`, because dropping discards work. The delivered work then counts as before: spec, plan, story and page are restored, and `ref` keeps the dropped commits. Run `status show --resume` for the step that is left.
+Run `worktree drop --reason "<reason>"` only when the user gives up an open follow-up, or when it has no commit of its own yet, because dropping discards work, while included commits stay on the user's branch and join again. `ref` keeps the dropped commits.
 
 ## Squash the commits
 
-Only when the user says so, run `worktree squash` with a message that describes the whole work, because it rewrites their branch. Then always repeat `report complete`, which puts the new commit on the page. Report the new commit and the `ref` that keeps the old ones. When it refuses the squash as unsafe, give the user its reason and make none by hand, because the session cannot follow one.
+Only when the user says so, run `worktree squash` with a message that describes the whole work, because it rewrites their branch. When it refuses the squash as unsafe, give the user its reason and make none by hand, because the session cannot follow one.

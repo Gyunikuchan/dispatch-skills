@@ -25,7 +25,8 @@ A row says what a term is, not the rules or fields it carries: those live in the
 | model provider | Upstream model provider inside a multi-provider platform (e.g., OpenCode `provider/model`). | harness provider |
 | tool | CLI operation invoked by the orchestrator. |  |
 | ledger | Append-only record of approvals, edits, evidence, writers and integration, stored in the session's `session.db`. |  |
-| follow-up | A change to work that a session already delivered, made in that session and landed as its own commit; not work that a review defers to later. |  |
+| follow-up | A delivered session that `worktree reopen` opened again for more work, which may hold only commits that the branch already has; not work that a review defers to later. |  |
+| steering commit | A direct commit that the host made after a delivery and recorded in a `steering:` note, so that the next follow-up includes it. |  |
 | result file | File of a tool result too large to print, named by the reply's `path`. |  |
 | canonical document | One of the session's four human-read documents: `spec`, `design`, `plan` and `walkthrough` (an HTML page). |  |
 | criterion | Checkable governing outcome. |  |

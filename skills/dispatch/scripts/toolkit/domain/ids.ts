@@ -334,6 +334,13 @@ export const INCREMENT_KEY = prefixed(
 export const incrementKeyPrefix = (id: string) =>
   `${INCREMENT_KEY.prefix}${id}:`;
 
+/** The key of the note that records a direct commit made after a delivery. */
+export const STEERING_KEY = prefixed(
+  "steering:",
+  "steering:<full commit ID>",
+  `(?<commit>${GIT_OBJECT_ID})`
+);
+
 export const SYNC_REVIEW_KEY = prefixed(
   "sync-review:",
   "sync-review:<merge>:<n>",

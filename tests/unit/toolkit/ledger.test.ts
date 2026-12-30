@@ -785,3 +785,21 @@ test("a drop inside an open transaction leaves its fold with the live rows only"
     assert.equal(fold.lastSeq, 4);
   });
 });
+
+test("append refuses a steering key that names no full commit ID", async () => {
+  const f = sessionFixture({ memory: true });
+
+  await assert.rejects(
+    appendHandWritten(f, [note("steering:1a2b3c4")]),
+    (error) => {
+      const failure = narrow(error, refusal);
+      assert.equal(failure.reason, "invalid-record");
+      assert.match(failure.message ?? "", /steering:<full commit ID>/u);
+
+      return true;
+    }
+  );
+
+  await appendHandWritten(f, [note(`steering:${"a".repeat(40)}`)]);
+  assert.equal(foldLedger(f.session).records.length, 1);
+});

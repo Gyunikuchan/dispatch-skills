@@ -340,7 +340,7 @@ const DEBTS: [steps: (keyof typeof STEPS | "round")[], owed: object][] = [
   [["reopen", "sync", "fix"], { sync: [FIX] }],
   [["sync", "include"], { code: [NAMED] }],
   [["reopen", "fix", "round"], {}],
-  [["sync", "include", "fix", "round"], { code: [NAMED] }],
+  [["sync", "include", "fix", "round"], {}],
 ];
 
 for (const [steps, expected] of DEBTS) {

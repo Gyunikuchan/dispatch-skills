@@ -38,6 +38,7 @@ import {
   isCleanTree,
   verifiedStage,
 } from "./evidence.ts";
+import { pendingSteeringCount } from "./follow-up.ts";
 import { headCommit, isAncestor } from "./git.ts";
 import type { HandlerContext } from "./handler.ts";
 import { diagnosticsOn } from "./host-config.ts";
@@ -777,5 +778,17 @@ export const reportComplete = async (ctx: HandlerContext) => {
     async (tx) => await tx.append(completionNote(snapshot.fold))
   );
 
-  return published;
+  const pendingSteering = await pendingSteeringCount(
+    ctx.deps,
+    ctx.manifest,
+    snapshot.fold
+  );
+
+  return {
+    ...published,
+    value: {
+      ...published.value,
+      ...(pendingSteering !== null && { pendingSteering }),
+    },
+  };
 };
