@@ -332,6 +332,66 @@ interface HostSlot {
   unreadable?: SessionUsage;
 }
 
+/** A conversation that joined the run can hold earlier work of its own, so it counts from the user's message that led to its first work on the run, else from that work. */
+const joinedAt = ({ raw }: HostSlot, workMs: number) => {
+  const before = (raw.userMessageTimes ?? []).filter((atMs) => atMs <= workMs);
+
+  return before.length > 0 ? Math.max(...before) : workMs;
+};
+
+const holdsBefore = ({ raw }: HostSlot, ms: number) =>
+  raw.rows.some(({ atMs }) => atMs < ms) ||
+  (raw.userMessageTimes ?? []).some((atMs) => atMs < ms);
+
+/** Runs after the absorption, because a subagent's first call can precede that of its parent. The conversation with the first work is the run's own and keeps its whole read. */
+const dropEarlierWork = (
+  slots: HostSlot[],
+  rootOf: (index: number) => number,
+  readRaw: (
+    session: HostSession,
+    endMs: number,
+    startMs: number
+  ) => HostUsageResult
+) => {
+  const workStarts = new Map<number, number>();
+
+  for (const [index, { session }] of slots.entries()) {
+    const root = rootOf(index);
+
+    workStarts.set(
+      root,
+      Math.min(
+        workStarts.get(root) ?? Infinity,
+        ...session.captures.map(({ start }) => start)
+      )
+    );
+  }
+
+  const runStartMs = Math.min(...workStarts.values());
+
+  for (const [root, workMs] of workStarts) {
+    const slot = present(slots[root], "slot");
+
+    if (
+      slot.unreadable !== undefined ||
+      workMs === runStartMs ||
+      !Number.isFinite(workMs)
+    ) {
+      continue;
+    }
+
+    const startMs = Math.max(slot.startMs, joinedAt(slot, workMs));
+
+    slots[root] = {
+      ...slot,
+      startMs,
+      ...(holdsBefore(slot, startMs) && {
+        raw: readRaw(slot.session, slot.endMs, startMs),
+      }),
+    };
+  }
+};
+
 const verifiedCopilotChildren = (
   slot: HostSlot,
   endMs: number,
@@ -491,9 +551,13 @@ const readHostSessions = (sessions: readonly HostSession[], run: HostRun) => {
       ? run.request.atMs
       : run.startMs;
 
-  const inputOf = (session: HostSession, endMs: number): HostInput => ({
+  const inputOf = (
+    session: HostSession,
+    endMs: number,
+    startMs: number
+  ): HostInput => ({
     ...hostAccess(run.deps),
-    startMs: startOfRead(session),
+    startMs,
     endMs,
     stages: run.stages,
     followUps: run.followUps,
@@ -517,10 +581,14 @@ const readHostSessions = (sessions: readonly HostSession[], run: HostRun) => {
         }),
   });
 
-  const readRaw = (session: HostSession, endMs: number) =>
+  const readRaw = (
+    session: HostSession,
+    endMs: number,
+    startMs = startOfRead(session)
+  ) =>
     readHostRaw(
       session.platform,
-      inputOf(session, endMs),
+      inputOf(session, endMs, startMs),
       run.deps.hostUsageFs
     );
 
@@ -666,6 +734,8 @@ const readHostSessions = (sessions: readonly HostSession[], run: HostRun) => {
       readRaw
     );
   }
+
+  dropEarlierWork(slots, rootOf, readRaw);
 
   // SECTION: fold
 

@@ -294,11 +294,11 @@ test("a host transcript that cannot be read counts as an unread session and name
   );
 });
 
-const agents = (prefix: string) =>
+const agents = (prefix: string, startMs: number) =>
   Object.fromEntries(
     Array.from({ length: 20 }, (_, n) => [
       `${prefix}-${n}`,
-      [usageLine(`${prefix}${n}`, 1050 + n, 1, 1)],
+      [usageLine(`${prefix}${n}`, startMs + n, 1, 1)],
     ])
   );
 
@@ -308,11 +308,11 @@ test("response labels stop at the shared cap across kept host sessions", () => {
   const hostFs = claudeFamilyFs({
     "first-id": {
       lines: [usageLine("f1", 1050, 1, 1)],
-      agents: agents("fa"),
+      agents: agents("fa", 1050),
     },
     "second-id": {
       lines: [usageLine("s1", 2050, 1, 1)],
-      agents: agents("sb"),
+      agents: agents("sb", 2050),
     },
   });
 
@@ -671,6 +671,84 @@ test("each host session dates a follow-up from its first message after the deliv
     [["implementation"], ["implementation"]]
   );
   assert.deepEqual(facts.followUps, [{ startMs: 1000, state: "open" }]);
+});
+
+const joinedFacts = (dated: boolean) => {
+  const f = sessionFixture({ memory: true });
+  const message = (at: number) => (dated ? [userLine(at)] : []);
+
+  hostCapture(f, "first", 200, 500);
+  writeCapture(
+    f.session,
+    "look.json",
+    captureBody("status-show", {
+      start: 1600,
+      end: 1610,
+      host: "claude",
+      hostId: "joined",
+    })
+  );
+  writeCapture(
+    f.session,
+    "reopen.json",
+    captureBody("worktree-reopen", {
+      start: 3000,
+      end: 3100,
+      host: "claude",
+      hostId: "joined",
+    })
+  );
+  hostCapture(f, "joined", 3900, 4000);
+
+  const facts = familyFacts(
+    f,
+    claudeFamilyFs({
+      first: { lines: [usageLine("f1", 300, 1, 1)] },
+      joined: {
+        lines: [
+          ...message(1000),
+          usageLine("unrelated", 1500, 100, 1),
+          ...message(2000),
+          usageLine("asked", 2500, 20, 1),
+          usageLine("worked", 3500, 3, 1),
+        ],
+      },
+    }),
+    {},
+    [
+      delivered(1, 500),
+      ledgerRow({
+        seq: 2,
+        key: "reopened",
+        by: "tool",
+        kind: "integrate",
+        at: isoTime(3050),
+        data: { phase: "reopened" },
+      }),
+    ]
+  );
+
+  return {
+    inputs: (facts.hostUsages ?? []).map((usage) => inputOf(usage, "host")),
+    followUps: facts.followUps,
+    idleMs: facts.idleMs,
+  };
+};
+
+test("a conversation that joined the run counts from the message that led to its first work on it", () => {
+  assert.deepEqual(joinedFacts(true), {
+    inputs: [1, 23],
+    followUps: [{ startMs: 2000, state: "open" }],
+    idleMs: 1500,
+  });
+});
+
+test("a joined conversation without dated messages counts from its first work on the run", () => {
+  assert.deepEqual(joinedFacts(false), {
+    inputs: [1, 3],
+    followUps: [{ startMs: 3050, state: "open" }],
+    idleMs: undefined,
+  });
 });
 
 const written = (id: string, at: number, cacheWrite: number, read: number) =>

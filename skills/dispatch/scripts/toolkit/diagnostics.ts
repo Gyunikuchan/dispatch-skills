@@ -272,18 +272,27 @@ const hostKeyOf = ({ host, hostThread, hostId }: StoredCapture) =>
     ? undefined
     : JSON.stringify([host, hostThread ?? hostId]);
 
-/** A conversation that only looked at the session did other work, so neither its calls nor its usage belong to the run. */
+/** Before its first call that does more than look or render, a conversation did other work, so neither its calls nor its usage up to then belong to the run; an onlooker has no such call. */
 const withoutOnlookers = (captures: StoredCapture[]) => {
-  const working = new Set(
-    captures.flatMap((capture) => (isLook(capture) ? [] : [hostKeyOf(capture)]))
-  );
+  const workFrom = new Map<string | undefined, number>();
 
-  return working.size === 0
+  for (const capture of captures) {
+    if (!isLook(capture) && !isRender(capture)) {
+      const key = hostKeyOf(capture);
+      const from = workFrom.get(key) ?? Infinity;
+
+      workFrom.set(key, Math.min(from, capture.start));
+    }
+  }
+
+  return workFrom.size === 0
     ? captures
     : captures.filter((capture) => {
         const key = hostKeyOf(capture);
 
-        return key === undefined || working.has(key);
+        return (
+          key === undefined || capture.start >= (workFrom.get(key) ?? Infinity)
+        );
       });
 };
 
@@ -560,8 +569,10 @@ const readRun = (
   const dropped = droppedSpans(fold);
   const { captures: stored, ...store } = readStore();
 
+  const own = withoutOnlookers(stored);
+
   const captures = detachDropped(
-    withoutOnlookers(stored.filter((capture) => !isRender(capture))),
+    own.filter((capture) => !isRender(capture)),
     dropped
   );
 
@@ -623,7 +634,7 @@ const readRun = (
   const clock = clockFromRequests(stages, hosts.followUpStarts);
 
   // Render calls and killed calls are work too; a killed one has only its start.
-  const toolkit = stored.map(({ start, result }) => ({
+  const toolkit = own.map(({ start, result }) => ({
     start,
     end: result?.end ?? start,
   }));
