@@ -118,6 +118,7 @@ export interface WalkthroughView {
     severity: string;
     ruling: FindingRuling | null;
     rationale: string;
+    fix?: { proposed: boolean; text: string };
     /** True once the reviewer confirmed the rejection of a `MUST` finding. */
     confirmed?: boolean;
     downgradedFrom?: string;
@@ -893,13 +894,18 @@ const firstSentence = (text: string) => {
   return end ? trimmed.slice(0, end.index + end[0].length) : trimmed;
 };
 
-/** The one sentence that stands for a finding. */
-const headlineOf = ({ ruling, rationale, summary }: Finding) =>
-  firstSentence(
-    rationale.trim() !== "" && (ruling === "accepted" || ruling === "deferred")
-      ? rationale
-      : summary
-  );
+/** The one sentence that stands for a finding, and what its source text says after it. */
+const headlineParts = ({ ruling, rationale, summary }: Finding) => {
+  const fromReason =
+    rationale.trim() !== "" && (ruling === "accepted" || ruling === "deferred");
+
+  const text = (fromReason ? rationale : summary).trim();
+  const headline = firstSentence(text);
+
+  return { fromReason, headline, rest: text.slice(headline.length).trim() };
+};
+
+const headlineOf = (finding: Finding) => headlineParts(finding).headline;
 
 /** Why each changed file is worth special attention; a file without a reason is absent. */
 const flagReasons = (view: WalkthroughView, cited: readonly string[]) => {
@@ -1720,8 +1726,8 @@ const severityChip = ({ severity, downgradedFrom }: Finding) =>
   );
 
 const findingEntry = (finding: Finding) => {
-  const { category, ruling, rationale, summary } = finding;
-  const answered = rationale.trim() !== "";
+  const { category, ruling, rationale, summary, fix } = finding;
+  const { fromReason, headline, rest } = headlineParts(finding);
   const reviewers = finding.reviewers ?? [];
 
   let kind: string | undefined;
@@ -1733,11 +1739,24 @@ const findingEntry = (finding: Finding) => {
   const where = whereText(finding.locus);
 
   const said = [
-    ["Problem", summary],
-    ["Answer", answered ? rationale : ""],
+    ...(fromReason
+      ? [
+          ["Reason, continued", rest],
+          ["Problem", summary],
+        ]
+      : [
+          ["Problem, continued", rest],
+          ["Reason", rationale],
+        ]),
+    fix
+      ? [
+          `Chosen fix (${fix.proposed ? "the reviewer's proposal" : "different from the reviewer's proposal"})`,
+          fix.text,
+        ]
+      : [],
     ["Where", where],
   ].flatMap(([label = "", text = ""]) =>
-    text === "" ? [] : [el("dt", {}, label), el("dd", {}, text)]
+    text.trim() === "" ? [] : [el("dt", {}, label), el("dd", {}, text)]
   );
 
   return el(
@@ -1765,12 +1784,16 @@ const findingEntry = (finding: Finding) => {
           .join(" \u00B7 ")
       )
     ),
-    p(headlineOf(finding)),
-    collapsible(
-      { class: "detail" },
-      ["Full report and answer"],
-      el("dl", { class: "said" }, ...said)
-    )
+    p(headline),
+    ...(said.length > 0
+      ? [
+          collapsible(
+            { class: "detail" },
+            ["Details"],
+            el("dl", { class: "said" }, ...said)
+          ),
+        ]
+      : [])
   );
 };
 
@@ -1826,6 +1849,18 @@ const orderedRounds = ({ completedRounds }: WalkthroughView) => {
 const severityRank = ({ severity }: Finding) =>
   isSeverity(severity) ? SEVERITIES.indexOf(severity) : SEVERITIES.length;
 
+const countedFindings = (findings: readonly Finding[]) => {
+  const duplicates = findings.filter(
+    ({ ruling }) => ruling === "duplicate"
+  ).length;
+
+  const total = plural(findings.length, "finding");
+
+  return duplicates > 0
+    ? `${total} (${plural(duplicates, "duplicate")})`
+    : total;
+};
+
 const roundFold = (title: string, findings: readonly Finding[]) => {
   const counts = SEVERITIES.flatMap((severity) => {
     const count = findings.filter((item) => item.severity === severity).length;
@@ -1835,8 +1870,7 @@ const roundFold = (title: string, findings: readonly Finding[]) => {
       : [];
   });
 
-  const total =
-    findings.length > 0 ? plural(findings.length, "finding") : "no findings";
+  const total = findings.length > 0 ? countedFindings(findings) : "no findings";
 
   return collapsible(
     {
@@ -1872,7 +1906,7 @@ const reviewFold = (view: WalkthroughView) => {
   const rounds = orderedRounds(view);
 
   return fold(
-    `${plural(view.findings.length, "finding")} in ${plural(rounds.length, "review round")}`,
+    `${countedFindings(view.findings)} in ${plural(rounds.length, "review round")}`,
     anchored(
       ...(unreadable
         ? [p("Some review records cannot be read, so rounds may be missing.")]

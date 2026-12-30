@@ -823,3 +823,57 @@ test("findings file: a filled batch appends and a later ruling needs a new key",
 
   assert.equal(appendRecordsResult2.seq, 3);
 });
+
+test("only an accepting ruling gives a row its chosen fix, from the report or the ruling", () => {
+  const f = fixture();
+  const review = "plan-work.plan";
+
+  const cases = [
+    { ruling: "accepted", fix: "proposed", proposedFix: "Cap it." },
+    {
+      ruling: "accepted",
+      fix: "alternative: Drop it.",
+      proposedFix: "Cap it.",
+    },
+    { ruling: "accepted", fix: "proposed", proposedFix: "  " },
+    { ruling: "accepted", fix: "proposed", proposedFix: 4 },
+    { ruling: "deferred", fix: "", proposedFix: "Cap it." },
+    { ruling: "rejected", fix: "", proposedFix: "Cap it." },
+  ];
+
+  saveRound(f.session, review, 1, {
+    metadata: { roster: [], generation: 1 },
+    findings: cases.map(({ proposedFix }, index) => ({
+      id: `R1-F00${index + 1}`,
+      proposedFix,
+    })),
+  });
+  storeRows(
+    f,
+    cases.map(({ ruling, fix }, index) => ({
+      kind: "ruling",
+      by: "orchestrator",
+      key: `r${index}`,
+      seq: index + 1,
+      at: "2026-10-28T00:00:00.000Z",
+      data: {
+        subject: `review:${review}:R1-F00${index + 1}`,
+        ruling,
+        fix,
+        rationale: "Verified",
+      },
+    }))
+  );
+
+  assert.deepEqual(
+    reviewRows(f.session, foldLedger(f.session), []).rows.map(({ fix }) => fix),
+    [
+      { proposed: true, text: "Cap it." },
+      { proposed: false, text: "Drop it." },
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+    ]
+  );
+});

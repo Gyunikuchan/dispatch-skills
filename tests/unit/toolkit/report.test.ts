@@ -591,7 +591,7 @@ test("report render files each finding under its own round, plan rounds before c
 
   assert.match(
     pageOf(f),
-    /Plan review, round 1 [^<]*<\/summary>.*?Testing.*?<dd>Plan fault<\/dd><dt>Where<\/dt><dd>src\/task-1\.ts, line 4<\/dd>.*?Code review, round 1 [^<]*<\/summary>.*?<dd>Code fault<\/dd>.*?Code review, round 2 \u2014 no findings/su
+    /Plan review, round 1 [^<]*<\/summary>.*?Testing.*?<p>Plan fault<\/p>.*?<dt>Where<\/dt><dd>src\/task-1\.ts, line 4<\/dd>.*?Code review, round 1 [^<]*<\/summary>.*?<p>Code fault<\/p>.*?Code review, round 2 \u2014 no findings/su
   );
 });
 
@@ -1359,7 +1359,10 @@ test("review fix status: completed re-review retains earlier fixes", async () =>
 
   const page = pageOf(f);
 
-  assert.match(page, /<dt>Problem<\/dt><dd>First fault/u);
+  assert.match(
+    page,
+    /<p>First fault<\/p>.*?<dt>Reason<\/dt><dd>The change is not needed/su
+  );
   assert.match(
     page,
     /1 problem put off<\/summary><div class="nest"><ul><li>Second fault<\/li><\/ul><\/div>/u
@@ -2302,4 +2305,51 @@ test("report render standalone summary returns its write fault after the page an
     assert.ok(defined(page));
     assert.ok(defined(summary).includes("| B1 | REQ-2 |"));
   });
+});
+
+test("report render shows the fix that each recorded ruling chose", async () => {
+  const f = await fixture();
+
+  saveRound(f.session, "review-alpha", 1, {
+    findings: ["R1-F001", "R1-F002"].map((id) => ({
+      id,
+      severity: "SHOULD",
+      defect: `Fault ${id}`,
+      proposedFix: "Cap the rounds",
+    })),
+  });
+
+  for (const [id, fix] of [
+    ["R1-F001", "proposed"],
+    ["R1-F002", "alternative: Another way"],
+  ]) {
+    await appendRecords(
+      f.session,
+      {
+        kind: "ruling",
+        by: "orchestrator",
+        key: `accept-${id}`,
+        data: {
+          subject: `review:review-alpha:${id}`,
+          ruling: "accepted",
+          fix,
+          rationale: "The harm is real",
+        },
+      },
+      f.deps
+    );
+  }
+
+  const result = await invoke(f, "report", "render");
+  assert.equal(result.exit, 0, result.output.summary);
+
+  assert.deepEqual(
+    [...pageOf(f).matchAll(/<dt>Chosen fix [^<]*<\/dt><dd>[^<]*<\/dd>/gu)].map(
+      ([entry]) => entry
+    ),
+    [
+      "<dt>Chosen fix (the reviewer's proposal)</dt><dd>Cap the rounds</dd>",
+      "<dt>Chosen fix (different from the reviewer's proposal)</dt><dd>Another way</dd>",
+    ]
+  );
 });

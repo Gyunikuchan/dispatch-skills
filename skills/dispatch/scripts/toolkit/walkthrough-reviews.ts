@@ -505,7 +505,7 @@ export const reviewsSection = ({ sections, runs }: ReportData) => {
         "p",
         { class: "meta" },
         [
-          "An issue that several reviewers reported counts once.",
+          "An issue that several reviewers reported counts once. A duplicate finding counts with its original here, and the list of all findings shows each one.",
           reviewerCostBasis(yieldEntries),
           faults
             ? "Some review records could not be read, so the figures may be incomplete."

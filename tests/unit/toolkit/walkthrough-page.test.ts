@@ -1769,7 +1769,7 @@ test("a finding shows its labels and headline without opening anything", () => {
     [
       "Moderate, rated down from serious Accepted Spec mismatch \u00B7 Found by alpha, beta",
       "Users of review-rules.ts in 1.2.3, e.g. Ann in the U.S. office (fig. 2), lose work.",
-      "[+] Full report and answer",
+      "[+] Details",
     ].join("\n")
   );
   assert.equal(
@@ -1777,18 +1777,22 @@ test("a finding shows its labels and headline without opening anything", () => {
     [
       "Moderate Open Other \u00B7 Reviewer not recorded",
       "Is it lost?",
-      "[+] Full report and answer",
+      "[+] Details",
     ].join("\n")
   );
   assert.ok(
     renderHtml(first).includes(
-      '<dl class="said"><dt>Problem</dt><dd>The report text. More report.</dd><dt>Answer</dt><dd>Users of review-rules.ts in 1.2.3, e.g. Ann in the U.S. office (fig. 2), lose work. More answer.</dd><dt>Where</dt><dd>src/a.ts, line 12</dd></dl>'
+      '<dl class="said"><dt>Reason, continued</dt><dd>More answer.</dd><dt>Problem</dt><dd>The report text. More report.</dd><dt>Where</dt><dd>src/a.ts, line 12</dd></dl>'
     )
   );
-  assert.ok(!renderHtml(second).includes("Answer</dt>"));
+  assert.ok(
+    renderHtml(second).includes(
+      '<dl class="said"><dt>Problem, continued</dt><dd>More report.</dd></dl>'
+    )
+  );
 });
 
-test("only accepted and deferred findings lead with the answer", () => {
+test("accepted and deferred findings lead with the reason, and every other text folds once", () => {
   const rulings = [
     "accepted",
     "deferred",
@@ -1797,28 +1801,125 @@ test("only accepted and deferred findings lead with the answer", () => {
     null,
   ] as const;
 
-  const headlines = byClass(
+  const entries = byClass(
     walkthroughPage(
       view({
         findings: [
           ...rulings.map((ruling) =>
-            fault({ ruling, rationale: "Answer. Rest." })
+            fault({
+              ruling,
+              summary: "Report. More.",
+              rationale: ruling ? "Reason. Rest." : "",
+            })
           ),
-          fault({ ruling: "accepted" as const, rationale: "  " }),
+          fault({
+            ruling: "accepted" as const,
+            summary: "Report. More.",
+            rationale: "  ",
+          }),
+          fault({
+            ruling: "accepted" as const,
+            summary: "Report.",
+            rationale: "Reason.",
+          }),
+          fault({ ruling: null, summary: "Only.", rationale: "" }),
         ],
       })
     ),
     "finding"
-  ).map((entry) => visibleText(entry).split("\n")[1]);
+  ).map((entry) => {
+    const markup = renderHtml(entry);
 
-  assert.deepEqual(headlines, [
-    "Answer.",
-    "Answer.",
-    "The fault.",
-    "The fault.",
-    "The fault.",
-    "The fault.",
+    return [
+      visibleText(entry).split("\n")[1],
+      ...[
+        ...markup.matchAll(/<dt>(?<label>[^<]*)<\/dt><dd>(?<text>[^<]*)</gu),
+      ].map(({ groups }) => `${groups?.["label"]}: ${groups?.["text"]}`),
+      markup.includes("<details"),
+    ];
+  });
+
+  const fromReason = [
+    "Reason.",
+    "Reason, continued: Rest.",
+    "Problem: Report. More.",
+    true,
+  ];
+
+  const fromReport = [
+    "Report.",
+    "Problem, continued: More.",
+    "Reason: Reason. Rest.",
+    true,
+  ];
+
+  const unruled = ["Report.", "Problem, continued: More.", true];
+
+  assert.deepEqual(entries, [
+    fromReason,
+    fromReason,
+    fromReport,
+    fromReport,
+    unruled,
+    unruled,
+    ["Reason.", "Problem: Report.", true],
+    ["Only.", false],
   ]);
+});
+
+test("a chosen fix shows under the label for its source, cleaned", () => {
+  const page = html({
+    repositoryRoot: "/work/repo",
+    session: "/work/repo/.scratch/s1",
+    ids: ["T7"],
+    findings: [
+      fault({
+        ruling: "accepted" as const,
+        fix: { proposed: true, text: "Cap it." },
+      }),
+      fault({
+        ruling: "accepted" as const,
+        fix: {
+          proposed: false,
+          text: "Edit /work/repo/src/a.ts per /work/repo/.scratch/s1/plan.md for T7.",
+        },
+      }),
+    ],
+  });
+
+  assert.ok(
+    page.includes(
+      "<dt>Chosen fix (the reviewer's proposal)</dt><dd>Cap it.</dd>"
+    )
+  );
+  assert.ok(
+    page.includes(
+      "<dt>Chosen fix (different from the reviewer's proposal)</dt><dd>Edit src/a.ts per [session file] for a task.</dd>"
+    )
+  );
+});
+
+test("the titles name the duplicates of the list and of each round", () => {
+  const overrides = {
+    completedRounds: [
+      { review: "plan-work", round: 1 },
+      { review: "code-integration", round: 1 },
+    ],
+    findings: [
+      fault({ review: "plan-work", ruling: "duplicate" as const }),
+      fault({ review: "plan-work", ruling: "duplicate" as const }),
+      fault({ review: "plan-work" }),
+      fault(),
+    ],
+  };
+
+  assert.deepEqual(roundTitles(overrides), [
+    "Plan review, round 1 \u2014 3 findings (2 duplicates): 3 moderate",
+    "Code review, round 1 \u2014 1 finding: 1 moderate",
+  ]);
+  assert.ok(
+    html(overrides).includes("4 findings (2 duplicates) in 2 review rounds")
+  );
 });
 
 test("a location shows as a line or a section title, and nothing else", () => {

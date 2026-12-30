@@ -405,6 +405,7 @@ const materialize = (
       severity: row.severity,
       ruling: row.ruling,
       rationale: row.rationale,
+      ...(row.fix !== undefined && { fix: row.fix }),
       ...(row.downgradedFrom !== undefined && {
         downgradedFrom: row.downgradedFrom,
       }),

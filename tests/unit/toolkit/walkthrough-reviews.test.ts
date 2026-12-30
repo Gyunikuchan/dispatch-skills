@@ -621,6 +621,7 @@ test("the section holds no script, outside link, key or id, and links to the fin
   assert.ok(!page.includes("<script"));
   assert.ok(!page.includes("review-0123456789abcdef"));
   assert.ok(!page.includes("R1-F"));
+  assert.match(page, /A duplicate finding counts with its original here/u);
   assert.deepEqual(
     [...page.matchAll(/ href="(?<href>[^"]*)"/gu)].map(
       ({ groups }) => groups?.["href"]

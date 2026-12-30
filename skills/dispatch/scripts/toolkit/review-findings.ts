@@ -35,7 +35,7 @@ import type { FindingRuling, Severity } from "./domain/severity.ts";
 import type { Finding, FindingOrigin, StepBack } from "./domain/types.ts";
 import { foldLedger } from "./ledger.ts";
 import type { Fold } from "./records.ts";
-import { binding, rowsOf } from "./records.ts";
+import { binding, isAlternativeFix, rowsOf } from "./records.ts";
 import { admission, renderBudget } from "./review-admission.ts";
 import { boundReviews } from "./review-binding.ts";
 import {
@@ -62,6 +62,8 @@ interface ReviewRow {
   confirmation?: RejectionState["state"];
   rationale: string;
   summary: string;
+  /** The fix that the latest ruling chose, when it accepts the finding. */
+  fix?: { proposed: boolean; text: string };
   category?: string;
   locus?: string;
   recurrence?: string;
@@ -115,6 +117,19 @@ const clip = (value: string, limit: number) => {
     : chars.join("");
 };
 
+const chosenFix = (choice: unknown, proposedFix: unknown) => {
+  const proposed = choice === "proposed";
+  let text: unknown = proposed ? proposedFix : undefined;
+
+  if (isAlternativeFix(choice)) {
+    text = choice.slice("alternative:".length);
+  }
+
+  return typeof text === "string" && text.trim() !== ""
+    ? { proposed, text: text.trim() }
+    : undefined;
+};
+
 // oxlint-disable-next-line eslint/complexity -- row assembly branches per round selection, findings shape, and raw entry.
 export const reviewRows = (
   session: string,
@@ -165,6 +180,14 @@ export const reviewRows = (
           state.request.finding === finding.id
       );
 
+      const fix =
+        rulingValue === "accepted"
+          ? chosenFix(
+              ruling?.data.fix,
+              isRecord(finding) ? finding["proposedFix"] : undefined
+            )
+          : undefined;
+
       rows.push({
         review: round.review,
         id: finding.id,
@@ -184,6 +207,7 @@ export const reviewRows = (
             : "") + (ruling?.data.rationale ?? ""),
         ...(confirmation && { confirmation: confirmation.state }),
         summary: finding.defect ?? "",
+        ...(fix && { fix }),
         ...(isRecord(finding) && {
           ...(typeof finding["category"] === "string" && {
             category: finding["category"],
