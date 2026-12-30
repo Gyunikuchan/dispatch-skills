@@ -12,11 +12,9 @@ Investigate before consulting the user: verified facts leave the user only the d
 
 ## Templates by trigger
 
-Keep a line marked `<...only>` when its condition holds, else drop it. `Delivery` states the commit that approval leads to, and a standalone `plan` delivers nothing. [Run level](spec-stage.md#run-level) gives the level reason.
+Keep a line marked `<...only>` when its condition holds, else drop it. [Run level](spec-stage.md#run-level) gives the level reason.
 
 ### Spec confirmation
-
-Follow [spec authoring](spec-authoring.md#resolve-and-author).
 
 ```markdown
 Confirm the spec?
@@ -30,14 +28,7 @@ Confirm the spec?
 - Recommendation: <`plan` or `design`, with rationale>
 - Consequences: <trade-offs and effect of alternatives>
 - Delivery <design or `implement` run only>: one local commit (one per increment for a design) on <branch>, never pushed
-
-<details>
-<summary>Metadata</summary>
-
-Canonical path: <spec path>
-SHA-256: <spec hash>
-
-</details>
+- Spec: <spec path>, SHA-256 <spec hash>
 ```
 
 ### Plan or design approval
@@ -52,15 +43,9 @@ Scope: <scope>
 Delivery <design or `implement` run only>: one local commit (one per increment for a design) on <branch>, never pushed
 Approve all increments? <design only>
 
-<details>
-<summary>Fields</summary>
-
 SHA-256: spec <hash>; plan <hash>; design <hash>
 Sequence: <tasks/increments>
 Verification: <commands>
-Record: <tuple>
-
-</details>
 ```
 
 ### Other triggers
