@@ -214,7 +214,7 @@ describe("worktree land on the Git model", () => {
 
     const failed = await r.run(["worktree", "land", "T1"]);
 
-    assert.equal(failed.exit, 0);
+    assert.equal(failed.exit, 4);
     assert.equal(failed.output.ok, false);
     assert.equal(failed.output.reason, "checks-failed");
     assert.equal(failed.output.step, "check");

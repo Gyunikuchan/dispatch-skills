@@ -91,19 +91,19 @@ export const REFUSALS = {
 
 export type RefusalReason = keyof typeof REFUSALS;
 
-/** The reasons that only a returned reply carries: exit 0 marks an answer that the host acts on. */
+/** The reasons that only a returned reply carries: exit 0 marks an answer that the host acts on, and 4 one that must stop a chained command. */
 const OUTCOMES = {
-  "checks-failed": { exit: 0 },
   conflict: { exit: 0 },
-  dirty: { exit: 0 },
   "integration-abandoned": { exit: 0 },
   "integrity-drift": { exit: 0 },
   "integrity-fault": { exit: 0 },
-  mutated: { exit: 0 },
   "probe-failed": { exit: 0 },
   "cleanup-incomplete": { exit: 2 },
   "delegate-failed": { exit: 2 },
+  "checks-failed": { exit: 4 },
   "diagnostics-failed": { exit: 4 },
+  dirty: { exit: 4 },
+  mutated: { exit: 4 },
   "native-pending": { exit: 4 },
 } as const satisfies Record<string, { readonly exit: 0 | Refusal["exit"] }>;
 

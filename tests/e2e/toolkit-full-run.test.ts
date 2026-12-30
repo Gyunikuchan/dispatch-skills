@@ -165,7 +165,8 @@ test("a session goes from init to one caller commit and its report through the p
     },
   });
 
-  await tool(["check", "run"]);
+  // The plan's check fails before the build, and a red baseline does not block the writer.
+  await run(["check", "run", "--session", session], 4);
   const beforeEvidence = rowsOf(foldLedger(session), "evidence").length;
 
   const writer = await tool(["worktree", "create", "T1"]);

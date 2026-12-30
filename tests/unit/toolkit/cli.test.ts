@@ -1061,7 +1061,7 @@ describe("stepped outcomes", () => {
 
     for (const [step, reason, expectedExit, help] of [
       ["submit", "no-changes", 4, "worktree land"],
-      ["check", "mutated", 0, "check run"],
+      ["check", "mutated", 4, "check run"],
       ["review", "escalation-open", 4, "review run recovery"],
     ] as const) {
       const { exit, output } = await handled(

@@ -192,7 +192,7 @@ describe("check run on the Git model", () => {
     const results = resultFiles(r.session);
     const run = await r.run(["check", "run"]);
 
-    assert.equal(run.exit, 0);
+    assert.equal(run.exit, 4);
     assert.equal(run.output.ok, false);
     assert.equal(run.output.reason, "checks-failed");
     assert.deepEqual([run.output.path, run.output.summary], [null, ""]);
@@ -218,6 +218,7 @@ describe("check run on the Git model", () => {
     const run = await r.run(["check", "run"]);
 
     assert.equal(run.output.ok, false);
+    assert.equal(run.exit, 4);
     assert.equal(run.output.reason, "mutated");
     assert.deepEqual(narrow(run.value, isCheckRun).mutated, [mutating]);
     // The command after it runs on the tree that it dirtied.

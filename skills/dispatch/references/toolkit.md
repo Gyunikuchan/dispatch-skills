@@ -6,7 +6,7 @@
 
 A subagent assigned a map may run `lint run` on that map only, without `--edit`; the host runs other tools. Paths: artifact from repo root, record/question from cwd.
 
-Stdout is one JSON line: `{ok, value, reason?}` for a result of <=2048 B as compact JSON; else `{ok, summary?, path, reason?}` (read the session JSON at `path`) plus any `briefPath`, `findingsCount`, `rulingsFile`, `hash` or `warning` that it holds; `{ok: false, summary, reason}` for a refusal or fault with no result. `hint` <=240 B on `ok: true`; `summary` <=2048 B. Items: counts, `first <k>:` (<=5), `+<n> more in result`. Exit: 0 returned, 1 invalid input/usage, 2 fault, 3 lock held, 4 gate or `native-pending`.
+Stdout is one JSON line: `{ok, value, reason?}` for a result of <=2048 B as compact JSON; else `{ok, summary?, path, reason?}` (read the session JSON at `path`) plus any `briefPath`, `findingsCount`, `rulingsFile`, `hash` or `warning` that it holds; `{ok: false, summary, reason}` for a refusal or fault with no result. `hint` <=240 B on `ok: true`; `summary` <=2048 B. Items: counts, `first <k>:` (<=5), `+<n> more in result`. Exit: 0 returned, 1 invalid input/usage, 2 fault, 3 lock held, 4 gate, unproved check or `native-pending`.
 
 `node <skills-dir>/dispatch/scripts/dispatch.ts help <heading words...>` prints raw text (exit 0, no session); a bare `help` prints this table and an action with `--help` its section. `help <tool>` lists its actions. A `record` beside `hint` is unsent: fill its empty strings. Refusals may include `help` (next heading), except `native-pending`. Tool actions run on the session's recorded host; `session reactivate` changes it.
 
@@ -278,7 +278,7 @@ Arguments: `worktree land <task>[,<task>...] --session <session> [--no-check | -
 
 Submit accepts each path that the task's Changes list and each unlisted test file (a test by name or folder, or at or below a `Test paths:` entry), added, changed or deleted. Any other unlisted path is `out-of-scope`, and so is a test that a task lists when neither task is a direct or transitive prerequisite of the other.
 Result: `{tasks: [{task, launch, steps, commit, undeclaredTests}], check}` (`undeclaredTests` holds the unlisted test files of the landed candidate, `[]` for none; steps `done`/`skipped`; `check` is the `check run` value, or null when no check ran).
-Refusals keep exit 4, their reason, `step`, `help`. Submit: `no-open-launch`, `out-of-scope`, `submit-pending`, `no-changes`. Integrate: `missing-approval` or `missing-confirmation`, `unrecorded-change` or `intent-change` (an edit after the approval has no `edit` record, or its record is not `non-intent`), `reopen-required`, `move-pending` or `sync-pending` as for [commit](#worktree-commit), `integration-pending` (another task's pick), `no-candidate`, `stale-candidate`. `conflict`, `checks-failed`, `mutated`, `dirty` and `integration-abandoned` (run `worktree create <task>`) are exit 0, ok false; recover with [continue](#worktree-continue) or a `check run` rerun.
+Refusals keep exit 4, their reason, `step`, `help`. Submit: `no-open-launch`, `out-of-scope`, `submit-pending`, `no-changes`. Integrate: `missing-approval` or `missing-confirmation`, `unrecorded-change` or `intent-change` (an edit after the approval has no `edit` record, or its record is not `non-intent`), `reopen-required`, `move-pending` or `sync-pending` as for [commit](#worktree-commit), `integration-pending` (another task's pick), `no-candidate`, `stale-candidate`. `conflict` and `integration-abandoned` (run `worktree create <task>`) are exit 0, ok false; `checks-failed`, `mutated` and `dirty` are exit 4 after the tasks landed. Recover with [continue](#worktree-continue) or a `check run` rerun.
 
 ### worktree abandon
 
@@ -294,7 +294,7 @@ Arguments: `check run --session <session> [--no-reuse | --open]`. Runs every pla
 - `integration-dirty`: commit or discard uncommitted work first. A command that changes the tree is `mutated`; later ones run on it and are `dirty`; neither proves a pass.
 - A passing run on the exact same clean tree is reused (log hash checked), as its `evidence` record names it. Pass `--no-reuse` when gitignored files or external state (services, DBs, env, clock) changed, since tree identity covers Git-visible files only.
 - A plan with no command returns `checks: 0` and opens no integration worktree, unless `--open`.
-- Refusals: `invalid-input`, `integration-dirty`, detached caller, unreadable bound plan. `checks-failed`, `mutated`, `dirty` return exit 0, ok false.
+- Refusals: `invalid-input`, `integration-dirty`, detached caller, unreadable bound plan. `checks-failed`, `mutated`, `dirty` return exit 4 with the result, so a chained command stops.
 
 ### brief verifier
 
