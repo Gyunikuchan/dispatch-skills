@@ -1,6 +1,6 @@
 ---
 name: triage-diagnostics
-description: Alias for `/dispatch plan` that triages the session diagnostics reports.
+description: Alias for `/dispatch implement` that triages the session diagnostics reports and builds the approved fixes.
 disable-model-invocation: true
 metadata:
   internal: true
@@ -10,9 +10,9 @@ metadata:
 
 Require sibling `dispatch`. If missing, report `Missing dependency: dispatch is required by triage-diagnostics` and stop.
 
-Read [dispatch](../dispatch/SKILL.md), map this invocation to `plan`, and forward the argument through its tool loop. Dispatch owns the workflow, user gates and write boundaries.
+Read [dispatch](../dispatch/SKILL.md), map this invocation to `implement`, and forward the argument through its tool loop. Dispatch owns the workflow, user gates and write boundaries.
 
-Without an argument, the objective is: investigate, verify, explain and propose fixes and trade-offs for all findings in the session diagnostics reports and all retro notes of the sessions, weighing token cost, complexity and worth.
+Without an argument, the objective is: investigate, verify, explain and propose fixes and trade-offs for all findings in the session diagnostics reports and all retro notes of the sessions, weighing token cost, complexity and worth, then implement the fixes that the user approves.
 
 Pick the source by what you have:
 
