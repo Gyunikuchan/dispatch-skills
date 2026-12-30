@@ -2,6 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 
 import { errorMessage, toPosixPath } from "../lib/fs-ext.ts";
+import { isRecord } from "../lib/json.ts";
 import { writeAtomic } from "../lib/node-fs-ext.ts";
 import type { Manifest } from "../lib/session.ts";
 import { loadRejections } from "./confirmations.ts";
@@ -61,12 +62,16 @@ interface ReviewRow {
   confirmation?: RejectionState["state"];
   rationale: string;
   summary: string;
+  category?: string;
+  locus?: string;
   recurrence?: string;
   unresolved?: string;
   origin?: FindingOrigin;
 }
 
 interface RoundLink {
+  review: string;
+  startSeq?: number;
   round: number;
   findings: number;
   path: string;
@@ -134,6 +139,8 @@ export const reviewRows = (
     }
 
     rounds.push({
+      review: round.review,
+      ...(round.startSeq !== undefined && { startSeq: round.startSeq }),
       round: round.round,
       findings: findings.length,
       path: reviewFindingsFile(
@@ -177,6 +184,14 @@ export const reviewRows = (
             : "") + (ruling?.data.rationale ?? ""),
         ...(confirmation && { confirmation: confirmation.state }),
         summary: finding.defect ?? "",
+        ...(isRecord(finding) && {
+          ...(typeof finding["category"] === "string" && {
+            category: finding["category"],
+          }),
+          ...(typeof finding["locus"] === "string" && {
+            locus: finding["locus"],
+          }),
+        }),
         ...(typeof finding.recurrence?.of === "string" && {
           recurrence: finding.recurrence.of,
         }),

@@ -561,8 +561,38 @@ test("report render lists the open findings of every completed review round", as
     "Open review finding: </b>Fault F001",
     "Open review finding: </b>Fault F002",
   ]);
-  assert.match(page, /2 findings from all reviews and/u);
+  assert.match(page, /2 findings in 2 review rounds/u);
   assert.doesNotMatch(page, /\.state/u);
+});
+
+test("report render files each finding under its own round, plan rounds before code rounds", async () => {
+  const f = await fixture();
+
+  for (const [review, defect] of [
+    ["code-integration", "Code fault"],
+    ["plan-work", "Plan fault"],
+  ] as const) {
+    saveRound(f.session, review, 1, {
+      findings: [
+        {
+          ...finding("R1-F001"),
+          defect,
+          category: "testing",
+          locus: "src/task-1.ts:L4",
+        },
+      ],
+    });
+  }
+
+  saveRound(f.session, "code-integration", 2, { findings: [] });
+
+  const result = await invoke(f, "report", "render");
+  assert.equal(result.exit, 0, result.output.summary);
+
+  assert.match(
+    pageOf(f),
+    /Plan review, round 1 [^<]*<\/summary>.*?Testing.*?<dd>Plan fault<\/dd><dt>Where<\/dt><dd>src\/task-1\.ts, line 4<\/dd>.*?Code review, round 1 [^<]*<\/summary>.*?<dd>Code fault<\/dd>.*?Code review, round 2 \u2014 no findings/su
+  );
 });
 
 test("report render names a finding's reviewer as the chart does when the platform reports another model name", async () => {
@@ -1153,10 +1183,7 @@ test("review fix status: no current verification leaves the fix not verified", a
   assert.equal(fix.commit, head);
   assert.equal(fix.status, "not verified");
 
-  assert.match(
-    pageOf(f),
-    /Fix after review: repair accepted SHOULD \(not verified\)/u
-  );
+  assert.match(pageOf(f), /<li>repair accepted SHOULD \(not verified\)<\/li>/u);
 });
 
 test("report render states the plan risk tier alone when its Risk field has no em-dash reason", async () => {
@@ -1332,7 +1359,7 @@ test("review fix status: completed re-review retains earlier fixes", async () =>
 
   const page = pageOf(f);
 
-  assert.match(page, /Moderate, rejected: <\/b>First fault/u);
+  assert.match(page, /<dt>Problem<\/dt><dd>First fault/u);
   assert.match(
     page,
     /1 problem put off<\/summary><div class="nest"><ul><li>Second fault<\/li><\/ul><\/div>/u
@@ -1340,7 +1367,7 @@ test("review fix status: completed re-review retains earlier fixes", async () =>
   assert.match(page, /1 unreviewed fix/u);
   assert.match(
     page,
-    /Fix after review: repair accepted SHOULD \(verified but not re-reviewed\)/u
+    /<li>repair accepted SHOULD \(verified but not re-reviewed\)<\/li>/u
   );
 
   saveRound(f.session, "code-integration", 4, {
@@ -1384,10 +1411,7 @@ test("review fix status: completed re-review retains earlier fixes", async () =>
     const retained = pageOf(f);
 
     assert.doesNotMatch(retained, /unreviewed fix/u);
-    assert.match(
-      retained,
-      /Fix after review: repair accepted SHOULD \(re-reviewed\)/u
-    );
+    assert.match(retained, /<li>repair accepted SHOULD \(re-reviewed\)<\/li>/u);
   }
 });
 
@@ -1802,7 +1826,7 @@ test("report render shows a claim's recorded image beside the claim in the idea 
 
     assert.match(
       defined(page),
-      /We did<\/b> ran the flow<\/p><p><b>We saw<\/b> it worked<\/p><figure><img alt="claim \[id\]" src="data:image\/png;base64,cG5n">/u
+      /We did<\/b> ran the flow<\/p><p><b>We saw<\/b> it worked<\/p><figure><img alt="claim an internal reference" src="data:image\/png;base64,cG5n">/u
     );
   });
 });

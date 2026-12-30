@@ -1,9 +1,6 @@
 import { hasPartialCaptures } from "./domain/cost-coverage.ts";
 import { UNRECORDED_NAME } from "./domain/diagnostic-events.ts";
-import type {
-  InvocationFacts,
-  IssueCategory,
-} from "./domain/diagnostics-facts.ts";
+import type { InvocationFacts } from "./domain/diagnostics-facts.ts";
 import type { ReportData } from "./domain/diagnostics-model.ts";
 import { DASH } from "./domain/format.ts";
 import { el } from "./domain/html.ts";
@@ -12,7 +9,12 @@ import { yieldIdentityOf, yieldRowKey } from "./domain/launch-facts.ts";
 import { costValueText, midOrNone, numberOf } from "./domain/report-values.ts";
 import { plural } from "./domain/sanitize.ts";
 import { SEVERITIES } from "./domain/severity.ts";
-import { FINDINGS_ANCHOR, severityWord } from "./walkthrough-page.ts";
+import {
+  FINDINGS_ANCHOR,
+  KIND_NAMES,
+  OTHER_KIND,
+  severityWord,
+} from "./walkthrough-page.ts";
 import {
   bar,
   costText,
@@ -35,26 +37,6 @@ type Issue = Sections["distinctIssues"][number];
 type Identity = ReturnType<typeof yieldIdentityOf>;
 
 const KINDS_LISTED = 5;
-
-const OTHER = "Other";
-
-const KIND_NAMES: Readonly<Record<IssueCategory, string>> = {
-  intent: "Spec mismatch",
-  correctness: "Correctness",
-  testing: "Testing",
-  reliability: "Reliability",
-  architecture: "Architecture",
-  decomposition: "Task split",
-  operability: "Operation",
-  usability: "Usability",
-  maintainability: "Maintainability",
-  standards: "Project rules",
-  security: "Security",
-  performance: "Performance",
-  compatibility: "Compatibility",
-  adjacent: "Outside the change",
-  uncategorized: OTHER,
-};
 
 const severityParts = (issues: readonly Issue[]) =>
   SEVERITIES.map((severity) => ({
@@ -128,14 +110,14 @@ const kindSection = (issues: readonly Issue[]) => {
     ),
   ].toSorted(
     ([a, one], [b, two]) =>
-      Number(a === OTHER) - Number(b === OTHER) ||
+      Number(a === OTHER_KIND) - Number(b === OTHER_KIND) ||
       two.length - one.length ||
       a.localeCompare(b)
   );
 
   const listed = ranked
     .slice(0, KINDS_LISTED)
-    .filter(([name]) => name !== OTHER);
+    .filter(([name]) => name !== OTHER_KIND);
 
   const rest = ranked.slice(listed.length).flatMap(([, own]) => own);
 

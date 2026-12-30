@@ -4,14 +4,29 @@ import { toPosixPath } from "../lib/fs-ext.ts";
 import { STATE_DIR } from "../lib/session-paths.ts";
 import type { Coverage } from "./coverage.ts";
 import { lineTotal, readingOrder } from "./delivered-diff.ts";
+import type { IssueCategory } from "./domain/diagnostics-facts.ts";
+import {
+  isUnresolvedLocus,
+  parseCodeLocus,
+} from "./domain/finding-identity.ts";
 import { el, styleElement } from "./domain/html.ts";
 import type { HtmlElement, HtmlNode } from "./domain/html.ts";
-import { CONTRACT_CRITERION } from "./domain/ids.ts";
+import {
+  CONTRACT_CRITERION,
+  CRITERION_ID_SOURCE,
+  DEC_ID_SOURCE,
+  DESIGN_DECISION_ID_SOURCE,
+  FINDING_ID_SOURCE,
+  INCREMENT_ID_SOURCE,
+  REQ_ID_SOURCE,
+  reviewKindOf,
+  TASK_ID_SOURCE,
+} from "./domain/ids.ts";
 import type { DeliveredFile } from "./domain/patch.ts";
 import { includeSpec } from "./domain/pathspec.ts";
 import { HTTPS_LINK, imageType, isScreenshot } from "./domain/relative-path.ts";
 import { plural, stripControls } from "./domain/sanitize.ts";
-import { isSeverity } from "./domain/severity.ts";
+import { isSeverity, SEVERITIES } from "./domain/severity.ts";
 import type { FindingRuling, Severity } from "./domain/severity.ts";
 import {
   citedRecord,
@@ -84,7 +99,17 @@ export interface WalkthroughView {
   taskGroups: readonly { title: string; files: readonly string[] }[];
   /** The completed rounds of the integration code review. */
   reviewRounds: number;
+  /** Every completed round of every review, those without findings included; `startSeq` orders the reviews of one kind. */
+  completedRounds: readonly {
+    review: string;
+    round: number;
+    startSeq?: number;
+  }[];
   findings: readonly {
+    review: string;
+    round: number;
+    category?: string;
+    locus?: string;
     /** A finding of the integration code review. */
     integration: boolean;
     /** An open escalation already names this finding. */
@@ -96,7 +121,7 @@ export interface WalkthroughView {
     /** True once the reviewer confirmed the rejection of a `MUST` finding. */
     confirmed?: boolean;
     downgradedFrom?: string;
-    /** As the reviews section names them; shown in the closed fold only. */
+    /** As the reviews section names them; shown under Full detail only. */
     reviewers?: readonly string[];
   }[];
   reviewsUnreadable: boolean;
@@ -238,22 +263,177 @@ const sessionNames = ({ proof, files }: WalkthroughView) => {
     : undefined;
 };
 
+/** The noun for an internal ID, by its form; each takes a plural "s". */
+const ID_NOUNS = (
+  [
+    [REQ_ID_SOURCE, "requirement"],
+    [`${DEC_ID_SOURCE}|${DESIGN_DECISION_ID_SOURCE}`, "decision"],
+    [CRITERION_ID_SOURCE, "success check"],
+    [FINDING_ID_SOURCE, "finding"],
+    [TASK_ID_SOURCE, "task"],
+    [INCREMENT_ID_SOURCE, "design part"],
+    [String.raw`[1-9]\d*:V[1-9]\d*`, "verification issue"],
+    [String.raw`(?:[1-9]\d*:)?C[1-9]\d*`, "verification question"],
+    [String.raw`A[1-9]\d*\.[1-9]\d*`, "claim"],
+  ] as const
+).map(([source, noun]) => [new RegExp(`^(?:${source})$`, "u"), noun] as const);
+
+const UNKNOWN_ID = "internal reference";
+
+const idNoun = (id: string) =>
+  ID_NOUNS.find(([form]) => form.test(id))?.[1] ?? UNKNOWN_ID;
+
+const SENTENCE_START = /(?:^|[.!?]["')\]]?\s)\s*$/u;
+
+const DETERMINER =
+  /\b(?:an?|the|this|that|these|those|each|every|any|its|their)\s$/iu;
+
+/** What joins two IDs of one list; "or" keeps them apart, because a count would change the meaning. */
+const LIST_JOIN = /^(?:,? and |, |\/)$/u;
+
+/** The words for `count` listed IDs of one kind, fitted to the text on both sides; empty when that text says it all, as in "the T3 task". */
+const idWords = (
+  noun: string,
+  count: number,
+  before: string,
+  after: string
+) => {
+  // A plural after one ID can be a verb, as in "SC1 checks".
+  const next = new RegExp(
+    String.raw`^\s(?<word>${noun}|${noun.split(" ").at(-1)})${count > 1 ? "s" : ""}\b`,
+    "u"
+  ).exec(after)?.groups?.["word"];
+
+  if (count > 1) {
+    return next === undefined ? `${count} ${noun}s` : `${count}`;
+  }
+
+  if (DETERMINER.test(before)) {
+    return next === undefined ? noun : "";
+  }
+
+  const article = /^[aeiou]/u.test(next ?? noun) ? "an" : "a";
+  const words = next === undefined ? `${article} ${noun}` : article;
+
+  return SENTENCE_START.test(before)
+    ? `${words.charAt(0).toUpperCase()}${words.slice(1)}`
+    : words;
+};
+
+/** An ID alone in brackets, at the start of a line or after a space. */
+const BRACKETED =
+  /(?:(?<start>^|\n)[([](?<label>[^\s()[\]]+)[)\]][ \t]*|[ \t]+[([](?<token>[^\s()[\]]+)[)\]])(?=(?<lower>\s*[a-z])?)/gu;
+
+/** Replaces internal IDs with words; an ID that stands alone in brackets goes with them. */
+const idReplacer = (runIds: readonly string[]) => {
+  // The story may name a part of a design, so only the page adds that form.
+  const ids = new RegExp(
+    String.raw`${internalIdPattern(runIds).source}|(?<![\w-])${INCREMENT_ID_SOURCE}\b`,
+    "gu"
+  );
+
+  const isId = (token: string) =>
+    [...token.matchAll(ids)].some(
+      (match) => match[0] === token && match.groups?.["path"] === undefined
+    );
+
+  /** Drops a bracketed ID, but a sentence that it starts keeps it as its subject. */
+  const unbracket = (text: string) =>
+    text.replaceAll(
+      BRACKETED,
+      (
+        found: string,
+        start: string | undefined,
+        label: string | undefined,
+        token: string | undefined,
+        lower: string | undefined,
+        at: number
+      ) => {
+        const id = label ?? token ?? "";
+
+        if (!isId(id)) {
+          return found;
+        }
+
+        return lower !== undefined &&
+          SENTENCE_START.test(`${text.slice(0, at)} `)
+          ? found.replace(/[([](?<id>[^\s()[\]]+)[)\]]/u, "$1")
+          : (start ?? "");
+      }
+    );
+
+  return (text: string) => {
+    const rest = unbracket(text);
+
+    const lists: { noun: string; count: number; at: number; end: number }[] =
+      [];
+
+    for (const match of rest.matchAll(ids)) {
+      if (match.groups?.["path"] !== undefined) {
+        continue;
+      }
+
+      const noun = idNoun(match[0]);
+      const end = match.index + match[0].length;
+      const last = lists.at(-1);
+
+      if (
+        last?.noun === noun &&
+        LIST_JOIN.test(rest.slice(last.end, match.index))
+      ) {
+        last.count += 1;
+        last.end = end;
+      } else {
+        lists.push({ noun, count: 1, at: match.index, end });
+      }
+    }
+
+    let out = "";
+    let from = 0;
+
+    for (const { noun, count, at, end } of lists) {
+      const before = rest.slice(0, at);
+      out += rest.slice(from, at);
+      from = end;
+
+      // "task T3" already names the thing.
+      const named = new RegExp(String.raw`\b${noun}(?<many>s)?\s$`, "iu").exec(
+        before
+      );
+
+      if (named) {
+        const many = count > 1 && named.groups?.["many"] === undefined;
+        out = `${out.trimEnd()}${many ? "s" : ""}`;
+        continue;
+      }
+
+      const words = idWords(noun, count, before, rest.slice(end));
+      out = words === "" ? out.trimEnd() : out + words;
+    }
+
+    return out + rest.slice(from);
+  };
+};
+
 /** Cleans recorded text of what only the records use: session files, hashes other than the delivered commits, and internal IDs. */
 const recordCleaner = (view: WalkthroughView) => {
   const clean = textCleaner(view);
   const files = sessionNames(view);
-  const ids = internalIdPattern(view.ids);
+  const replaceIds = idReplacer(view.ids);
   const delivered = [...view.commits, ...view.updates.flat()];
 
   return (text: string) =>
-    (files ? clean(text).replaceAll(files, "[session file]") : clean(text))
-      .replaceAll(COMMIT_OR_TREE, (found: string, path?: string) =>
+    replaceIds(
+      (files
+        ? clean(text).replaceAll(files, "[session file]")
+        : clean(text)
+      ).replaceAll(COMMIT_OR_TREE, (found: string, path?: string) =>
         path !== undefined ||
         delivered.some((commit) => commit.startsWith(found))
           ? found
           : "[hash]"
       )
-      .replaceAll(ids, (found: string, path?: string) => path ?? "[id]");
+    );
 };
 
 /** Cleans the finished tree, so no part can forget it; diff text, the style and image data stay as they are, and a command keeps its hashes and IDs. */
@@ -1159,6 +1339,14 @@ const COUNT_WORDS: Readonly<Record<Label, string>> = {
   Failed: "failed",
 };
 
+/** "2 tried live", strongest first; a label that nothing carries is left out. */
+const labelCounts = (labels: readonly Label[]) =>
+  LABELS.toReversed().flatMap((label) => {
+    const count = labels.filter((entry) => entry === label).length;
+
+    return count > 0 ? [`${count} ${COUNT_WORDS[label]}`] : [];
+  });
+
 const proofCounts = (view: WalkthroughView) => {
   const claims = view.proof?.rows ?? [];
 
@@ -1169,12 +1357,7 @@ const proofCounts = (view: WalkthroughView) => {
           .filter((row) => row.criterion !== CONTRACT_CRITERION)
           .map((row) => CRITERION_LABELS[row.state]);
 
-  const counts = LABELS.toReversed().flatMap((label) => {
-    const count = labels.filter((entry) => entry === label).length;
-
-    return count > 0 ? [`${count} ${COUNT_WORDS[label]}`] : [];
-  });
-
+  const counts = labelCounts(labels);
   const unit = claims.length > 0 ? "claim" : "acceptance check";
 
   return counts.length > 0
@@ -1335,62 +1518,311 @@ const SEVERITY_WORDS: Readonly<Record<Severity, string>> = {
 export const severityWord = (severity: string) =>
   isSeverity(severity) ? SEVERITY_WORDS[severity] : severity;
 
-const findingEntry = (finding: WalkthroughView["findings"][number]) => {
-  const ruling = finding.ruling ?? "open";
+export const OTHER_KIND = "Other";
 
-  const lowered =
-    finding.downgradedFrom === undefined
-      ? ""
-      : `, rated down from ${severityWord(finding.downgradedFrom).toLowerCase()}`;
+export const KIND_NAMES: Readonly<Record<IssueCategory, string>> = {
+  intent: "Spec mismatch",
+  correctness: "Correctness",
+  testing: "Testing",
+  reliability: "Reliability",
+  architecture: "Architecture",
+  decomposition: "Task split",
+  operability: "Operation",
+  usability: "Usability",
+  maintainability: "Maintainability",
+  standards: "Project rules",
+  security: "Security",
+  performance: "Performance",
+  compatibility: "Compatibility",
+  adjacent: "Outside the change",
+  uncategorized: OTHER_KIND,
+};
 
+const isKind = (category: string): category is IssueCategory =>
+  Object.hasOwn(KIND_NAMES, category);
+
+const RULING_WORDS: Readonly<Record<FindingRuling, string>> = {
+  accepted: "Accepted",
+  rejected: "Rejected",
+  duplicate: "Duplicate",
+  deferred: "Deferred",
+};
+
+/** A period inside a file name or a version has no space after it, so it ends nothing; nor does one after an initial or a common abbreviation. */
+const SENTENCE_END =
+  /(?<!\b(?:[Ee]\.g|[Ii]\.e|vs|cf|[Ff]igs?|[Aa]pprox|[Ii]ncl|[A-Z]))(?<=\S)[.!?]["'`)\]]*(?=\s|$)/u;
+
+const firstSentence = (text: string) => {
+  const trimmed = text.trim();
+  const end = SENTENCE_END.exec(trimmed);
+
+  return end ? trimmed.slice(0, end.index + end[0].length) : trimmed;
+};
+
+const SECTION_ID =
+  /^(?:(?:Task|Increment|Decision)\s+)?(?:T|I|AD-)\d+\b[\s:.)\u2013\u2014-]*/iu;
+
+/** A code line or a section title; any other location can hold free text or a path outside the repository. */
+const whereText = (locus = "") => {
+  if (isUnresolvedLocus(locus)) {
+    return "";
+  }
+
+  const code = parseCodeLocus(locus);
+
+  if (code) {
+    return `${code.file}, line ${code.line}`;
+  }
+
+  const section = locus.trim();
+
+  return section.startsWith("\u00A7")
+    ? section.slice(1).trim().replace(SECTION_ID, "")
+    : "";
+};
+
+type Finding = WalkthroughView["findings"][number];
+
+const severityChip = ({ severity, downgradedFrom }: Finding) =>
+  el(
+    "span",
+    {
+      class: isSeverity(severity)
+        ? `chip sev ${severity.toLowerCase()}`
+        : "chip",
+    },
+    downgradedFrom === undefined
+      ? severityWord(severity)
+      : `${severityWord(severity)}, rated down from ${severityWord(downgradedFrom).toLowerCase()}`
+  );
+
+const findingEntry = (finding: Finding) => {
+  const { category, ruling, rationale, summary } = finding;
+  const answered = rationale.trim() !== "";
   const reviewers = finding.reviewers ?? [];
+
+  let kind: string | undefined;
+
+  if (category !== undefined && category !== "") {
+    kind = isKind(category) ? KIND_NAMES[category] : OTHER_KIND;
+  }
+
+  const headline =
+    answered && (ruling === "accepted" || ruling === "deferred")
+      ? rationale
+      : summary;
+
+  const where = whereText(finding.locus);
+
+  const said = [
+    ["Problem", summary],
+    ["Answer", answered ? rationale : ""],
+    ["Where", where],
+  ].flatMap(([label = "", text = ""]) =>
+    text === "" ? [] : [el("dt", {}, label), el("dd", {}, text)]
+  );
 
   return el(
     "div",
-    { class: "risk" },
+    { class: "finding" },
     p(
-      el("b", {}, `${severityWord(finding.severity)}${lowered}, ${ruling}: `),
-      finding.summary
+      severityChip(finding),
+      " ",
+      el(
+        "span",
+        { class: ruling === "accepted" ? "chip kept" : "chip" },
+        ruling ? RULING_WORDS[ruling] : "Open"
+      ),
+      " ",
+      el(
+        "span",
+        { class: "meta" },
+        [
+          kind,
+          reviewers.length > 0
+            ? `Found by ${reviewers.join(", ")}`
+            : "Reviewer not recorded",
+        ]
+          .filter(Boolean)
+          .join(" \u00B7 ")
+      )
     ),
-    ...(finding.rationale ? [p(finding.rationale)] : []),
-    ...(reviewers.length > 0 ? [p(`Found by ${reviewers.join(", ")}`)] : [])
+    p(firstSentence(headline)),
+    collapsible(
+      { class: "detail" },
+      ["Full report and answer"],
+      el("dl", { class: "said" }, ...said)
+    )
   );
 };
 
+/** The order of the rounds: design, plan, code, then any other review. */
+const KIND_ORDER = ["design", "plan", "code"] as const;
+
+const KIND_TITLES = [
+  "Design review",
+  "Plan review",
+  "Code review",
+  "Review",
+] as const;
+
+const kindRank = (review: string) => {
+  const kind = reviewKindOf(review);
+
+  return kind ? KIND_ORDER.indexOf(kind) : KIND_ORDER.length;
+};
+
+/** The completed rounds in the order of the work, each with its title; several reviews of one kind get a number. */
+const orderedRounds = ({ completedRounds }: WalkthroughView) => {
+  const reviews = [...Map.groupBy(completedRounds, ({ review }) => review)]
+    .map(([review, rounds]) => {
+      const ordered = rounds.toSorted((a, b) => a.round - b.round);
+
+      return {
+        review,
+        rank: kindRank(review),
+        start: ordered[0]?.startSeq ?? Number.POSITIVE_INFINITY,
+        rounds: ordered,
+      };
+    })
+    .toSorted(
+      (a, b) =>
+        a.rank - b.rank ||
+        // Two reviews without a start give NaN, which the name then settles.
+        a.start - b.start ||
+        a.review.localeCompare(b.review)
+    );
+
+  return reviews.flatMap((entry) => {
+    const alike = reviews.filter(({ rank }) => rank === entry.rank);
+    const number = alike.length > 1 ? ` ${alike.indexOf(entry) + 1}` : "";
+
+    return entry.rounds.map(({ round }) => ({
+      review: entry.review,
+      round,
+      title: `${KIND_TITLES[entry.rank]}${number}, round ${round}`,
+    }));
+  });
+};
+
+const severityRank = ({ severity }: Finding) =>
+  isSeverity(severity) ? SEVERITIES.indexOf(severity) : SEVERITIES.length;
+
+const roundFold = (title: string, findings: readonly Finding[]) => {
+  const counts = SEVERITIES.flatMap((severity) => {
+    const count = findings.filter((item) => item.severity === severity).length;
+
+    return count > 0
+      ? [`${count} ${SEVERITY_WORDS[severity].toLowerCase()}`]
+      : [];
+  });
+
+  const total =
+    findings.length > 0 ? plural(findings.length, "finding") : "no findings";
+
+  return collapsible(
+    {
+      class: "fold",
+      ...(findings.some((item) => item.ruling === null) && {
+        open: true as const,
+      }),
+    },
+    [
+      `${title} \u2014 ${total}${counts.length > 0 ? `: ${counts.join(", ")}` : ""}`,
+    ],
+    ...(findings.length > 0
+      ? findings
+          .toSorted((a, b) => severityRank(a) - severityRank(b))
+          .map(findingEntry)
+      : [p("This round raised no findings.")])
+  );
+};
+
+const anchored = (...children: HtmlNode[]) =>
+  el("div", { id: FINDINGS_ANCHOR }, ...children);
+
 const reviewFold = (view: WalkthroughView) => {
-  const ruled =
-    view.proof?.concerns.filter((concern) => concern.disposition) ?? [];
+  const unreadable = reviewsUnreadable(view);
+
+  if (unreadable && view.findings.length === 0) {
+    return fold(
+      "Review findings cannot be read",
+      anchored(p("The review records cannot be read."))
+    );
+  }
+
+  const rounds = orderedRounds(view);
 
   return fold(
-    `${plural(view.findings.length, "finding")} from all reviews and ${plural(ruled.length, "answered verification question")}`,
-    el("div", { id: FINDINGS_ANCHOR }, ...view.findings.map(findingEntry)),
-    ...ruled.map((concern) =>
-      el(
-        "div",
-        { class: "risk" },
-        p(el("b", {}, "Question: "), concern.questions),
-        p(`${concern.disposition?.ruling}: ${concern.disposition?.rationale}`)
+    `${plural(view.findings.length, "finding")} in ${plural(rounds.length, "review round")}`,
+    anchored(
+      ...(unreadable
+        ? [p("Some review records cannot be read, so rounds may be missing.")]
+        : []),
+      ...rounds.map(({ review, round, title }) =>
+        roundFold(
+          title,
+          view.findings.filter(
+            (item) => item.review === review && item.round === round
+          )
+        )
       )
     )
   );
 };
 
+const questionFold = (view: WalkthroughView) => {
+  const ruled =
+    view.proof?.concerns.filter((concern) => concern.disposition) ?? [];
+
+  return ruled.length > 0
+    ? [
+        fold(
+          plural(ruled.length, "answered verification question"),
+          ...ruled.map((concern) =>
+            el(
+              "div",
+              { class: "risk" },
+              p(el("b", {}, "Question: "), concern.questions),
+              p(
+                `${concern.disposition?.ruling}: ${concern.disposition?.rationale}`
+              )
+            )
+          )
+        ),
+      ]
+    : [];
+};
+
 const departureFold = (view: WalkthroughView) => {
-  const items = [
-    ...view.edits.map(
-      (edit) =>
-        `Changed the ${edit.artifact} (${edit.class}): ${edit.rationale}`
-    ),
-    ...view.deviations.map((text) => `Departure: ${text}`),
-    ...view.unplanned.map((file) => `File outside the plan: ${file}`),
-    ...view.reviewFixes.map(
-      (fix) => `Fix after review: ${fix.reason} (${fix.status})`
-    ),
-  ];
+  const groups = (
+    [
+      [
+        "Changes to the plan or spec",
+        view.edits.map(
+          (edit) =>
+            `Changed the ${edit.artifact} (${edit.class}): ${edit.rationale}`
+        ),
+      ],
+      ["Departures from the spec", view.deviations],
+      ["Files outside the plan", view.unplanned],
+      [
+        "Fixes after review",
+        view.reviewFixes.map((fix) => `${fix.reason} (${fix.status})`),
+      ],
+    ] as const
+  ).filter(([, items]) => items.length > 0);
+
+  const total = groups.reduce((sum, [, items]) => sum + items.length, 0);
 
   return fold(
-    `${plural(items.length, "departure")} from the plan`,
-    items.length > 0 ? list(items) : p("None.")
+    `${plural(total, "departure")} from the plan`,
+    ...(total > 0
+      ? groups.flatMap(([title, items]) => [
+          el("h3", {}, `${title} (${items.length})`),
+          list(items),
+        ])
+      : [p("None.")])
   );
 };
 
@@ -1401,11 +1833,16 @@ const fullDetail = (
 ) => {
   const claims = view.proof?.rows ?? [];
 
+  const counts = labelCounts([
+    ...claims.map((row) => CLAIM_LABELS[row.grade]),
+    ...view.criteria.map((row) => CRITERION_LABELS[row.state]),
+  ]);
+
   return [
     el("h2", {}, "Full detail"),
     files,
     fold(
-      `All ${plural(claims.length, "claim")} and ${plural(view.criteria.length, "check")}`,
+      `All ${plural(claims.length, "claim")} and ${plural(view.criteria.length, "check")}${counts.length > 0 ? `: ${counts.join(", ")}` : ""}`,
       el("h3", {}, "Claims"),
       ...(claims.length > 0
         ? claims.map((row) => claimEntry(row, figuresOf(row.id)))
@@ -1414,6 +1851,7 @@ const fullDetail = (
       ...view.criteria.map(criterionEntry)
     ),
     reviewFold(view),
+    ...questionFold(view),
     departureFold(view),
   ];
 };
@@ -1520,10 +1958,10 @@ const head = (title: string) =>
     styleElement(WALKTHROUGH_CSS)
   );
 
-/** The writer of the file adds the doctype. `measured` holds the sections of `measuredSections`, which the cold read leaves out. */
-export const walkthroughPage = (
+const page = (
   view: WalkthroughView,
-  measured: readonly HtmlNode[] = []
+  measured: readonly HtmlNode[],
+  detailed: boolean
 ): HtmlElement => {
   const files = changedFiles(view);
   const figuresOf = claimFigures(view);
@@ -1549,7 +1987,7 @@ export const walkthroughPage = (
           ...couldGoWrong(view, open.nodes),
           ...checkYourself(view, files.anchors),
           ...measured,
-          ...fullDetail(view, files.node, figuresOf)
+          ...(detailed ? fullDetail(view, files.node, figuresOf) : [])
         )
       )
     ),
@@ -1557,3 +1995,12 @@ export const walkthroughPage = (
     textCleaner(view)
   );
 };
+
+/** The writer of the file adds the doctype. `measured` holds the sections of `measuredSections`. */
+export const walkthroughPage = (
+  view: WalkthroughView,
+  measured: readonly HtmlNode[] = []
+) => page(view, measured, true);
+
+/** The page without its measured sections and `Full detail`, which no story can change. */
+export const coldReadPage = (view: WalkthroughView) => page(view, [], false);

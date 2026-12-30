@@ -136,6 +136,41 @@ test("completed CLEAN rounds render a summary line per round with per-round rela
   );
 });
 
+test("rows and rounds carry what the stored files record for the page, and leave out other types", () => {
+  const f = fixture();
+  const review = "plan-work.plan";
+
+  saveRound(f.session, review, 1, {
+    metadata: { roster: [], generation: 1, startSeq: 7 },
+    findings: [
+      { id: "R1-F001", category: "testing", locus: "src/a.ts:L1" },
+      { id: "R1-F002", category: 4, locus: null },
+    ],
+  });
+  saveRound(f.session, review, 2, {
+    // JSON writes NaN as null, a start of another type.
+    metadata: { roster: [], generation: 1, startSeq: Number.NaN },
+    findings: [],
+  });
+
+  const { rows, rounds } = reviewRows(f.session, foldLedger(f.session), []);
+
+  assert.deepEqual(
+    rows.map(({ category, locus }) => [category, locus]),
+    [
+      ["testing", "src/a.ts:L1"],
+      [undefined, undefined],
+    ]
+  );
+  assert.deepEqual(
+    rounds.map((round) => [round.review, round.round, round.startSeq]),
+    [
+      [review, 1, 7],
+      [review, 2, undefined],
+    ]
+  );
+});
+
 test("settled rounds fold closed and open rounds fold open", () => {
   const f = fixture();
 

@@ -644,6 +644,7 @@ export const scanReviews = (session: string) => {
 };
 
 export type ReviewRound = RoundFile & {
+  startSeq?: number;
   review: string;
   slots: SlotOutcome[];
   findings: FindingsFile | null;
@@ -700,6 +701,10 @@ export const readReviews = (session: string) => {
           cap: round.cap,
           roster: round.roster,
           generation: round.generation,
+          ...("startSeq" in round &&
+            typeof round.startSeq === "number" && {
+              startSeq: round.startSeq,
+            }),
           slots: round.roster.flatMap((slot) => {
             const outcome = bySlot.get(slot.slot);
 

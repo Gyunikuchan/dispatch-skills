@@ -16,6 +16,7 @@ import type { ClaimRow } from "../../../skills/dispatch/scripts/toolkit/domain/t
 import type { ProofView } from "../../../skills/dispatch/scripts/toolkit/proof-view.ts";
 import { measuredSections } from "../../../skills/dispatch/scripts/toolkit/walkthrough-measured.ts";
 import {
+  coldReadPage,
   FILE_DIFF_BYTES,
   IMAGE_BYTES,
   PAGE_DIFF_BYTES,
@@ -101,7 +102,18 @@ const coverage: CoverageState = {
   decision: "user",
 };
 
-const view = (overrides: Partial<WalkthroughView> = {}): WalkthroughView => ({
+type Finding = WalkthroughView["findings"][number];
+
+/** A test names only what it is about; the rest places the finding in the one round of `view`. */
+type Overrides = Omit<Partial<WalkthroughView>, "findings"> & {
+  findings?: readonly (Omit<Finding, "review" | "round"> &
+    Partial<Pick<Finding, "review" | "round">>)[];
+};
+
+const view = ({
+  findings = [],
+  ...overrides
+}: Overrides = {}): WalkthroughView => ({
   planTitle: "Plan title",
   repositoryRoot: "/work/repo",
   session: "/work/repo/.scratch/session",
@@ -122,7 +134,12 @@ const view = (overrides: Partial<WalkthroughView> = {}): WalkthroughView => ({
   proofFinal: true,
   screenshots: new Map(),
   openEscalations: [],
-  findings: [],
+  completedRounds: [{ review: "code-integration", round: 1 }],
+  findings: findings.map((finding) => ({
+    review: "code-integration",
+    round: 1,
+    ...finding,
+  })),
   owedRechecks: [],
   uncoveredFixes: [],
   coverage: FULL_COVERAGE,
@@ -138,10 +155,10 @@ const view = (overrides: Partial<WalkthroughView> = {}): WalkthroughView => ({
   ...overrides,
 });
 
-const seen = (overrides: Partial<WalkthroughView> = {}) =>
+const seen = (overrides: Overrides = {}) =>
   visibleText(walkthroughPage(view(overrides)));
 
-const html = (overrides: Partial<WalkthroughView> = {}) =>
+const html = (overrides: Overrides = {}) =>
   renderHtml(walkthroughPage(view(overrides)));
 
 const assertOrder = (text: string, parts: readonly string[]) => {
@@ -249,10 +266,7 @@ test("the reviews section follows cost and time, and reviewer names stay out of 
     'id="all-findings"',
     "Found by alpha-model, beta-model",
   ]);
-  assert.equal(
-    visibleText(walkthroughPage(named)),
-    visibleText(walkthroughPage(view({ findings: [finding] })))
-  );
+  assert.ok(!visibleText(coldReadPage(named)).includes("alpha-model"));
 });
 
 test("only a file that other commits also changed carries the mark", () => {
@@ -266,7 +280,7 @@ test("only a file that other commits also changed carries the mark", () => {
   assertOrder(text, ["src/a.ts", "src/b.ts", mark]);
 });
 
-const openCases: [string, Partial<WalkthroughView>, string][] = [
+const openCases: [string, Overrides, string][] = [
   [
     "an open decision",
     { openEscalations: [{ summary: "Pick a cap" }] },
@@ -369,7 +383,7 @@ test("a settled or confirmed finding blocks nothing", () => {
   assert.match(text, /No open blockers/u);
 });
 
-const badNews: [string, Partial<WalkthroughView>, string][] = [
+const badNews: [string, Overrides, string][] = [
   [
     "an unproved claim",
     { proof: proof({ rows: [claim("A1", "not proved")] }) },
@@ -806,7 +820,7 @@ test("the page holds no script, no outside link and no session data", () => {
   const s = `${root}\\src\\a.ts /api/users ${planted.join(" ")}`;
   const detail = { label: s, text: s };
 
-  const overrides: Partial<WalkthroughView> = {
+  const overrides: Overrides = {
     planTitle: s,
     repositoryRoot: root,
     session,
@@ -928,7 +942,7 @@ test("a repository path keeps its folders, whatever the repository root and its 
   });
 
   for (const file of [...files, "src/y.ts"]) {
-    assert.ok(page.includes(`<li>File outside the plan: ${file}</li>`), file);
+    assert.ok(page.includes(`<li>${file}</li>`), file);
   }
 });
 
@@ -979,7 +993,10 @@ test("a finding that was rated down says so, and an inspected check keeps its ev
     ],
   });
 
-  assert.match(page, /Moderate, rated down from serious, rejected/u);
+  assert.match(
+    page,
+    /Moderate, rated down from serious<\/span> <span class="chip">Rejected</u
+  );
   assert.match(page, /read the parser/u);
 });
 
@@ -1242,7 +1259,7 @@ test("a settled fix or finding and an unplanned file leave the risks", () => {
 });
 
 test("each unsettled item counts once, also when two sources name it", () => {
-  const cases: Partial<WalkthroughView>[] = [
+  const cases: Overrides[] = [
     {
       proof: proof(),
       uncoveredFixes: [{ commit: C, reason: "typo" }],
@@ -1327,7 +1344,7 @@ test("recorded text shows no internal ID, hash or session file name, while paths
 
   assert.ok(
     text.includes(
-      "[id] [id] [id] [id] [id] [id] [id] [id] [id] broke [hash] and 1234567890ab per [session file] in docs/T4.md and src/cafe1234.ts after 3000000 runs"
+      "A requirement a decision a success check a finding a task a claim a verification issue a verification question a verification question broke [hash] and 1234567890ab per [session file] in docs/T4.md and src/cafe1234.ts after 3000000 runs"
     ),
     text
   );
@@ -1463,4 +1480,437 @@ test("every collapsible except a file or an idea holds its opened body in one ne
     ),
     "a task group sits inside a section"
   );
+});
+
+/** The elements of one class, in page order. */
+const byClass = (node: HtmlNode, name: string): HtmlElement[] => {
+  if (typeof node === "string") {
+    return [];
+  }
+
+  const own = node.attributes["class"] === name ? [node] : [];
+
+  return [...own, ...node.children.flatMap((child) => byClass(child, name))];
+};
+
+const fault = (overrides: Partial<Finding> = {}) => ({
+  integration: false,
+  summary: "The fault.",
+  severity: "SHOULD",
+  ruling: "rejected" as const,
+  rationale: "",
+  ...overrides,
+});
+
+const roundTitles = (overrides: Overrides) =>
+  [
+    ...html(overrides).matchAll(
+      /<details class="fold"(?<open> open)?><summary>(?<title>[^<]*, round [^<]*)<\/summary>/gu
+    ),
+  ].map(
+    ({ groups }) =>
+      `${groups?.["title"] ?? ""}${groups?.["open"] === undefined ? "" : " (open)"}`
+  );
+
+test("each completed round has its own fold, in the order of the work", () => {
+  const overrides: Overrides = {
+    completedRounds: [
+      { review: "code-integration", round: 1, startSeq: 40 },
+      { review: "code-light", round: 1, startSeq: 30 },
+      { review: "code-integration", round: 2, startSeq: 50 },
+      { review: "plan-work", round: 1 },
+      { review: "design-work", round: 1, startSeq: 90 },
+    ],
+    findings: [
+      fault({ review: "plan-work", severity: "CONSIDER", summary: "Low." }),
+      fault({ review: "plan-work", severity: "MUST", summary: "High." }),
+      fault({ review: "plan-work", severity: "SHOULD", summary: "Middle." }),
+      fault({ review: "code-integration", round: 2, ruling: null }),
+      fault({ review: "code-light", summary: "Other review." }),
+    ],
+  };
+
+  assert.deepEqual(roundTitles(overrides), [
+    "Design review, round 1 \u2014 no findings",
+    "Plan review, round 1 \u2014 3 findings: 1 serious, 1 moderate, 1 minor",
+    "Code review 1, round 1 \u2014 1 finding: 1 moderate",
+    "Code review 2, round 1 \u2014 no findings",
+    "Code review 2, round 2 \u2014 1 finding: 1 moderate (open)",
+  ]);
+
+  const page = html(overrides);
+
+  assertOrder(page, [
+    "5 findings in 5 review rounds",
+    'id="all-findings"',
+    "High.",
+    "Middle.",
+    "Low.",
+    "Other review.",
+  ]);
+});
+
+test("reviews of one kind without a start come last, by name", () => {
+  const page = html({
+    completedRounds: [
+      { review: "code-b", round: 1 },
+      { review: "code-a", round: 1 },
+      { review: "code-z", round: 1, startSeq: 5 },
+    ],
+    findings: ["code-z", "code-a", "code-b"].map((review) =>
+      fault({ review, summary: `From ${review}.` })
+    ),
+  });
+
+  assertOrder(page, ["From code-z.", "From code-a.", "From code-b."]);
+});
+
+test("unreadable review records are said, never counted as no finding", () => {
+  const text = html({ reviewsUnreadable: true, completedRounds: [] });
+
+  assert.match(text, /id="all-findings"><p>The review records cannot be read/u);
+  assert.doesNotMatch(text, /0 findings in/u);
+});
+
+test("a finding shows its labels and headline without opening anything", () => {
+  const [first, second] = byClass(
+    walkthroughPage(
+      view({
+        findings: [
+          fault({
+            severity: "SHOULD",
+            downgradedFrom: "MUST",
+            ruling: "accepted" as const,
+            category: "intent",
+            reviewers: ["alpha", "beta"],
+            summary: "The report text. More report.",
+            rationale:
+              "Users of review-rules.ts in 1.2.3, e.g. Ann in the U.S. office (fig. 2), lose work. More answer.",
+            locus: "src/a.ts:L12",
+          }),
+          fault({
+            ruling: null,
+            category: "brand-new",
+            summary: "Is it lost? More report.",
+            rationale: "",
+          }),
+        ],
+      })
+    ),
+    "finding"
+  );
+
+  assert.ok(first && second);
+  assert.equal(
+    visibleText(first),
+    [
+      "Moderate, rated down from serious Accepted Spec mismatch \u00B7 Found by alpha, beta",
+      "Users of review-rules.ts in 1.2.3, e.g. Ann in the U.S. office (fig. 2), lose work.",
+      "[+] Full report and answer",
+    ].join("\n")
+  );
+  assert.equal(
+    visibleText(second),
+    [
+      "Moderate Open Other \u00B7 Reviewer not recorded",
+      "Is it lost?",
+      "[+] Full report and answer",
+    ].join("\n")
+  );
+  assert.ok(
+    renderHtml(first).includes(
+      '<dl class="said"><dt>Problem</dt><dd>The report text. More report.</dd><dt>Answer</dt><dd>Users of review-rules.ts in 1.2.3, e.g. Ann in the U.S. office (fig. 2), lose work. More answer.</dd><dt>Where</dt><dd>src/a.ts, line 12</dd></dl>'
+    )
+  );
+  assert.ok(!renderHtml(second).includes("Answer</dt>"));
+});
+
+test("only accepted and deferred findings lead with the answer", () => {
+  const rulings = [
+    "accepted",
+    "deferred",
+    "rejected",
+    "duplicate",
+    null,
+  ] as const;
+
+  const headlines = byClass(
+    walkthroughPage(
+      view({
+        findings: [
+          ...rulings.map((ruling) =>
+            fault({ ruling, rationale: "Answer. Rest." })
+          ),
+          fault({ ruling: "accepted" as const, rationale: "  " }),
+        ],
+      })
+    ),
+    "finding"
+  ).map((entry) => visibleText(entry).split("\n")[1]);
+
+  assert.deepEqual(headlines, [
+    "Answer.",
+    "Answer.",
+    "The fault.",
+    "The fault.",
+    "The fault.",
+    "The fault.",
+  ]);
+});
+
+test("a location shows as a line or a section title, and nothing else", () => {
+  const loci = [
+    "\u00A7 I02 \u2014 Retry limits",
+    "\u00A7 Task T3: Cap the rounds",
+    "\u00A7 AD-4 Store choice",
+    "unresolved-locus: /home/ann/private.txt:L3",
+    "somewhere near the parser",
+    "",
+  ];
+
+  const page = html({ findings: loci.map((locus) => fault({ locus })) });
+
+  assert.deepEqual(
+    [...page.matchAll(/<dt>Where<\/dt><dd>(?<where>[^<]*)<\/dd>/gu)].map(
+      ({ groups }) => groups?.["where"]
+    ),
+    ["Retry limits", "Cap the rounds", "Store choice"]
+  );
+  assert.ok(!page.includes("private"));
+});
+
+test("each kind of internal ID reads as its words", () => {
+  const cases = {
+    "REQ-3": "a requirement",
+    "DEC-1": "a decision",
+    "AD-2": "a decision",
+    SC4: "a success check",
+    "R2-F001": "a finding",
+    T7: "a task",
+    I03: "a design part",
+    "2:V1": "a verification issue",
+    "2:C1": "a verification question",
+    C9: "a verification question",
+    "A2.1": "a claim",
+    "login-claim": "an internal reference",
+  };
+
+  for (const [id, words] of Object.entries(cases)) {
+    const text = seen({
+      ids: ["T7", "C9", "A2.1", "login-claim"],
+      openEscalations: [{ summary: `Held against ${id} now` }],
+    });
+
+    assert.ok(text.includes(`Held against ${words} now`), `${id}: ${text}`);
+  }
+});
+
+test("the words for IDs fit the sentence around them", () => {
+  const cases = {
+    "Fixes R1-F001, R1-F002 and R1-F003: done": "Fixes 3 findings: done",
+    "Breaks the REQ-1 acceptance": "Breaks the requirement acceptance",
+    "Lands task T7 first": "Lands task first",
+    "Lands task T7, T7 first": "Lands tasks first",
+    "Lands the T7 task first": "Lands the task first",
+    "No test checks SC2 yet": "No test checks a success check yet",
+    "Then SC2 checks it": "Then a success check checks it",
+    "Then 1:V2 issue shows": "Then an issue shows",
+    "Then REQ-1 and REQ-2 requirements hold": "Then 2 requirements hold",
+    "It stops. [REQ-1] requires the cap":
+      "It stops. A requirement requires the cap",
+    "It stops.\n[REQ-1] The cap holds": "It stops.\nThe cap holds",
+    "Covers requirements REQ-1/REQ-2 only": "Covers requirements only",
+    "Either SC1 or SC2 fails":
+      "Either a success check or a success check fails",
+    "Joins REQ-1, SC2 here": "Joins a requirement, a success check here",
+  };
+
+  for (const [summary, words] of Object.entries(cases)) {
+    const text = seen({ ids: ["T7"], openEscalations: [{ summary }] });
+
+    assert.ok(text.includes(words), `${summary}: ${text}`);
+  }
+});
+
+test("an ID starts a sentence with a capital and takes its brackets with it", () => {
+  const text = seen({
+    ids: ["T2"],
+    openEscalations: [
+      {
+        summary:
+          "(SC1) The cap holds (REQ-1). T2 stays [I02] (REQ-1, SC2) in app/(T4)/a.ts",
+      },
+    ],
+  });
+
+  assert.ok(
+    text.includes(
+      "Open decision: The cap holds. A task stays (a requirement, a success check) in app/(T4)/a.ts"
+    ),
+    text
+  );
+});
+
+test("the other folds count results, group departures and show answered questions only", () => {
+  const overrides: Overrides = {
+    proof: proof({ rows: [claim("A1", "tested"), claim("A2", "observed")] }),
+    criteria: [{ criterion: "SC1", state: "verified", title: "t" }],
+    edits: [{ artifact: "plan", class: "intent", rationale: "moved" }],
+    unplanned: ["x.ts", "y.ts"],
+  };
+
+  const page = html(overrides);
+
+  assert.ok(
+    page.includes(
+      "All 2 claims and 1 check: 1 tried live, 2 shown by an automated test"
+    )
+  );
+  assertOrder(page, [
+    "3 departures from the plan",
+    "<h3>Changes to the plan or spec (1)</h3><ul><li>Changed the plan (intent): moved</li></ul>",
+    "<h3>Files outside the plan (2)</h3><ul><li>x.ts</li><li>y.ts</li></ul>",
+  ]);
+  assert.ok(!page.includes("Departures from the spec"));
+  assert.ok(!page.includes("Fixes after review"));
+  assert.ok(!page.includes("verification question"));
+  assert.match(
+    html(),
+    /0 departures from the plan<\/summary><div class="nest"><p>None\./u
+  );
+  assert.match(
+    html({
+      proof: proof({
+        concerns: [
+          {
+            id: "1:C1",
+            questions: "Is it safe?",
+            disposition: { ruling: "accepted", rationale: "yes" },
+            evidence: "",
+            alternative: "",
+            cycle: 1,
+          },
+        ],
+      }),
+    }),
+    /<summary>1 answered verification question<\/summary>/u
+  );
+});
+
+test("the cold read holds no part of Full detail", () => {
+  const text = visibleText(
+    coldReadPage(view({ findings: [fault()], unplanned: ["x.ts"] }))
+  );
+
+  assert.ok(text.includes("Check it yourself"));
+
+  for (const part of [
+    "Full detail",
+    "finding in",
+    "departure",
+    "changed file",
+  ]) {
+    assert.ok(!text.includes(part), part);
+  }
+});
+
+/** The linear channels of a colour, which `color-mix` in sRGB mixes before linearising. */
+const channels = (name: string, theme: number) => {
+  const found = new RegExp(
+    `--${name}:light-dark\\(#([0-9a-f]{3,6}),#([0-9a-f]{3,6})\\)`,
+    "u"
+  ).exec(WALKTHROUGH_CSS);
+
+  const hex = found?.[theme + 1] ?? "";
+  const full = hex.length === 3 ? hex.replaceAll(/./gu, "$&$&") : hex;
+
+  return [0, 2, 4].map((from) =>
+    Number.parseInt(full.slice(from, from + 2), 16)
+  );
+};
+
+const luminance = (rgb: readonly number[]) => {
+  const [r = 0, g = 0, b = 0] = rgb.map((byte) => {
+    const value = byte / 255;
+
+    return value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4;
+  });
+
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+};
+
+test("the text of each severity and ruling chip reaches 4.5 to 1 in both themes", () => {
+  for (const theme of [0, 1]) {
+    const ink = luminance(channels("ink", theme));
+    const card = channels("card", theme);
+
+    // The ruling chip.
+    assert.ok(contrast(ink, luminance(channels("code", theme))) >= 4.5);
+
+    for (const severity of ["must", "should", "consider"]) {
+      const share =
+        Number(
+          new RegExp(
+            `\\.chip\\.sev\\.${severity}\\{[^}]*var\\(--${severity}\\) (?<share>\\d+)%,var\\(--card\\)`,
+            "u"
+          ).exec(WALKTHROUGH_CSS)?.groups?.["share"]
+        ) / 100;
+
+      const mixed = channels(severity, theme).map(
+        (byte, at) => byte * share + (card[at] ?? 0) * (1 - share)
+      );
+
+      assert.ok(contrast(ink, luminance(mixed)) >= 4.5, `${severity} ${theme}`);
+    }
+  }
+});
+
+/** The palette name that the rule of a selector uses first. */
+const variableOf = (selector: string) => {
+  const from = WALKTHROUGH_CSS.indexOf(`${selector}{`);
+
+  assert.ok(from !== -1, selector);
+
+  return (
+    /var\(--(?<name>[\w-]+)\)/u.exec(WALKTHROUGH_CSS.slice(from))?.groups?.[
+      "name"
+    ] ?? ""
+  );
+};
+
+test("each colour code has one meaning on the whole page, in both themes", () => {
+  const meanings = {
+    "main agent": [".spend .h"],
+    "agents it started": [".spend .a"],
+    "other platforms": [".spend .d"],
+    serious: [".spend .must", ".chip.sev.must"],
+    moderate: [".spend .should", ".chip.sev.should"],
+    minor: [".spend .consider", ".chip.sev.consider"],
+    accepted: [".spend .so", ".spend .sh", ".finding .chip.kept"],
+  };
+
+  for (const theme of [0, 1]) {
+    const owners = new Map<string, string>();
+
+    for (const [meaning, selectors] of Object.entries(meanings)) {
+      const [colour = "", ...others] = new Set(
+        selectors.map((selector) =>
+          channels(variableOf(selector), theme).join(" ")
+        )
+      );
+
+      assert.deepEqual(others, [], `${meaning} has one colour`);
+      assert.equal(owners.get(colour), undefined, `${meaning} ${theme}`);
+      owners.set(colour, meaning);
+    }
+  }
+});
+
+test("only the ruling chip of an accepted finding takes the colour of accepted findings", () => {
+  const page = html({
+    findings: [fault({ ruling: "accepted" }), fault({ ruling: "rejected" })],
+  });
+
+  assert.match(page, /<span class="chip kept">Accepted<\/span>/u);
+  assert.match(page, /<span class="chip">Rejected<\/span>/u);
 });

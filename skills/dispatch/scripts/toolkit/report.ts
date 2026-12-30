@@ -82,7 +82,7 @@ import {
 } from "./verification-state.ts";
 import { renderVerificationSummary } from "./verification-summary.ts";
 import { measuredSections } from "./walkthrough-measured.ts";
-import { walkthroughPage } from "./walkthrough-page.ts";
+import { coldReadPage, walkthroughPage } from "./walkthrough-page.ts";
 import type { WalkthroughView } from "./walkthrough-page.ts";
 
 type Snapshot = Awaited<ReturnType<typeof capture>>;
@@ -385,7 +385,16 @@ const materialize = (
     ids: story.ids,
     taskGroups,
     reviewRounds: snapshot.reviewRounds,
+    completedRounds: review.rounds.map(({ review: name, round, startSeq }) => ({
+      review: name,
+      round,
+      ...(startSeq !== undefined && { startSeq }),
+    })),
     findings: review.rows.map((row) => ({
+      review: row.review,
+      round: row.round,
+      ...(row.category !== undefined && { category: row.category }),
+      ...(row.locus !== undefined && { locus: row.locus }),
       integration: row.review === INTEGRATION_REVIEW,
       // The open escalation of a disputed rejection already names this finding.
       escalated: openEscalations.some(
@@ -471,7 +480,7 @@ const writeColdRead = (
     ctx,
     file,
     "utility",
-    coldReadBrief(ctx.deps.skillRoot, visibleText(walkthroughPage(view)))
+    coldReadBrief(ctx.deps.skillRoot, visibleText(coldReadPage(view)))
   );
 
   return file;

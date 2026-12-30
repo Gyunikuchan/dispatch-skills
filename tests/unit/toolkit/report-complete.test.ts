@@ -929,10 +929,8 @@ test("report complete lists the integration changes against the current base aft
 
   assert.match(page, /3 files changed/u);
   assert.ok(page.includes("src/task-1.ts"));
-  assert.ok(page.includes("File outside the plan: src/unplanned.ts"));
-  assert.ok(
-    !page.includes("File outside the plan: checks/undeclared.check.ts")
-  );
+  assert.ok(page.includes("<li>src/unplanned.ts</li>"));
+  assert.ok(!page.includes("<li>checks/undeclared.check.ts</li>"));
 
   const [, others] = page.split("Other changes");
 
