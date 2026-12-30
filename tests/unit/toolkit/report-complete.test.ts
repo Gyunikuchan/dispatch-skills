@@ -181,6 +181,47 @@ test("an inspection ruling on an older tree leaves the report incomplete until r
   assert.equal(completed.exit, 0);
 });
 
+test("report complete names an owed plan lite review without refusing", async () => {
+  const f = await fixture(1);
+
+  const repo = await openIntegration(f);
+  await recordPlanChecks(f, repo.tree);
+  await recordDelivered(f, repo.head);
+  const review = "plan-report.plan";
+
+  saveRound(f.session, review, 1, {
+    metadata: {
+      spec: { path: path.join(f.root, "brief.spec.md"), hash: "original" },
+      artifactPath: fs.realpathSync.native(path.join(f.root, "report.plan.md")),
+    },
+    findings: [
+      {
+        id: "R1-F001",
+        severity: "SHOULD",
+        locus: "§ Work",
+        defect: "Defect",
+        proposedFix: "Fix",
+      },
+    ],
+  });
+  await append(
+    f,
+    rulingRecord({
+      subject: `review:${review}:R1-F001`,
+      ruling: "accepted",
+      fix: "proposed",
+      rationale: "Fix it",
+    })
+  );
+
+  const completed = await invoke(f, "report", "complete");
+  assert.equal(completed.exit, 0, completed.output.summary);
+  assert.deepEqual(
+    narrow(completed.value, withFields({ owedLite: jsonObject })).owedLite,
+    { kind: "plan", review, round: 1 }
+  );
+});
+
 test("pending MUST rejection prevents report completion until attributed agreement", async () => {
   const f = await fixture(1);
 

@@ -1,6 +1,6 @@
 # Review rules
 
-One round runs in order: rule every finding ([Adjudicate](#adjudicate)), [fix](#fix) what you accept, [check the fix](#check-the-fix), then decide on [another round](#rounds-and-convergence). Retain a full standalone report; inspect raw platform output when evidence is disputed.
+One round runs in order: rule every finding ([Adjudicate](#adjudicate)), [fix](#fix) what you accept, then [check the fix](#check-the-fix), by a lite review or [another round](#rounds-and-convergence). Retain a full standalone report; inspect raw platform output when evidence is disputed.
 
 ## Adjudicate
 
@@ -48,7 +48,7 @@ Work outside approved scope needs user opt-in (in-scope acceptance authorizes on
 
 ### Check the fix
 
-Each fix that no later full round reads gets one lite review and a recorded verification before delivery or the report, as no one else reviews it. A plan or design batch that the next round re-reviews needs none, and none replaces the round of an accepted `MUST` fix.
+Each accepted fix gets a second reader before delivery or the report, as no one has reviewed it: a later full round that reads it, else one lite review and a recorded verification. A lite review never replaces a [required round](#rounds-and-convergence).
 
 - **Launch:** For a plan or design, `lint run --edit --fix-review-lite` records the edit and renders the brief; for code or a sync, use `brief fix-review-lite`. Launch it on its `launchAs`. A plan or design edit inside the skip allowlist records a skip instead: `help brief fix-review-lite` gives that allowlist and covers a refused note.
 - **Rule:** Rule each claim as a finding ([Adjudicate](#adjudicate)), rate each confirmed one, and name the requirement or contract that a refusal protects. Record an accepted claim in its fix's own edit rationale or commit reason. Repeat the lite review at most once per batch, only after an accepted `MUST` fix or a contract fix (a claim fix that changes a REQ, interface, ownership, or task boundary).
@@ -56,10 +56,11 @@ Each fix that no later full round reads gets one lite review and a recorded veri
 
 ## Rounds and convergence
 
-Choose continued coverage from changed paths, accepted fixes, and disputed claims; never attribute newer bytes to an earlier review.
+A review vouches only for the bytes it read, so never attribute newer bytes to an earlier one.
 
-- **Another round:** An accepted `MUST` fix needs a later reviewed round on the changed target that does not report the defect again. Before that round starts, put every `MUST` fix where the round will read it, as a later fix for the finding needs one more round: commit it for a code target, ending an `<a>..<b>` range at that commit; record a plan or design fix with `lint run --edit`; leave a `worktree` fix uncommitted, as that target includes it. An accepted `SHOULD` or `CONSIDER` fix needs only its [lite review](#check-the-fix), in the final round too.
-- **Past the cap:** Round 1 fixes roster, cap and ceiling; later level changes move no limit. The cap ends routine rounds only: an accepted `MUST` fix or pending `MUST` rejection requires a round past it, up to the ceiling; else the review ends. `review run` still runs a warned full-roster round then; start it only when the user or the [follow-up guide](follow-up.md) asks, as nothing else requires its cost. On `review-ceiling`, the user decides through [review escalation](decision-frame.md#review-escalation), which also records an earlier skip. Only a plan or design review may skip the round of an accepted `MUST` fix, on the user's own words; do not offer that before the ceiling.
+- **Required round:** An accepted `MUST` fix needs a later reviewed round on the changed target that does not report the defect again, and a pending `MUST` rejection needs [its round](#rejections-and-confirmation); both go past the cap, up to the ceiling. Before any round starts, put every fix where it will read it, as a `MUST` fix that it misses needs one more: commit it for a code target, ending an `<a>..<b>` range at that commit; record a plan or design fix with `lint run --edit`; leave a `worktree` fix uncommitted, as that target includes it.
+- **Chosen round:** Any other fix gets its [lite review](#check-the-fix) by default. Below the cap, run a round instead when a defect in the fixes could get past one light reader and would cost more than the round, as a lite review only checks fixes against findings and a round reads the changed work afresh. Judge the risk of the fixes together (say, a changed contract that others rely on), not their ratings. Tell the user so and why in one line, without asking.
+- **Cap and ceiling:** Round 1 fixes roster, cap and ceiling; later level changes move no limit. The cap bounds the rounds you choose, as more assurance is the user's cost: past it, start one that nothing requires (a warned full-roster round) only when the user or the [follow-up guide](follow-up.md) asks. On `review-ceiling`, the user decides through [review escalation](decision-frame.md#review-escalation), which also records an earlier skip. Only a plan or design review may skip the round of an accepted `MUST` fix, on the user's own words; do not offer that before the ceiling.
 - **Generated files:** Run generators (codegen, lockfiles) inside review-fix commits before the last round, so no generated commit follows it.
 - **Failed slot or changed checkout:** A plan or design slot that fails at the cap needs no extra round: the user decides on the reduced coverage that the approval [Decision Frame](decision-frame.md) shows. On a failed `code-integration` slot, load [failed-slot coverage](review-coverage.md#failed-slot-coverage). When a round reports `repositoryChanges`, load [repository changes](review-coverage.md#repository-changes-from-native-voices).
 

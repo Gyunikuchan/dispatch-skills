@@ -406,6 +406,8 @@ export const admission = (
     facts,
     /** Whether an accepted MUST still needs a later round. */
     mustNeedsRound: fixed,
+    /** Whether a MUST rejection still waits for its confirmation. */
+    pending,
     decidedSeq: ceiling.decidedSeq,
     rounds: rounds.length,
     openCeiling: ceiling.open,

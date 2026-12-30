@@ -3521,7 +3521,8 @@ const seedLiteRound = async (
 ) => {
   saveRound(f.session, review, 1, {
     metadata: {
-      cap: 1,
+      // Round 2 stays below the cap.
+      cap: 3,
       artifactPath: fs.realpathSync.native(path.join(f.root, artifact)),
       spec: {
         path: path.join(fs.realpathSync.native(f.root), spec),

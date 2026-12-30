@@ -1619,21 +1619,6 @@ const accept = async (f: ReviewFixture, review: string, id: string) => {
   });
 };
 
-// A round-1 cap of 1 leaves a SHOULD-only batch of round 1 without an admitted round 2, so it is owed.
-const withoutNextRound = (f: ReviewFixture, review = "plan-work.plan") => {
-  const file = path.join(
-    f.session,
-    ".state/reviews",
-    review,
-    "round-1/round.json"
-  );
-
-  fs.writeFileSync(
-    file,
-    JSON.stringify({ ...readJson(file, jsonObject), cap: 1 })
-  );
-};
-
 const runOther = async (f: ReviewFixture, other: string) =>
   await expectCall(f, 0, [
     "review",
@@ -1647,16 +1632,10 @@ const runOther = async (f: ReviewFixture, other: string) =>
     "opencode",
   ]);
 
-test("owed lite round: a batch that an admitted round 2 re-reviews is a followup and owes no lite review, and one with no round 2 is owed", async () => {
+test("owed lite round: an accepted SHOULD batch is owed although a round 2 is allowed", async () => {
   const f = await fixture();
 
   await reviewed(f);
-  assert.deepEqual(owedNow(f), {
-    followup: { review: "plan-work.plan", round: 1 },
-  });
-  assert.deepEqual(owedLite(f.session, foldLedger(f.session)), {});
-
-  withoutNextRound(f);
   assert.deepEqual(owedNow(f), {
     owed: { review: "plan-work.plan", round: 1 },
   });
@@ -1846,7 +1825,6 @@ test("owed lite round: a bind holding a plan and a design matches the plan", asy
   const planRound = await f.call();
   assert.equal(planRound.exit, 0);
   await accept(f, "plan-work.plan", "R1-F001");
-  withoutNextRound(f);
   fs.appendFileSync(f.plan, "\n## Fix\nChanged.\n");
   assert.deepEqual(owedNow(f), {
     owed: { review: "plan-work.plan", round: 1 },
@@ -1867,7 +1845,6 @@ test("owed lite round: a design bind owes its newest accepted design round", asy
   const designRound = await f.call("design", design);
   assert.equal(designRound.exit, 0);
   await accept(f, "design-work.design", "R1-F001");
-  withoutNextRound(f, "design-work.design");
   fs.appendFileSync(design, "\n## Fix\nWrites are serialized.\n");
   assert.deepEqual(owedNow(f), {
     owed: { review: "design-work.design", round: 1 },
@@ -1902,7 +1879,6 @@ test("owed lite round: a round whose governed text is unchanged since its input 
     /round 1 of plan-work.plan.*No change since the reviewed round input/u
   );
 
-  withoutNextRound(f);
   fs.appendFileSync(f.plan, "\n## Fix\nChanged.\n");
   assert.deepEqual(owedNow(f), {
     owed: { review: "plan-work.plan", round: 1 },
@@ -1955,7 +1931,6 @@ test("fix-review-lite without a target renders the owed plan round and returns i
   const f = await fixture();
 
   await reviewed(f);
-  withoutNextRound(f);
   put(f, "skills/writer.ts");
   gitStub(f, ["skills/writer.ts"]);
 
@@ -2026,7 +2001,6 @@ test("fix-review-lite without a target owes no sync debt after the integration c
   const f = await fixture();
 
   await reviewed(f);
-  withoutNextRound(f);
   await syncedIntegration(f, true);
   put(f, "skills/writer.ts");
   gitStub(f, ["skills/writer.ts"]);
@@ -2364,7 +2338,6 @@ test("owed lite: code debt comes first, else the bound plan or design round with
   const f = await fixture();
 
   await reviewed(f);
-  withoutNextRound(f);
   assert.deepEqual(owedCode(f), {
     owed: { kind: "plan", review: "plan-work.plan", round: 1 },
     artifact: boundPlanFile(f),
@@ -3490,7 +3463,6 @@ test("owed lite round: only a reviewed note with the current hash clears the deb
   const f = await fixture();
 
   await reviewed(f);
-  withoutNextRound(f);
   const owed = { owed: { review: PLAN_REVIEW, round: 1 } };
 
   await liteNote(f, PLAN_REVIEW, 1, 1, LEGACY_NOTE);
@@ -3513,7 +3485,6 @@ test("owed lite round: a skipped note clears the debt only when the tool authore
   const f = await fixture();
 
   await reviewed(f);
-  withoutNextRound(f);
 
   for (const [by, cleared] of [
     ["tool", true],
@@ -3552,7 +3523,6 @@ const ruledRound = async (f: ReviewFixture) => {
     fix: "proposed",
     rationale: "Serialized writes fix it",
   });
-  withoutNextRound(f);
 };
 
 const skip = async (
@@ -3616,7 +3586,6 @@ test("brief fix-review-lite --skip refuses a change outside the allowlist and ap
   const f = await fixture();
 
   await reviewed(f);
-  withoutNextRound(f);
   const before = foldLedger(f.session).lastSeq;
   const refused = await skip(f, null, "--reason", "Glance only");
 
@@ -3646,7 +3615,6 @@ test("brief fix-review-lite --skip refuses a code review, another artifact and a
   const f = await fixture();
 
   await reviewed(f);
-  withoutNextRound(f);
 
   const cases: [string | null, string[]][] = [
     ["code-integration", ["--skip", "--reason", "x"]],

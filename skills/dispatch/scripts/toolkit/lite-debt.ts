@@ -80,9 +80,9 @@ export interface OwedRound {
   round: number;
 }
 
-export interface OwedRoundResult {
+interface OwedRoundResult {
   owed?: OwedRound;
-  /** A round whose accepted fixes a later round reviews, one that an accepted MUST needs or that the review admits, so no lite review is owed. */
+  /** A round whose accepted fixes wait for a later round, one that a MUST requires or that has started, so no lite review is owed yet. */
   followup?: OwedRound;
   warning?: string;
 }
@@ -101,13 +101,12 @@ interface OwedLiteResult {
   warning?: string;
 }
 
-/** Whether the review admits the round after the fixes' round, which re-reviews every fix of any severity. */
-const reviewedByNextRound = (session: string, fold: Fold, review: string) => {
+/** Null when a round file cannot be read: that proves no later round, so the lite review stays owed. */
+const readAdmission = (session: string, fold: Fold, review: string) => {
   try {
-    return admission(session, fold, review).budget.state === "allowed";
+    return admission(session, fold, review);
   } catch {
-    // NOTE: a round file that cannot be read proves no later round, so the lite review stays owed.
-    return false;
+    return null;
   }
 };
 
@@ -117,14 +116,9 @@ export const mustRoundBudget = (
   fold: Fold,
   review: string
 ) => {
-  try {
-    const { budget, mustNeedsRound } = admission(session, fold, review);
+  const admitted = readAdmission(session, fold, review);
 
-    return mustNeedsRound ? budget : null;
-  } catch {
-    // NOTE: as above, an unreadable round file leaves the lite review owed.
-    return null;
-  }
+  return admitted?.mustNeedsRound === true ? admitted.budget : null;
 };
 
 /** Only a reviewed note, or a skipped note that the tool minted, clears the debt, and none while an accepted MUST needs a round. */
@@ -148,6 +142,16 @@ const liteNoteClears = (
   );
 };
 
+/** A full round that has not finalized reviews the fixes on its rerun, and the coverage gate holds delivery until then. */
+const hasUnfinishedFullRound = (reviewDir: string, round: number) =>
+  savedRounds(reviewDir).some(
+    (saved) =>
+      saved.number > round &&
+      saved.round.state !== "missing" &&
+      !(saved.round.state === "ok" && !isSubstantive(saved.round.value)) &&
+      !saved.complete
+  );
+
 /** Only the latest review counts, since the brief and `--note` address no other; a round the brief cannot render is not owed and comes back as a warning. */
 const owedArtifactRound = (
   session: string,
@@ -166,7 +170,8 @@ const owedArtifactRound = (
   }
 
   const { round } = reviewed.metadata;
-  const held = mustRoundBudget(session, fold, review) !== null;
+  const admitted = readAdmission(session, fold, review);
+  const held = admitted?.mustNeedsRound === true;
 
   try {
     const { source } = briefSources(reviewed.metadata, artifact);
@@ -196,9 +201,14 @@ const owedArtifactRound = (
 
   const debt = { review, round };
 
-  return held || reviewedByNextRound(session, fold, review)
-    ? { followup: debt }
-    : { owed: debt };
+  // NOTE: a round that is only allowed may never run, so only a required or started one delays the lite review; `close:` or `defer:` makes an abandoned start `optional`.
+  const awaitsRound =
+    held ||
+    admitted?.pending === true ||
+    (admitted?.budget.state === "allowed" &&
+      hasUnfinishedFullRound(reviewDir, round));
+
+  return awaitsRound ? { followup: debt } : { owed: debt };
 };
 
 export const owedLiteRound = (session: string, fold: Fold): OwedRoundResult => {
@@ -322,16 +332,6 @@ const reviewedSeqOf = (session: string, fold: Fold) => {
     return 0;
   }
 };
-
-/** A full round that has not finalized reviews the fixes on its rerun, and the coverage gate holds delivery until then. */
-const hasUnfinishedFullRound = (reviewDir: string, round: number) =>
-  savedRounds(reviewDir).some(
-    (saved) =>
-      saved.number > round &&
-      saved.round.state !== "missing" &&
-      !(saved.round.state === "ok" && !isSubstantive(saved.round.value)) &&
-      !saved.complete
-  );
 
 /** A round file that cannot be read owes nothing and comes back as a warning, so status keeps reporting. */
 const owedCodeRound = (session: string, fold: Fold): OwedLiteResult => {

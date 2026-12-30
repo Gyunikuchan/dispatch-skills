@@ -25,7 +25,6 @@ import type { land } from "./land.ts";
 import type { ledgerAppend } from "./ledger-command.ts";
 import { currentHashes } from "./ledger.ts";
 import type { lintRun } from "./lint-command.ts";
-import type { OwedRound } from "./lite-debt.ts";
 import { present } from "./narrow.ts";
 import { clipBytes } from "./output.ts";
 import { integrationHold } from "./pending-guards.ts";
@@ -112,21 +111,6 @@ const briefInSession = (session: string, briefPath: string) =>
 
 const FIX_VALUES = "(fix: proposed | alternative: <reason> if accepted)";
 
-const OWED_PREFIX = "; owed fix-review-lite note: ";
-
-// A name clipped to this many bytes still identifies the review.
-const OWED_NAME_BYTES = 16;
-
-const withOwedClause = (hint: string, owed: OwedRound) => {
-  const tail = ` round ${owed.round}`;
-  const review = owed.review.replaceAll(/[\r\n]+/gu, " ");
-
-  const room =
-    HINT_MAX_BYTES - Buffer.byteLength(`${hint}${OWED_PREFIX}${tail}`, "utf-8");
-
-  return `${hint}${OWED_PREFIX}${clipBytes(review, Math.max(room, 3))}${tail}`;
-};
-
 const completedReviewHint = (
   value: ReplyValue<typeof reviewRun>,
   bound: BoundPaths
@@ -136,12 +120,7 @@ const completedReviewHint = (
     return undefined;
   }
 
-  const {
-    findingsCount,
-    rulingsFile,
-    stepBackDue: stepBack,
-    owedLite: owed,
-  } = value;
+  const { findingsCount, rulingsFile, stepBackDue: stepBack } = value;
 
   if (stepBack || findingsCount > 0) {
     if (rulingsFile === undefined) {
@@ -149,29 +128,13 @@ const completedReviewHint = (
       return undefined;
     }
 
-    const reserve =
-      owed === undefined
-        ? 0
-        : Buffer.byteLength(`${OWED_PREFIX} round ${owed.round}`, "utf-8") +
-          Math.min(Buffer.byteLength(owed.review, "utf-8"), OWED_NAME_BYTES);
-
-    const hint = boundedHint(
+    return boundedHint(
       (file) =>
         stepBack
           ? `Record step-back — fill every ruling ${FIX_VALUES} and the step-back ruling, then ledger append ${file} --session <session>`
           : `Adjudicate findings — fill every ruling ${FIX_VALUES}, then ledger append ${file} --session <session>`,
       rulingsFile,
-      "<rulingsFile>",
-      HINT_MAX_BYTES - reserve
-    );
-
-    return owed === undefined ? hint : withOwedClause(hint, owed);
-  }
-
-  // NOTE: the owed round is behind this one, so no lite brief can address it; a clean round has no findings hint to keep.
-  if (owed !== undefined) {
-    return formatHint(
-      `Fix-review-lite owed — skip a text-only round: brief fix-review-lite --skip --reason "<reason>" --session <session>; owed ${owed.review} round ${owed.round}`
+      "<rulingsFile>"
     );
   }
 

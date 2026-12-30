@@ -17,7 +17,7 @@ The `decision` follows from the open slots:
 | `majority` | Every open slot has a rerun and more than half of the saved target slots completed | Continues; the walkthrough page shows the reduced coverage |
 | `user` | Every open slot has a rerun and half or fewer of the target slots completed | Refuses until the user decides |
 
-**Rounds.** At `rerun`, run `review run` again: the coverage round reviews the whole target, and its findings follow the normal ruling, `MUST` and final-round rules. At decision `user`, or on a `coverage-decision` refusal, no coverage round runs until the user decides. Delivery also refuses `coverage-required` when coverage state cannot be read; the message names the file.
+**Rounds.** At `rerun`, run `review run` again: the coverage round reviews the whole target, and its findings follow the [review rules](review-rules.md). At decision `user`, or on a `coverage-decision` refusal, no coverage round runs until the user decides. Delivery also refuses `coverage-required` when coverage state cannot be read; the message names the file.
 
 **User decisions.** Present both options through the [review escalation Decision Frame](decision-frame.md#review-escalation): accept reduced coverage, or grant one more coverage round. Past the review ceiling no coverage round runs, so a slot at `rerun` or `user` settles only by `accept:`. Record each as a resolved `coverage:<review>:<key>` escalation by the user with a quote; the ledger refuses any other author. `accept: <slot>[, <slot>]*` covers the named open slots for failures recorded before it, at any time; a later failure reopens the slot. `grant: <reason>` stays usable until a coverage round consumes it.
 

@@ -53,7 +53,7 @@ import {
 import { lateFixScope } from "./late-fix-paths.ts";
 import { withLedger } from "./ledger-append.ts";
 import { foldLedger } from "./ledger.ts";
-import { liteCoveredCommits } from "./lite-debt.ts";
+import { liteCoveredCommits, owedLite } from "./lite-debt.ts";
 import { present } from "./narrow.ts";
 import { checks, ownedPaths } from "./plan-view.ts";
 import { proofView, proofWarnings } from "./proof-view.ts";
@@ -784,10 +784,14 @@ export const reportComplete = async (ctx: HandlerContext) => {
     snapshot.fold
   );
 
+  // A plan or design debt refuses no completion, so the reply is where it shows.
+  const { owed } = owedLite(ctx.session, snapshot.fold);
+
   return {
     ...published,
     value: {
       ...published.value,
+      ...(owed && { owedLite: owed }),
       ...(pendingSteering !== null && { pendingSteering }),
     },
   };

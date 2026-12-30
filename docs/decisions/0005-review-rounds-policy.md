@@ -24,8 +24,15 @@ The [review rules](../../skills/dispatch/references/review-rules.md) own the pro
 
 ### Caps and continuation
 
-- **One policy:** Plan, design and code review share the [rounds and convergence](../../skills/dispatch/references/review-rules.md#rounds-and-convergence) rules: routine rounds stop at the round-1 cap, accepted MUST fixes and pending MUST rejections require more up to a ceiling, and any other round past the cap is optional.
-- **Advisory cap:** `review run` runs an optional round with a warning, and the orchestrator starts one only when the user asks, because more assurance is the user's choice to pay for. The cap warns instead of refusing because it protects no user gate and no work, and a refusal also stops the runs where another round is right. An optional round is a fresh full review, since a narrowed one has nothing new to read on an unchanged target.
+- **One policy:** Plan, design and code review share the [rounds and convergence](../../skills/dispatch/references/review-rules.md#rounds-and-convergence) rules: an accepted MUST fix or a pending MUST rejection requires another round, up to a ceiling, and no other finding requires one.
+- **Cap:** The cap is the last round that the orchestrator may choose to start, and it sets the ceiling. Why: no round runs by routine after the first, so a "limit on routine rounds" named nothing, and the toolkit already admits a round below the cap and warns past it.
+- **Rejected: marking every round that nothing requires as optional below the cap,** because a changed plan after a clean round would be reviewed again by all reviewers instead of one.
+- **Rejected: removing the cap,** which is user configuration and sets the ceiling.
+- **Chosen round:** Below the cap the orchestrator may run a round instead of a lite review, by the risk of the applied fixes. Why: a small finding can need a risky fix and the orchestrator sees that risk, so a question would spend the user's attention on a call that evidence settles, and the cap bounds the cost. Past the cap only the user or the [follow-up guide](../../skills/dispatch/references/follow-up.md) asks. Limit: an orchestrator can still choose a round too often, up to the cap.
+- **Rejected: no round without a MUST or the user,** which gives a fix that changes a contract one light check whatever its risk.
+- **Rejected: a fixed list of risky subjects,** which the follow-up guide had: it demands a round for a trivial edit in a listed subject and misses a risky edit outside it.
+- **Rejected: a free choice without a principle,** because two runs would decide the same case differently.
+- **Advisory cap:** `review run` runs a round past the cap with a warning, because more assurance there is the user's choice to pay for. The cap warns instead of refusing because it protects no user gate and no work, and a refusal also stops the runs where another round is right. Such a round is a fresh full review, since a narrowed one has nothing new to read on an unchanged target.
 - **The toolkit holds the required round:** A plan or design round with an accepted `MUST` fix stays owed until a later round or the user's decision, whatever lite note exists, and the budget reads `pending-rulings` while findings lack rulings. Code review already held this rule at delivery. Why: a run read `optional` before its rulings, and a lite note then led it to approval with 4 accepted MUST findings.
 - **The user's skip:** The user can skip that round at any time, with the existing quoted `close:` or `defer:` escalation, which is refused without a quote. It covers only the findings published before it, because the user can weigh only what they saw; a later accepted `MUST` needs its own round or decision.
 - **Rejected: a text-only fix,** which leaves status naming approval as next after a lite note.
@@ -72,7 +79,10 @@ The [review rules](../../skills/dispatch/references/review-rules.md) own the pro
 
 ### Lite review
 
-- **Unread fixes get a lite review:** Every applied fix that no later full round reads gets `fix-review-lite` ([Check the fix](../../skills/dispatch/references/review-rules.md#check-the-fix), [rounds](../../skills/dispatch/references/review-rules.md#rounds-and-convergence)). Why: 12 final-round SHOULD fixes in four sessions landed without a further review round.
+- **Unread fixes get a lite review:** Every applied fix that no later full round reads gets `fix-review-lite` ([Check the fix](../../skills/dispatch/references/review-rules.md#check-the-fix)). Why: 12 final-round SHOULD fixes in four sessions landed without a further review round.
+- **SHOULD fixes owe it at once:** A `SHOULD` or `CONSIDER` finding triggers no round, so below the cap too its fix owes the lite review. Only a round that a MUST requires, or one that has started, holds that debt back. Why: a lite review checks the fixes at a fraction of the cost (a review stage with one full round cost about $1.30 to $2.70, all lite reviews of a session $0.21 to $1.12). A toolkit that waited for a merely admitted round sent a resumed session to a full round and left the debt unnamed at report completion.
+- **Evidence:** 11 first rounds in 12 sessions had `SHOULD` as their highest finding below the cap and none ran a second round, so what one would have caught is not measured.
+- **Rejected: another round for every accepted `SHOULD` below the cap,** about one more review stage per run with no evidence of a missed defect.
 - **Rejected: deferring additive fixes,** which needs a separate rule.
 - **Code notes name commits:** A code or sync note clears only the commits it names, and code debt holds delivery before the proof gates, because a lite review can move the tree.
 - **Rejected: clearing debt by note key,** which let a later fix reach delivery unread.

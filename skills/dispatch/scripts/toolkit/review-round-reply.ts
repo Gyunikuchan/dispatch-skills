@@ -10,7 +10,6 @@ import {
 } from "./fanout/launch.ts";
 import { fallbacksOf } from "./fanout/store.ts";
 import type { FanoutState, NativeOutcome } from "./fanout/store.ts";
-import type { OwedRoundResult } from "./lite-debt.ts";
 import { clipBytes, summaryWithItems, SUMMARY_MAX_BYTES } from "./output.ts";
 import { repositoryNotice } from "./repository-reports.ts";
 import { admission, renderBudget } from "./review-admission.ts";
@@ -52,17 +51,6 @@ const roundNotice = (
   };
 };
 
-// The owed round is an earlier one (the new round has no rulings yet), so its notice only warns. The lite brief selects the latest reviewed round, so only a note can explain the skipped one.
-const owedLiteNotice = ({ owed, warning }: OwedRoundResult) =>
-  [
-    ...(owed
-      ? [
-          `fix-review-lite skipped for ${owed.review} round ${owed.round}; record a note explaining the skip`,
-        ]
-      : []),
-    ...(warning === undefined ? [] : [warning]),
-  ].join("; ");
-
 const countSuffix = (count: number, name: string) =>
   count ? `, ${count} ${name}` : "";
 
@@ -72,7 +60,7 @@ export const roundReply = (
   { round, skipped, lintWarnings }: RoundPlan,
   warnings: readonly string[]
 ) => {
-  const { ctx, cache, kind, review, directory, lite } = env;
+  const { ctx, cache, kind, review, directory } = env;
   const notice = roundNotice(warnings, lintWarnings);
 
   // Read when a reply is made: the fan-out writes these facts.
@@ -230,9 +218,6 @@ export const roundReply = (
         ),
       ]);
 
-      const liteNotice = owedLiteNotice(lite);
-      const noted = `warning: ${liteNotice}; ${summary}`;
-
       return {
         ok: true as const,
         value: {
@@ -261,18 +246,8 @@ export const roundReply = (
           ...(unresolved.length && {
             unresolvedLoci: unresolved.map(({ id, locus }) => ({ id, locus })),
           }),
-          ...(lite.owed && { owedLite: lite.owed }),
-          ...(liteNotice !== "" && {
-            warning: [notice.value.warning, liteNotice]
-              .filter(Boolean)
-              .join("; "),
-          }),
         },
-        summary:
-          liteNotice !== "" &&
-          Buffer.byteLength(noted, "utf-8") <= SUMMARY_MAX_BYTES
-            ? noted
-            : summary,
+        summary,
       };
     },
   };

@@ -19,7 +19,7 @@ Before each fix commit on the integrated tree, run the plan's fast checks (its c
    - When a round reports `repositoryChanges`, follow [repository changes](../review-coverage.md#repository-changes-from-native-voices).
    - Hold the accepted fixes of both stages until both settle, then commit them as one batch with `worktree commit`, the tests and static checks added for the lead included, which code review judges. Only a batch with a review finding adds `--review-fix` metadata (`help worktree commit` for that record). A fix writer's reply ends its launch.
    - After this batch and each later or re-check fix, run only the affected tests (any that exercise or import a changed path), which the fixer names and you check. Repair, commit and rerun a failure.
-   - When an accepted MUST fix lands, run another round; otherwise run a lite review under [fix coverage](../review-rules.md#rounds-and-convergence) and [check the fix](../review-rules.md#check-the-fix).
+   - When an accepted MUST fix lands, run another round; else [check the fix](../review-rules.md#check-the-fix) or choose a [round](../review-rules.md#rounds-and-convergence).
    - Sign-off needs a completed review with settled [failed-slot coverage](../review-coverage.md#failed-slot-coverage), no open escalations and no unresolved accepted fixes. It covers the exact integration HEAD, or each later commit is a recorded fix, fixes no accepted MUST finding and is named by a lite note.
    - Take a `coverage-decision` refusal or a `user` decision to the [Decision Frame](../decision-frame.md#review-escalation) with a recommendation.
 4. **Verification sign-off** proves the reviewed HEAD and whatever changes it later.

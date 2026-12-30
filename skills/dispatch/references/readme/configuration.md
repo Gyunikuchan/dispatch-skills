@@ -72,7 +72,7 @@ Each entry in a platform's `targets` list is a separate voice. A model array ins
 
 ## Set review breadth
 
-The optional `phases` setting controls how many independent targets review a change and how many routine review rounds they take. The `plan-review` policy is used for both design and plan reviews; `code-review` controls code reviews. Without a policy, standalone reviews use one target and one round. `rounds` limits the routine rounds, not the ones that a must-fix finding requires or that [you ask for](review.md#what-happens).
+The optional `phases` setting controls how many independent targets review a change and how many review rounds they take. The `plan-review` policy is used for both design and plan reviews; `code-review` controls code reviews. Without a policy, standalone reviews use one target and one round. `rounds` is the round cap: the most rounds that your host chooses by itself. Smaller fixes get a lite review by default; your host may run a round below the cap instead, and tells you why. A must-fix finding requires rounds past the cap, and you can [ask for one](review.md#what-happens) at any time.
 
 The plan approval gate follows the same policy: a level whose `plan-review` targets entry is `0` skips it; every other level, including `low` without an entry, needs it. A zero never cascades to higher levels, so a sparse `{ "low": 0 }` leaves the rest at the default. Code review skips only a level with zero `rounds` or `targets`. The sample skips it at `low` with `"phases": { "plan-review": { "targets": { "low": 0 } } }`.
 
@@ -98,7 +98,7 @@ For a Claude Code host and a `reasoning` table that lists `claude` (target C1), 
 | `diversity-deep` | Host platform last; all targets of one platform before the next | O1, O2, O3, X1, C1 |
 | `diversity-broad` | Host platform last in the platform sequence; the first target of every platform, then the second, and so on | O1, X1, C1, O2, O3 |
 
-With two targets, `diversity-broad` picks O1 and X1, and C1 is the first reserve. Count and `all` pins follow `order`; a platform pin keeps its own order. A later round normally narrows to the first reviewer, so `order` also decides who reviews the fixes. `delegate run` ignores `order`; without a platform pin, it asks a platform other than the host first.
+With two targets, `diversity-broad` picks O1 and X1, and C1 is the first reserve. Count and `all` pins follow `order`; a platform pin keeps its own order. A later round goes to all configured reviewers after an accepted must-fix finding, after an accepted `SHOULD` finding below the cap, past the cap when nothing requires it, and when the target did not change; else to the first reviewer, so `order` also decides who reviews those fixes. A round that only [confirms rejected must-fix findings](review.md#faster-rounds) asks the reviewers who raised them. `delegate run` ignores `order`; without a platform pin, it asks a platform other than the host first.
 
 ### Tune early wrap-up
 

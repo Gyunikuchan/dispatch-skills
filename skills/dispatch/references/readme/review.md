@@ -8,9 +8,17 @@ Design and plan reviews assess intent first: missing requirements, contradicted 
 
 ## What happens
 
-In every review, your host agent adjudicates findings, applies accepted safe fixes, and verifies and reviews the changes again under the [review rounds policy](../review-rules.md#rounds-and-convergence). Disputed or intent-dependent findings can still be escalated to you. An accepted fix batch whose next round is admitted owes no lite review, because that round re-reviews it. Fixes that no later round re-reviews, such as those from the final round, get a lite review instead: an explorer checks them against the accepted findings, and the report marks them verified but not re-reviewed. In `implement`, every fix commit after the last full code round owes this review, plain fixes included, until a lite review note names it.
+In every review, your host agent adjudicates findings, applies accepted safe fixes, verifies them and has each one read again under the [review rounds policy](../review-rules.md#rounds-and-convergence). Disputed or intent-dependent findings can still be escalated to you.
 
-The round cap ends the routine rounds, but it does not block you. After a review ends, even a clean one, you can ask your host for another round. All configured reviewers then review the whole target again, so it costs as much as a first review, and Dispatch warns that no must-fix finding requires it. Its findings follow the same rules as those of any round. An accepted must-fix finding at the review ceiling still comes to you for a decision. In a plan or design, such a finding also holds approval and the first writer until a later round reviews its fix, past the cap too, or you decide to skip that round. You can say so at any time, and a lite review does not replace that round.
+- **Must-fix findings** need another round: one that your host accepted until a later round reviews its fix, and one that it rejected until the reviewers who raised it agree. These rounds go past the round cap, up to the review ceiling.
+- **Smaller fixes** get a lite review by default: an explorer checks them against the accepted findings, and the report marks them verified but not re-reviewed. In `implement`, every fix commit after the last full code round owes this review, plain fixes included, until a lite review note names it.
+- **A chosen round:** below the cap, your host may run another round instead, when a defect in the fixes could get past that one light reader and would cost more than the round. It tells you why in one line and does not ask.
+
+The round cap is therefore the limit on the rounds that your host chooses by itself. You can ask for a round at any time, even after a clean review. A reviewer that failed in a code review can also require a round, so that its view is not missing. Past the cap, a round that nothing requires starts only when you ask, or when a [follow-up](implement.md) calls for it; it costs as much as a first review, and Dispatch warns you.
+
+A later round goes to all configured reviewers after an accepted must-fix finding, after an accepted `SHOULD` finding below the cap, past the cap when nothing requires it, and when the target did not change; else it goes to the first reviewer. A round that only confirms rejected must-fix findings asks the reviewers who raised them, as [Faster rounds](#faster-rounds) says.
+
+Findings of every round follow the same rules. An accepted must-fix finding at the review ceiling comes to you for a decision. In a plan or design, an accepted must-fix finding also holds approval and the first writer until a later round reviews its fix, past the cap too, or you decide to skip that round. You can say so at any time, and a lite review does not replace that round.
 
 ### Fewer calls and merged findings
 
@@ -48,12 +56,14 @@ flowchart TD
     Review --> Rule{"⚖️ Finding backed by<br/>evidence and intent?"}
     Rule -->|No| Reject["🚫 Rejected"]
     Rule -->|Yes| Apply["🔧 Apply accepted safe fixes"]
-    Reject --> Settled
     Apply --> Verify["✅ Verify"]
-    Verify --> Settled{"🔄 Settled?"}
-    Settled -->|Findings remain| Review
-    Settled -->|Done or routine cap reached| Report
-    Settled -->|Disputed or intent call| User
+    Reject --> Next{"🔄 Another round?"}
+    Verify --> Next
+    Next -->|Required, or chosen below the cap| Review
+    Next -->|No, fixes applied| Lite["🔎 Lite review"]
+    Next -->|No fixes| Report
+    Next -->|Disputed or intent call| User
+    Lite --> Report
     Report --> User
     User -->|Asks for another round| Review
 ```

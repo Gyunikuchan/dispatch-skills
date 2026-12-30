@@ -26,7 +26,6 @@ import { phasesOf } from "./host-config.ts";
 import { readJsonPayload, readNativeFailures } from "./input.ts";
 import { assertHandWritten, withLedger } from "./ledger-append.ts";
 import { foldLedger } from "./ledger.ts";
-import { owedLiteRound } from "./lite-debt.ts";
 import { withLease } from "./lock.ts";
 import { present } from "./narrow.ts";
 import { inStep } from "./output.ts";
@@ -276,8 +275,6 @@ const runReview = async (ctx: HandlerContext, noted: NoteOutcome) => {
 
   fs.mkdirSync(directory, { recursive: true });
 
-  const lite = kind === "code" ? {} : owedLiteRound(session, fold);
-
   return await withLease(
     session,
     `review:${review}`,
@@ -301,7 +298,6 @@ const runReview = async (ctx: HandlerContext, noted: NoteOutcome) => {
         requested,
         target,
         series,
-        lite,
       })
   );
 };

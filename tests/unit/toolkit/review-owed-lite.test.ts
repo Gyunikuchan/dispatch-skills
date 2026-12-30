@@ -6,7 +6,6 @@ import { test } from "node:test";
 import { artifactHash } from "../../../skills/dispatch/scripts/toolkit/artifacts.ts";
 import { foldLedger } from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
 import { nextOwedLite } from "../../../skills/dispatch/scripts/toolkit/lite-debt.ts";
-import { SUMMARY_MAX_BYTES } from "../../../skills/dispatch/scripts/toolkit/output.ts";
 import { appendOne } from "../../helpers/append-one.ts";
 import {
   defined,
@@ -19,9 +18,9 @@ import { recordOpened } from "../../helpers/ledger-setup.ts";
 import { scriptDelegate } from "../../helpers/reporting-delegate.ts";
 import {
   CLEAN,
+  confirmReply,
   fixture,
-  planSource,
-  report,
+  requestIds,
   treeSnapshot,
 } from "../../helpers/review-fixture.ts";
 import type { ReviewFixture } from "../../helpers/review-fixture.ts";
@@ -31,7 +30,9 @@ import { oneReviewer, readRound, replyOf } from "./helpers/review-rounds.ts";
 import {
   PLAN_REVIEW,
   answerConfirmation,
-  singlePlanTarget,
+  openCeiling,
+  resolveCeiling,
+  seedRound,
   seededFinding,
   seedCompletedRound,
   seedAcceptedRound,
@@ -67,97 +68,10 @@ const noteFile = (
 const hashOfPlan = (f: ReviewFixture) =>
   artifactHash("plan", fs.readFileSync(f.plan, "utf-8"));
 
-// A SHOULD batch of a round-1 cap of 1 has no admitted round 2, so the bound plan owes its lite review. Only a run of another plan starts a round while it is owed.
 const acceptedRoundOne = async (f: ReviewFixture) => {
-  singlePlanTarget(f);
   await seedAcceptedRound(f, 1, "SHOULD");
-  rewriteRound(f, 1, (metadata) => {
-    metadata["cap"] = 1;
-  });
   fs.appendFileSync(f.plan, "\n## Fix\nChanged.\n");
-  scriptDelegate(f, () => CLEAN);
-  const other = path.join(path.dirname(f.plan), "other.plan.md");
-  fs.writeFileSync(other, planSource("Another body."));
-
-  return other;
 };
-
-test("review run reports an earlier accepted round that has no lite note as skipped", async () => {
-  const f = await fixture();
-
-  const other = await acceptedRoundOne(f);
-
-  const result = await f.call("plan", other);
-  assert.equal(result.exit, 0, JSON.stringify(result));
-
-  const { owedLite, warning } = runValue(result);
-  assert.deepEqual(owedLite, { review: PLAN_REVIEW, round: 1 });
-  assert.match(
-    defined(warning),
-    new RegExp(
-      `fix-review-lite skipped for ${PLAN_REVIEW} round 1; record a note`,
-      "u"
-    )
-  );
-
-  // A clean round has no findings hint to keep, so the hint names the skip and prescribes no lint run.
-  const hint = defined(result.output.hint);
-  assert.match(hint, new RegExp(`${PLAN_REVIEW} round 1`, "u"));
-  assert.doesNotMatch(hint, /lint run/u);
-});
-
-// NOTE: the name lengths place the bare summary near 1.0 KB and near the cap, so the ~110 B owed-lite prefix fits the 2,048 B cap only for the first.
-test("review run prefixes the owed-lite warning while the summary fits the byte cap and keeps the bare summary above it", async () => {
-  for (const [length, prefixed] of [
-    [450, true],
-    [1850, false],
-  ] as const) {
-    const f = await fixture();
-
-    await acceptedRoundOne(f);
-
-    const other = path.join(
-      path.dirname(f.plan),
-      `${"o".repeat(length)}.plan.md`
-    );
-
-    fs.writeFileSync(other, planSource("Another body."));
-
-    const result = await f.call("plan", other);
-    assert.equal(result.exit, 0, JSON.stringify(result));
-
-    const { summary } = result.output;
-    const size = Buffer.byteLength(summary, "utf-8");
-
-    assert.ok(size <= SUMMARY_MAX_BYTES, String(size));
-    assert.equal(
-      summary.startsWith("warning: fix-review-lite skipped"),
-      prefixed,
-      String(size)
-    );
-    assert.match(defined(runValue(result).warning), /fix-review-lite skipped/u);
-
-    if (prefixed) {
-      // A bound of 1,024 B would drop this prefix.
-      assert.ok(size > 1024, String(size));
-    }
-  }
-});
-
-test("review run keeps the adjudication hint when an earlier round was skipped", async () => {
-  const f = await fixture();
-
-  const other = await acceptedRoundOne(f);
-  scriptDelegate(f, () => report("§ Work", "Defect 2", "MUST"));
-
-  const result = await f.call("plan", other);
-  assert.equal(result.exit, 0, JSON.stringify(result));
-  assert.deepEqual(runValue(result).owedLite, {
-    review: PLAN_REVIEW,
-    round: 1,
-  });
-  assert.match(defined(result.output.hint), /^Adjudicate findings — /u);
-});
 
 test("review run --note refuses an orchestrator note that declares mode=skipped and writes nothing", async () => {
   const f = await fixture();
@@ -203,48 +117,58 @@ test("review run --note refuses an unfilled skeleton and writes nothing, then ta
   assert.equal(await resumeReason(f), "approval-pending");
 });
 
-test("review run on an earlier round the brief cannot render adds a warning and no owed round", async () => {
-  const f = await fixture();
-
-  const other = await acceptedRoundOne(f);
-  rewriteRound(f, 1, (metadata) => {
-    metadata["spec"] = { path: "moved.spec.md", hash: "sha256:moved" };
-  });
-
-  const result = await f.call("plan", other);
-  assert.equal(result.exit, 0, JSON.stringify(result));
-
-  const { owedLite, warning } = runValue(result);
-  assert.equal(owedLite, undefined);
-  assert.match(
-    defined(warning),
-    new RegExp(`round 1 of ${PLAN_REVIEW}.*Cannot read spec moved.spec.md`, "u")
-  );
-});
-
 const resumeReason = async (f: ReviewFixture) => {
   const { value } = await expectCall(f, 0, ["status", "show", "--resume"]);
 
   return narrow(value, withFields({ reason: text })).reason;
 };
 
-test("review run reports no owed lite review for a batch that this run re-reviews", async () => {
-  const f = await fixture();
+// A round-1 cap of 1 puts round 2 past the cap; the seeded cap of 2 keeps it below.
+const capAt = (f: ReviewFixture, where: "below" | "past") => {
+  if (where === "past") {
+    rewriteRound(f, 1, (metadata) => {
+      metadata["cap"] = 1;
+    });
+  }
+};
 
-  await seedAcceptedRound(f, 1, "MUST");
-  fs.appendFileSync(f.plan, "\n## Fix\nChanged.\n");
-  scriptDelegate(f, () => CLEAN);
+for (const where of ["below", "past"] as const) {
+  test(`review run ${where} the cap reads applied smaller fixes and names no lite review`, async () => {
+    const f = await fixture();
 
-  const result = await f.call();
-  assert.equal(result.exit, 0, JSON.stringify(result));
+    await acceptedRoundOne(f);
+    capAt(f, where);
+    scriptDelegate(f, () => CLEAN);
 
-  const { owedLite, warning } = runValue(result);
-  assert.equal(owedLite, undefined);
-  assert.equal(warning, undefined);
-});
+    const result = await f.call();
+    assert.equal(result.exit, 0, JSON.stringify(result));
+    assert.notEqual(readRound(f, 2).mode, "confirmation");
+
+    const { owedLite, warning } = runValue(result);
+    assert.equal(owedLite, undefined);
+    // Past the cap the reply still warns that nothing requires the round.
+    assert.doesNotMatch(warning ?? "", /lite/iu);
+    assert.doesNotMatch(result.output.hint ?? "", /lite/iu);
+    assert.doesNotMatch(result.output.summary, /lite/iu);
+  });
+
+  test(`an unfinished round ${where} the cap holds the lite review until the user's close`, async () => {
+    const f = await fixture();
+
+    await acceptedRoundOne(f);
+    capAt(f, where);
+    assert.equal(await resumeReason(f), "fix-review-lite-pending");
+
+    seedRound(f, 2);
+    assert.equal(await resumeReason(f), "review-required");
+
+    await resolveCeiling(f, PLAN_REVIEW, 3, "close: go on");
+    assert.equal(await resumeReason(f), "fix-review-lite-pending");
+  });
+}
 
 // Round 1 reports a MUST, which is rejected, and a SHOULD, which is accepted; round 2 only confirms the rejection.
-const confirmedBesideAccepted = async (f: ReviewFixture) => {
+const rejectedBesideAccepted = async (f: ReviewFixture) => {
   scriptDelegate(
     f,
     oneReviewer(
@@ -267,7 +191,10 @@ const confirmedBesideAccepted = async (f: ReviewFixture) => {
       rationale: "Checked the captured evidence",
     });
   }
+};
 
+const confirmedBesideAccepted = async (f: ReviewFixture) => {
+  await rejectedBesideAccepted(f);
   answerConfirmation(f);
   const second = await f.call();
   assert.equal(second.exit, 0, JSON.stringify(second));
@@ -299,6 +226,51 @@ test("an accepted SHOULD stays the reviewed round's debt after a confirmation-on
   // The zero-round level refuses the round after the note is stored.
   assert.equal(noted.output.reason, "level-unapproved");
   assert.equal(await resumeReason(f), "approval-pending");
+});
+
+for (const where of ["below", "past"] as const) {
+  test(`a pending MUST rejection beside an accepted SHOULD ${where} the cap resumes at its round`, async () => {
+    const f = await fixture();
+
+    await rejectedBesideAccepted(f);
+    capAt(f, where);
+    fs.appendFileSync(f.plan, "\n## Fix\nThe summary names its owner.\n");
+
+    assert.equal(await resumeReason(f), "review-required");
+  });
+}
+
+test("an escalated MUST rejection beside an accepted SHOULD resumes at the lite review, then at the escalation", async () => {
+  const f = await fixture();
+
+  // One recorded grant keeps the rejection retry below its ceiling.
+  await openCeiling(f, PLAN_REVIEW, 4);
+  await resolveCeiling(
+    f,
+    PLAN_REVIEW,
+    4,
+    "re-author: allow the rejection retry"
+  );
+  await rejectedBesideAccepted(f);
+  scriptDelegate(f, (_platform, request) =>
+    confirmReply(requestIds(request), "disagree")
+  );
+
+  for (const round of [2, 3]) {
+    // oxlint-disable-next-line eslint/no-await-in-loop -- the second disagreement escalates.
+    const result = await f.call();
+    assert.equal(result.exit, 0, `${round} ${JSON.stringify(result)}`);
+  }
+
+  fs.appendFileSync(f.plan, "\n## Fix\nThe summary names its owner.\n");
+  assert.equal(await resumeReason(f), "fix-review-lite-pending");
+
+  await runPlan(f, "low", [
+    "--note",
+    noteFile(f, `mode=reviewed; hash=${hashOfPlan(f)}; kind plan`),
+  ]);
+  const { value } = await expectCall(f, 0, ["status", "show", "--resume"]);
+  assert.match(JSON.stringify(value), /escalat/u);
 });
 
 // SECTION: Debt of an integration with syncs and a reopening

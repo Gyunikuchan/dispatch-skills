@@ -15,7 +15,6 @@ import {
 import type { ReviewKind } from "./domain/types.ts";
 import type { HandlerContext, NativeFailure } from "./handler.ts";
 import { foldLedger } from "./ledger.ts";
-import type { OwedRoundResult } from "./lite-debt.ts";
 import { rowsOf } from "./records.ts";
 import type { Fold } from "./records.ts";
 import type { AdmittedFacts, ReviewBudget } from "./review-admission.ts";
@@ -106,8 +105,6 @@ export interface ReviewRoundEnv {
   /** Absent for plan and design reviews. */
   target: CodeTarget | undefined;
   series: string;
-  /** The plan or design round that owes a fix-review-lite; always empty for a code review. */
-  lite: OwedRoundResult;
 }
 
 /** The admitted round and the earlier rounds it builds on, read once; ledger-derived state is re-read where a move check needs it. */
