@@ -15,5 +15,5 @@ The orchestrator decides from round 2 without the user, except for `user`.
    - `patch`: continue patching; state the evidence that the cause is local or the review is converging. A repeated `patch` states what changed since the previous step-back. A unit rewritten in the previous round reads as hot again; a `patch` that names the rewrite is valid.
    - `rewrite`: rewrite the units named in `rationale` whole. Derive each from its governing requirements and accepted defects rather than the patch history; cite its task, criterion, REQ, DEC, AD, or interface IDs and search the artifact for them.
    - `re-author`: re-author the plan or design the same way.
-   - `user`: escalate through the [Decision Frame](decision-frame.md#review-escalation) for relaxing or splitting a requirement, moving a plan up to a design, or re-authoring code. Discarding integrated code stays a [user gate](decision-frame.md#user-gate-boundaries).
+   - `user`: escalate through the [Decision Frame](review-coverage.md#review-escalation) for relaxing or splitting a requirement, moving a plan up to a design, or re-authoring code. Discarding integrated code stays a [user gate](decision-frame.md#user-gate-boundaries).
 3. A rewrite or re-authoring needs a later round, as a lite review checks only fixes against findings: at or past the cap without an accepted `MUST`, choose `patch` or `user`.

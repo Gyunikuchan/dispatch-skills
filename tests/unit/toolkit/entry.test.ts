@@ -324,6 +324,13 @@ const checkHostBriefOnInit = async (hostOs: NodeJS.Platform) => {
   assert.equal(again.reused, true);
   assert.equal(again.path, created.path);
   assert.ok(again.hostRules.startsWith(rules), "diagnostics rules follow");
+
+  const added = again.hostRules.slice(rules.length);
+
+  assert.ok(
+    Buffer.byteLength(added.replaceAll(h.skill, "")) < 350,
+    "diagnostics add only a pointer"
+  );
   assertHostRulesCopy(again.hostRules, file, true);
 };
 

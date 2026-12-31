@@ -97,6 +97,16 @@ const sourceSection = (
       );
 };
 
+// NOTE: a pointer keeps the collection rules out of every host brief; the read keeps a missing file fail-closed.
+const diagnosticsPointer = (references: string) => {
+  readSource(path.join(references, "diagnostics.md"));
+
+  return absoluteLinks(
+    "## Diagnostics\n\nRead [diagnostics rules](diagnostics.md) before your first note in `<session>/.state/retro.json` (a Dispatch defect, in the turn it happens, or one note per grounding round) and, at each verb's final handoff, to complete the notes (`[]` if none) and render (`report complete` or `diagnostics render`).",
+    references
+  );
+};
+
 export const renderDispatchRules = (input: DispatchRulesInput) => {
   const { skillRoot, role, platform, hostOs, diagnostics, utility } = input;
 
@@ -126,13 +136,7 @@ export const renderDispatchRules = (input: DispatchRulesInput) => {
       ? [sourceSection(path.join(hosts, "windows.md"), role, hosts)]
       : []),
     ...(diagnostics && (role === "host" || role === "child-orchestrator")
-      ? [
-          sourceSection(
-            path.join(references, "diagnostics.md"),
-            role,
-            references
-          ),
-        ]
+      ? [diagnosticsPointer(references)]
       : []),
   ]
     .filter((section) => section !== "")

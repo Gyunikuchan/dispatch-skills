@@ -11,6 +11,7 @@ import {
   structuralLines,
 } from "../../skills/dispatch/scripts/toolkit/domain/markdown-structure.ts";
 import { KINDS } from "../../skills/dispatch/scripts/toolkit/records.ts";
+import { RESUME_GUIDES } from "../../skills/dispatch/scripts/toolkit/resume.ts";
 import { defined } from "../helpers/guards.ts";
 import { markdownFiles, OVERLAY_ROOT, readOverlay, scanTree } from "./scan.ts";
 
@@ -47,9 +48,9 @@ test("toolkit stays within the structural size limits", () => {
   const sizes: [string, number, number][] = [
     ["toolkit source lines", lines, 83_400],
     ["ledger kinds", KINDS.length, 14],
-    ["SKILL.md bytes", Buffer.byteLength(readSkill("SKILL.md")), 6870],
+    ["SKILL.md bytes", Buffer.byteLength(readSkill("SKILL.md")), 6865],
     // Every run reads `hostRules` at its start.
-    ["hostRules bytes", dispatchRulesBytes("host"), 4970],
+    ["hostRules bytes", dispatchRulesBytes("host"), 4820],
   ];
 
   assert.deepEqual(
@@ -66,7 +67,13 @@ const GUIDE_LIMIT = 14_980;
 
 test("SKILL.md plus any one verb guide file stays within the guide limit", () => {
   const skillBytes = Buffer.byteLength(readSkill("SKILL.md"));
-  const guides = VERBS.flatMap((verb) => VERB_READS[verb].guides);
+
+  const guides = [
+    ...new Set([
+      ...VERBS.flatMap((verb) => VERB_READS[verb].guides),
+      ...Object.values(RESUME_GUIDES),
+    ]),
+  ];
 
   assert.deepEqual(
     guides.flatMap((guide) => {

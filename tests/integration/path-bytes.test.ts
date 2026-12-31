@@ -155,6 +155,17 @@ test("the report prints each verb figure and every actor pack within its ceiling
 
     assert.deepEqual({ exit, stderr }, { exit: 0, stderr: "" });
     assert.ok(figures(stdout).every((bytes) => bytes > 0));
+
+    for (const verb of VERBS) {
+      assert.match(
+        stdout,
+        new RegExp(
+          String.raw`^${verb} \(whole files\): [1-9]\d* bytes \([1-9]\d* files\)$`,
+          "mu"
+        )
+      );
+    }
+
     assert.deepEqual(
       [...stdout.matchAll(/^(?<label>.+): \d+ rendered/gmu)].map(
         ({ groups }) => groups?.["label"]

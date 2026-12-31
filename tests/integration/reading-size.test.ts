@@ -7,6 +7,7 @@ import { linkTargets, requiredLinks } from "../../scripts/doc-links.ts";
 import {
   growthErrors,
   measure,
+  measureWholeFiles,
   VERB_READS,
   VERBS,
 } from "../../scripts/reading-size.ts";
@@ -124,6 +125,40 @@ test("measure unions the reads of two guides and counts a shared link once", () 
   assert.equal(
     measure(read, "implement", { guides, skill: [] }),
     [...files.values()].join("").length
+  );
+});
+
+test("the whole-file figure counts each touched file once, whole, with the whole-file guides", () => {
+  const files = new Map([
+    ["SKILL.md", "S"],
+    ["references/verbs/design.md", "[one](../a.md#one) [two](../a.md#two)\n"],
+    ["references/verbs/design-implement.md", "[own](../own.md)\n"],
+    ["references/a.md", `${section("one", 20)}\n${section("two", 30)}`],
+    ["references/own.md", "y".repeat(1000)],
+  ]);
+
+  const read = (file: string) =>
+    files.get(file) ?? assert.fail(`unexpected read ${file}`);
+
+  const reads = {
+    guides: ["references/verbs/design.md"],
+    skill: [],
+    wholeFileGuides: ["references/verbs/design-implement.md"],
+  };
+
+  const whole = {
+    bytes: [...files.values()].join("").length,
+    files: files.size,
+  };
+
+  assert.deepEqual(measureWholeFiles(read, "design", reads), whole);
+  assert.deepEqual(
+    measureWholeFiles(
+      (file) => read(file).replaceAll("\n", "\r\n"),
+      "design",
+      reads
+    ),
+    whole
   );
 });
 

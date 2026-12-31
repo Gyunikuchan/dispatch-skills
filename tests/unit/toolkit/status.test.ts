@@ -3126,7 +3126,7 @@ test("a completed design is complete only while a final-integration record names
   assert.deepEqual(await resumeRoute(d.f), {
     next: "done",
     reason: "design-complete",
-    guide: "references/verbs/design.md",
+    guide: "references/verbs/design-implement.md",
     increments: [],
   });
 
@@ -3200,6 +3200,23 @@ test("a design session resumes through its gates before any increment", async ()
     await designResume(unapproved),
     gate("design-approval-pending", "approval")
   );
+});
+
+test("a design session names the authoring guide before approval and the increment guide after it", async () => {
+  const unapproved = await designFixture(DESIGN_ROWS, { approve: false });
+  const ready = await designFixture(DESIGN_ROWS);
+  const landed = await completedDesign();
+
+  for (const [d, reason, guide] of [
+    [unapproved, "design-approval-pending", "design"],
+    [ready, "increment-ready", "design-implement"],
+    [landed, "final-integration-pending", "design-implement"],
+  ] as const) {
+    assert.partialDeepStrictEqual(await resumeRoute(d.f), {
+      reason,
+      guide: `references/verbs/${guide}.md`,
+    });
+  }
 });
 
 test("a design session needs no approval at a level that staffs no plan review", async () => {

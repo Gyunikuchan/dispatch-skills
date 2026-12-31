@@ -2,7 +2,7 @@
 
 - **Status**: Accepted
 - **Date**: 2026-11-04
-- **Updated**: 2026-12-29
+- **Updated**: 2027-01-01
 - **Audience**: Maintainers
 - **Absorbs**: ADR 0022 (single-sourced delegation brief)
 
@@ -26,10 +26,10 @@ Heavy reading, routine utility work and multi-increment designs bloat orchestrat
 ### One role-tagged dispatch-rules template
 
 - **One home:** [`dispatch-rules.md`](../../skills/dispatch/references/templates/dispatch-rules.md) owns launch mechanics, the two-writer rule, launch permissions, write boundaries and the fallback for an agent that cannot launch subagents. Role tags select the blocks for each recipient, and a contract test fails on untagged rule text, so no rule drops silently.
-- **Renderer:** `skills/dispatch/scripts/toolkit/dispatch-rules.ts` adds the same-role blocks of the host file, `windows.md` on Windows and, when enabled, the diagnostics rules. Host files hold only host deltas. A missing or unreadable file fails the render closed and names the file.
+- **Renderer:** `skills/dispatch/scripts/toolkit/dispatch-rules.ts` adds the same-role blocks of the host file, `windows.md` on Windows and, when enabled, the diagnostics pointer. Host files hold only host deltas. A missing or unreadable file fails the render closed and names the file.
 - **No host-file pointers:** Explorer lead and child orchestrator briefs embed the render. No brief tells its recipient to read a host file.
 - **Host rules at session start:** `session init` and `session reactivate` print the `host` render as `hostRules`, so a run starts with no file read. After a compaction, `session reactivate` prints the rules again, and the modification time of the `host.md` copy marks that last recovery ([session commands](../../skills/dispatch/references/toolkit.md#session-commands)). The rules render before the host is recorded, so a render fault records no host and `session reactivate` retries both.
-- **Diagnostics for every verb:** With diagnostics enabled, `host` and `child-orchestrator` get the [diagnostics rules](../../skills/dispatch/references/diagnostics.md), so every verb adds retro notes when friction happens. Writer, explorer and verifier lead briefs carry no retro rules, because retro is an orchestrator duty; their reply may hold short friction lines that the orchestrator turns into notes. Disabled diagnostics loads no bytes. `report complete` and `worktree deliver` results repeat no rules, so the rule keeps one home.
+- **Diagnostics for every verb:** With diagnostics enabled, `host` and `child-orchestrator` get a compact pointer to the [diagnostics rules](../../skills/dispatch/references/diagnostics.md) with both read moments, the first retro note and the final handoff, so every verb adds retro notes when friction happens. Why a pointer: `hostRules` prints at every start and recovery, while the rules serve only those moments. A missing rules file still fails the render. Writer, explorer and verifier lead briefs carry no retro rules, because retro is an orchestrator duty; their reply may hold short friction lines that the orchestrator turns into notes. Disabled diagnostics loads no bytes. `report complete` and `worktree deliver` results repeat no rules, so the rule keeps one home.
 - **Lite briefs read named anchors:** `brief fix-review-lite` renders only the quality-bar, review-severity and altitude anchors that its reader applies, not a quality slice.
 - **Goldens:** `npm run maintain` writes one golden per brief type in `tests/fixtures/brief-golden/`, and `npm test` reports drift, so a maintainer reads the result of each edit.
 - **Rejected: an agent definition for Claude Code that removes unused tools.** Tool definitions of the desktop app are a large part of the 50,000 to 58,000 tokens at the start of an agent. Claude Code gives no launch option that limits tools and documents no way for a skill to supply a definition, so each user would add a file on each computer; the file also replaces the default agent's system prompt. A plugin could carry it later.
@@ -44,8 +44,8 @@ Heavy reading, routine utility work and multi-increment designs bloat orchestrat
 
 ### Child orchestrators for design increments
 
-- **Own session and child:** Each design increment runs in its own parent-owned session through a child orchestrator on every supported host ([increment loop](../../skills/dispatch/references/verbs/design.md#implement-an-approved-design)).
-- **Ownership:** The parent keeps the design session, user gates, every `by: "user"` record and deviation rulings; the increment session lands its own caller commit ([design](../../skills/dispatch/references/verbs/design.md)).
+- **Own session and child:** Each design increment runs in its own parent-owned session through a child orchestrator on every supported host ([increment loop](../../skills/dispatch/references/verbs/design-implement.md)).
+- **Ownership:** The parent keeps the design session, user gates, every `by: "user"` record and deviation rulings; the increment session lands its own caller commit ([design implement](../../skills/dispatch/references/verbs/design-implement.md)).
 - **Derived launch:** `session seed-increment` and `brief orchestrator` derive the launch from the design ledger, so the parent assembles no brief values ([toolkit](../../skills/dispatch/references/toolkit.md#brief-orchestrator)).
 - **Model and effort:** The [launch rules](../../skills/dispatch/references/templates/dispatch-rules.md#launch) own inheritance. Only `claude` documents it, so on other hosts the parent passes the settings.
 - **No capability handshake:** A child that cannot launch agents returns `blocked`, and the parent runs that increment itself, because the parent can run it with independent agents.

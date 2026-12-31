@@ -92,7 +92,7 @@ test("each rule renders only for the roles that it binds", () => {
       "Continue a retained verifier only for an immediate follow-up",
       "verifier-lead",
     ],
-    ["Treat replies as claims", "host", "child-orchestrator", "explorer"],
+    ["Treat replies as claims", "child-orchestrator", "explorer"],
   ] as const) {
     assert.deepEqual(
       DISPATCH_RULES_ROLES.filter((role) => render(role).includes(rule)),
@@ -148,10 +148,36 @@ test("Windows rules render for win32 and the roles that pipe toolkit stdin or ru
   assert.doesNotMatch(render("explorer", { hostOs: "win32" }), stdin);
 });
 
-test("diagnostics rules render only for the host and child orchestrator when on", () => {
+test("diagnostics render a short pointer to their rules only for the host and child orchestrator when on", () => {
+  const link = `](<${path.join(skillRoot, "references", "diagnostics.md")}>)`;
+
   for (const role of ["host", "child-orchestrator"] as const) {
-    assert.match(render(role, { diagnostics: true }), /retro\.json/u, role);
-    assert.doesNotMatch(render(role, { diagnostics: false }), /retro\.json/u);
+    const off = render(role);
+    const on = render(role, { diagnostics: true });
+
+    assert.ok(on.startsWith(off), role);
+    assert.ok(!off.includes("retro.json"), role);
+
+    const pointer = on.slice(off.length);
+
+    assert.ok(
+      Buffer.byteLength(pointer.replaceAll(skillRoot, "")) < 350,
+      pointer
+    );
+    assert.equal(pointer.split(link).length, 2, pointer);
+
+    for (const trigger of [
+      /before your first note in `<session>\/\.state\/retro\.json`/u,
+      /in the turn it happens/u,
+      /per grounding round/u,
+      /each verb's final handoff/u,
+      /`\[\]` if none/u,
+      /`report complete` or `diagnostics render`/u,
+    ]) {
+      assert.match(pointer, trigger, role);
+    }
+
+    assert.doesNotMatch(pointer, /proposedFix/u, role);
   }
 
   for (const role of ["explorer", "verifier-lead"] as const) {
@@ -160,7 +186,7 @@ test("diagnostics rules render only for the host and child orchestrator when on"
 });
 
 test("rendered links are absolute angle-bracket targets on every OS", () => {
-  const text = render("host", { diagnostics: true });
+  const text = render("child-orchestrator");
 
   assert.ok(
     text.includes(
@@ -213,6 +239,16 @@ test("a missing source file refuses by name only a render that needs it", () => 
       name: "ToolError",
       message: new RegExp(escapeRegExp(windows), "u"),
     });
+    assert.throws(
+      () => render("host", { skillRoot: root, diagnostics: true }),
+      {
+        name: "ToolError",
+        message: new RegExp(
+          escapeRegExp(path.join(root, "references/diagnostics.md")),
+          "u"
+        ),
+      }
+    );
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }

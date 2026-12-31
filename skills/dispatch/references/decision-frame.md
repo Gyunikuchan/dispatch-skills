@@ -12,6 +12,8 @@ Investigate before consulting the user: verified facts leave the user only the d
 
 ## Templates by trigger
 
+Review ceiling, coverage, step-back `user` and rejection escalations follow [review escalation](review-coverage.md#review-escalation).
+
 Keep a line marked `<...only>` when its condition holds, else drop it. [Run level](spec-stage.md#run-level) gives the level reason.
 
 ### Spec confirmation
@@ -70,24 +72,3 @@ Verified facts: <inspected evidence>
 Ruling: <outcome, summary of changes, rationale>
 Consequences: <trade-offs, how to reverse>
 ```
-
-### Review escalation
-
-Present the recurring findings, each prior accepted fix and why it failed (verified at source), inspected feasibility and uncertainty. Recommend keeping, relaxing or splitting the requirement with alternatives.
-
-For a step-back outcome `user`, present the [step-back](review-fixes.md#step-back-procedure) shared cause, why `patch`, `rewrite` and `re-author` leave it in place, and one recommended option.
-
-For a `rejection:<review>:<finding>` escalation ([confirmation](review-rules.md#rejections-and-confirmation)), recommend one: accept the repair, keep the rejection with its evidence, or accept the valid part and state what is omitted.
-
-For a `review-ceiling` refusal ([continuation rule](review-rules.md#rounds-and-convergence)), recommend exactly one option from the evidence. The first four each grant 2 more rounds; `close:` and `defer:` grant none and apply to plan and design reviews only:
-
-- `re-author:` Re-author from current knowledge under a different approach.
-- `upgrade-review:` Raise the level, model or effort.
-- `extend:` Keep the same level, model and effort; fits a converging review (fewer new MUST findings per round, none recurring after its fix).
-- `relax-split:` Relax or split the failing requirement.
-- `close:` Close the review at the current round, applying all remaining accepted MUST fixes and recording fixes outside the reviewed baseline as un-re-reviewed.
-- `defer:` Defer remaining accepted MUST findings as follow-ups.
-
-The user may skip the round before the ceiling too. Record it as a resolved escalation `ceiling:<review>:<ceiling>` with their quote, a `close:` or `defer:` summary and key `<id>:resolved-<asOfSeq>`, taking `ceiling` and `asOfSeq` from the current budget in `status show`; `asOfSeq` moves with each record, so a repeated decision gets a new key. Record it after the user saw the findings it covers, as it covers no later ones.
-
-A pending MUST rejection still triggers a round, whose form `review run` sets.

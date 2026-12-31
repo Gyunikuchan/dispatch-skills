@@ -11,7 +11,7 @@ export const COMPONENTS: ReadonlySet<string> = new Set([
   "references/pricing.json",
   ...files("references/readme", ["concepts","configuration","design","implement","plan","review","troubleshooting","verify"], ".md"),
   ...files("references/templates", ["cold-read-brief","context-map","design","dispatch-rules","explorer-brief","fix-review-lite-brief","increment-orchestrator-brief","plan","quality-bar","review-prompt-code","review-prompt-design","review-prompt-plan","review-prompt","review-severity","spec","verifier-brief","walkthrough","writer-brief"], ".md"),
-  ...files("references/verbs", ["design","implement-finish","implement","plan","review","verify"], ".md"),
+  ...files("references/verbs", ["design-implement","design","implement-finish","implement","plan","review","verify"], ".md"),
   "scripts/dispatch.ts",
   ...files("scripts/lib", ["canonical-markdown","config-types","config","cost","escape-regexp","failure-class","fs-ext","hash","integrity","json","level","lock-file","median","node-fs-ext","platform-registry","platform","pricing","quota-store","session-db","session-id","session-paths","session","sqlite","tool-error"], ".ts"),
   ...files("scripts/lib/usage", ["adapters","agy","bands","claude-compactions","claude","codex","copilot","counters","delegate","folds","launch-usage","node-usage-fs","opencode-db","opencode","read","store"], ".ts"),

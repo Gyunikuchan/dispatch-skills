@@ -15,9 +15,11 @@ import type { Pack, PackFixtureOptions } from "./pack-report.ts";
 import {
   growthErrors,
   measure,
+  measureWholeFiles,
   READING_LIMITS,
   readingLine,
   VERBS,
+  wholeFileLine,
 } from "./reading-size.ts";
 
 export interface CliOptions extends PackFixtureOptions {
@@ -84,6 +86,11 @@ const report = async (options: CliOptions) => {
     "",
     "Per-verb mandatory reading (bytes)",
     ...verbLines(readSkillFile),
+    "",
+    "Per-verb whole-file reading (informational; distinct files on the normal path, including split execution guides)",
+    ...VERBS.map((verb) =>
+      wholeFileLine(verb, measureWholeFiles(readSkillFile, verb))
+    ),
     "",
     "Actor packs (static fixture; rendered = raw UTF-8 bytes the actor receives; portable = paths and line endings normalized)",
     ...packLines(rows),

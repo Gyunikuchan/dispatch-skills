@@ -66,6 +66,7 @@ import type { WriterState, WriterStatus } from "./writer-state.ts";
 // SECTION: resume guide
 export const RESUME_GUIDES = {
   design: "references/verbs/design.md",
+  designImplement: "references/verbs/design-implement.md",
   build: "references/verbs/implement.md",
   finish: "references/verbs/implement-finish.md",
   followUp: "references/follow-up.md",
@@ -169,29 +170,29 @@ export const RESUME_ROUTES = {
   "increment-missing": {
     next: "continue",
     action: "session seed-increment",
-    guide: "design",
+    guide: "designImplement",
   },
   "increment-ready": {
     next: "continue",
     action: "session seed-increment",
-    guide: "design",
+    guide: "designImplement",
   },
   "increment-active": {
     next: "inspect",
     action: "session seed-increment",
-    guide: "design",
+    guide: "designImplement",
   },
   "increment-blocked": {
     next: "inspect",
     action: "increment",
-    guide: "design",
+    guide: "designImplement",
   },
   "final-integration-pending": {
     next: "continue",
     action: "ledger append",
-    guide: "design",
+    guide: "designImplement",
   },
-  "design-complete": { next: "done", guide: "design" },
+  "design-complete": { next: "done", guide: "designImplement" },
   "state-unreadable": { next: "inspect", action: "status show", guide: null },
   "gate-blocked": { next: "inspect", action: "status show", guide: null },
   "delivery-blocked": { next: "inspect", action: "status show", guide: null },
@@ -245,7 +246,8 @@ const resumeGuide = (
       own === "finish" && fold && openFollowUp(fold) ? "followUp" : own;
 
     const phase = planReview ? "build" : step;
-    guide = RESUME_GUIDES[designRun(manifest, fold) ? "design" : phase];
+    const designPhase = own === "designImplement" ? own : "design";
+    guide = RESUME_GUIDES[designRun(manifest, fold) ? designPhase : phase];
   }
 
   return guide;

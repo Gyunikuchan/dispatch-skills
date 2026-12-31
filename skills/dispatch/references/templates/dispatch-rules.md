@@ -52,14 +52,17 @@ Continue a retained verifier only for an immediate follow-up; it keeps its model
 
 <!-- role: host, child-orchestrator -->
 Retain handles to run end or host drop. Follow-ups reply inline, writing only newly assigned paths (child increment, map or evidence) or a map they are asked to correct; never overwrite `replyPath`, `reportPath` or another map.
-Launch fresh on a compact brief for anything else (later stage, late fix, new topic, review round) or if continuing fails (reconcile first). Failed `utility` writers escalate to `coding`.
+Launch fresh on a compact brief for anything else (later stage, late fix, new topic, review round) or if continuing fails (reconcile first).
 <!-- /role: host, child-orchestrator -->
+<!-- role: child-orchestrator -->
+Failed `utility` writers escalate to `coding`.
+<!-- /role: child-orchestrator -->
 
 ## Replies and fallback
 
-<!-- role: host, child-orchestrator, explorer -->
+<!-- role: child-orchestrator, explorer -->
 Treat replies as claims; verify load-bearing ones at source.
-<!-- /role: host, child-orchestrator, explorer -->
+<!-- /role: child-orchestrator, explorer -->
 
 <!-- role: host, explorer, verifier-lead -->
 When no subagent tool exists at all, do the work yourself, one part at a time, and say so, since no other agent checks it.
@@ -86,7 +89,13 @@ Two task writers never share a worktree: each lands as one change.
 <!-- role: host, child-orchestrator -->
 Keep temporary files (scripts, data, backups) in `<session>/.state/scratch/`, and assign it to utility workers you brief.
 
-Each role writes only inside its boundary; no role you launch runs Git writes ([Git boundary](../quality-bar.md#shared)). You launch:
+Each role writes only inside its boundary.
+<!-- /role: host, child-orchestrator -->
+<!-- role: child-orchestrator -->
+No role you launch runs Git writes ([Git boundary](../quality-bar.md#shared)).
+<!-- /role: child-orchestrator -->
+<!-- role: host, child-orchestrator -->
+You launch:
 
 - Utility worker (Utility): launches nothing; writes assigned paths only; runs only the toolkit commands its brief assigns (e.g., `lint run` on an assigned map), never one that appends to the live session's ledger.
 - Writer (Coding or Utility): writes task paths and the tests its change needs, or the integration worktree for a review or verification fix.
