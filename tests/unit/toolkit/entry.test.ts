@@ -900,7 +900,7 @@ const compactionRecord = (atMs: number) => ({
   timestamp: new Date(atMs).toISOString(),
 });
 
-test("tool replies carry a notice from a compaction until session reactivate, on a readable Claude Code transcript only", async () => {
+test("tool replies carry a notice from a compaction until session reactivate, on a readable host record only", async () => {
   const { deps: entry } = entryFixture();
 
   const deps = {

@@ -29,10 +29,10 @@ export const recoveryNotice = (session: string, deps: HostPorts) => {
     const compactedAt =
       sessionId === undefined
         ? null
-        : (USAGE_ADAPTERS[host].lastCompaction?.(
+        : USAGE_ADAPTERS[host].lastCompaction(
             { sessionId, home, env },
             deps.hostUsageFs
-          ) ?? null);
+          );
 
     return compactedAt !== null && compactedAt > recoveredAt
       ? `The conversation was compacted. Before any other step, reread the dispatch SKILL.md whole, then run: session reactivate --session-dir "${session}" --host ${host}. A subagent ignores this notice.`

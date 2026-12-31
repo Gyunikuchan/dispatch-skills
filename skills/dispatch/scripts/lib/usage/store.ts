@@ -249,8 +249,8 @@ export interface HostUsageAdapter {
   /** One file or database holds the whole tree, so a read of it stands also when the root made no call. */
   treeStore?: true;
   read: (query: StoreQuery, fs: HostUsageFs) => StoreRead;
-  /** When the session's own transcript last marks a compaction; only a host that records one has it. A read fault may throw. */
-  lastCompaction?: (
+  /** When the session's own record last marks a finished compaction, null without one; a subagent's does not count. A read fault may throw. */
+  lastCompaction: (
     query: Pick<StoreQuery, "sessionId" | "home" | "env">,
     fs: HostUsageFs
   ) => number | null;

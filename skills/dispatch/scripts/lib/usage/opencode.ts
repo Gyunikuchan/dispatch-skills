@@ -1,4 +1,8 @@
-import { opencodeDbPath, readOpencodeMessages } from "./opencode-db.ts";
+import {
+  lastOpencodeCompaction,
+  opencodeDbPath,
+  readOpencodeMessages,
+} from "./opencode-db.ts";
 import { readErrorReason } from "./read.ts";
 import type { HostUsageAdapter } from "./store.ts";
 
@@ -16,4 +20,8 @@ export const opencode: HostUsageAdapter = {
       return { calls: [], unavailable: readErrorReason(error) };
     }
   },
+  lastCompaction: ({ sessionId, home, env }, fs) =>
+    fs.readDb(opencodeDbPath(home, env), (db) =>
+      lastOpencodeCompaction(db, sessionId)
+    ),
 };

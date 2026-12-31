@@ -4,6 +4,7 @@ import { isCount, row } from "../json.ts";
 import type { JsonObject } from "../json.ts";
 import { turnWith } from "./counters.ts";
 import {
+  lastRecordTime,
   mapCounters,
   note,
   readErrorReason,
@@ -60,6 +61,29 @@ const parentIdOf = (first: JsonObject | null | undefined) => {
     : undefined;
 };
 
+const sessionsRoot = (query: Pick<StoreQuery, "storeDir" | "env" | "home">) =>
+  path.join(
+    storeRoot(query, "codex", path.join(query.home, ".codex")),
+    "sessions"
+  );
+
+/** The `<year>/<month>/<day>` folders that hold the rollouts, in the order of `list`. */
+const dayFolders = (root: string, list: (dir: string) => string[]) =>
+  list(root)
+    .filter((y) => /^\d{4}$/u.test(y))
+    .flatMap((y) =>
+      list(path.join(root, y))
+        .filter((m) => /^\d{2}$/u.test(m))
+        .flatMap((m) =>
+          list(path.join(root, y, m))
+            .filter((d) => /^\d{2}$/u.test(d))
+            .map((d) => ({
+              dir: path.join(root, y, m, d),
+              date: `${y}-${m}-${d}`,
+            }))
+        )
+    );
+
 // oxlint-disable-next-line eslint/complexity -- temporal session replay mirrors the JSONL schema; refactor deferred to avoid behavior drift.
 const readCodexStore = (query: StoreQuery, fs: HostUsageFs) => {
   const notes: HostNotes = {};
@@ -70,12 +94,6 @@ const readCodexStore = (query: StoreQuery, fs: HostUsageFs) => {
     notes,
   };
 
-  const root = path.join(
-    storeRoot(query, "codex", path.join(query.home, ".codex")),
-    "sessions"
-  );
-
-  const dirs: { dir: string; date: string }[] = [];
   const failedLists = new Set<string>();
 
   const list = (dir: string, role: HostRole) => {
@@ -105,17 +123,7 @@ const readCodexStore = (query: StoreQuery, fs: HostUsageFs) => {
     }
   };
 
-  for (const y of list(root, "host").filter((x) => /^\d{4}$/u.test(x))) {
-    for (const m of list(path.join(root, y), "host").filter((x) =>
-      /^\d{2}$/u.test(x)
-    )) {
-      for (const d of list(path.join(root, y, m), "host").filter((x) =>
-        /^\d{2}$/u.test(x)
-      )) {
-        dirs.push({ dir: path.join(root, y, m, d), date: `${y}-${m}-${d}` });
-      }
-    }
-  }
+  const dirs = dayFolders(sessionsRoot(query), (dir) => list(dir, "host"));
 
   const rolloutsIn = (
     days: typeof dirs,
@@ -408,8 +416,41 @@ interface File {
   failed: boolean;
 }
 
+/** A resumed thread can continue in a new rollout, so the newest file with a compaction holds the last one. */
+const lastCodexCompaction: HostUsageAdapter["lastCompaction"] = (
+  session,
+  fs
+) => {
+  const files = dayFolders(sessionsRoot(session), fs.list)
+    .flatMap(({ dir }) =>
+      fs
+        .list(dir)
+        .filter((name) => pattern.exec(name)?.[1] === session.sessionId)
+        .map((name) => path.join(dir, name))
+    )
+    .toSorted((a, b) => b.localeCompare(a));
+
+  for (const file of files) {
+    const stored = fs.read(file);
+    const data = file.endsWith(".zst") ? fs.decompress?.(stored) : stored;
+
+    const time =
+      data &&
+      lastRecordTime(data, "compacted", (record) =>
+        record["type"] === "compacted" ? record["timestamp"] : undefined
+      );
+
+    if (typeof time === "number") {
+      return time;
+    }
+  }
+
+  return null;
+};
+
 export const codex: HostUsageAdapter = {
   read: readCodexStore,
+  lastCompaction: lastCodexCompaction,
 };
 
 /** Shared by rollout `token_count` events and `turn.completed`. */

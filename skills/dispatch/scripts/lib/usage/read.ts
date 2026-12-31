@@ -17,7 +17,7 @@ import type {
 
 /** `fallback` is the store's folder when neither the launch nor its variable moves it. */
 export const storeRoot = (
-  { storeDir, env }: StoreQuery,
+  { storeDir, env }: Pick<StoreQuery, "storeDir" | "env">,
   platform: PlatformId,
   fallback: string
 ) => {
@@ -228,6 +228,37 @@ export const readRoleTranscript = (
   }
 
   return undefined;
+};
+
+/** The time that `timeOf` gives for the last record it accepts. Searches the bytes backwards and parses only the lines that hold the JSON string `word`, because a parse of every line of a large transcript costs seconds. */
+export const lastRecordTime = (
+  data: Buffer,
+  word: string,
+  timeOf: (record: JsonObject) => unknown
+) => {
+  const quoted = JSON.stringify(word);
+  let at = data.lastIndexOf(quoted);
+
+  while (at !== -1) {
+    const start = data.lastIndexOf("\n", at) + 1;
+    const end = data.indexOf("\n", at);
+
+    // The host may be writing the last line, which then does not parse.
+    const record = row(
+      tryJson(data.toString("utf-8", start, end === -1 ? data.length : end))
+    );
+
+    const time = record && recordTime(timeOf(record));
+
+    if (time) {
+      return time.atMs;
+    }
+
+    // A negative offset would count from the end again.
+    at = start === 0 ? -1 : data.lastIndexOf(quoted, start - 1);
+  }
+
+  return null;
 };
 
 /** Whether a subagent's file changed since the window started; a file that cannot be checked is noted. */

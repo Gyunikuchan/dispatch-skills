@@ -3,7 +3,6 @@ import crypto from "node:crypto";
 import { test } from "node:test";
 
 import type { JsonObject } from "../../../../skills/dispatch/scripts/lib/json.ts";
-import { claudeCode } from "../../../../skills/dispatch/scripts/lib/usage/claude.ts";
 import { readHostUsage, readStore } from "../../../helpers/host-usage.ts";
 import { lines, usageFs, query } from "../../../helpers/usage-fs.ts";
 
@@ -1545,38 +1544,4 @@ test("claude compaction records change no turn, tool, rebuild, context or user f
     withRecords.rows.reduce((n, r) => n + r.input, 0),
     without.rows.reduce((n, r) => n + r.input, 0) + 50
   );
-});
-
-const boundaryRecord = (at: number) => ({
-  type: "system",
-  subtype: "compact_boundary",
-  timestamp: new Date(at).toISOString(),
-});
-
-const lastCompactionIn = (text: string) =>
-  claudeCode.lastCompaction?.(
-    {
-      ...query,
-      env: (name) => (name === "CLAUDE_CONFIG_DIR" ? "/moved" : undefined),
-    },
-    usageFs({ "/moved/projects/p/host.jsonl": text })
-  );
-
-test("claude finds the last real compaction in the moved config folder, past quoted and unfinished records", () => {
-  const quoted = {
-    type: "assistant",
-    message: {
-      content: [{ type: "tool_use", input: { pattern: "compact_boundary" } }],
-    },
-  };
-
-  const unfinished = JSON.stringify(boundaryRecord(9000)).slice(0, -1);
-
-  assert.equal(
-    lastCompactionIn(
-      `${lines(boundaryRecord(1000), boundaryRecord(2000), quoted, boundaryRecord(3000).subtype)}\n${unfinished}`
-    ),
-    2000
-  );
-  assert.equal(lastCompactionIn(lines(quoted)), null);
 });

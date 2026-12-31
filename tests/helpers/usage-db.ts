@@ -5,7 +5,7 @@ import type { Counters } from "../../skills/dispatch/scripts/lib/usage/counters.
 import type { HostUsageFs } from "../../skills/dispatch/scripts/lib/usage/store.ts";
 
 /** A `readDb` port over an in-memory database that `seed` fills on each open. */
-const seededDb =
+export const seededDb =
   (seed: (db: DatabaseSync, file: string) => void): HostUsageFs["readDb"] =>
   (file, use) => {
     const { DatabaseSync: Database } = getSqlite();

@@ -8,6 +8,7 @@ import { turnWith } from "./counters.ts";
 import type { Counters } from "./counters.ts";
 import {
   isLiveChild,
+  lastRecordTime,
   mapCounters,
   note,
   readErrorReason,
@@ -55,6 +56,9 @@ const generationBlobs = (db: DatabaseSync) =>
 export const agyProfileRoot = (home: string, profile: string) =>
   path.join(home, ".gemini", profile);
 
+const hostRoot = (query: Pick<StoreQuery, "storeDir" | "env" | "home">) =>
+  storeRoot(query, "agy", agyProfileRoot(query.home, "antigravity"));
+
 /** agy reports cache reads beside `input_tokens`, so input is uncached; it has no cache-write counter. */
 export const AGY_FIELDS: FieldMap = {
   input: "input_tokens",
@@ -78,11 +82,7 @@ const readAgyStore = (query: StoreQuery, fsPort: HostUsageFs): StoreRead => {
     return { ...result, unavailable: "invalid host id" };
   }
 
-  const root = storeRoot(
-    query,
-    "agy",
-    agyProfileRoot(query.home, "antigravity")
-  );
+  const root = hostRoot(query);
 
   const hostTranscriptFile = transcriptPath(root, query.sessionId);
 
@@ -722,6 +722,15 @@ interface ParsedStep {
 
 export const agy: HostUsageAdapter = {
   read: readAgyStore,
+  lastCompaction: (session, fs) =>
+    lastRecordTime(
+      fs.read(transcriptPath(hostRoot(session), session.sessionId)),
+      "CHECKPOINT",
+      (record) =>
+        record["type"] === "CHECKPOINT" && record["source"] === "SYSTEM"
+          ? record["created_at"]
+          : undefined
+    ),
 };
 
 interface GenMetadata {

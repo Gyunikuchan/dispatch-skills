@@ -4,6 +4,7 @@ import { PART_KEYS } from "../cost.ts";
 import { hasText, isCount, row, sortedJson } from "../json.ts";
 import type { JsonObject } from "../json.ts";
 import {
+  lastRecordTime,
   mapNullableCounters,
   note,
   readErrorReason,
@@ -43,14 +44,19 @@ const responseActorFor = (
   return { responseActor: sessionId };
 };
 
-/* oxlint-disable eslint/complexity -- Copilot JSONL folding mirrors the on-disk event schema; refactor deferred to avoid behavior drift. */
-const readCopilotStore = (query: StoreQuery, fs: HostUsageFs): StoreRead => {
-  const file = path.join(
+const eventsFile = (
+  query: Pick<StoreQuery, "storeDir" | "env" | "home" | "sessionId">
+) =>
+  path.join(
     storeRoot(query, "copilot", path.join(query.home, ".copilot")),
     "session-state",
     query.sessionId,
     "events.jsonl"
   );
+
+/* oxlint-disable eslint/complexity -- Copilot JSONL folding mirrors the on-disk event schema; refactor deferred to avoid behavior drift. */
+const readCopilotStore = (query: StoreQuery, fs: HostUsageFs): StoreRead => {
+  const file = eventsFile(query);
 
   try {
     if (!fs.stat(file)) {
@@ -568,4 +574,15 @@ const configuration = (v: unknown) =>
 export const copilot: HostUsageAdapter = {
   treeStore: true,
   read: readCopilotStore,
+  lastCompaction: (session, fs) =>
+    lastRecordTime(
+      fs.read(eventsFile(session)),
+      "session.compaction_complete",
+      (record) =>
+        record["type"] === "session.compaction_complete" &&
+        record["agentId"] === undefined &&
+        row(record["data"])?.["success"] === true
+          ? record["timestamp"]
+          : undefined
+    ),
 };

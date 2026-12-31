@@ -310,3 +310,15 @@ export const readOpencodeMessages = (
     notes,
   };
 };
+
+export const lastOpencodeCompaction = (db: DatabaseSync, sessionId: string) => {
+  const last = db
+    .prepare(
+      `SELECT max(time_created) AS at FROM session_message
+      WHERE session_id = ? AND type = 'compaction'
+        AND json_extract(data, '$.status') = 'completed'`
+    )
+    .get(sessionId)?.["at"];
+
+  return isCount(last) ? last : null;
+};
