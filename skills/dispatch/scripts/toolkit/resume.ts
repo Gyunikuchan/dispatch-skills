@@ -259,6 +259,7 @@ interface ResumeView {
   evidence?: string;
   round?: string;
   governing: BoundPaths | { objective: string };
+  documents?: string[];
   owedLite?: OwedRound;
   untouched?: true;
   increments?: readonly IncrementEntry[];
@@ -547,6 +548,19 @@ const folderSpecs = (session: string) =>
     .filter((entry) => entry.isFile() && artifactKind(entry.name) === "spec")
     .map(({ name }) => name);
 
+/** The specs, context maps, designs and draft plans at the session root, so a run without a bound plan finds them again. */
+const sessionDocuments = (session: string) => {
+  try {
+    return entriesOrEmpty(session)
+      .filter((entry) => entry.isFile() && artifactKind(entry.name) !== null)
+      .map(({ name }) => name)
+      .toSorted();
+  } catch {
+    // NOTE: the error path of `resumeStatus` lists them too, so a folder fault must not escape.
+    return [];
+  }
+};
+
 const confirmedSpec = (session: string, specs: readonly string[], fold: Fold) =>
   specs.find(
     (name) => confirmGate(fold, readSpec(session, name)?.hash).allowed
@@ -650,6 +664,11 @@ export const resumeStatus = async (ctx: SessionScope) => {
         ? `${routeAction} ${task}`
         : routeAction;
 
+    const documents =
+      postFold && binding(postFold)?.plan === undefined
+        ? sessionDocuments(session)
+        : [];
+
     return {
       value: {
         next: route.next,
@@ -659,6 +678,7 @@ export const resumeStatus = async (ctx: SessionScope) => {
         ...fields,
         ...(postFold && compactLateFixes(postFold)),
         governing: governingDocuments(ctx, postFold),
+        ...(documents.length > 0 && { documents }),
       },
       ...(recoverySelection !== undefined && { recoverySelection }),
       ...(postFold && { postFold }),

@@ -104,6 +104,9 @@ const GROUND = `Ground — ${EXPLORER_CALL}`;
 export const sessionInitHint = (reused: boolean) =>
   reused ? "Resume session — status show --resume --session <session>" : GROUND;
 
+export const sessionReactivateHint =
+  "Resume session — take the status from resume and follow the resume rules of SKILL.md";
+
 const briefInSession = (session: string, briefPath: string) =>
   strictlyWithin(session, briefPath)
     ? toPosixPath(path.relative(session, briefPath))

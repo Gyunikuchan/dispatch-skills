@@ -141,9 +141,15 @@ const contracts: Readonly<Record<string, ActionContract>> = ACTION_CONTRACTS;
 const refusalHelpOf = (action: string): Readonly<Record<string, string>> =>
   contracts[action]?.refusalHelp ?? {};
 
-/** The reasons that a recovery section names and that the action's own section resolves, so they take no entry. */
+/** The reasons that a recovery section names and that take no entry: the action's own section or the step of the refusal resolves them, or `worktree deliver` raises them. */
 const RESOLVED_BY_ACTION = [
-  ["review run", ["native-pending"]],
+  ["review run", ["native-pending", "invalid-record"]],
+  ["lint run", []],
+  [
+    "brief fix-review-lite",
+    ["review-required", "sync-review-required", "fix-review-lite-required"],
+  ],
+  ["brief verifier", []],
   ["worktree deliver", ["checks-required", "integration-dirty"]],
 ] as const;
 
@@ -440,7 +446,7 @@ test("an unknown help heading that is part of real headings suggests them, at mo
   // Several headings hold the word; each suggestion is a section that help prints.
   const several = suggestedSections(await headingRefusal("recovery"));
 
-  assert.equal(several.length, 2);
+  assert.equal(several.length, 3);
   assert.ok(several.every((title) => title.endsWith("recovery")));
   assert.equal(suggestedSections(await headingRefusal("run")).length, 3);
 

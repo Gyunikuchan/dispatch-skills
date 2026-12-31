@@ -1,4 +1,5 @@
 import crypto from "node:crypto";
+import fs from "node:fs";
 import path from "node:path";
 
 import type { Phases } from "../lib/config-types.ts";
@@ -32,7 +33,7 @@ import { doctorReport } from "./doctor.ts";
 import type { OptionValues } from "./domain/tool-actions.ts";
 import { confirmGate, editsFrom, levelGate } from "./gates.ts";
 import type { CliDeps } from "./handler.ts";
-import { sessionInitHint } from "./hints.ts";
+import { sessionInitHint, sessionReactivateHint } from "./hints.ts";
 import { assertConfigUsable, diagnosticsOn, phasesOf } from "./host-config.ts";
 import { admitIncrement, designGates } from "./increments.ts";
 import { appendRecords, seedRows } from "./ledger-append.ts";
@@ -41,6 +42,7 @@ import { present } from "./narrow.ts";
 import { isPhase, latest } from "./records.ts";
 import type { LedgerRecord, RecordInput } from "./records.ts";
 import { resumeStatus } from "./resume.ts";
+import { statusShow } from "./status.ts";
 
 interface SeedOptions {
   repositoryRoot: string;
@@ -410,20 +412,26 @@ export const renderHostBrief = (
   deps: Pick<CliDeps, "skillRoot" | "hostOs">
 ) => hostBriefText(renderHostRules(host, readConfig(deps.skillRoot), deps));
 
-/** A unique temp file, so concurrent reactivates never share one. */
-const writeHostBrief = (session: string, rules: string) => {
+/** A unique temp file, so concurrent reactivates never share one. The file's modification time is that of the last recovery, so any other write of it keeps the time. */
+const writeHostBrief = (session: string, rules: string, recovery: boolean) => {
   const file = statePath(session, "briefs", "host.md");
 
   try {
+    const recoveredAt = recovery
+      ? undefined
+      : fs.statSync(file, { throwIfNoEntry: false })?.mtimeMs;
+
     writeAtomic(file, hostBriefText(rules));
+
+    if (recoveredAt !== undefined) {
+      fs.utimesSync(file, recoveredAt / 1000, recoveredAt / 1000);
+    }
   } catch (error) {
     throw new ToolError(
       "fault",
       `Host brief ${file} cannot be written: ${errorMessage(error)}`
     );
   }
-
-  return file;
 };
 
 export interface SessionInput {
@@ -596,7 +604,8 @@ const bindHost = (
   const hostRules = renderHostRules(host, config, deps);
   recordHost(session.path, host);
 
-  const copyPath = writeHostBrief(session.path, hostRules);
+  // An init reply holds no status, so it must not count as a recovery.
+  writeHostBrief(session.path, hostRules, command.action !== "init");
 
   const doctor = sessionDoctor(session.path, host, config, deps);
   const complete = `Session ${command.action} complete`;
@@ -607,7 +616,7 @@ const bindHost = (
     path: session.path,
     reused: session.reused,
     hostRules,
-    instructions: `Ground first unless earlier grounding still holds: orient only until you can write explorer questions, then launch explorers. Follow hostRules. If compacted away, reread ${copyPath}.`,
+    instructions: `Ground first unless earlier grounding still holds: orient only until you can write explorer questions, then launch explorers. Follow hostRules.`,
     doctor,
     hint: sessionInitHint(session.reused),
   };
@@ -639,8 +648,45 @@ export const initCommand = (input: SessionInput) => {
   };
 };
 
-export const reactivateCommand = (input: SessionInput) => {
-  const host = present(input.command.host, "--host");
+/** What `status show --resume` returns for the session; a fault gives null, because it must not fail the reactivation. */
+const resumeValue = async (
+  session: string,
+  host: PlatformId,
+  deps: CliDeps
+) => {
+  try {
+    const { outcome } = await runCall(
+      {
+        session,
+        manifest: readManifest(session),
+        host,
+        config: readConfig(deps.skillRoot),
+        deps,
+        args: [],
+        values: { session, resume: true },
+      },
+      { name: "status show" },
+      async (ctx) => {
+        assertConfigUsable(ctx.config);
 
-  return bindHost(input, host, { path: ownedSession(input), reused: true });
+        return await statusShow(ctx);
+      }
+    );
+
+    return outcome.ok ? outcome.value : null;
+  } catch {
+    return null;
+  }
+};
+
+export const reactivateCommand = async (input: SessionInput) => {
+  const host = present(input.command.host, "--host");
+  const session = ownedSession(input);
+  const bound = bindHost(input, host, { path: session, reused: true });
+  const resume = await resumeValue(session, host, input.deps);
+
+  // Without a result, the reused-session hint of `bound` still names the separate call.
+  return resume === null
+    ? bound
+    : { ...bound, resume, hint: sessionReactivateHint };
 };

@@ -17,7 +17,7 @@ import { renderCallTable } from "../../../skills/dispatch/scripts/toolkit/contra
 import type { Handler } from "../../../skills/dispatch/scripts/toolkit/handler.ts";
 import { foldLedger } from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
 import { SUMMARY_MAX_BYTES } from "../../../skills/dispatch/scripts/toolkit/output.ts";
-import { entryLine, expectEntry } from "../../helpers/entry-call.ts";
+import { entryLine, expectEntry, runEntry } from "../../helpers/entry-call.ts";
 import {
   defined,
   flag,
@@ -30,7 +30,7 @@ import {
   text,
   withFields,
 } from "../../helpers/guards.ts";
-import { expectCall } from "../../helpers/session-call.ts";
+import { expectCall, onlyLine } from "../../helpers/session-call.ts";
 import {
   createSession,
   SESSION_FOLDER,
@@ -39,6 +39,7 @@ import {
 } from "../../helpers/session-world.ts";
 import { minimalConfig, copySkill } from "../../helpers/skill-copy.ts";
 import { slotRequest } from "../../helpers/slot-request.ts";
+import { lines, usageFs } from "../../helpers/usage-fs.ts";
 import { listCaptures } from "./helpers/session.ts";
 
 /** A repository whose skill root has no hash manifest, since hashing the shipped skill on every session command costs more than the behaviour under test. */
@@ -298,7 +299,7 @@ const hostBriefFixture = (hostOs: NodeJS.Platform) => {
   const reply = async (args: string[]) =>
     narrow(await run(args), sessionReplyCheck);
 
-  return { skill, setDiagnostics, run, reply };
+  return { skill, deps, setDiagnostics, run, reply };
 };
 
 const checkHostBriefOnInit = async (hostOs: NodeJS.Platform) => {
@@ -307,8 +308,6 @@ const checkHostBriefOnInit = async (hostOs: NodeJS.Platform) => {
   const init = ["init", "--objective", "host-brief", "--session-id", "hb"];
   const created = await h.reply([...init, "--host", "claude"]);
   const file = hostBriefFile(created.path);
-
-  assert.ok(created.instructions.includes(file), created.instructions);
 
   const rules = created.hostRules;
 
@@ -518,6 +517,51 @@ test("the session init reply stays within its size budget", async () => {
   );
 });
 
+test("session reactivate returns the status show --resume value, and only it counts as a recovery", async () => {
+  const h = hostBriefFixture("linux");
+  const init = ["init", "--objective", "recover", "--session-id", "recover"];
+
+  const { path: session } = await h.reply([...init, "--host", "codex"]);
+  fs.writeFileSync(path.join(session, "a.context.md"), "# Map\n");
+
+  const file = hostBriefFile(session);
+  const earlier = new Date("2026-01-01T00:00:00.000Z");
+  const changedAt = () => fs.statSync(file).mtimeMs;
+  fs.utimesSync(file, earlier, earlier);
+
+  // A reused init holds no status, so it leaves the time of the last recovery.
+  await h.reply([...init, "--host", "codex"]);
+  assert.equal(changedAt(), earlier.getTime());
+
+  const reply = await h.run([
+    "reactivate",
+    "--session-dir",
+    session,
+    "--host",
+    "codex",
+  ]);
+
+  assert.notEqual(changedAt(), earlier.getTime());
+
+  const alone = await expectEntry(h.deps, 0, [
+    "status",
+    "show",
+    "--resume",
+    "--session",
+    session,
+  ]);
+
+  const { resume, hint, hostRules } = narrow(
+    reply,
+    withFields({ resume: jsonObject, hint: text, hostRules: text })
+  );
+
+  assert.deepEqual(resume, alone.value);
+  assert.deepEqual(resume["documents"], ["a.context.md"]);
+  assert.ok(hostRules.length > 0);
+  assert.doesNotMatch(hint, /status show/u);
+});
+
 test("session reactivate still opens the session when the doctor finds a corrupt ledger or an unreadable config", async () => {
   const h = hostBriefFixture("linux");
 
@@ -542,6 +586,12 @@ test("session reactivate still opens the session when the doctor finds a corrupt
     assert.ok(opened.summary.endsWith(reason), opened.summary);
     assert.equal(opened.doctor["ok"], false);
     assert.equal(opened.doctor["reason"], reason);
+    // The config refuses `status show`, so the reply names the separate call instead of a result.
+    assert.ok(!("resume" in opened), reason);
+    assert.match(
+      narrow(opened, withFields({ hint: text })).hint,
+      /status show --resume/u
+    );
 
     return opened.doctor;
   };
@@ -842,4 +892,127 @@ test("reactivate and quota-reprobe run from a worktree that the session owns and
       assert.match(refused.summary, /run the command from/u);
     }
   }
+});
+
+const compactionRecord = (atMs: number) => ({
+  type: "system",
+  subtype: "compact_boundary",
+  timestamp: new Date(atMs).toISOString(),
+});
+
+test("tool replies carry a notice from a compaction until session reactivate, on a readable Claude Code transcript only", async () => {
+  const { deps: entry } = entryFixture();
+
+  const deps = {
+    ...entry,
+    env: {
+      HOME: "/home",
+      USERPROFILE: "/home",
+      CLAUDE_CODE_SESSION_ID: "chat",
+    },
+  };
+
+  const init = [
+    "session",
+    "init",
+    "--objective",
+    "notice",
+    "--host",
+    "claude",
+    "--session-id",
+    "notice",
+  ];
+
+  const { path: opened } = await expectEntry(deps, 0, init);
+  const session = defined(opened ?? undefined, "session path");
+
+  const transcript = (...records: unknown[]) => {
+    deps.hostUsageFs = usageFs({
+      "/home/.claude/projects/other-folder/chat.jsonl": lines(...records),
+    });
+  };
+
+  const brief = hostBriefFile(session);
+  const recovered = () => fs.statSync(brief).mtimeMs;
+  const status = ["status", "show", "--session", session];
+
+  const calls = [
+    status,
+    // A refusal after the session resolves, and one before it.
+    [...status, "--host", "codex"],
+    ["status", "show", "--unknown", "--session", session],
+  ];
+
+  const replies = async () => {
+    const seen = [];
+
+    for (const args of calls) {
+      const reply = await runEntry(deps, args);
+      const line = parseJson(onlyLine(reply.lines), jsonObject);
+      const { ok, reason, notice } = line;
+
+      seen.push({ exit: reply.exit, ok, reason, notice });
+    }
+
+    return seen;
+  };
+
+  const without = await replies();
+
+  assert.deepEqual(
+    without.map(({ notice }) => notice),
+    [undefined, undefined, undefined]
+  );
+
+  transcript(compactionRecord(recovered() - 1), {
+    type: "user",
+    message: { content: JSON.stringify(compactionRecord(recovered() + 1)) },
+  });
+
+  assert.deepEqual(await replies(), without, "no compaction since recovery");
+
+  transcript(compactionRecord(recovered() + 1));
+  deps.hostUsageFs = {
+    ...deps.hostUsageFs,
+    read: () => {
+      throw Object.assign(new Error("denied"), { code: "EACCES" });
+    },
+  };
+  assert.deepEqual(await replies(), without, "unreadable transcript");
+
+  transcript(compactionRecord(recovered() + 1));
+  // An init that reuses the session is no recovery, also when it writes changed rules.
+  const rules = fs.readFileSync(brief, "utf-8");
+  const recoveredAt = new Date(recovered());
+  fs.writeFileSync(brief, "# Host brief\n\nearlier rules");
+  fs.utimesSync(brief, recoveredAt, recoveredAt);
+  await entryLine(deps, 0, init);
+  assert.equal(fs.readFileSync(brief, "utf-8"), rules);
+  const owed = await replies();
+
+  for (const [index, { notice, ...rest }] of owed.entries()) {
+    assert.ok(
+      typeof notice === "string" &&
+        notice.includes(
+          `session reactivate --session-dir "${session}" --host claude`
+        ),
+      JSON.stringify(notice)
+    );
+    assert.deepEqual({ ...rest, notice: undefined }, without[index]);
+  }
+
+  const elsewhere = await runEntry({ ...deps, env: {} }, status);
+
+  assert.doesNotMatch(onlyLine(elsewhere.lines), /"notice"/u);
+
+  await entryLine(deps, 0, [
+    "session",
+    "reactivate",
+    "--session-dir",
+    session,
+    "--host",
+    "claude",
+  ]);
+
+  assert.deepEqual(await replies(), without);
 });

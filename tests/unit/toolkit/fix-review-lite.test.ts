@@ -3043,7 +3043,7 @@ test("lint run --fix-review-lite stops at lint errors with step edit and renders
   assert.equal(one.output.ok, false);
   assert.equal(one.output.reason, "lint-errors");
   assert.equal(one.output.step, "edit");
-  assert.equal(one.output.help, "lint run");
+  assert.equal(one.output.help, "lint run recovery");
   assert.deepEqual(stored(f.session), before);
   assert.deepEqual(briefFiles(f), briefsBefore);
 
@@ -3063,7 +3063,7 @@ test("a brief refusal after the edit keeps the edit durable and a retry dedupes 
   assert.equal(one.exit, 4, JSON.stringify(one.output));
   assert.equal(one.output.reason, "nothing-to-review");
   assert.equal(one.output.step, "fix-review-lite");
-  assert.equal(one.output.help, "brief fix-review-lite");
+  assert.equal(one.output.help, "brief fix-review-lite recovery");
   assert.ok(
     one.output.summary.startsWith("fix-review-lite: nothing-to-review: ")
   );
@@ -3308,7 +3308,7 @@ test("lint run --fix-review-lite names step edit for a payload that fails its sc
   assert.equal(refused.exit, 1);
   assert.equal(refused.output.reason, "invalid-input");
   assert.equal(refused.output.step, "edit");
-  assert.equal(refused.output.help, "lint run");
+  assert.equal(refused.output.help, "lint run recovery");
   assert.deepEqual(stored(f.session), before);
 });
 

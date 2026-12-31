@@ -181,6 +181,11 @@ export const ACTION_CONTRACTS = {
     onHost: true,
     handler: renderLiteReview,
     step: "fix-review-lite",
+    refusalHelp: helpAt("brief fix-review-lite recovery", [
+      "invalid-input",
+      "lint-errors",
+      "nothing-to-review",
+    ]),
   },
   "brief orchestrator": {
     onHost: true,
@@ -199,12 +204,15 @@ export const ACTION_CONTRACTS = {
     handler: deliver,
     hint: worktreeDeliverHint,
     refusalHelp: {
-      "reopen-required": "worktree reopen",
       "verification-required": "verification re-check",
       "story-required": "report render",
-      "sync-review-required": "brief fix-review-lite",
-      "fix-review-lite-required": "brief fix-review-lite",
+      ...helpAt("brief fix-review-lite recovery", [
+        "sync-review-required",
+        "fix-review-lite-required",
+      ]),
       ...helpAt("worktree deliver recovery", [
+        "reopen-required",
+        "move-pending",
         "caller-moved",
         "caller-dirty",
         "unsupported-sparse",
@@ -263,6 +271,7 @@ export const ACTION_CONTRACTS = {
     onHost: true,
     handler: renderVerifierBrief,
     hint: verifierBriefHint,
+    refusalHelp: helpAt("brief verifier recovery", ["invalid-input"]),
   },
   "ledger append": {
     handler: ledgerAppend,
@@ -287,6 +296,7 @@ export const ACTION_CONTRACTS = {
     handler: lintRun,
     hint: lintRunHint,
     step: "edit",
+    refusalHelp: helpAt("lint run recovery", ["invalid-input", "lint-errors"]),
   },
   "diagnostics render": {
     handler: diagnosticsRender,

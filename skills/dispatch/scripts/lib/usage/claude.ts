@@ -1,6 +1,6 @@
 import path from "node:path";
 
-import { row } from "../json.ts";
+import { parseJson, row } from "../json.ts";
 import type { JsonObject } from "../json.ts";
 import { promptOf } from "./bands.ts";
 import { compactionCalls } from "./claude-compactions.ts";
@@ -992,6 +992,58 @@ const claudeCalls = (usage: unknown, top: Counters): ClaudeCalls => {
   };
 };
 
+const compactionTime = (line: string) => {
+  try {
+    const entry = row(parseJson(line));
+
+    return entry?.["type"] === "system" &&
+      entry["subtype"] === "compact_boundary"
+      ? (recordTime(entry["timestamp"])?.atMs ?? null)
+      : null;
+  } catch {
+    // The host may be writing the last line.
+    return null;
+  }
+};
+
+/** Searches the bytes backwards and parses only the lines that hold the words, because a parse of every line of a large transcript costs seconds. */
+const lastClaudeCompaction: NonNullable<HostUsageAdapter["lastCompaction"]> = (
+  session,
+  fs
+) => {
+  // The window bounds a usage read; the search for the transcript ignores it.
+  const transcript = findClaudeTranscript(
+    { ...session, startMs: 0, endMs: 0 },
+    fs
+  );
+
+  if ("unavailable" in transcript) {
+    return null;
+  }
+
+  const data = fs.read(transcript.file);
+  let at = data.lastIndexOf('"compact_boundary"');
+
+  while (at !== -1) {
+    const start = data.lastIndexOf("\n", at) + 1;
+    const end = data.indexOf("\n", at);
+
+    const time = compactionTime(
+      data.toString("utf-8", start, end === -1 ? data.length : end)
+    );
+
+    if (time !== null) {
+      return time;
+    }
+
+    // A negative offset would count from the end again.
+    at = start === 0 ? -1 : data.lastIndexOf('"compact_boundary"', start - 1);
+  }
+
+  return null;
+};
+
 export const claudeCode: HostUsageAdapter = {
   read: readClaudeStore,
+  lastCompaction: lastClaudeCompaction,
 };

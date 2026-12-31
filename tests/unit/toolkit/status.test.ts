@@ -412,9 +412,13 @@ const resumeShown = async (f: ReturnType<typeof sessionFixture>) => {
 const resumeCompact = async (f: ReturnType<typeof sessionFixture>) =>
   resumeStep(await resumeShown(f));
 
-/** The next step with its guide; the `governing` table test owns the documents. */
+/** The next step with its guide; other tests own `governing` and `documents`. */
 const resumeRoute = async (f: ReturnType<typeof sessionFixture>) => {
-  const { governing: _governing, ...route } = await resumeShown(f);
+  const {
+    governing: _governing,
+    documents: _documents,
+    ...route
+  } = await resumeShown(f);
 
   return route;
 };
@@ -580,6 +584,42 @@ for (const { name, arrange } of GOVERNING) {
     assert.deepEqual(governing, expected);
   });
 }
+
+test("resume lists the session documents until a plan is bound", async () => {
+  const f = sessionFixture({ memory: true });
+
+  const documents = async () => {
+    const value = await resumeShown(f);
+
+    return value["documents"];
+  };
+
+  assert.equal(await documents(), undefined);
+
+  const names = ["c.plan.md", "a.spec.md", "b.design.md", "a.spec.context.md"];
+
+  for (const name of [...names, "notes.md"]) {
+    inFolder(f, name);
+  }
+
+  fs.mkdirSync(path.join(f.session, "folder.spec.md"));
+
+  assert.deepEqual(await documents(), names.toSorted());
+
+  await bindPlan(f);
+
+  assert.equal(await documents(), undefined);
+});
+
+test("resume of a design session lists the documents beside its bound design", async () => {
+  const d = await designFixture([["I01", "none", "all", "none"]]);
+  inFolder(d.f, "draft.plan.md");
+
+  const { documents } = await resumeShown(d.f);
+
+  assert.ok(Array.isArray(documents));
+  assert.ok(documents.includes("draft.plan.md"));
+});
 
 test("resume names the bound design of a design session", async () => {
   const d = await designFixture([["I01", "none", "all", "none"]]);

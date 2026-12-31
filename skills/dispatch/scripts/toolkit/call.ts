@@ -56,10 +56,22 @@ export const runCall = async <T extends HandlerResult>(
 ) => {
   const observation = observeCall(given, call);
 
-  const settle = <R extends HandlerResult>(outcome: R) => ({
-    outcome,
-    resumeRef: observation?.finish(outcome),
-  });
+  const settle = <R extends HandlerResult>(settled: R) => {
+    const resumeRef = observation?.finish(settled);
+
+    const outcome: R =
+      resumeRef === undefined
+        ? settled
+        : {
+            ...settled,
+            value: {
+              ...(typeof settled.value === "object" && settled.value),
+              resumeRef,
+            },
+          };
+
+    return { outcome };
+  };
 
   try {
     return settle(

@@ -17,9 +17,9 @@ Read the verb's guide: [design](references/verbs/design.md), [plan](references/v
 
 Report the set level under [run level](references/spec-stage.md#run-level).
 
-Start every run with one `node <skills-dir>/dispatch/scripts/dispatch.ts session init --objective "<objective>" --host <platform>` call, or `session reactivate --session-dir <session> --host <platform>` to resume. Keep its session path, follow its `hostRules` and take `utility`, `coding` and `reasoning` from its `doctor`. On `doctor.ok: false` outside self-build or recovery, stop and report a blocker.
+Start every run with `node <skills-dir>/dispatch/scripts/dispatch.ts session init --objective "<objective>" --host <platform>`, or resume with `session reactivate --session-dir <session> --host <platform>`. Keep its session path, follow its `hostRules` and take `utility`, `coding` and `reasoning` from its `doctor`. On `doctor.ok: false` outside self-build or recovery, stop and report a blocker.
 
-On resume or compaction: if the user names several sessions, ask which; a selection wins over this conversation's path; with neither, `help session commands`. Run `status show --resume` and inspect retained worktrees. First read the whole `governing` spec, as summaries lose scope and decisions, and your verb's guide (for `implement`, the `guide` it names). Of plan, design and map, read the Task Map and the `action`'s sections by heading, and more if needed. If your guide lacks a step for the `action`, finish its procedure and report what is owed. With no `guide`, clear the blocker in `evidence` or `action` and ask again.
+On resume, compaction or a `notice`, first reread this file. Ask which of several named sessions; use a selection, else the conversation's path, else `help session commands`. Run `session reactivate`, inspect retained worktrees and read whole the `governing` spec in `resume`, as summaries lose scope and decisions, and your verb's guide (`implement`: its `guide`). Of plan, design and map, read Task Map and `action` sections by heading; `documents` and more as needed. If your guide lacks a step for the `action`, finish its procedure and report what is owed. With no `guide`, clear the `evidence` or `action` blocker and ask again.
 
 ## Base orchestrator layer
 

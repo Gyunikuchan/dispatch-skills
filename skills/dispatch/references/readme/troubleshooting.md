@@ -24,7 +24,7 @@ A new approval or plan keeps accepted work and review evidence. See [document la
 
 ## Find and resume a retained session
 
-If you do not remember a session folder, ask your host agent to run `session list` ([session commands](../toolkit.md#session-commands)). It lists this repository's sessions, newest first, with objective, host, last use and resume status. `--limit <n>` changes the default of 20 rows. A row marked `unreadable` shows the fault; the other rows still list. Choose a folder, then resume it with `session reactivate --session-dir <session> --host <platform>` and `status show --session <session> --resume`.
+If you do not remember a session folder, ask your host agent to run `session list` ([session commands](../toolkit.md#session-commands)). It lists this repository's sessions, newest first, with objective, host, last use and resume status. `--limit <n>` changes the default of 20 rows. A row marked `unreadable` shows the fault; the other rows still list. Choose a folder, then resume it with `session reactivate --session-dir <session> --host <platform>`. Its reply holds the host rules and, under `resume`, the status: `reason`, `action`, guide and governing documents.
 
 A design session reports one route per design increment, and asks for your decision on a blocked one. An increment whose session folder you deleted shows as missing and is seeded again.
 
@@ -50,10 +50,9 @@ A compatible driver fix can preserve completed work. Ask your host agent to insp
 
 ```text
 node scripts/dispatch.ts session reactivate --session-dir <session> --host <platform>
-node scripts/dispatch.ts status show --session <session> --resume
 ```
 
-Read the returned `reason`, `action` and indicated evidence, confirm that no earlier writer still runs, then follow the named `action` (or inspect detailed `status show` when `reason` requires it). Do not retry an interrupted action until it is clear whether it completed.
+Read the returned `resume.reason`, `resume.action` and indicated evidence, confirm that no earlier writer still runs, then follow the named action (or inspect detailed `status show` when the reason requires it). Do not retry an interrupted action until it is clear whether it completed.
 
 Changes to Dispatch itself run under a frozen copy of the skill; see [self-build](../self-build.md).
 
@@ -96,7 +95,7 @@ node scripts/dispatch.ts session init --objective "Check Dispatch setup" --host 
 | `worktree reopen` refuses `caller-moved` | Switch your checkout to the branch that got the delivery. If the branch no longer holds the delivered commit, for example after your own amend, rebase or squash, return it to that commit or ask for a new plan. |
 | `reopen-required`, `follow-up-empty` or `move-pending` | `reopen-required`: the delivery landed, so the session must reopen before more work. `follow-up-empty`: the reopened session holds no change yet; make it or drop it. `move-pending`: a reopening, drop or squash was interrupted; your host agent reruns the action that the message names. |
 | `worktree squash` refuses | Your commits stay as they are, and the message gives the reason: for example a commit is already on a remote branch, or another commit lies among them. |
-| An agent loses its run after context compaction | Tell it to reread `dispatch`, run `session reactivate --session-dir <session> --host <platform>` and `status show --session <session> --resume`, and then read the verb guide and the governing spec that the status names in full, before any other step. The resumed run checks its earlier grounding and explores only what is missing or stale. See [Find and resume a retained session](#find-and-resume-a-retained-session). |
+| An agent loses its run after context compaction | Tell it to reread `dispatch` and run `session reactivate --session-dir <session> --host <platform>`, then read in full the verb guide and governing spec that the reply's `resume` names, before any other step. On Claude Code, a tool reply also points out a recovery that was skipped after a compaction. The resumed run checks its earlier grounding and explores only what is missing or stale. See [Find and resume a retained session](#find-and-resume-a-retained-session). |
 | A run is interrupted | Continue in the same chat and follow its recovery prompt. |
 | Every session-scoped action refuses `state-unreadable`; `session list` shows the folder's row with `unreadable: true` | The message names the cause. `file is not a database` or another `Session database error`: restore the whole session folder from a same-path copy as described for `ledger-corrupt`, or start a new session. A schema version newer than this Dispatch: update Dispatch. No schema version (interrupted creation): start a new session. |
 | An action outside delivery refuses `lock-held` | Another Dispatch process holds the session lease or a review or `delegate run` claim, or a SQLite client holds a write transaction on `session.db`. Wait for the other process or close the client, then rerun. A lease whose owner died on this host is taken over on the next call. |

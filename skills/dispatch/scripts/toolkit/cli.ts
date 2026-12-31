@@ -42,6 +42,7 @@ import {
   writeResult,
 } from "./output.ts";
 import { binding } from "./records.ts";
+import { recoveryNotice } from "./recovery-notice.ts";
 
 const stepHelp = (step: StepName) =>
   TOOL_ACTIONS.find((action) => actionContract(action)?.step === step);
@@ -72,6 +73,8 @@ export const main = async (
 ) => {
   const [tool = "", action = ""] = argv;
   const argvAction = `${tool} ${action}`;
+  // Set as soon as the arguments are read, so that a refusal before the session resolves can name it.
+  let typedSession: string | undefined;
 
   const print = (reply: PrintedReply, exit?: 0) => {
     const { help: target, ...output } = reply;
@@ -92,9 +95,16 @@ export const main = async (
               : undefined) ?? named);
     }
 
+    // Decided at print time, because a compaction can happen while a background call runs.
+    const notice =
+      typedSession === undefined
+        ? null
+        : recoveryNotice(path.resolve(typedSession), deps);
+
     printReply(deps.stdout, {
       ...output,
       ...(help !== undefined && { help }),
+      ...(notice !== null && { notice }),
     });
 
     return reply.ok ? 0 : (exit ?? REPLY_REASONS[reply.reason].exit);
@@ -114,6 +124,7 @@ export const main = async (
     name = argvAction;
     contract = contracts[name];
     parsed = readArguments(name, argv.slice(2));
+    typedSession = parsed.values.session;
 
     if (parsed.faults.length > 0) {
       throw new Error(parsed.faults.join("; "));
@@ -169,17 +180,7 @@ export const main = async (
     }
   );
 
-  const { resumeRef } = call;
-  let { outcome } = call;
-
-  if (resumeRef !== undefined) {
-    const value = {
-      ...(typeof outcome.value === "object" && outcome.value),
-      resumeRef,
-    };
-
-    outcome = { ...outcome, value };
-  }
+  const { outcome } = call;
 
   try {
     const { value } = outcome;

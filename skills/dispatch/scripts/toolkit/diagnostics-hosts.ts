@@ -44,7 +44,9 @@ export type HostPorts = Pick<CliDeps, "env" | "clock" | "hostUsageFs">;
 
 type HostInput = Parameters<typeof readHostRaw>[1];
 
-const hostAccess = (deps: HostPorts): Pick<HostInput, "home" | "env"> => {
+export const hostAccess = (
+  deps: HostPorts
+): Pick<HostInput, "home" | "env"> => {
   const home =
     (process.platform === "win32"
       ? (deps.env["USERPROFILE"] ?? deps.env["HOME"])
