@@ -379,6 +379,19 @@ test("reconstructs numeric version from integers and leaks zero credentials from
   assert.equal(JSON.stringify(row).includes(secret), false);
 });
 
+test("keeps the prerelease part of an alpha, beta or rc version", async () => {
+  for (const version of ["0.180.0-alpha.5.1", "1.2.3-beta", "1.2.3-rc.1"]) {
+    // oxlint-disable-next-line eslint/no-await-in-loop -- independent fake probes, order-free.
+    const row = await rows(
+      "codex",
+      // eslint-disable-next-line typescript/await-thenable, typescript/return-await -- mock value is wrapped by async on return.
+      deps(async () => await result(`codex-cli ${version}`))
+    );
+
+    assert.equal(row.version, version);
+  }
+});
+
 test("resolves first launchable platform mode including desktop or vscode installs", async () => {
   const called: string[] = [];
 

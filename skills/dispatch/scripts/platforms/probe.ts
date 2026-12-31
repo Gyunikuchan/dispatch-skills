@@ -214,12 +214,12 @@ const numericVersion = (stdout: string) => {
       .find(Boolean) ?? "";
 
   const match =
-    /^(?:[A-Za-z0-9._/-]{1,32}\s+)?v?(?<rg1>\d{1,4})\.(?<rg2>\d{1,4})\.(?<rg3>\d{1,4})(?:\s|$)/u.exec(
+    /^(?:[A-Za-z0-9._/-]{1,32}\s+)?v?(?<rg1>\d{1,4})\.(?<rg2>\d{1,4})\.(?<rg3>\d{1,4})(?<prerelease>-(?:alpha|beta|rc)(?:\.\d{1,4}){0,3})?(?:\s|$)/u.exec(
       firstLine
     );
 
   return match
-    ? `${Number(match[1])}.${Number(match[2])}.${Number(match[3])}`
+    ? `${Number(match[1])}.${Number(match[2])}.${Number(match[3])}${match[4] ?? ""}`
     : null;
 };
 

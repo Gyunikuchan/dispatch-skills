@@ -7,7 +7,7 @@ import type { Counters } from "../lib/usage/counters.ts";
 import { mapCounters, transcriptRows } from "../lib/usage/read.ts";
 import type { FieldMap } from "../lib/usage/read.ts";
 import { flag } from "./flags.ts";
-import { inEditorExtensions, osJoin } from "./os-path.ts";
+import { inEditorExtensions, localAppData, osJoin } from "./os-path.ts";
 import type { ProcessResult, SpecOf } from "./types.ts";
 
 const SANDBOX_INACTIVE =
@@ -28,27 +28,8 @@ const codexDesktopCandidates = (env: OsEnv) => {
   }
 
   return [
-    osJoin(
-      env,
-      env.home,
-      "AppData",
-      "Local",
-      "Programs",
-      "Codex",
-      "resources",
-      "bin",
-      "codex.exe"
-    ),
-    osJoin(
-      env,
-      env.home,
-      "AppData",
-      "Local",
-      "Programs",
-      "Codex",
-      "bin",
-      "codex.exe"
-    ),
+    localAppData(env, "Programs", "Codex", "resources", "bin", "codex.exe"),
+    localAppData(env, "Programs", "Codex", "bin", "codex.exe"),
     osJoin(
       env,
       "C:",
@@ -58,6 +39,7 @@ const codexDesktopCandidates = (env: OsEnv) => {
       "bin",
       "codex.exe"
     ),
+    localAppData(env, "OpenAI", "Codex", "bin", "*", "codex.exe"),
   ];
 };
 
@@ -139,6 +121,7 @@ const parseCodexEvents = (raw: string) => {
 
 export const codex: SpecOf<"codex"> = {
   id: "codex",
+  // NOTE: the vscode mode comes before desktop because the app's copy can be older than the extension's binary.
   modes: [
     {
       id: "cli",
@@ -150,10 +133,6 @@ export const codex: SpecOf<"codex"> = {
       ],
     },
     {
-      id: "desktop",
-      candidates: codexDesktopCandidates,
-    },
-    {
       id: "vscode",
       candidates: (env) =>
         inEditorExtensions(
@@ -163,6 +142,10 @@ export const codex: SpecOf<"codex"> = {
           "*",
           env.os === "win32" ? "codex.exe" : "codex"
         ),
+    },
+    {
+      id: "desktop",
+      candidates: codexDesktopCandidates,
     },
   ],
   sandbox: {

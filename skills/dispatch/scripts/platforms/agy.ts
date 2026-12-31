@@ -16,7 +16,7 @@ import type { DiagnosticModelUsage } from "../lib/usage/counters.ts";
 import { mapCounters } from "../lib/usage/read.ts";
 import type { FieldMap } from "../lib/usage/read.ts";
 import { flag } from "./flags.ts";
-import { osDirname, osJoin } from "./os-path.ts";
+import { localAppData, osDirname, osJoin } from "./os-path.ts";
 import type { ModeId, ProcessResult, SpecOf, StdoutUsage } from "./types.ts";
 
 const profileOf = (mode: ModeId) =>
@@ -34,18 +34,7 @@ const desktopCandidates = (env: OsEnv) => {
   }
 
   if (env.os === "win32") {
-    return [
-      osJoin(
-        env,
-        env.home,
-        "AppData",
-        "Local",
-        "Programs",
-        "Antigravity",
-        "bin",
-        "agy.cmd"
-      ),
-    ];
+    return [localAppData(env, "Programs", "Antigravity", "bin", "agy.cmd")];
   }
 
   return ["/usr/share/antigravity/bin/agy"];
@@ -188,12 +177,10 @@ export const agy: SpecOf<"agy"> = {
   modes: [
     {
       id: "cli",
-      candidates: (env) => [
-        env.os === "win32" ? "agy.exe" : "agy",
+      candidates: (env) =>
         env.os === "win32"
-          ? "agy.cmd"
-          : osJoin(env, env.home, ".local", "bin", "agy"),
-      ],
+          ? ["agy.exe", "agy.cmd", localAppData(env, "agy", "bin", "agy.exe")]
+          : ["agy", osJoin(env, env.home, ".local", "bin", "agy")],
     },
     {
       id: "desktop",

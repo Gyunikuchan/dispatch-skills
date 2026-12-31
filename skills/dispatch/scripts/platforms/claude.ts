@@ -14,7 +14,7 @@ import type { MeasuredUsage } from "../lib/usage/launch-usage.ts";
 import { cacheSplit, mapCounters } from "../lib/usage/read.ts";
 import type { FieldMap } from "../lib/usage/read.ts";
 import { flag, sessionFlags } from "./flags.ts";
-import { inEditorExtensions, osJoin } from "./os-path.ts";
+import { inEditorExtensions, localAppData, osJoin } from "./os-path.ts";
 import { classifyFailure, isSandboxUnsupported } from "./response.ts";
 import type { Fault, ProcessResult, SpecOf, StdoutUsage } from "./types.ts";
 
@@ -60,16 +60,29 @@ const claudeDesktopCandidates = (env: OsEnv) => {
   }
 
   if (env.os === "win32") {
+    const family = "Claude_pzs8sxrjxfjjc";
+    const roaming = osJoin(env, env.home, "AppData", "Roaming", "Claude");
+
+    const inDataFolder = (folder: string, ...layout: string[]) =>
+      osJoin(env, folder, "claude-code", ...layout, "claude.exe");
+
+    // NOTE: current installs use `<version>\<hash>`; older ones have `<version>` only.
     return [
-      osJoin(
-        env,
-        env.home,
-        "AppData",
-        "Roaming",
-        "Claude",
-        "claude-code",
+      inDataFolder(localAppData(env, "Claude-Data", family), "*", "*"),
+      inDataFolder(localAppData(env, "Claude-Data"), "*", "*"),
+      inDataFolder(roaming, "*", "*"),
+      inDataFolder(roaming, "*"),
+      inDataFolder(
+        localAppData(
+          env,
+          "Packages",
+          family,
+          "LocalCache",
+          "Roaming",
+          "Claude"
+        ),
         "*",
-        "claude.exe"
+        "*"
       ),
     ];
   }

@@ -22,7 +22,7 @@ import {
   unsupportedStandaloneDiagnostic,
 } from "./opencode-runtime.ts";
 import type { PreparePorts } from "./opencode-runtime.ts";
-import { osDirname, osJoin } from "./os-path.ts";
+import { localAppData, osDirname, osJoin } from "./os-path.ts";
 import { PROXY_KEYS } from "./process-policy.ts";
 import { failOutcome } from "./response.ts";
 import type {
@@ -57,14 +57,9 @@ const opencodeDesktopCandidates = (env: OsEnv) => {
 
   if (env.os === "win32") {
     return [
-      osJoin(
-        env,
-        env.home,
-        "AppData",
-        "Local",
-        "OpenCode",
-        "opencode-cli-*.exe"
-      ),
+      localAppData(env, "Programs", "ai.opencode.desktop", "opencode-cli.exe"),
+      localAppData(env, "Programs", "@opencode-aidesktop", "opencode-cli.exe"),
+      localAppData(env, "OpenCode", "opencode-cli-*.exe"),
     ];
   }
 
@@ -413,12 +408,14 @@ export const opencode: SpecOf<"opencode"> = {
   modes: [
     {
       id: "cli",
-      candidates: (env) => [
-        env.os === "win32" ? "opencode.cmd" : "opencode",
+      candidates: (env) =>
         env.os === "win32"
-          ? "opencode.exe"
-          : osJoin(env, env.home, ".opencode", "bin", "opencode"),
-      ],
+          ? [
+              "opencode.cmd",
+              "opencode.exe",
+              osJoin(env, env.home, ".opencode", "bin", "opencode.exe"),
+            ]
+          : ["opencode", osJoin(env, env.home, ".opencode", "bin", "opencode")],
     },
     {
       id: "desktop",

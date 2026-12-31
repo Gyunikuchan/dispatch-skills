@@ -6,6 +6,10 @@ export const osSeparator = (env: OsEnv) => (env.os === "win32" ? "\\" : "/");
 export const osJoin = (env: OsEnv, ...parts: string[]) =>
   parts.join(osSeparator(env));
 
+/** A Windows path under the `AppData\Local` folder of the probed home. */
+export const localAppData = (env: OsEnv, ...parts: string[]) =>
+  osJoin(env, env.home, "AppData", "Local", ...parts);
+
 const EDITOR_FOLDERS = [
   ".vscode",
   ".vscode-insiders",
