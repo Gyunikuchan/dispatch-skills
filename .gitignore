@@ -5,8 +5,6 @@ dist/
 .env
 .env.*
 .scratch/*
-
-!.scratch/dispatch-skills/
 .claude/worktrees/
 .claude/scheduled_tasks.lock
 skills/dispatch/config.jsonc

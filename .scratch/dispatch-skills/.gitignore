@@ -1,5 +1,0 @@
-# Keep only chat deliverables; the manifest, .state/, logs, and runtime state stay local.
-*/*
-!*/*.spec.md
-!*/*.design.md
-!*/*.plan.md
