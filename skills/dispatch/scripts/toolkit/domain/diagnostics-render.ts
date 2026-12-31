@@ -40,7 +40,7 @@ import { WORK_NAMES, modelNameOf } from "./report-vocabulary.ts";
 import { warningsOf } from "./report-warnings.ts";
 import { workingTimeLines } from "./report-working-time.ts";
 import { plural } from "./sanitize.ts";
-import { namedStage } from "./stages.ts";
+import { countedIn, namedStage } from "./stages.ts";
 import { sum } from "./usage-math.ts";
 
 // The digest of the report model for an agent: each fact once, small rows cut, and every section names the JSON key that holds all rows.
@@ -297,6 +297,16 @@ const stageLines = ({ stages, summary }: ReportModel) => {
       : `${timeMs.state === "lowerBound" ? "≥" : ""}${formatDuration(time - wait)}`;
   };
 
+  const elapsedOf = ({ elapsedMs, overlaps }: (typeof stages)[number]) =>
+    overlaps.length === 0
+      ? ""
+      : `${timeText(elapsedMs)} (${overlaps.map(({ stage, timeMs }) => `${formatDuration(timeMs)} alongside ${stage}`).join(", ")})`;
+
+  const mainAgentOf = ({ hostCost, overlaps }: (typeof stages)[number]) =>
+    overlaps.length > 0 && "low" in hostCost && hostCost.high === 0
+      ? countedIn(overlaps)
+      : costText(hostCost);
+
   const measuredWait = stages.some((s) => numberOf(s.userWaitMs) !== undefined);
 
   return [
@@ -315,10 +325,11 @@ const stageLines = ({ stages, summary }: ReportModel) => {
           return earlier ? costText(earlier.cost) : DASH;
         },
       ],
-      ["Main agent", (s) => costText(s.hostCost)],
+      ["Main agent", mainAgentOf],
       ["Subagents", (s) => costText(s.subagentCost)],
       ["Delegates", (s) => costText(s.delegateCost)],
       measuredWait ? ["Worked", workedOf] : ["Time", (s) => timeText(s.timeMs)],
+      ["Elapsed", elapsedOf],
       ["Waited", (s) => timeText(s.userWaitMs)],
       ["Turns", (s) => countText(s.llmTurns)],
       ["Tool calls", (s) => countText(s.toolCalls)],

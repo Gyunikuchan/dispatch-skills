@@ -368,13 +368,29 @@ const liteReviewIntervals = (
   });
 };
 
+const deliveryStarts = (fold: Fold) =>
+  timesOf(rowsOf(fold, "integrate", "deliver-started"));
+
+/** The recorded intervals of the stages, in the order in which a later one takes the clock. */
+export const stageIntervals = (
+  fold: Fold,
+  captures: readonly StoredCapture[],
+  reviews = fullReviewIntervals(fold, captures, deliveryStarts(fold))
+): StageInterval[] => [
+  ...earlierVerificationIntervals(fold),
+  ...verificationIntervals(fold),
+  ...droppedVerificationIntervals(fold),
+  ...reviews,
+  ...liteReviewIntervals(fold, captures),
+];
+
 export const stageMilestones = (
   fold: Fold,
   captures: readonly StoredCapture[],
   startMs: number,
   followUps: readonly FollowUp[]
 ): Milestone[] => {
-  const deliveries = timesOf(rowsOf(fold, "integrate", "deliver-started"));
+  const deliveries = deliveryStarts(fold);
   const reviews = fullReviewIntervals(fold, captures, deliveries);
 
   const base = baseMilestones(fold, captures, startMs, {
@@ -396,13 +412,7 @@ export const stageMilestones = (
   ].toSorted((a, b) => a.atMs - b.atMs);
 
   // A later interval wins over an earlier one.
-  for (const interval of [
-    ...earlierVerificationIntervals(fold),
-    ...verificationIntervals(fold),
-    ...droppedVerificationIntervals(fold),
-    ...reviews,
-    ...liteReviewIntervals(fold, captures),
-  ]) {
+  for (const interval of stageIntervals(fold, captures, reviews)) {
     milestones = overlaid(milestones, interval);
   }
 

@@ -2593,3 +2593,90 @@ test("the digest prints the cost once in the summary and no figure in a section 
     "a section header holds no figure"
   );
 });
+
+const cellsOf = (line = "") => line.split("|").slice(1, -1);
+
+const stagesTable = (overrides: Partial<RunFacts>, priced = true) => {
+  const pricer = resolvePricing(
+    {
+      asOf: "2026-11-14",
+      source: ["https://example.test/pricing"],
+      models: { alpha: { rates: { input: 1, output: 1 } } },
+    },
+    undefined
+  );
+
+  const host = {
+    role: "host" as const,
+    agent: "host-1",
+    model: "alpha",
+    effort: "high",
+    input: 1_000_000,
+    output: 0,
+  };
+
+  const { text } = renderDiagnostics(
+    [
+      facts({
+        invocations: [],
+        captureSpan: { start: 0, end: 1_200_000 },
+        stageTimes: {
+          plan: 600_000,
+          implementation: 599_000,
+          verification: 1000,
+        },
+        hostUsages: [
+          { platform: "claude", rows: [{ ...host, stage: "implementation" }] },
+        ],
+        ...overrides,
+      }),
+    ],
+    priced ? pricer : undefined
+  );
+
+  const lines = text.split("\n");
+  const head = lines.findIndex((line) => line.startsWith("|Stage|"));
+
+  const columns = cellsOf(lines[head]);
+
+  return {
+    text,
+    cell: (stage: string, column: string) =>
+      cellsOf(lines.slice(head).find((line) => line.startsWith(`|${stage}|`)))[
+        columns.indexOf(column)
+      ],
+  };
+};
+
+test("the Stages table gives the elapsed time of an overlapped stage and where its main agent cost is", () => {
+  const stageOverlaps = {
+    verification: { plan: 60_000, implementation: 600_000, delivery: 999 },
+    implementation: { plan: 60_000 },
+  };
+
+  const { cell } = stagesTable({ stageOverlaps });
+
+  assert.equal(cell("verification", "Time"), "1s");
+  assert.equal(
+    cell("verification", "Elapsed"),
+    "11m 1s (10m 0s alongside implementation, 1m 0s alongside plan)"
+  );
+  assert.equal(
+    cell("verification", "Main agent"),
+    "counted in implementation and plan"
+  );
+  assert.equal(cell("plan", "Elapsed"), "");
+  // A cost above zero stays, and so does one that was not measured.
+  assert.equal(cell("implementation", "Main agent"), "$1.00");
+  assert.doesNotMatch(
+    stagesTable({ stageOverlaps }, false).text,
+    /counted in/u
+  );
+});
+
+test("overlaps under one second leave the diagnostics text as it was", () => {
+  assert.equal(
+    stagesTable({ stageOverlaps: { verification: { plan: 999 } } }).text,
+    stagesTable({}).text
+  );
+});

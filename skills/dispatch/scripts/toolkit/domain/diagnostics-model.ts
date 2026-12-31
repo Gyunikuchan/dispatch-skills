@@ -143,12 +143,32 @@ const captureSpanOf = (runs: readonly RunFacts[]): CountValue => {
   return countFrom(duration, open);
 };
 
+/** A shorter overlap carries no information. */
+const SHOWN_OVERLAP_MS = 1000;
+
+/** The stages that took the clock from `stage`, summed over the runs, the longest first. */
+const overlapsOf = (runs: readonly RunFacts[], stage: HostStage) =>
+  STAGE_ORDER.map((other) => ({
+    stage: other,
+    timeMs: runs.reduce(
+      (total, run) => total + (run.stageOverlaps?.[stage]?.[other] ?? 0),
+      0
+    ),
+  }))
+    .filter(({ timeMs }) => timeMs >= SHOWN_OVERLAP_MS)
+    .toSorted((a, b) => b.timeMs - a.timeMs);
+
 /** The clock of a run with a lower-bound span stops early, so its stage times are lower bounds too. */
 const stageTimeOf = (
   runs: readonly RunFacts[],
-  stage: HostStage
+  stage: HostStage,
+  overlapped: boolean
 ): CountValue => {
-  if (!runs.some((run) => run.stageTimes?.[stage] !== undefined)) {
+  // An overlapped stage that the clock never read has a measured 0 ms.
+  if (
+    !overlapped &&
+    !runs.some((run) => run.stageTimes?.[stage] !== undefined)
+  ) {
     return UNAVAILABLE_COUNT;
   }
 
@@ -478,6 +498,7 @@ export const reportData = (
         (s) =>
           allTurnRows.some((r) => r.stage === s) ||
           runs.some((run) => run.stageTimes?.[s] !== undefined) ||
+          overlapsOf(runs, s).length > 0 ||
           runs.some(
             (run) =>
               run.hostUsages?.some(
@@ -509,7 +530,22 @@ export const reportData = (
 
     const stPartial = sUnits.some((u) => roleGap(u.role));
 
-    const timeMs = hostStage ? stageTimeOf(runs, hostStage) : UNAVAILABLE_COUNT;
+    const overlaps = hostStage ? overlapsOf(runs, hostStage) : [];
+
+    const timeMs = hostStage
+      ? stageTimeOf(runs, hostStage, overlaps.length > 0)
+      : UNAVAILABLE_COUNT;
+
+    const elapsedMs: CountValue =
+      "value" in timeMs
+        ? {
+            ...timeMs,
+            value: overlaps.reduce(
+              (ms, entry) => ms + entry.timeMs,
+              timeMs.value
+            ),
+          }
+        : timeMs;
 
     const coverage = groupCoverageOf(sUnits);
 
@@ -532,6 +568,10 @@ export const reportData = (
         stage,
         /** Clock time in the stage; `unavailable` for work that has no clock time of its own. */
         timeMs,
+        /** The stages that the clock read within this stage's intervals. */
+        overlaps,
+        /** `timeMs` plus the overlaps. */
+        elapsedMs,
         /** The part of `timeMs` that waited for the user. */
         userWaitMs:
           timeMs.state === "unavailable"

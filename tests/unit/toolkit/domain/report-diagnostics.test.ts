@@ -7211,3 +7211,54 @@ test("diagnostics report: an unpriced main agent leaves the context costs unavai
     unavailable,
   ]);
 });
+
+const overlappedRun = (stageOverlaps: NonNullable<RunFacts["stageOverlaps"]>) =>
+  measuredRun({
+    captureSpan: { start: 0, end: 20 * MINUTE },
+    stageTimes: { plan: 20 * MINUTE },
+    stageOverlaps,
+  });
+
+test("an overlapped stage adds its shown overlaps to its time, longest first", () => {
+  const report = reportOf(
+    [
+      overlappedRun({
+        verification: { plan: 5 * MINUTE, "code review": 999 },
+        "lite review": { plan: 600 },
+      }),
+      overlappedRun({
+        verification: { "design review": 6 * MINUTE },
+        "lite review": { plan: 300 },
+      }),
+    ],
+    testPricer()
+  );
+
+  const row = stageOf(report, "verification");
+
+  assert.deepEqual(row.overlaps, [
+    { stage: "design review", timeMs: 6 * MINUTE },
+    { stage: "plan", timeMs: 5 * MINUTE },
+  ]);
+  // The clock never read verification, so its stage time is a measured 0.
+  assert.deepEqual(row.timeMs, exact(0));
+  assert.deepEqual(row.elapsedMs, exact(11 * MINUTE));
+  assert.deepEqual(stageOf(report, "plan").elapsedMs, exact(40 * MINUTE));
+  assert.equal(
+    report.stages.some(({ stage }) => stage === "lite review"),
+    false
+  );
+  assert.equal(
+    report.reconcile.every(({ passed }) => passed),
+    true
+  );
+});
+
+test("stage overlaps survive the allow-list, which drops unknown stages", () => {
+  const { stageOverlaps } = sanitizeFacts({
+    ...EMPTY_RUN,
+    stageOverlaps: { verification: { "code review": 5, other: 1 }, other: {} },
+  });
+
+  assert.deepEqual(stageOverlaps, { verification: { "code review": 5 } });
+});

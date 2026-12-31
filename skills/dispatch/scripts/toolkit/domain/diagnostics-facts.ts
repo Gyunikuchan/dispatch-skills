@@ -614,6 +614,8 @@ const runFacts = object({
   ] as const),
   /** Milliseconds per stage of the capture span, as the clock reads it; a stage that the clock never reads is absent. */
   stageTimes: optional(stageMillis),
+  /** Milliseconds of each stage's intervals that the clock gave to another stage, by that stage; absent when no stage overlapped. */
+  stageOverlaps: optional(keyed(STAGE_ORDER, stageMillis)),
   /** Milliseconds that the run waited for the user, by the stage that the clock read; absent when not measured. */
   userWaits: optional(userWaits),
   /** The idle time while the work was delivered, which no time figure holds; absent when none or not measured. */

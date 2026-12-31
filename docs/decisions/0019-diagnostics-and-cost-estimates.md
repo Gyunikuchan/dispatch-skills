@@ -2,7 +2,7 @@
 
 - **Status**: Accepted
 - **Date**: 2026-11-15
-- **Updated**: 2026-12-29
+- **Updated**: 2026-12-31
 - **Audience**: Maintainers
 - **Absorbs**: ADR 0020 (diagnostics.json)
 
@@ -72,8 +72,9 @@ Maintainers tune routing (cheaper explorer, utility and writer models) for effic
 - **Reviewer yield:** Raised findings measure thoroughness, accepted and exclusive issues measure usefulness, and a cumulative total compares fairly only beside the rounds behind it.
 - **Rejected: attributing host and subagent spend to a phase by time.** Phase spans can overlap and leave gaps, so it guesses; that spend is not in the `phases` rows. A follow-up differs: its borders are recorded and its spans never overlap, so each turn falls in at most one.
 - **Stages say what the work was, follow-up rows say when:** A follow-up holds several kinds of work, so `lite review` is a stage of its own and each follow-up splits by stage. One `follow-up` stage would hide the lite-review and walkthrough parts.
+- **Each moment and each main agent turn counts to one stage:** Times and costs add up. Verification and code review normally run together, so a stage also shows its elapsed time (its own time plus the time that the clock gave to another stage) and names the stages beside it. A stage with no main agent cost names the stage that holds it. Rejected: splitting main agent turns by what they did (it needs a signal per host platform, and one turn often serves both stages); one merged row (it hides which stage cost more and breaks the comparison with earlier runs); letting verification win (it moves the error to code review). `Earlier median` still compares whole stage costs, which the overlap shifts; comparing only agent costs was rejected, because the column would then mean different things in different rows.
 - **A follow-up starts at the first message after the delivery:** A question and a direct commit before the request to finalise are work on the change, so its cost holds everything from the user's first message after the previous landing or drop. Unrelated talk in the conversation that did the run counts too, as the records cannot tell it apart, and the run already pays for it. Counting from the last message only was rejected: it charged that work to the delivery. The closing report before the first message stays with the delivery.
-- **Time worked and no idle time:** A delivered run waits for nobody, so the pause until the user returns is in no time figure, and a change shows the time worked on it instead of the elapsed time, which says nothing about effort.
+- **Time worked and no idle time:** A delivered run waits for nobody, so the pause until the user returns is in no time figure, and a change shows the time worked on it instead of the time from request to landing, which says nothing about effort.
 - **Walkthrough turns come from recorded renders:** The walkthrough step has no fixed place in a run, so a time window misses story writing, and transcript text also matches mentions of a render and needs a reader per platform. Recording the render and the story write time needs only the time of each turn.
 - **One driver row per agent in the JSON:** A row per agent and stage alone splits one costly agent into rows that each look small, so `costDrivers` keeps the agent with its stage groups; the digest prints rows per stage, to show where an agent spent.
 - **Notes first, then findings by stake:** A retro note names a cause and a file to change, while an automatic finding names a symptom. Among automatic findings, an order by category puts seconds of lost time above most of a run's cost.

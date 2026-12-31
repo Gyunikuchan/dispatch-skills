@@ -106,6 +106,50 @@ export const stageTimesOf = (
   return times;
 };
 
+/** By the stage that lost the time, the milliseconds of its `intervals` that the clock read another stage, by that stage. A moment that several intervals of one stage hold counts once. */
+export const stageOverlapsOf = (
+  clock: readonly Milestone[],
+  intervals: readonly (Span & { stage: HostStage })[],
+  span: Span,
+  idle: readonly Span[] = []
+) => {
+  const overlaps: Partial<
+    Record<HostStage, Partial<Record<HostStage, number>>>
+  > = {};
+
+  for (const [stage, own] of Map.groupBy(intervals, (entry) => entry.stage)) {
+    const lost: Partial<Record<HostStage, number>> = {};
+    let until = span.start;
+
+    for (const { start, end } of own.toSorted((a, b) => a.start - b.start)) {
+      const from = Math.max(start, until);
+      const to = Math.min(end, span.end);
+
+      if (to <= from) {
+        continue;
+      }
+
+      const times = stageTimesOf(clock, { start: from, end: to }, idle);
+
+      for (const other of STAGE_ORDER) {
+        const ms = times[other];
+
+        if (other !== stage && ms !== undefined) {
+          lost[other] = (lost[other] ?? 0) + ms;
+        }
+      }
+
+      until = to;
+    }
+
+    if (Object.keys(lost).length > 0) {
+      overlaps[stage] = lost;
+    }
+  }
+
+  return overlaps;
+};
+
 /**
  * The times within `span` that the run waited for the user, and the idle times, whose message arrived in a `delivered` period.
  * A wait runs to a message from the end of the work that had started before it. There is none while that work still runs, or after an earlier message of the same gap, except that an idle time then runs from that earlier message.
@@ -209,6 +253,10 @@ export const STAGE_NAMES: readonly string[] = STAGE_ORDER;
 /** Response and follow-up rows name a missing stage; the other tables print a dash for it, and stored reports hold both forms. */
 export const namedStage = (stage: string) =>
   stage === DASH ? "unattributed" : stage;
+
+/** Where the main agent's cost of an overlapped stage with none of its own is. */
+export const countedIn = (overlaps: readonly { stage: HostStage }[]) =>
+  `counted in ${overlaps.map(({ stage }) => stage).join(" and ")}`;
 
 export const isUnattributed = (stage: string) =>
   namedStage(stage) === "unattributed";

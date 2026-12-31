@@ -56,6 +56,7 @@ import {
 import {
   deliveredPeriodsOf,
   followUpsOf,
+  stageIntervals,
   stageMilestones,
   isLiteBriefCall,
   roundWindows,
@@ -81,6 +82,7 @@ import { reviewStageOf } from "./domain/ids.ts";
 import type { DeliveredFile } from "./domain/patch.ts";
 import {
   DROPPED_PHASE,
+  stageOverlapsOf,
   stageTimesOf,
   coveredMs,
   userWaitSpansOf,
@@ -216,6 +218,7 @@ const stageFactsOf = (
   span: RunFacts["captureSpan"],
   stages: readonly Milestone[],
   clock: readonly Milestone[],
+  intervals: ReturnType<typeof stageIntervals>,
   waitSpans: WaitSpans
 ) => {
   if (!span || stages.length === 0) {
@@ -227,8 +230,11 @@ const stageFactsOf = (
     0
   );
 
+  const overlaps = stageOverlapsOf(clock, intervals, span, waitSpans?.idle);
+
   return {
     stageTimes: stageTimesOf(clock, span, waitSpans?.idle),
+    ...(Object.keys(overlaps).length > 0 && { stageOverlaps: overlaps }),
     ...(waitSpans && { userWaits: userWaitsOf(clock, waitSpans.waits) }),
     ...(idleMs > 0 && { idleMs }),
   };
@@ -701,7 +707,13 @@ const readRun = (
     ),
     outcome,
     ...opt("captureSpan", captureSpan),
-    ...stageFactsOf(captureSpan, stages, clock, waitSpans),
+    ...stageFactsOf(
+      captureSpan,
+      stages,
+      clock,
+      stageIntervals(fold, captures),
+      waitSpans
+    ),
     ...opt("usageUntil", hosts.usageUntil),
     os: process.platform,
     ...(hostNames.length && { hosts: hostNames }),

@@ -17,7 +17,7 @@ import {
 } from "./domain/report-values.ts";
 import type { CostValue, CountValue } from "./domain/report-values.ts";
 import { plural } from "./domain/sanitize.ts";
-import { isUnattributed, namedStage } from "./domain/stages.ts";
+import { countedIn, isUnattributed, namedStage } from "./domain/stages.ts";
 import {
   UNMEASURED,
   bar,
@@ -252,7 +252,7 @@ const rankStages = ({ stageRows }: ReportData) =>
       ({ value: a }, { value: b }) =>
         Number(isUnattributed(a.stage)) - Number(isUnattributed(b.stage)) ||
         byCostValue(a, b) ||
-        (numberOf(b.timeMs) ?? -1) - (numberOf(a.timeMs) ?? -1)
+        (numberOf(b.elapsedMs) ?? -1) - (numberOf(a.elapsedMs) ?? -1)
     );
 
 const takeaway = (top: StageValues | undefined, summary: Summary) => {
@@ -268,7 +268,7 @@ const takeaway = (top: StageValues | undefined, summary: Summary) => {
     shares.push(`${percent(top.share.value)} of the ${measured}cost`);
   }
 
-  const time = numberOf(top.timeMs);
+  const time = numberOf(top.elapsedMs);
   const total = numberOf(summary.captureSpanMs);
 
   if (time !== undefined && total !== undefined && total > 0) {
@@ -341,7 +341,7 @@ const filter = (data: ReportData) => {
 };
 
 const stageCost = (row: StageRow, max: number) => {
-  const { cost } = row.value;
+  const { cost, overlaps } = row.value;
   const parts = partsOf(row);
 
   return el(
@@ -353,7 +353,11 @@ const stageCost = (row: StageRow, max: number) => {
         "em",
         { class: part.view },
         ...(isIdle(part)
-          ? [noneText(part.lowerBound)]
+          ? [
+              part.view === "v1" && overlaps.length > 0
+                ? countedIn(overlaps)
+                : noneText(part.lowerBound),
+            ]
           : markedCost(part.cost, part.lowerBound))
       )
     ),
@@ -388,28 +392,39 @@ const stageTime = (row: StageValues, max: number, totalMeasured: boolean) => {
   }
 
   const wait = numberOf(row.userWaitMs);
-  let waitNote: string | undefined;
+  const notes: string[] = [];
+
+  if (row.overlaps.length > 0) {
+    notes.push(
+      row.overlaps
+        .map(
+          ({ stage, timeMs }, index) =>
+            `${formatDuration(timeMs)}${index === 0 ? " of it" : ""} alongside ${stage}`
+        )
+        .join(", ")
+    );
+  }
 
   if (wait === undefined) {
-    waitNote = `wait ${UNMEASURED}`;
+    notes.push(`wait ${UNMEASURED}`);
   } else if (wait > 0) {
-    waitNote = `${countText(row.userWaitMs, formatDuration)} waiting`;
+    notes.push(`${countText(row.userWaitMs, formatDuration)} waiting`);
   }
 
   return el(
     "span",
     { class: "right" },
-    bar(
-      "bar",
-      wait === undefined
+    bar("bar", [
+      ...(wait === undefined
         ? segment("nw", time, max)
-        : [...segment("t", time - wait, max), ...segment("wait", wait, max)]
-    ),
+        : [...segment("t", time - wait, max), ...segment("wait", wait, max)]),
+      ...segment("lap", (numberOf(row.elapsedMs) ?? time) - time, max),
+    ]),
     el(
       "em",
       {},
-      countText(row.timeMs, formatDuration),
-      ...(waitNote === undefined ? [] : [el("small", {}, waitNote)])
+      countText(row.elapsedMs, formatDuration),
+      ...notes.map((note) => el("small", {}, note))
     )
   );
 };
@@ -430,6 +445,9 @@ const legend = (rows: readonly StageValues[]) => {
     ...(waits.includes(undefined)
       ? [legendKey("nw", "Wait not measured")]
       : []),
+    ...(rows.some((row) => row.overlaps.length > 0)
+      ? [legendKey("lap", "Alongside another stage")]
+      : []),
   ];
 
   return keys.length > 0 ? [el("p", { class: "legend" }, ...keys)] : [];
@@ -438,7 +456,12 @@ const legend = (rows: readonly StageValues[]) => {
 const stageList = (stageRows: ReportData["stageRows"], summary: Summary) => {
   const rows = stageRows.map(({ value }) => value);
   const maxCost = Math.max(0, ...rows.map((row) => midOrNone(row.cost) ?? 0));
-  const maxTime = Math.max(0, ...rows.map((row) => numberOf(row.timeMs) ?? 0));
+
+  const maxTime = Math.max(
+    0,
+    ...rows.map((row) => numberOf(row.elapsedMs) ?? 0)
+  );
+
   const totalMeasured = "value" in summary.captureSpanMs;
 
   return [

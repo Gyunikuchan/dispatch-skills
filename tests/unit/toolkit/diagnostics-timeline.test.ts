@@ -7,6 +7,7 @@ import { readManifest } from "../../../skills/dispatch/scripts/lib/session.ts";
 import type { StoredCapture } from "../../../skills/dispatch/scripts/toolkit/capture-store.ts";
 import {
   followUpsOf,
+  stageIntervals,
   stageMilestones,
 } from "../../../skills/dispatch/scripts/toolkit/diagnostics-timeline.ts";
 import { sanitizeFacts } from "../../../skills/dispatch/scripts/toolkit/domain/diagnostics-facts.ts";
@@ -14,7 +15,11 @@ import { renderDiagnostics } from "../../../skills/dispatch/scripts/toolkit/doma
 import { launchDigest } from "../../../skills/dispatch/scripts/toolkit/domain/dispatch-role.ts";
 import { skippedNote } from "../../../skills/dispatch/scripts/toolkit/domain/fix-review-lite.ts";
 import { clockFromRequests } from "../../../skills/dispatch/scripts/toolkit/domain/host-calls.ts";
-import { stageAt } from "../../../skills/dispatch/scripts/toolkit/domain/stages.ts";
+import {
+  stageAt,
+  stageOverlapsOf,
+  stageTimesOf,
+} from "../../../skills/dispatch/scripts/toolkit/domain/stages.ts";
 import type { Fold } from "../../../skills/dispatch/scripts/toolkit/records.ts";
 import { defined } from "../../helpers/guards.ts";
 import { saveRound } from "../../helpers/review-round.ts";
@@ -947,7 +952,11 @@ test("reviewers and a verifier lead count to the stage they serve, stage times s
     ]
   );
 
-  const { captureSpan, stageTimes = {} } = facts;
+  const { captureSpan, stageOverlaps, stageTimes = {} } = facts;
+
+  assert.deepEqual(stageOverlaps, {
+    verification: { "code review": stageMin(13) - stageMin(12) },
+  });
 
   // The span starts at the first call, 4 minutes after the session.
   assert.deepEqual(captureSpan, { start: stageMin(4), end: stageMin(36) });
@@ -1068,3 +1077,130 @@ test("a review kind that first runs after a delivery started returns to the open
     ["code review", "plan review", "delivery"]
   );
 });
+
+const overlapsOfFold = (
+  fold: Fold,
+  captures: readonly StoredCapture[],
+  span: { start: number; end: number }
+) => {
+  const clock = stageMilestones(fold, captures, span.start, followUpsOf(fold));
+
+  return {
+    times: stageTimesOf(clock, span),
+    overlaps: stageOverlapsOf(clock, stageIntervals(fold, captures), span),
+  };
+};
+
+const handoffMs = (time: string) => Date.parse(`2026-12-31T${time}Z`);
+
+test("a verification beside a code review keeps its seconds and gives the shared time as overlap", () => {
+  const fold = foldOf([
+    { ...cycleBrief(1, 0, 1), at: "2026-12-31T12:45:23.841Z" },
+    { ...cycleRecord(2, 0, 1), at: "2026-12-31T12:56:13.045Z" },
+  ]);
+
+  const span = {
+    start: handoffMs("12:45:23.841"),
+    end: handoffMs("12:56:13.045"),
+  };
+
+  const { times, overlaps } = overlapsOfFold(
+    fold,
+    [
+      finishedReview(
+        "code",
+        handoffMs("12:45:24.902"),
+        handoffMs("12:56:12.001")
+      ),
+    ],
+    span
+  );
+
+  assert.deepEqual(times, { verification: 2105, "code review": 647_099 });
+  assert.deepEqual(overlaps, { verification: { "code review": 647_099 } });
+});
+
+test("a cycle of a follow-up and of a dropped follow-up overlaps the review beside it", () => {
+  const fold: Fold = {
+    records: [
+      phaseRow(4, 50, "reopened"),
+      cycleBrief(5, 52, 1),
+      cycleRecord(6, 60, 1),
+    ],
+    dropped: [
+      phaseRow(1, 20, "reopened"),
+      cycleBrief(2, 22, 1),
+      cycleRecord(3, 30, 1),
+      phaseRow(7, 40, "dropped"),
+    ],
+    lastSeq: 6,
+  };
+
+  const { overlaps } = overlapsOfFold(
+    fold,
+    [reviewAt("code", 24, 27), reviewAt("code", 55, 59)],
+    { start: stageMin(0), end: stageMin(70) }
+  );
+
+  assert.deepEqual(overlaps, {
+    verification: { "code review": 7 * 60_000 },
+  });
+});
+
+const clockOf = (...marks: [number, "verification" | "code review"][]) =>
+  marks.map(([atMs, stage]) => ({ stage, atMs }));
+
+const verificationAt = (start: number, end: number) => ({
+  stage: "verification" as const,
+  start,
+  end,
+});
+
+const shared = clockOf([0, "verification"], [30, "code review"]);
+
+const overlapCases: [
+  string,
+  Parameters<typeof stageOverlapsOf>,
+  ReturnType<typeof stageOverlapsOf>,
+][] = [
+  [
+    "a partial overlap is the part that the clock read another stage",
+    [shared, [verificationAt(10, 50)], { start: 0, end: 100 }],
+    { verification: { "code review": 20 } },
+  ],
+  [
+    "an interval that the clock gave to its stage has no overlap",
+    [shared, [verificationAt(10, 30)], { start: 0, end: 100 }],
+    {},
+  ],
+  [
+    "repeated and overlapping intervals count each moment once",
+    [
+      shared,
+      [verificationAt(10, 50), verificationAt(10, 50), verificationAt(20, 60)],
+      { start: 0, end: 100 },
+    ],
+    { verification: { "code review": 30 } },
+  ],
+  [
+    "idle time and time past the span are left out",
+    [
+      shared,
+      [verificationAt(10, 90)],
+      { start: 0, end: 70 },
+      [{ start: 40, end: 55 }],
+    ],
+    { verification: { "code review": 25 } },
+  ],
+  [
+    "a stage that another hides loses its whole interval",
+    [shared, [verificationAt(40, 60)], { start: 0, end: 100 }],
+    { verification: { "code review": 20 } },
+  ],
+];
+
+for (const [name, args, expected] of overlapCases) {
+  test(name, () => {
+    assert.deepEqual(stageOverlapsOf(...args), expected);
+  });
+}

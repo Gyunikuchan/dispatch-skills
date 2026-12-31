@@ -751,6 +751,52 @@ test("a joined conversation without dated messages counts from its first work on
   });
 });
 
+test("a review between a follow-up's request and its reopening overlaps the implementation that the clock reads there", () => {
+  const f = sessionFixture({ memory: true });
+
+  hostCapture(f, "main", 200, 500);
+  writeCapture(
+    f.session,
+    "review.json",
+    captureBody("review-run-code", {
+      start: 1500,
+      end: 2500,
+      host: "claude",
+      hostId: "main",
+    })
+  );
+  hostCapture(f, "main", 3900, 4000);
+
+  const facts = familyFacts(
+    f,
+    claudeFamilyFs({
+      main: {
+        lines: [
+          usageLine("m1", 300, 1, 1),
+          userLine(1000),
+          usageLine("m2", 3500, 1, 1),
+        ],
+      },
+    }),
+    {},
+    [
+      delivered(1, 500),
+      ledgerRow({
+        seq: 2,
+        key: "reopened",
+        by: "tool",
+        kind: "integrate",
+        at: isoTime(3050),
+        data: { phase: "reopened" },
+      }),
+    ]
+  );
+
+  assert.deepEqual(facts.stageOverlaps, {
+    "code review": { implementation: 1000 },
+  });
+});
+
 const written = (id: string, at: number, cacheWrite: number, read: number) =>
   JSON.stringify({
     type: "assistant",

@@ -51,7 +51,7 @@ A section without data is absent, as is a table column that is unmeasured in eve
 - A transcript is read once per usage row, also for a host session spawned by another. An advisor call counts to its parent agent. A compaction call that Claude Code recorded counts to the agent that it compacted, as spend that is no turn.
 - A quota or capacity refusal before any response counts as $0 and has no reviewer row, except a capacity refusal whose session could not be read.
 - `partial` marks a gap measured in the run (`Measurement gaps` in the Summary states it); the real total can be higher.
-- `median of N earlier … runs`: stored reports of the same verb beside this session, needing 3; `Earlier median` likewise needs 3 reports that priced the stage.
+- `median of N earlier … runs`: stored reports of the same verb beside this session, needing 3; `Earlier median` likewise needs 3 reports that priced the stage, and compares a stage's whole cost, which the overlap shifts.
 - `per 100 changed lines`: run cost over added plus removed lines of the landed delivery; a binary file counts no lines.
 
 ### Main agent context
@@ -79,6 +79,7 @@ A rebuild is a call that writes again what its agent had cached on the previous 
 ## Time
 
 - Stage time is the time that the run's clock read that stage; stage times of one run sum to its capture span: from the user's last message before session init (else the first toolkit record) to the last toolkit record, without idle time. The turns from that message to init belong to the first stage. The closing reply after the last toolkit call is not in the report, because the report exists before that turn.
+- Overlap is the time in a stage's own recorded intervals that the clock gave to another stage. Elapsed time is the stage time plus its overlaps. Only verification, the reviews and lite review have such intervals. An overlap under one second is not shown and adds no time to the elapsed time. Elapsed times can add up to more than the run.
 - `Waited` is the part that waited for the user, from the end of running work to a user message. It needs dated host user messages (including Copilot) and reads of all host sessions.
 - The work is delivered from a landing (its commit, else the delivery of a change already committed) or the drop of a follow-up until the next reopening. A wait whose message arrives then, also the pause after a message that got no work, is idle: no time figure holds it. The work then, such as an answer or a direct commit, still counts. A design and its increments have no idle time.
 - It reads too short for permission prompts and, outside Claude Code, question-tool waits, and after a resumed subagent; too long when the main agent ran a program as a message arrived or a subagent's records were read in part.
@@ -91,6 +92,7 @@ A rebuild is a call that writes again what its agent had cached on the previous 
 - `implementation` starts at approval or the first writer launch. `delivery` starts when `worktree deliver` begins to write; a failed one returns to `implementation` at the next writer launch or `check run`.
 - `walkthrough` holds the cold-read agent and the story and render turns, counted by call, so it has cost and no time. It reads slightly low. Codex native agents are not role-identifiable, so theirs stay on the clock.
 - A follow-up starts, in each host session, at the user's first message while the work was delivered before its reopening (else at the reopening), and ends at the next follow-up or capture end. So a question and a direct commit before the reopening belong to it, and the delivery stage ends at that message. Time worked is the time from the earliest such start to the commit without any wait or idle time. Its turns are `implementation` unless a delivery, verification or review covers them.
+- `counted in <stage>`: a stage with overlap and no main agent cost. Its main agent turns fall in the named stages, which are the stages beside it that took its clock time; several join with ` and `.
 
 ## JSON
 
@@ -107,6 +109,7 @@ States: a measured value is `{"state":"exact","value":12}` or `{"state":"lowerBo
 | Warnings and identity checks | `warnings`, `reconcile` |
 | Findings and their cited rows | `findings` (one per cause; `sources` cites reviews, attempts and agents) |
 | Cost by stage, role, tier | `stages`, `roles`, `tiers` (`Host`, `Utility`, `Coding`, `Reasoning`, `Orchestrator`, `Unknown`) |
+| Time lost to other stages, and elapsed time | `stages[].overlaps` (`stage`, `timeMs`), `stages[].elapsedMs` |
 | Cost by agent, token class, model, rebuilds | `costDrivers` (`parts`, `groups`, `rebuilds`) |
 | Turns, new context per turn, tool calls by agent | `agents`: `responseRows` (per stage), `rows`, `noLabel`; `contextEfficiency` (per stage and role) |
 | What filled the main agent's context | `contextSources` (`rows` with `rereadTokens` and `cost`, `costByClass`) |

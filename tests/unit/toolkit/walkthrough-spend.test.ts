@@ -515,3 +515,93 @@ test("an unmeasured wait is drawn apart from working time", () => {
   assert.ok(!html([measuredRun()]).includes("Wait not measured"));
   assert.ok(!html([measuredRun({ userWaits: {} })]).includes('class="wait"'));
 });
+
+/** Verification holds 1 s of the clock, ran 20 more minutes beside implementation and 1 beside the plan. */
+const overlappedRun = (overrides: Partial<RunFacts> = {}) =>
+  measuredRun({
+    stageTimes: {
+      plan: 10 * MINUTE,
+      implementation: 30 * MINUTE - 1000,
+      verification: 1000,
+    },
+    stageOverlaps: {
+      verification: { plan: MINUTE, implementation: 20 * MINUTE },
+    },
+    ...overrides,
+  });
+
+test("an overlapped stage shows its elapsed time, the stages beside it and where the main agent's cost is", () => {
+  const runs = [overlappedRun()];
+  const markup = html(runs);
+
+  assertOrder(seen(runs), [
+    "Verification",
+    "counted in implementation and plan",
+    "21m 1s",
+    "20m 0s of it alongside implementation, 1m 0s alongside plan",
+    "Alongside another stage",
+  ]);
+  assert.match(markup, /<em class="v1">counted in implementation and plan</u);
+  assert.match(markup, /<em class="v2">none</u);
+  assert.ok(markup.includes('<i class="lap" style="width:'));
+});
+
+test("the takeaway gives the elapsed time's share of an overlapped stage", () => {
+  const costly = overlappedRun({
+    stageTimes: { implementation: 1000 },
+    stageOverlaps: { implementation: { plan: 20 * MINUTE - 1000 } },
+  });
+
+  assert.ok(
+    seen([costly]).includes(
+      "Implementation took 80% of the cost and 50% of the time."
+    )
+  );
+});
+
+test("an overlap under one second leaves the section as it was", () => {
+  const overlapped = measuredRun({
+    stageOverlaps: { plan: { implementation: 999 } },
+  });
+
+  assert.equal(html([overlapped]), html([measuredRun()]));
+});
+
+test("an overlapped stage ranks and draws by its elapsed time", () => {
+  const markup = html([
+    measuredRun({
+      stageOverlaps: { plan: { implementation: 30 * MINUTE } },
+      hostUsages: [
+        {
+          platform: "claude",
+          rows: [
+            row("plan", "host", 2, "host-1"),
+            row("implementation", "host", 2, "host-1"),
+          ],
+        },
+      ],
+    }),
+  ]);
+
+  // The clock gives implementation more time, but the plan ran longest: 10 + 30 minutes.
+  assertOrder(markup, [
+    "<b>Plan</b>",
+    '<i class="t" style="width:25.00%">',
+    '<i class="lap" style="width:75.00%">',
+    "<b>Implementation</b>",
+    '<i class="t" style="width:62.50%">',
+  ]);
+});
+
+test("an overlapped stage keeps a main agent cost that it has or that nobody measured", () => {
+  const overlapped = measuredRun({
+    stageOverlaps: { plan: { implementation: 5 * MINUTE } },
+  });
+
+  const priced = html([overlapped]);
+  const unpriced = html([overlapped], null);
+
+  assertOrder(priced, ["<b>Plan</b>", '<em class="v1">~$2.00</em>']);
+  assertOrder(unpriced, ["<b>Plan</b>", '<em class="v1">not measured']);
+  assert.ok(!`${priced}${unpriced}`.includes("counted in"));
+});
