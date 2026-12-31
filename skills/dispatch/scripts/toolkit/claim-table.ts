@@ -10,7 +10,7 @@ import {
   isPlainPath,
   isScreenshot,
 } from "./domain/relative-path.ts";
-import { GRADES } from "./domain/types.ts";
+import { BLOCKS, GRADES } from "./domain/types.ts";
 import type { ClaimRow, Grade } from "./domain/types.ts";
 
 export interface LimitEntry {
@@ -81,6 +81,7 @@ const ROW_KEYS = [
   "evidence",
   "source",
   ...ROW_TEXT_KEYS,
+  "block",
   "captions",
   "cycle",
 ];
@@ -169,6 +170,17 @@ const refuseStrayFields = (given: JsonObject, refuse: Refuse) => {
       refuse(key, "a non-blank string");
     }
   }
+};
+
+/** The row part that a valid `block` adds; an absent one adds none. */
+const takeBlock = (given: Json, refuse: Refuse): Pick<ClaimRow, "block"> => {
+  const block = BLOCKS.find((allowed) => allowed === given);
+
+  if (given !== undefined && block === undefined) {
+    refuse("block", `one of ${BLOCKS.join(", ")}`);
+  }
+
+  return block === undefined ? {} : { block };
 };
 
 /** A key that names no screenshot of the row would drop its caption unseen. */
@@ -290,6 +302,8 @@ const parseRow = (
 
   refuseStrayFields(given, refuse);
 
+  const blockPart = takeBlock(given["block"], refuse);
+
   const captions = takeCaptions(
     given["captions"],
     parts.evidence ?? [],
@@ -332,6 +346,7 @@ const parseRow = (
     ...(isNonBlank(observed) && { observed }),
     ...(isNonBlank(reason) && { reason }),
     ...(isNonBlank(issue) && { issue }),
+    ...blockPart,
     ...(captions && { captions }),
   };
 };
@@ -615,13 +630,17 @@ export const assembleTable = (
   };
 };
 
-// A stored row without its proof field cannot pass: only an appended row refuses that shape. Reading proves a judgment that names no REQ, never a REQ.
+export const isScenarioRow = ({ req }: Pick<ClaimRow, "req">) =>
+  /^runtime scenario/iu.test(req);
+
+// A stored row without its proof field cannot pass: only an appended row refuses that shape. Reading proves a judgment that names no REQ or scenario, never one of those.
 const isPassing = (row: ClaimRow) =>
   row.grade === "observed" ||
   (row.grade === "tested" && row.evidence.length > 0) ||
   (row.grade === "inspected" &&
     row.source.length > 0 &&
-    requirementRefs(row.req).length === 0);
+    requirementRefs(row.req).length === 0 &&
+    !isScenarioRow(row));
 
 export const deriveOutcome = (
   open: readonly string[],

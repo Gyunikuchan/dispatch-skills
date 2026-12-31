@@ -617,6 +617,7 @@ const COST_COMPONENTS: Readonly<Record<RoleLabel, string>> = {
   explorer: "references/grounding.md",
   writer: "references/verbs/implement.md",
   "verifier-lead": "references/verbs/verify.md",
+  verifier: "references/verbs/verify.md",
   reviewer: "references/review-rules.md",
   voice: "SKILL.md",
   utility: "SKILL.md",

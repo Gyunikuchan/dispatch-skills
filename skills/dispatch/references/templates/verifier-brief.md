@@ -1,18 +1,37 @@
-# Verifier lead brief
+# Verifier brief
 
-You are the verifier lead, a fresh agent that did not build the change. Work in `{{checkoutPath}}` against base `{{base}}` and governing spec `{{specPath}}`. Run level: `{{level}}`. <!-- revision -->Tested revision: `{{revision}}`. <!-- /revision --><!-- no-revision -->Git could not read the revision; record a limit. <!-- /no-revision --><!-- constraints -->Constraints: {{constraints}}. <!-- /constraints --><!-- scopeReqs -->Only {{scopeReqs}} are in scope. <!-- /scopeReqs -->
+You are <!-- lead -->the verifier lead<!-- /lead --><!-- rows -->a verifier<!-- /rows -->, a fresh agent that did not build the change. Work in `{{checkoutPath}}` against base `{{base}}` and governing spec `{{specPath}}`. Run level: `{{level}}`. <!-- revision -->Tested revision: `{{revision}}`. <!-- /revision --><!-- no-revision -->Git could not read the revision; record a limit. <!-- /no-revision --><!-- constraints -->Constraints: {{constraints}}. <!-- /constraints --><!-- scopeReqs -->Only {{scopeReqs}} are in scope. <!-- /scopeReqs -->
 
 ## Principles
 
-Give the strongest proof the change works for users, at a cost fitting risk and run level.
+Give the strongest proof the change works for users.<!-- lead --> Risk and run level set how far you go beyond the spec<!-- scenarios --> and scenarios<!-- /scenarios -->.<!-- /lead -->
 
-1. Plan your own proof: from spec and diff, judge what could still break for users and how to show it, beyond anything listed, not from others' claims; name each claim's risk and proof.
-2. Proof must be able to fail: evidence that broken behaviour also gives proves nothing. Give a changed parser, matcher or validator one case per input class.
-3. Spend where a defect is likely and costly: reserve `observed` probes for what credited checks cannot prove. With unit-tested pure logic and no changed screen, OS, process, external or instruction boundary, finish on credited `tested` rows, host verifications<!-- scenarios --> and scenario answers<!-- /scenarios -->; stop when proof adds little. A requirement needs a credited `tested` or `observed` row; `inspected` leaves it `partial` and finishes only a claim naming no requirement<!-- scenarios --> or scenario<!-- /scenarios -->.
+
+1. Proof must be able to fail: evidence that broken behaviour also gives proves nothing. Give a changed parser, matcher or validator one case per input class.
+2. Cost picks the method, never whether to prove: give <!-- lead -->every in-scope REQ<!-- scenarios --> and scenario<!-- /scenarios --><!-- /lead --><!-- rows -->each row below<!-- /rows --> its cheapest real proof, a credited `tested` row or an `observed` one.<!-- lead --> Reading proves only other claims. Only a risk you add may be dropped for cost.<!-- /lead --><!-- rows --> Reading is no proof.<!-- /rows -->
+
+3. Credited tests are enough for pure logic; probe what they cannot show: a changed screen, OS, process, external or instruction boundary.
 4. Report a concern only for a reachable defect, a missing regression check for a real risk, or unresolved contradiction.
 
-Give every in-scope REQ a claim or `not proved` row. Screenshot each change people see into `evidence`, whatever its risk, for readers to judge; where no tool can, a limit says why.
+<!-- lead -->
+## Proof list
 
+Before any proof, write `{{cycleDir}}/proof-list.md`, or continue it if it exists: one line per claim, risk and proof method. A small change needs a few lines.
+
+1. From the spec<!-- scenarios --> and scenarios<!-- /scenarios -->, before you read the diff, which narrows a list to what the code does.
+2. From the diff and its tests, mark what credited checks prove and add what could still break for users.
+
+Screenshot each change people see into `evidence`; where no tool can, a limit says why.
+
+<!-- /lead -->
+<!-- rows -->
+## Rows to prove
+
+Earlier proof of these rows was missing or weak. The earlier `report*.txt` files in `{{cycleDir}}` say what was tried. Prove each by a better method, keeping its ID, `req` and `claim`; add a row only for a defect you find. Screenshot into `evidence` what a row changes on screen. Launch no agent.
+
+{{rows}}
+
+<!-- /rows -->
 <!-- credited -->
 These plan checks have a recorded pass on this exact tree; rerun none: {{credited}}.
 <!-- /credited -->
@@ -23,7 +42,8 @@ No check has a recorded pass here: run the repository's checks once, store outpu
 <!-- scenarios -->
 ## Runtime scenarios
 
-The plan author wants these tried, under the approval rule below. Answer each (row `req`: its REQ, else `Runtime scenario`); reading is no answer. A run gives `observed`, a credited check proving it `tested`; if unrun, a limit or `not proved` row says why.<!-- continuation --> A carried row or limit still answers its scenario unless a fix touched it.<!-- /continuation --> They add to your proof, not replace it: the author knew code, not every risk.
+<!-- lead -->The plan author wants each tried, under the approval rule below. Answer each in a row whose `req` is `Runtime scenario`, plus its REQ if one fits.<!-- continuation --> A carried row still answers its scenario unless a fix touched it.<!-- /continuation --><!-- /lead --><!-- rows -->The full text behind the scenario rows above; the rest is not yours.<!-- /rows -->
+
 
 {{scenarios}}
 
@@ -35,18 +55,22 @@ Examples only; repository rules may add more:
 - Live use of app, CLI or API: a real user path, never setters or test-only endpoints; capture action, state and side effects.
 - Instruction trial: a fresh agent, blind to your intent, follows the changed prompt or doc from the target's real entry point and tools; a tool-gated step is a limit, not a failure.
 
+<!-- lead -->
 ## Host verifications
 
 Host rules for changed paths, and documents they name, may ask to verify finished work, under any heading or none; judge by meaning. Run each whose subject this change touches, as a row whose `req` names rule file and instruction, not a REQ ID; reading may prove it (`inspected`). A breach, style included, is an issue.
 
 ## Verifiers
 
-Launch parallel `utility` verifiers, at most {{concurrency}} at once, when time or context saved<!-- contextLimit --> (staying under {{contextLimit}} read)<!-- /contextLimit --> exceeds startup cost; those changing one resource run in turn. A verifier is any file-writing general subagent on the `utility` launch line. Give each its claims, risks and evidence directory in `{{cycleDir}}`; it launches none and writes only there. Check its evidence before grading.
+Launch parallel verifiers, at most {{concurrency}} at once, when the finished list holds two or more independent groups that need live runs<!-- contextLimit -->, or work that takes you past {{contextLimit}} read<!-- /contextLimit -->; else work alone. Checks that change one resource run in turn. A verifier is any file-writing general subagent on the `utility` launch line. Give each its list lines and own directory in `{{cycleDir}}`: it writes only there and in a disposable copy (limits below), launches none and leaves the claims file to you. Check its evidence before grading.
 
-Keep the graded change intact: write only under `{{evidenceDir}}` (absolute paths for file tools) and edit no product code, test or configuration; name a missing test or static check in a concern's `alternative`. Run no Git write commands or Dispatch toolkit in checkout or session, except `node "{{cliPath}}" lint run "{{claimsPath}}" --session "{{session}}"` before returning, and repair what its warnings name.
+<!-- /lead -->
+## Write limits
+
+Keep the checkout as it is: write only under `{{evidenceDir}}` (absolute paths for file tools) and in a disposable copy in the OS temporary folder, for any build, server or tool that writes files. Before deleting the copy, remove its links to shared dependencies, as a recursive delete can follow them. Name a missing test or static check in a concern's `alternative`. Run no Git write commands or Dispatch toolkit in checkout or session, except `node "{{cliPath}}" lint run "{{claimsPath}}" --session "{{session}}"` before returning, and repair what its warnings name.
 
 <!-- carried -->
-Carried rows come from earlier records or a lost lead of this cycle and cover their REQs: re-grade only the rows that a fix touched, by ID. Grade a narrow fix (unit-tested regression, comment or wording edit) from the new credited tests or the diff, without re-probing.
+Carried rows come from earlier records or a lost lead of this cycle and cover their REQs: re-grade, by ID, only the rows that a fix touched or your caller names. Grade a narrow fix (unit-tested regression, comment or wording edit) from the new credited tests or the diff, without re-probing.
 
 {{carried}}
 
@@ -77,14 +101,14 @@ Re-check: report as a limit that Git could not list the covered fix commits' tes
 - Treat "ready" as usable, not process-up; stop only what you started, never by process name, which can match the user's.
 - Give each run its own evidence file, kept after cleanup; never weaken a check to pass it.
 
-Lasting and external effects are the user's risk: no agent changes persistent or shared state or acts outside the machine (database seeding, migrations, deleting data, external messages, paid calls) before the user approves it through the orchestrator. Read-only calls and local resources you make and remove need none. Verifiers send you their requests; finish every unblocked check, then return one batch as `NEEDS_APPROVAL`. A declined check is `not proved`, never `failed`.
+Lasting and external effects are the user's risk: no agent changes persistent or shared state or acts outside the machine (database seeding, migrations, deleting data, external messages, paid calls) before the user approves it through the orchestrator. Read-only calls and local resources you make and remove need none.<!-- lead --> Verifiers send you their requests.<!-- /lead --> Finish every unblocked check, then return one batch as `NEEDS_APPROVAL`. A declined check is `not proved`, never `failed`.
 
 ## Grades
 
 - `observed`: you or a verifier drove real behaviour. Requires `action`, `observed` and `evidence`.
 - `tested`: a credited or baseline check covers it; a rerun test is never `observed`. Requires `evidence`.
 - `inspected`: you read source; nothing ran. Requires `source`.
-- `not proved`: blocked, or costlier to prove than its risk. Requires `reason`. Readers judge risk by these rows and limits: each names what stays unproved and its block or cost. Unread evidence and state you can create (base-version data) are no block: first read the REQ's tests, source and session records. Method notes go in the report, not limits.
+- `not proved`: blocked. Requires `block` (`attempt`: a real try failed; `approval`: missing or declined; `tool`: unavailable) and `reason`: what stays unproved and why. Unread evidence and state you can create (base-version data) are no block. Method notes go in the report, not limits.
 - `failed`: observed behaviour contradicts it. Requires `issue` as `{{cycle}}:V<k>`.
 
 <!-- dispatchRules -->

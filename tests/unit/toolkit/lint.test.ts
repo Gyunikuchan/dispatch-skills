@@ -1103,6 +1103,56 @@ describe("lint run claims files", () => {
     }
   });
 
+  test("lint run warns about an unproved requirement or scenario without a block and about a scenario only read", async () => {
+    const { write, run } = claimsFixture();
+    const open = { grade: "not proved", reason: "no tool", claim: "holds" };
+    const read = { grade: "inspected", source: ["src/file.ts:1"] };
+
+    write("verification/1/test.log", "ok\n");
+
+    const rows = [
+      { ...open, id: "B1", req: "REQ-1" },
+      { ...open, id: "B2", req: "Runtime scenario" },
+      { ...open, id: "B3", req: "REQ-2", block: "tool" },
+      { ...open, id: "B4", req: "AGENTS.md: prose" },
+      { ...read, id: "B5", req: "runtime scenario, REQ-1", claim: "read" },
+      { ...TESTED, id: "B6", req: "Runtime scenario" },
+    ];
+
+    const warningsOf = async (file: string) => {
+      const { exit, summary, value } = await run(file);
+
+      assert.equal(exit, 0, summary);
+
+      return narrow(value, withFields({ warnings: listOf(text) })).warnings.map(
+        (warning) => warning.split(";")[0]
+      );
+    };
+
+    assert.deepEqual(
+      await warningsOf(write("verification/1/claims.json", { rows })),
+      ["no block: B1, B2", "scenario only read: B5"]
+    );
+    assert.deepEqual(
+      await warningsOf(
+        write("verification/1/corrections.json", { rows: rows.slice(0, 2) })
+      ),
+      []
+    );
+
+    const refused = await run(
+      write("verification/1/claims.json", {
+        rows: [{ ...open, id: "B1", req: "REQ-1", block: "cost" }],
+      })
+    );
+
+    assert.equal(refused.exit, 1);
+    assert.match(
+      refused.summary,
+      /field block is invalid; expected one of attempt, approval, tool/u
+    );
+  });
+
   test("lint run warns report-missing for a claims file without its report and still passes", async () => {
     const { f, write, run } = claimsFixture();
     const body = { rows: [INSPECTED] };

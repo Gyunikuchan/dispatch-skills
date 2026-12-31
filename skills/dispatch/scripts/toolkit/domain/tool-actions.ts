@@ -74,7 +74,7 @@ export const USAGE = {
     "worktree abandon <task> --session <session> --reason <reason>",
   "check run": "check run --session <session> [--no-reuse | --open]",
   "brief verifier":
-    "brief verifier [<values.json|->] [--json <json|->] [--constraints <text>] [--cycle <n>] [--checkout-path <path>] [--base <ref>] [--spec-path <path>] --session <session>",
+    "brief verifier [<values.json|->] [--json <json|->] [--constraints <text>] [--cycle <n>] [--checkout-path <path>] [--base <ref>] [--spec-path <path>] [--rows <id,...>] --session <session>",
   "ledger append":
     "ledger append [<record.json|->] [--json <json|->] --session <session>",
   "ledger query":

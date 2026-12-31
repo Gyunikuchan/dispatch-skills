@@ -9,10 +9,12 @@ import { artifactKind, readSpec } from "./artifacts.ts";
 import {
   assembleTable,
   inScopeGaps,
+  isScenarioRow,
   parseClaimDocument,
 } from "./claim-table.ts";
 import type { ClaimDocument } from "./claim-table.ts";
 import { sessionRegularFile } from "./contained-path.ts";
+import { requirementRefs } from "./domain/ids.ts";
 import { foldLedger } from "./ledger.ts";
 import { binding } from "./records.ts";
 import type { Fold } from "./records.ts";
@@ -71,6 +73,37 @@ const reqGapWarnings = (
         `REQ gaps: ${gaps.join(", ")}; add a row for each, graded not proved when nothing proves it`,
       ]
     : [];
+};
+
+// SECTION: Unproved rows
+
+/** Only warnings, so that a missing block costs no repair loop at the append. */
+const proofWarnings = ({ rows }: ClaimDocument) => {
+  const noBlock = rows.filter(
+    (row) =>
+      row.grade === "not proved" &&
+      row.block === undefined &&
+      (requirementRefs(row.req).length > 0 || isScenarioRow(row))
+  );
+
+  const onlyRead = rows.filter(
+    (row) => row.grade === "inspected" && isScenarioRow(row)
+  );
+
+  const named = (found: typeof rows) => found.map(({ id }) => id).join(", ");
+
+  return [
+    ...(noBlock.length > 0
+      ? [
+          `no block: ${named(noBlock)}; prove each by a run or a credited check, or set block to attempt, approval or tool`,
+        ]
+      : []),
+    ...(onlyRead.length > 0
+      ? [
+          `scenario only read: ${named(onlyRead)}; run it, or grade it not proved with its block`,
+        ]
+      : []),
+  ];
 };
 
 // SECTION: Process words
@@ -240,7 +273,8 @@ export const lintDocument = (
 
   if (kind === "claims") {
     warnings.push(
-      ...reqGapWarnings(realSession, fold, relative, document, cycle)
+      ...reqGapWarnings(realSession, fold, relative, document, cycle),
+      ...proofWarnings(document)
     );
   }
 

@@ -19,6 +19,7 @@ import {
 import { readBriefValues, TEXT } from "./brief-values.ts";
 import { assembleTable } from "./claim-table.ts";
 import { canonical, containedSessionPath } from "./contained-path.ts";
+import type { ClaimRow } from "./domain/types.ts";
 import {
   currentTree,
   eligibleEvidence,
@@ -84,6 +85,7 @@ const VERIFIER_FIELDS = [
   { flag: "checkout-path", key: "checkoutPath", optional: true },
   { flag: "base", key: "base", optional: true },
   { flag: "spec-path", key: "specPath", optional: true },
+  { flag: "rows", key: "rows", optional: true },
 ] as const;
 
 // SECTION: Continuation files
@@ -238,6 +240,56 @@ const verifierValues = (
   };
 };
 
+// SECTION: Named rows
+
+/** The carried rows that `--rows` names, in the order named; every other value is refused. */
+const namedRows = (given: string, rows: readonly ClaimRow[]) =>
+  [...new Set(given.split(",").map((id) => id.trim()))].map((id) => {
+    const row = rows.find((entry) => entry.id === id);
+
+    if (!row) {
+      throw new ToolError(
+        "invalid-input",
+        id === ""
+          ? "rows holds an empty entry"
+          : `rows names ${id}, which no carried row holds`
+      );
+    }
+
+    return row;
+  });
+
+const rowLine = ({ id, req, claim, grade }: ClaimRow) =>
+  `- ${id} ${req} ${grade}: ${claim}`;
+
+/** A row to prove also says why its earlier proof fell short. */
+const weakRowLine = (row: ClaimRow) =>
+  row.reason === undefined ? rowLine(row) : `${rowLine(row)} (${row.reason})`;
+
+/** What differs between the lead's brief and the brief of one verifier of `named` rows, which launches nothing. */
+const audienceOf = (
+  ctx: HandlerContext,
+  resolved: ReturnType<typeof resolveHost>,
+  level: ReturnType<typeof recordedLevel>,
+  carried: readonly ClaimRow[],
+  named: readonly ClaimRow[] | undefined
+) =>
+  named
+    ? {
+        role: "verifier" as const,
+        launch: resolved.codingLaunch(level),
+        rows: named.map(weakRowLine).join("\n"),
+        carried: "",
+        dispatchRules: "",
+      }
+    : {
+        role: "verifier-lead" as const,
+        launch: resolved.launch,
+        rows: "",
+        carried: carried.map(rowLine).join("\n"),
+        dispatchRules: dispatchRulesFor(ctx, "verifier-lead", resolved),
+      };
+
 // SECTION: Verification record
 
 /** The form that the record's `spec` field accepts; a path outside the repository stays as given. */
@@ -341,11 +393,11 @@ const creditedChecks = async (
 };
 
 export const renderVerifierBrief = async (ctx: HandlerContext) => {
-  const { constraints, ...given } = readBriefValues(
-    ctx,
-    "verifier values",
-    VERIFIER_FIELDS
-  );
+  const {
+    constraints,
+    rows: rowList,
+    ...given
+  } = readBriefValues(ctx, "verifier values", VERIFIER_FIELDS);
 
   const fold = foldLedger(ctx.session);
   const cycles = cycleState(fold);
@@ -370,6 +422,10 @@ export const renderVerifierBrief = async (ctx: HandlerContext) => {
   );
 
   const carried = assembled.table;
+
+  const named =
+    rowList === undefined ? undefined : namedRows(rowList, carried.rows);
+
   const scope = verifiedReqScope(ctx.session, fold);
   const revision = await revisionOf(ctx, values.checkoutPath);
   const plan = boundPlan(fold, ctx.manifest.repositoryRoot);
@@ -382,19 +438,28 @@ export const renderVerifierBrief = async (ctx: HandlerContext) => {
 
   const recheck = await recheckTestFiles(ctx, fold, plan, covered);
   const run = nextRun(cycleDir);
-  const dispatchRules = dispatchRulesFor(ctx, "verifier-lead", resolved);
+  const level = recordedLevel(fold);
+
+  const { role, launch, ...audienceSlots } = audienceOf(
+    ctx,
+    resolved,
+    level,
+    carried.rows,
+    named
+  );
 
   const text = renderBriefTemplate(ctx.deps.skillRoot, "verifier", {
     blocks: {
+      lead: !named,
       "no-revision": revision === "",
-      "no-credited": credit.credited.length === 0,
+      "no-credited": !named && credit.credited.length === 0,
       continuation: run > 1 || carried.rows.length > 0,
       recheckLimit: recheck.limited,
     },
     slots: {
       ...values,
       constraints: constraints ?? "",
-      level: recordedLevel(fold),
+      level,
       friction: frictionRequest(ctx, "; and "),
       contextLimit: resolved.utility
         ? readingBudget(resolved.utility.contextLimit)
@@ -403,9 +468,7 @@ export const renderVerifierBrief = async (ctx: HandlerContext) => {
       scopeReqs: (scope.reqs ?? []).map((id) => `\`${id}\``).join(", "),
       credited: credit.credited.join("; "),
       scenarios: plan.state === "ok" ? (plan.plan.scenarios ?? "") : "",
-      carried: carried.rows
-        .map(({ id, req, claim, grade }) => `- ${id} ${req} ${grade}: ${claim}`)
-        .join("\n"),
+      ...audienceSlots,
       limits: [
         ...new Set(carried.limits.map((limit) => `- ${limit.text}`)),
       ].join("\n"),
@@ -422,7 +485,6 @@ export const renderVerifierBrief = async (ctx: HandlerContext) => {
       session: toPosixPath(ctx.session),
       recheckIncluded: included.map((commit) => `\`${commit}\``).join(", "),
       recheckTests: recheck.files.map((file) => `\`${file}\``).join(", "),
-      dispatchRules,
       quality: briefQuality(ctx.deps.skillRoot, "verifier"),
     },
   });
@@ -450,10 +512,10 @@ export const renderVerifierBrief = async (ctx: HandlerContext) => {
   const published = publishBrief(ctx, {
     file: nextBriefPath(ctx.session, "verifier"),
     title: "verifier brief",
-    role: "verifier-lead",
+    role,
     text,
     resolved,
-    launch: resolved.launch,
+    launch,
     details: { evidenceDir },
     warnings,
   });

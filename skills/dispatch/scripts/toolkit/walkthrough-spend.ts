@@ -73,6 +73,7 @@ const KIND_NAMES: Readonly<Record<DispatchRole, string>> = {
   voice: "Voices",
   "child-orchestrator": "Child orchestrators",
   "verifier-lead": "Verifiers",
+  verifier: "Coding verifiers",
   "ad hoc": "Ad hoc helpers",
   unknown: "Unidentified helpers",
 };

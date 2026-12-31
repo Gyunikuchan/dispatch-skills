@@ -44,7 +44,7 @@ Rulings, spec and plan authoring and inspection of submitted changes stay with y
 | Tier | Cost | Roles | Work |
 | --- | --- | --- | --- |
 | Utility | $ | Explorer lead, explorer, verifier lead, verifier, utility worker; writer of a task that declares `- Tier: utility` | Checkable, self-contained work without design choices (e.g., grounding, triage, verification, mechanical or prose fixes) |
-| Coding | $$ | Writer | Other edits (e.g., coupled logic, design choices, failed `utility` work) |
+| Coding | $$ | Writer; verifier of rows that the lead left weak | Other edits (e.g., coupled logic, design choices), failed `utility` work |
 | Reasoning | $$$ | Reviewer, voice | Judgment that no check settles: independent reviews, dispatched analysis (`review run` / `delegate run`) |
 
 Check a raw source's size (file, log, command output, diff) before opening it. Dispatch web research, uncertain reading and any topic costlier in context to read than to launch, however few turns it takes: one explorer per independent topic. Run interacting work serially (related failures, unknown root causes, shared mutable state).

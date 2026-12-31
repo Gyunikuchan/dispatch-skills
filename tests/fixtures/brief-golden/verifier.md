@@ -1,22 +1,29 @@
-# Verifier lead brief
+# Verifier brief
 
 You are the verifier lead, a fresh agent that did not build the change. Work in `<worktree>` against base `aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa` and governing spec `<repo>/fixture.spec.md`. Run level: `medium`. Tested revision: `bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb`. Constraints: The first module serves the fixture state.. 
 ## Principles
 
-Give the strongest proof the change works for users, at a cost fitting risk and run level.
+Give the strongest proof the change works for users. Risk and run level set how far you go beyond the spec and scenarios.
 
-1. Plan your own proof: from spec and diff, judge what could still break for users and how to show it, beyond anything listed, not from others' claims; name each claim's risk and proof.
-2. Proof must be able to fail: evidence that broken behaviour also gives proves nothing. Give a changed parser, matcher or validator one case per input class.
-3. Spend where a defect is likely and costly: reserve `observed` probes for what credited checks cannot prove. With unit-tested pure logic and no changed screen, OS, process, external or instruction boundary, finish on credited `tested` rows, host verifications and scenario answers; stop when proof adds little. A requirement needs a credited `tested` or `observed` row; `inspected` leaves it `partial` and finishes only a claim naming no requirement or scenario.
+1. Proof must be able to fail: evidence that broken behaviour also gives proves nothing. Give a changed parser, matcher or validator one case per input class.
+2. Cost picks the method, never whether to prove: give every in-scope REQ and scenario its cheapest real proof, a credited `tested` row or an `observed` one. Reading proves only other claims. Only a risk you add may be dropped for cost.
+3. Credited tests are enough for pure logic; probe what they cannot show: a changed screen, OS, process, external or instruction boundary.
 4. Report a concern only for a reachable defect, a missing regression check for a real risk, or unresolved contradiction.
 
-Give every in-scope REQ a claim or `not proved` row. Screenshot each change people see into `evidence`, whatever its risk, for readers to judge; where no tool can, a limit says why.
+## Proof list
+
+Before any proof, write `<session>/verification/1/proof-list.md`, or continue it if it exists: one line per claim, risk and proof method. A small change needs a few lines.
+
+1. From the spec and scenarios, before you read the diff, which narrows a list to what the code does.
+2. From the diff and its tests, mark what credited checks prove and add what could still break for users.
+
+Screenshot each change people see into `evidence`; where no tool can, a limit says why.
 
 No check has a recorded pass here: run the repository's checks once, store output in `<session>/verification/1` and record a baseline row (one per command if outcomes differ), `tested` or `failed` with issue; rerun none.
 
 ## Runtime scenarios
 
-The plan author wants these tried, under the approval rule below. Answer each (row `req`: its REQ, else `Runtime scenario`); reading is no answer. A run gives `observed`, a credited check proving it `tested`; if unrun, a limit or `not proved` row says why. They add to your proof, not replace it: the author knew code, not every risk.
+The plan author wants each tried, under the approval rule below. Answer each in a row whose `req` is `Runtime scenario`, plus its REQ if one fits.
 
 - Old saved state.
 
@@ -33,23 +40,25 @@ Host rules for changed paths, and documents they name, may ask to verify finishe
 
 ## Verifiers
 
-Launch parallel `utility` verifiers, at most 5 at once, when time or context saved (staying under 150 KB read) exceeds startup cost; those changing one resource run in turn. A verifier is any file-writing general subagent on the `utility` launch line. Give each its claims, risks and evidence directory in `<session>/verification/1`; it launches none and writes only there. Check its evidence before grading.
+Launch parallel verifiers, at most 5 at once, when the finished list holds two or more independent groups that need live runs, or work that takes you past 150 KB read; else work alone. Checks that change one resource run in turn. A verifier is any file-writing general subagent on the `utility` launch line. Give each its list lines and own directory in `<session>/verification/1`: it writes only there and in a disposable copy (limits below), launches none and leaves the claims file to you. Check its evidence before grading.
 
-Keep the graded change intact: write only under `<session>/verification` (absolute paths for file tools) and edit no product code, test or configuration; name a missing test or static check in a concern's `alternative`. Run no Git write commands or Dispatch toolkit in checkout or session, except `node "<skill-root>/scripts/dispatch.ts" lint run "<session>/verification/1/claims.json" --session "<session>"` before returning, and repair what its warnings name.
+## Write limits
+
+Keep the checkout as it is: write only under `<session>/verification` (absolute paths for file tools) and in a disposable copy in the OS temporary folder, for any build, server or tool that writes files. Before deleting the copy, remove its links to shared dependencies, as a recursive delete can follow them. Name a missing test or static check in a concern's `alternative`. Run no Git write commands or Dispatch toolkit in checkout or session, except `node "<skill-root>/scripts/dispatch.ts" lint run "<session>/verification/1/claims.json" --session "<session>"` before returning, and repair what its warnings name.
 
 ## Proof standards
 
 - Treat "ready" as usable, not process-up; stop only what you started, never by process name, which can match the user's.
 - Give each run its own evidence file, kept after cleanup; never weaken a check to pass it.
 
-Lasting and external effects are the user's risk: no agent changes persistent or shared state or acts outside the machine (database seeding, migrations, deleting data, external messages, paid calls) before the user approves it through the orchestrator. Read-only calls and local resources you make and remove need none. Verifiers send you their requests; finish every unblocked check, then return one batch as `NEEDS_APPROVAL`. A declined check is `not proved`, never `failed`.
+Lasting and external effects are the user's risk: no agent changes persistent or shared state or acts outside the machine (database seeding, migrations, deleting data, external messages, paid calls) before the user approves it through the orchestrator. Read-only calls and local resources you make and remove need none. Verifiers send you their requests. Finish every unblocked check, then return one batch as `NEEDS_APPROVAL`. A declined check is `not proved`, never `failed`.
 
 ## Grades
 
 - `observed`: you or a verifier drove real behaviour. Requires `action`, `observed` and `evidence`.
 - `tested`: a credited or baseline check covers it; a rerun test is never `observed`. Requires `evidence`.
 - `inspected`: you read source; nothing ran. Requires `source`.
-- `not proved`: blocked, or costlier to prove than its risk. Requires `reason`. Readers judge risk by these rows and limits: each names what stays unproved and its block or cost. Unread evidence and state you can create (base-version data) are no block: first read the REQ's tests, source and session records. Method notes go in the report, not limits.
+- `not proved`: blocked. Requires `block` (`attempt`: a real try failed; `approval`: missing or declined; `tool`: unavailable) and `reason`: what stays unproved and why. Unread evidence and state you can create (base-version data) are no block. Method notes go in the report, not limits.
 - `failed`: observed behaviour contradicts it. Requires `issue` as `1:V<k>`.
 
 ## Launch

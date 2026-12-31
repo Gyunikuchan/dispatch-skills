@@ -39,6 +39,7 @@ const TIER_BY_DISPATCH_ROLE: Readonly<
   voice: "reasoning",
   "child-orchestrator": "orchestrator",
   "verifier-lead": "utility",
+  verifier: "coding",
   "ad hoc": undefined,
   unknown: undefined,
 };
@@ -53,6 +54,7 @@ export const WORK_NAMES: Readonly<Record<DispatchRole | "host", string>> = {
   voice: "Voice",
   "child-orchestrator": "Child orchestrator",
   "verifier-lead": "Verifier",
+  verifier: "Coding verifier",
   "ad hoc": "Ad hoc helper",
   unknown: "Unidentified helper",
 };

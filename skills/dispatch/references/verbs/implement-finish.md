@@ -15,7 +15,7 @@ Before each fix commit on the integrated tree, run the plan's fast checks (its c
    - Neither you nor a writer edits the integration checkout until the lead's issues and the review round are ruled.
 3. **Code review**, which signs off before verification does.
    - Apply the [shared](../quality-bar.md#shared), [code](../quality-bar.md#code) and [testing](../quality-bar.md#testing) criteria. A green suite cannot detect missing protection, so deleting a test that meets the testing bar is a MUST finding whose accepted fix restores or rewrites it.
-   - Rule findings, rejection confirmations and duplicates under [adjudication](../review-rules.md#adjudicate) and [fix steps](../review-rules.md#fix), and the lead's issues as the verify guide rules them. With none accepted, record the cycle at once.
+   - Rule findings, rejection confirmations and duplicates under [adjudication](../review-rules.md#adjudicate) and [fix steps](../review-rules.md#fix), and close weak rows and rule verification issues as the verify guide says. With none accepted, record the cycle at once.
    - When a round reports `repositoryChanges`, follow [repository changes](../review-coverage.md#repository-changes-from-native-voices).
    - Hold the accepted fixes of both stages until both settle, then commit them as one batch with `worktree commit`, the tests and static checks added for the lead included, which code review judges. Only a batch with a review finding adds `--review-fix` metadata (`help worktree commit` for that record). A fix writer's reply ends its launch.
    - After this batch and each later or re-check fix, run only the affected tests (any that exercise or import a changed path), which the fixer names and you check. Repair, commit and rerun a failure.
@@ -23,12 +23,12 @@ Before each fix commit on the integrated tree, run the plan's fast checks (its c
    - Sign-off needs a completed review with settled [failed-slot coverage](../review-coverage.md#failed-slot-coverage), no open escalations and no unresolved accepted fixes. It covers the exact integration HEAD, or each later commit is a recorded fix, fixes no accepted MUST finding and is named by a lite note.
    - Take a `coverage-decision` refusal or a `user` decision to the [Decision Frame](../decision-frame.md#review-escalation) with a recommendation.
 4. **Verification sign-off** proves the reviewed HEAD and whatever changes it later.
-   - Wait until every review round and lite review settles. A re-check is the costliest step after review, so never run one between rounds.
-   - When HEAD moved since the last full pass, first run the full check, so that the re-check brief credits it, and repair and review a failure. A later fix or sync that moves HEAD calls for the same before delivery.
-   - Leave the integration checkout unedited while a re-check is open, as an edit changes the tree under test.
-   - Until the cycle's verification record has an empty `open` list, continue the retained verifier lead on a newly rendered brief, then record the cycle with `head` set to the commit the lead tested.
-   - Once it is empty, close every late fix (recorded after the commit it tested), docs included, as proof must cover what ships. When check-failure repairs or accepted fixes changed proved behaviour, open a re-check and continue the retained lead on those fixes together; else rule each fix `unaffected` with a reason. `help verification re-check` holds records and closing rules.
-   - Route issues to [verify](verify.md). A fix here needs affected tests and review sign-off, then this sign-off again, up to that guide's fix-round limit.
+   - Wait until every review round and lite review settles, as a re-check is the costliest step after review.
+   - Whenever HEAD moved since the last full pass, run the full check before a re-check, whose brief then credits it, and before delivery; repair and review a failure.
+   - Leave the integration checkout unedited while a re-check is open.
+   - Until the cycle's record has an empty `open` list, continue the retained lead on a new brief, then record the cycle with `head` set to the commit it tested.
+   - Then close every late fix (recorded after that commit), docs included, as proof must cover what ships. When check-failure repairs or accepted fixes changed proved behaviour, open a re-check and continue the retained lead on those fixes together; else rule each fix `unaffected` with a reason. `help verification re-check` holds records and closing rules.
+   - Route issues to [verify](verify.md). A fix here needs affected tests, review sign-off and this sign-off again, up to that guide's fix-round limit.
 5. **Final inspection** rules the criteria on the tree that ships.
    - Rule each `inspect` criterion yourself, re-reading its `Review:` artifact only if an edit since preflight invalidated it. Append an `inspection:SC<n>` `ruling` `met` (key `ruling:inspection:SC<n>`) whose rationale names the paths and observations.
    - For each `review` criterion, check the declared scenario and status and gather evidence. After your rulings and the last commit, ask the user once for all open `review` criteria with that evidence, in the turn that starts the story.

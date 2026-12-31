@@ -4,11 +4,15 @@ import path from "node:path";
 import { test } from "node:test";
 
 import type { JsonObject } from "../../../skills/dispatch/scripts/lib/json.ts";
+import { storedTable } from "../../../skills/dispatch/scripts/toolkit/claim-table.ts";
 import { appendRecords } from "../../../skills/dispatch/scripts/toolkit/ledger-append.ts";
+import { foldLedger } from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
+import { rowsOf } from "../../../skills/dispatch/scripts/toolkit/records.ts";
 import {
   cycleFiles,
   reportRel,
 } from "../../../skills/dispatch/scripts/toolkit/verification-layout.ts";
+import { appendOne } from "../../helpers/append-one.ts";
 import { cleanSpec, withCriteria } from "../../helpers/artifacts.ts";
 import {
   defined,
@@ -136,6 +140,7 @@ const render = async (f: Fixture, given: VerifierValues) => {
   return {
     exit,
     out,
+    value,
     reply,
     warned: (reply?.warnings ?? []).join("\n"),
     brief: reply ? fs.readFileSync(reply.briefPath, "utf-8") : "",
@@ -307,7 +312,10 @@ test("the verifier lead launches on the utility entry, not the coding entry of t
   assert.equal(exit, 0, out.summary);
   assert.equal(reply?.launchAs, "launch: model codex-exp, no effort set");
   assert.ok(brief.includes("Run level: `max`."), brief);
-  assert.match(brief, /staying under 300 KB read/u);
+  assert.match(
+    brief,
+    /two or more independent groups that need live runs, or work that takes you past 300 KB read; else work alone/u
+  );
 });
 
 test("a brief with no utility entry leaves the context-limit clause out whole", async () => {
@@ -318,8 +326,162 @@ test("a brief with no utility entry leaves the context-limit clause out whole", 
   const { exit, brief } = await render(f, values(f));
 
   assert.equal(exit, 0);
-  assert.match(brief, /context saved exceeds startup cost/u);
-  assert.doesNotMatch(brief, /staying under/u);
+  assert.match(
+    brief,
+    /two or more independent groups that need live runs; else work alone/u
+  );
+  assert.doesNotMatch(brief, /takes you past/u);
+});
+
+// SECTION: Named rows
+
+/** The claims that a lead left before any record: one weak row per case and one proved row. */
+const leadClaims = async (f: Fixture) => {
+  f.deps.skillRoot = copySkill(path.join(f.root, "configured-skill"), {
+    ...CONFIG,
+    utility: { codex: { model: "codex-exp", "context-limit": 300_000 } },
+  });
+  await bindPlan(f, `${PLAN}\n## Runtime Scenarios\n\n- Old saved data.\n`);
+  await appendRecords(
+    f.session,
+    recordInput({
+      kind: "level",
+      by: "user",
+      key: "level:max",
+      quote: "Run it at max.",
+      data: { level: "max" },
+    }),
+    f.deps
+  );
+  put(f, "verification/1/report.txt", "# Report");
+  put(
+    f,
+    "verification/1/claims.json",
+    JSON.stringify({
+      rows: [
+        {
+          id: "A1.1",
+          req: "REQ-1",
+          claim: "first works",
+          grade: "inspected",
+          source: ["src/work.ts:1"],
+        },
+        {
+          id: "A1.2",
+          req: "REQ-2",
+          claim: "second works",
+          grade: "tested",
+          evidence: ["verification/1/report.txt"],
+        },
+        {
+          id: "A1.3",
+          req: "Runtime scenario",
+          claim: "old data loads",
+          grade: "not proved",
+          reason: "no sample",
+        },
+      ],
+    })
+  );
+};
+
+test("a rows brief proves only the named rows on the coding model and its claims join the cycle", async () => {
+  const f = sessionFixture({ memory: true });
+
+  await leadClaims(f);
+
+  const { exit, out, brief, reply, value } = await render(
+    f,
+    values(f, { specPath: "work.spec.md", rows: "A1.3, A1.1,A1.3" })
+  );
+
+  assert.equal(exit, 0, out.summary);
+  assert.equal(reply?.launchAs, "launch: model codex-max, no effort set");
+  assert.ok(
+    brief.includes(
+      "- A1.3 Runtime scenario not proved: old data loads (no sample)\n- A1.1 REQ-1 inspected: first works\n"
+    ),
+    brief
+  );
+  assert.doesNotMatch(brief, /second works/u);
+  assert.match(brief, /- Old saved data\./u);
+  assert.doesNotMatch(
+    brief,
+    /## (?:Proof list|Verifiers|Host verifications)|Launch parallel|No check has a recorded pass/u
+  );
+  assert.ok(brief.includes(`${cycleDir(f)}/claims-2.json`), brief);
+  assert.ok(brief.includes("`A1.<k>`, issues"), brief);
+  assert.ok(brief.includes("from 201"), brief);
+
+  put(f, "verification/1/report-2.txt", "# Report");
+  put(
+    f,
+    "verification/1/claims-2.json",
+    JSON.stringify({
+      rows: [
+        {
+          id: "A1.1",
+          req: "REQ-1",
+          claim: "first works",
+          grade: "tested",
+          evidence: ["verification/1/report-2.txt"],
+        },
+      ],
+    })
+  );
+
+  const { record } = narrow(
+    value,
+    withFields({
+      record: withFields({
+        kind: text,
+        by: text,
+        data: withFields({ claims: listOf(text) }),
+      }),
+    })
+  );
+
+  await appendOne(
+    f.session,
+    {
+      ...record,
+      data: { ...record.data, head: HEAD, reason: "weak rows", open: [] },
+    },
+    f.deps
+  );
+
+  const stored = defined(
+    rowsOf(foldLedger(f.session), "integrate", "verification").at(-1)
+  );
+
+  assert.deepEqual(
+    storedTable(stored.data).rows.map(({ id, grade }) => `${id} ${grade}`),
+    ["A1.1 tested", "A1.2 tested", "A1.3 not proved"]
+  );
+});
+
+test("a rows value with an empty entry or an ID that no carried row holds refuses and writes nothing", async () => {
+  const f = sessionFixture({ memory: true });
+
+  await leadClaims(f);
+
+  const before = foldLedger(f.session).records.length;
+
+  for (const [rows, named] of [
+    ["A1.1,A9.9", /A9\.9/u],
+    ["A1.1,", /empty entry/u],
+  ] as const) {
+    const { exit, out } = await render(
+      f,
+      values(f, { specPath: "work.spec.md", rows })
+    );
+
+    assert.equal(exit, 1, rows);
+    assert.match(out.summary, named);
+  }
+
+  assert.equal(foldLedger(f.session).records.length, before);
+  assert.ok(!fs.existsSync(path.join(f.session, ".state", "briefs")));
 });
 
 test("a re-check of cycle 2 names the next report and claims files and numbers rows from the run", async () => {

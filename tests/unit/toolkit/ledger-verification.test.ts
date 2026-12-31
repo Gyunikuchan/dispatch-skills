@@ -220,6 +220,25 @@ test("row contract accepts each grade and stores the record cycle", async () => 
   });
 });
 
+test("row contract stores a block and loads a stored row without one", async () => {
+  await withFixture(async (f) => {
+    const blocked = { ...SAMPLE.notProved, block: "approval" };
+
+    put(
+      f,
+      "verification/1/claims.json",
+      claims(blocked, { ...SAMPLE.notProved, id: "C8" })
+    );
+    await append(f);
+
+    const { rows } = storedTable(lastRecord(f).data);
+    assert.deepEqual(
+      rows.map(({ block }) => block),
+      ["approval", undefined]
+    );
+  });
+});
+
 test("row contract refuses each broken row naming file, index, id and field", async () => {
   const cases: [unknown, string, string][] = [
     [omit(SAMPLE.observed, "action"), "C1", "action"],
@@ -811,7 +830,7 @@ test("a stated outcome other than the derived one is refused", async () => {
   });
 });
 
-test("a reading that names no REQ passes only with a source and no REQ gap", () => {
+test("a reading that names no REQ or scenario passes only with a source and no REQ gap", () => {
   const row: ClaimRow = {
     ...HOST_ROW,
     grade: "inspected",
@@ -834,6 +853,10 @@ test("a reading that names no REQ passes only with a source and no REQ gap", () 
     "partial"
   );
   assert.equal(deriveOutcome([], true, [row], ["REQ-4"]), "partial");
+  assert.equal(
+    deriveOutcome([], true, [{ ...row, req: "Runtime scenario" }], []),
+    "partial"
+  );
 });
 
 test("derived outcome refuses a no-op record that names a corrections file", async () => {

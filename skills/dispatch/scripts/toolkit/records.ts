@@ -52,7 +52,7 @@ import {
   RULINGS,
   TRIGGERS,
 } from "./domain/severity.ts";
-import { GRADES, STEP_BACK_OUTCOMES } from "./domain/types.ts";
+import { BLOCKS, GRADES, STEP_BACK_OUTCOMES } from "./domain/types.ts";
 import type { ClaimRow } from "./domain/types.ts";
 import { textValue } from "./narrow.ts";
 import { clipBytes, SUMMARY_MAX_BYTES } from "./output.ts";
@@ -376,6 +376,7 @@ const storedRows = listOf(
     observed: optional(text),
     reason: optional(text),
     issue: optional(text),
+    block: optional(choice(...BLOCKS)),
     captions: optional(
       check(
         "an object of non-blank captions",

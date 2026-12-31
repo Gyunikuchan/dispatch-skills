@@ -323,7 +323,9 @@ const launchStageOf = (
     return "lite review";
   }
 
-  return role === "verifier-lead" ? "verification" : undefined;
+  return role === "verifier-lead" || role === "verifier"
+    ? "verification"
+    : undefined;
 };
 
 const scopedLaunchesOf = (capture: StoredCapture): ScopedLaunch[] =>

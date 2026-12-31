@@ -15,6 +15,7 @@ export const LAUNCH_ROLES = [
   "voice",
   "child-orchestrator",
   "verifier-lead",
+  "verifier",
 ] as const;
 
 export type LaunchRole = (typeof LAUNCH_ROLES)[number];

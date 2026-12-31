@@ -250,6 +250,9 @@ export const GRADES = [
 
 export type Grade = (typeof GRADES)[number];
 
+/** Why a row is `not proved`: a real try failed, an approval is missing or declined, or a tool is unavailable. */
+export const BLOCKS = ["attempt", "approval", "tool"] as const;
+
 export interface ClaimRow {
   id: string;
   req: string;
@@ -262,6 +265,7 @@ export interface ClaimRow {
   observed?: string;
   reason?: string;
   issue?: string;
+  block?: (typeof BLOCKS)[number];
   /** By screenshot path of `evidence`. */
   captions?: Record<string, string>;
 }

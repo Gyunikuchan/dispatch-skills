@@ -599,6 +599,54 @@ test("launch record: brief verifier records the verifier lead brief it wrote as 
   ]);
 });
 
+test("launch record: a verifier brief of named rows records a verifier launch", async () => {
+  const f = sessionFixture();
+
+  const skill = skillWithConfig(f.root, true);
+  f.artifact("mission.spec.md", cleanSpec());
+  fs.mkdirSync(path.join(f.session, "verification", "1"), { recursive: true });
+  fs.writeFileSync(
+    path.join(f.session, "verification", "1", "claims.json"),
+    JSON.stringify({
+      rows: [
+        {
+          id: "A1.1",
+          req: "REQ-1",
+          claim: "it works",
+          grade: "not proved",
+          reason: "no tool",
+        },
+      ],
+    })
+  );
+
+  await expectCall(
+    f,
+    0,
+    [
+      "brief",
+      "verifier",
+      "--checkout-path",
+      "chk",
+      "--base",
+      "abc",
+      "--spec-path",
+      "mission.spec.md",
+      "--cycle",
+      "1",
+      "--rows",
+      "A1.1",
+      "--host",
+      "codex",
+    ],
+    { skillRoot: skill }
+  );
+
+  assert.deepEqual(launchesOfSession(f.session), [
+    { role: "verifier", file: launchDigest(".state/briefs/verifier-1.md") },
+  ]);
+});
+
 test("launch record: a failed brief orchestrator writes no record", async () => {
   const f = sessionFixture();
 

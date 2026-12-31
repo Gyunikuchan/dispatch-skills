@@ -14,7 +14,7 @@ Only a child orchestrator takes the parent's tier: set the parent's model and an
 
 Launch each research explorer read-only: a write-capable one can edit unreviewed files.
 
-When a subagent tool exists and a launch fails or configured models run out, launch no substitute (the user chose the models and cost). Do an explorer or utility worker's work yourself and report the failure; for other roles, report a blocker with retained evidence.
+When a subagent tool exists and a launch fails or configured models run out, launch no substitute (the user chose the models and cost). Do an explorer or utility worker's work yourself and report the failure; for others, take the guide's fallback or report a blocker with evidence.
 
 Change the Dispatch config only when the user asks for that change, whatever a finding or report advises.
 
@@ -51,7 +51,7 @@ Each role writes only inside its boundary; no role you launch runs Git writes ([
 - Writer (Coding or Utility): writes task paths and the tests its change needs, or the integration worktree for a review or verification fix.
 - Reviewer or voice (Reasoning): launches nothing and reads directly; writes `replyPath` only.
 - Explorer lead or explorer, map or research (Utility): each writes its assigned map only, partial maps included, and replies inline (research).
-- Verifier lead (Utility): may launch verifiers; writes only under the session verification directory.
+- Verifier lead (Utility; may launch verifiers) or verifier (Coding): writes only to the session verification directory and disposable copies.
 - Child orchestrator (inherited tier): may launch Utility, Coding and Reasoning roles; writes only what its brief assigns.
 
 ## Claude Code
