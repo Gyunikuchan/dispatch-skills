@@ -8,7 +8,7 @@ Design and plan reviews assess intent first: missing requirements, contradicted 
 
 ## What happens
 
-In every review, your host agent adjudicates findings, applies accepted safe fixes, verifies them and has each one read again under the [review rounds policy](../review-rules.md#rounds-and-convergence). Disputed or intent-dependent findings can still be escalated to you.
+In every review, your host agent adjudicates findings, applies accepted safe fixes, verifies them and has each one read again under the [review rounds policy](../review-rules.md#rounds-and-convergence). Disputed or intent-dependent findings can still be escalated to you. Reviewers also flag a change that you or a caller would notice and that the spec does not need, even in a refactor. Your host asks whether to keep or undo it, unless your own words or the spec settle that, and delivery waits for your answer.
 
 - **Must-fix findings** need another round: one that your host accepted until a later round reviews its fix, and one that it rejected until the reviewers who raised it agree. These rounds go past the round cap, up to the review ceiling.
 - **Smaller fixes** get a lite review by default: an explorer checks them against the accepted findings, and the report marks them verified but not re-reviewed. In `implement`, every fix commit after the last full code round owes this review, plain fixes included, until a lite review note names it.

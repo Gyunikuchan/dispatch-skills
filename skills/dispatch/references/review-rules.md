@@ -4,26 +4,28 @@ One round runs in order: rule every finding ([Adjudicate](#adjudicate)), [fix](#
 
 ## Adjudicate
 
-Rule the whole round from `findings.md` before the first edit, so that shared root causes surface. Rule `intent` and `spec` findings first against REQs and DECs, because they can shift the baseline for every other finding.
+Rule the whole round from `findings.md` before the first edit, so shared root causes surface. First rule `intent` and `spec` findings against REQs and DECs, as they can shift the baseline for the rest.
 
-- **Verify at source:** Check each claim and its reachability against current code and governing outcomes. Reviewers lack session context and often propose local patches, so rule on the defect, not on the diagnosis: a real defect stands even when its cause, locus, category, origin, rating, or suggested fix is wrong. Correct those in `rationale` with source evidence.
-- **Calibrate severity:** Reviewers rarely invent defects but often overrate them. Test each rating against the [rubric](templates/review-severity.md#rubric) and adjust `impact`, `trigger`, or both, up or down (`critical` included). Gates read the higher of original and corrected severity, so lowering one sets priority and never skips a round.
-- **Weigh harm against cost:** Each fix gives the next round more to probe. State the real harm (what fails, for whom, how often) in `rationale`, and accept a finding when that harm exceeds what the fix adds in code, reading, AX, and DX under [Proportionality](quality-bar.md#shared) and the [grounding rules](templates/review-severity.md#grounding).
+- **Verify at source:** Check each claim and its reachability against current code and governing outcomes. Reviewers lack session context and often propose local patches, so rule on the defect, not the diagnosis: a real defect stands even when its cause, locus, category, origin, rating, or suggested fix is wrong. Correct those in `rationale` with source evidence.
+- **Calibrate severity:** Reviewers rarely invent defects but often overrate them. Test each rating against the [rubric](templates/review-severity.md#rubric) and adjust `impact` and `trigger` up or down (`critical` included). Gates read the higher of original and corrected severity, so lowering one sets priority and never skips a round.
+- **Weigh harm against cost:** Each fix gives the next round more to probe. State the real harm (what fails, for whom, how often) in `rationale`, and accept when it exceeds what the fix adds in code, reading, AX, and DX under [Proportionality](quality-bar.md#shared) and the [grounding rules](templates/review-severity.md#grounding).
 - **Record rulings:** Fill `rulings.json` and append it in one `ledger append` (`help ruling` for a changed rating or a revised ruling):
-  - `accepted`: fix in this round's batch (`CONSIDER` included). When only part of a finding holds or earns its fix, accept that part and state in `fix` what you fix, what you omit, and why.
+  - `accepted`: fix in this round's batch (`CONSIDER` included). When only part holds or earns its fix, accept that part and state in `fix` what you fix and omit, and why.
   - `rejected`: the defect is not real, or its harm does not exceed fix cost. A rejected `MUST` requires [confirmation](#rejections-and-confirmation).
   - `duplicate`: put the original finding ID first in `rationale` (the toolkit parses it).
   - `deferred`: follow-up outside approved scope, or deferred by the user. A deferred `MUST` in code review blocks delivery.
 
-A rejection rests on evidence or on a greater cost, never on convenience:
+A rejection rests on evidence or a greater cost, never on convenience:
 
-- A standing artifact defect (such as unclear or untested code) harms every future reader or change without any runtime event. Never reject one as unlikely or merely because its fix adds code; name a cost that exceeds that harm.
+- A standing artifact defect (e.g. unclear or untested code) harms every future reader or change with no runtime event, so never reject one as unlikely or just because its fix adds code; name a cost above that harm.
 - Never reject on cost a `standards` finding, or one whose fix deletes or narrows code, states, or text.
-- Never reject a real intent, correctness, or simplicity-floor defect as bloat. Missing or removed trust-boundary validation of attacker-controlled input is such a defect.
-- Never accept a finding solely to avoid rejection confirmation.
-- Reject a maintainability or performance finding against a writer-reported `Shortcut:` once you verify its limit and cite the report, unless expected load crosses that limit.
+- Never reject as bloat a real intent, correctness, or simplicity-floor defect, missing or removed trust-boundary validation of attacker-controlled input included.
+- Never accept a finding only to avoid rejection confirmation.
+- Reject a maintainability or performance finding against a writer-reported `Shortcut:` once you verify its limit and cite the report, unless expected load crosses it.
 
-A settled DEC may answer an intent claim without the user; cite it in `rationale`, as you cite a prior ruling against a repeated claim with no new evidence. A ruling that reverses an accepted ruling or an approved plan criterion cites the governing spec or plan that resolves the conflict. Escalate to the user [user-gate](decision-frame.md#user-gate-boundaries) cases and verified, unweighed evidence that a REQ or DEC is needless, and record changed intent through the [revision protocol](spec-stage.md#revision-protocol). Remove behavior named by an accepted unrequested-behavior `intent` finding, because keeping it changes intent.
+Cite in `rationale` the settled DEC that answers an intent claim, or the prior ruling against a repeated claim with no new evidence. A ruling that reverses an accepted ruling or an approved plan criterion cites the governing spec or plan that resolves the conflict. Escalate to the user [user-gate](decision-frame.md#user-gate-boundaries) cases and verified, unweighed evidence that a REQ or DEC is needless, and record changed intent through the [revision protocol](spec-stage.md#revision-protocol).
+
+The user decides whether to keep or undo an unasked change, whatever its rating, unless their words, a REQ or a DEC settle it, because an agent finds its own change sensible. Hold the question in an `escalation`, which blocks delivery, and record the answer as a DEC.
 
 For malformed, empty, truncated, or refused platform reports, follow [platform fallback](platforms.md#shared-platform-controls).
 

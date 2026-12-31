@@ -38,7 +38,7 @@
 
 <!-- for: code,plan,design,writer -->
 
-- **intent** — Never trade the ask, functional correctness or the simplicity floor for brevity: dropped or broken behaviour ships a defect. Verify each applicable REQ and DEC is served; state non-goals. Flag gold-plating (consumer-boundary behaviour no REQ asks for, never internal helpers or refactors). Report a misread ask, unmet need, XY problem or intent change.
+- **intent** — Never trade the ask, functional correctness or the simplicity floor for brevity: dropped or broken behaviour ships a defect. Verify each applicable REQ and DEC; state non-goals. Flag any unasked change: behaviour, output, stored data or a contract that users or callers would notice changing and no REQ or DEC needs, even in a refactor. Report a misread ask, unmet need or XY problem.
 
 <!-- for: code,plan,design,writer -->
 

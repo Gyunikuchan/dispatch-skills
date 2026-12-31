@@ -13,7 +13,7 @@ Judge each accepted fix to the artifact below against its finding's defect and g
 
 ## Reading bound
 
-Read only the inputs and the files they name, the listed citations and matches, and consumer search hits. Find those consumers from the repository root with the repository's code index or search tool, else `git grep -n -I -F --untracked -e <name> -- . ":(exclude,literal).scratch/dispatch-skills"` (replacing `<name>` with the symbol).
+Read only the inputs and the files they name, the listed citations and matches, and consumer search hits. Find those consumers from the repository root with its code index or search tool, else `git grep -n -I -F --untracked -e <name> -- . ":(exclude,literal).scratch/dispatch-skills"` (replacing `<name>` with the symbol).
 
 ## Reply
 
@@ -23,7 +23,8 @@ Reply inline within 8,192 UTF-8 bytes as `{kind, claim, citation}`, with `kind` 
 - `contradiction`: two statements cannot both hold.
 - `broken consumer`: it relied on what the diff deletes or narrows.
 - `unmet acceptance`: a fix misses its requirement's acceptance or the fix bar.
-- `unhandled mechanism`: an added mechanism leaves a reachable state unhandled that Proportionality says to handle.
+- `unhandled mechanism`: an added mechanism misses a reachable state that Proportionality says to handle.
+- `unasked change`: a fix changes what users or callers notice, and neither what asked for it nor the spec needs it.
 
 An absence claim cites the search or run that shows it. List anything unread as open items.
 

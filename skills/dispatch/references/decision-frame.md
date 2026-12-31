@@ -52,7 +52,7 @@ Verification: <commands>
 
 | Trigger | Present | Recommend and rule |
 | --- | --- | --- |
-| Intent finding | Claim, governing REQs/DECs, inspected source | Settled-evidence rejection or specific intent change; explain scope and verification effects; follow [intent rulings](review-rules.md#adjudicate) |
+| Intent finding | Claim, governing REQs/DECs, inspected source | Settled-evidence rejection, specific intent change, or keep or undo an unasked change; explain scope and verification effects; follow [intent rulings](review-rules.md#adjudicate) |
 | Writer scope request | Paths, rationale, verified ownership, interface impact | Approve routine additive scope: edit the plan, notify affected writers; at a user gate, escalate with a bounded alternative |
 | Red baseline | Failed commands, logs, root cause | Repair, retained known failure or stop, with confidence limits; a known failure is not a pass or a waiver |
 | Failed task | Failed behavior, retained candidate, logs, verified cause | Bounded repair, clarified scope, retry or stop; preserve completed independent work |

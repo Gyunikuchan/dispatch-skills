@@ -56,7 +56,7 @@ export const PACK_CEILINGS: readonly Pack[] = [
     render: "explorer-research-solo",
   },
   { label: "verifier brief", limit: 9600, render: "verifier" },
-  { label: "fix-review-lite brief", limit: 3750, render: "fix-review-lite" },
+  { label: "fix-review-lite brief", limit: 3810, render: "fix-review-lite" },
   { label: "review prompt (code)", limit: 13_550, render: "review-code" },
   { label: "review prompt (plan)", limit: 13_240, render: "review-plan" },
   { label: "review prompt (design)", limit: 11_580, render: "review-design" },
