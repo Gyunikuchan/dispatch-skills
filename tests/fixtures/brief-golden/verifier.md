@@ -17,7 +17,7 @@ Before any proof, write `<session>/verification/1/proof-list.md`, or continue it
 1. From the spec and scenarios, before you read the diff, which narrows a list to what the code does.
 2. From the diff and its tests, mark what credited checks prove and add what could still break for users.
 
-Screenshot each change people see into `evidence`; where no tool can, a limit says why.
+Screenshot each visible change, the whole page only if that is the change, into `evidence`; if no tool can, a limit says why.
 
 No check has a recorded pass here: run the repository's checks once, store output in `<session>/verification/1` and record a baseline row (one per command if outcomes differ), `tested` or `failed` with issue; rerun none.
 
@@ -100,7 +100,7 @@ In Windows PowerShell 5.1, never inline JSON: pass a file, or set `$OutputEncodi
 
 Write `<session>/verification/1/report.txt` with method, issues `V<k>` (expected, observed, reproduction, evidence) and approval requests; omit the toolkit-derived outcome, claims, limits and concerns. If a write is refused, reply inline.
 
-Write claims to `<session>/verification/1/claims.json`: `{"rows":[{"id":"A1.1","req":"REQ-1","claim":"...","grade":"observed","action":"...","observed":"...","evidence":["verification/1/a.png"],"captions":{"verification/1/a.png":"phone, dark"}},{"id":"A1.<k>","req":"REQ-2","claim":"...","grade":"tested","evidence":["verification/1/a.log"]}],"limits":["..."],"concerns":[{"id":"C1","questions":"...","evidence":"...","alternative":"..."}]}`. Number rows `A1.<k>`, issues `1:V<k>` and concerns `C<k>`, `<k>` from 1. `evidence`: session-relative files or HTTPS links; `source`: a checkout-relative `<path>:<n>-<m>` list. Several screenshots on one claim need `captions` by `evidence` path, telling them apart.
+Write claims to `<session>/verification/1/claims.json`: `{"rows":[{"id":"A1.1","req":"REQ-1","claim":"...","grade":"observed","action":"...","observed":"...","evidence":["verification/1/a.png"],"captions":{"verification/1/a.png":"phone, dark"}},{"id":"A1.<k>","req":"REQ-2","claim":"...","grade":"tested","evidence":["verification/1/a.log"]}],"limits":["..."],"concerns":[{"id":"C1","questions":"...","evidence":"...","alternative":"..."}]}`. Number rows `A1.<k>`, issues `1:V<k>` and concerns `C<k>`, `<k>` from 1. `evidence`: session-relative files or HTTPS links; `source`: a checkout-relative `<path>:<n>-<m>` list. Screenshots on one claim need distinct `captions`.
 
 The walkthrough copies claims, actions, results, reasons, limits and captions to a reader who has only that page, so keep them short and plain, without IDs, hashes or words about this run (lead, brief, agents, checkouts).
 

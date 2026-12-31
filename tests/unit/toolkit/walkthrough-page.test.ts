@@ -25,6 +25,7 @@ import {
 } from "../../../skills/dispatch/scripts/toolkit/walkthrough-page.ts";
 import type { WalkthroughView } from "../../../skills/dispatch/scripts/toolkit/walkthrough-page.ts";
 import { WALKTHROUGH_CSS } from "../../../skills/dispatch/scripts/toolkit/walkthrough-style.ts";
+import { jpegBytes, pngBytes } from "../../helpers/image-bytes.ts";
 import { EMPTY_RUN } from "../../helpers/run-facts.ts";
 
 const textFile = (path: string, body = "@@ -1 +1 @@\n-old\n+new") => ({
@@ -309,7 +310,7 @@ test("only a file that other commits also changed carries the mark", () => {
 
   const text = html({ files, shared: ["src/b.ts"] });
   assert.equal(text.split(mark).length, 2);
-  assertOrder(text, ["src/a.ts", "src/b.ts", mark]);
+  assertOrder(text, ["<b>a.ts</b>", "<b>b.ts</b>", mark]);
 });
 
 const FLAG = "Worth special attention";
@@ -392,7 +393,7 @@ test("each reason stands before the diff or under a row without one, and no line
     "<svg",
     "file worth special attention",
     "<svg",
-    "src/a.ts</span>",
+    "<b>a.ts</b>",
     'id="f-0"',
     "Key file of this change",
     `${PROBLEM}Runs pile up.</p>`,
@@ -415,7 +416,7 @@ test("each reason stands before the diff or under a row without one, and no line
     findings: [accepted()],
   });
 
-  assertOrder(flat, ['class="flat"', "src/b.ts", `${PROBLEM}The retry`]);
+  assertOrder(flat, ['class="flat"', "<b>b.ts</b>", `${PROBLEM}The retry`]);
 });
 
 test("a closed task group gives the number of its flagged files", () => {
@@ -711,9 +712,12 @@ test("a proof line takes its label from the records, the weakest one first", () 
 const statusCells = (overrides: Overrides) =>
   [
     ...html(overrides).matchAll(
-      /<div><b>(?<title>[^<]*)<\/b> <span>(?<line>.*?)<\/span><\/div>/gu
+      /<div(?: class="ask")?><b>(?<title>.*?)<\/b> <span>(?<line>.*?)<\/span><\/div>/gu
     ),
-  ].map(({ groups }) => [groups?.["title"], groups?.["line"]]);
+  ].map(({ groups }) => [
+    groups?.["title"]?.replaceAll(/<[^>]*>/gu, ""),
+    groups?.["line"],
+  ]);
 
 const reviewFinding = (ruling: Finding["ruling"]): Overrides => ({
   findings: [
@@ -1466,6 +1470,88 @@ test("each screenshot stands once in a closed popover that named buttons open an
   );
 });
 
+test("a screenshot is previewed whole when shrinking keeps it readable, and cut when it would not or its size is unknown", () => {
+  // In the 736 px column, 560 px is 60% of 933 px.
+  const cases: [string, Uint8Array, boolean][] = [
+    ["png-fits", pngBytes(736, 933), true],
+    ["png-tall", pngBytes(736, 934), false],
+    ["png-wide", pngBytes(1472, 1866), true],
+    ["png-wide-tall", pngBytes(1472, 1868), false],
+    ["png-narrow-tall", pngBytes(390, 934), false],
+    ["jpeg-fits", jpegBytes(736, 933), true],
+    ["jpeg-tall", jpegBytes(736, 934), false],
+    ["cut-short", pngBytes(100, 100).subarray(0, 20), false],
+    ["other", new Uint8Array([1, 2, 3]), false],
+  ];
+
+  const rows = cases.map(([name]) =>
+    claim(name, "observed", { evidence: [`shots/${name}.png`] })
+  );
+
+  const screenshots = new Map(
+    cases.map(([name, bytes]) => [`shots/${name}.png`, bytes])
+  );
+
+  const page = html({ proof: proof({ rows }), screenshots });
+
+  const marked = [
+    ...page.matchAll(
+      /<div class="shot(?<whole> whole)?">.*?<img alt="claim (?<name>[^"]+)"/gu
+    ),
+  ].map(({ groups }) => [groups?.["name"], groups?.["whole"] !== undefined]);
+
+  assert.deepEqual(
+    marked,
+    cases.map(([name, , expected]) => [name, expected])
+  );
+});
+
+test("a file row splits its folder from its name and keeps its text, a folder named like an ID included", () => {
+  const rows = elementsOf(
+    walkthroughPage(
+      view({
+        story: null,
+        ids: ["T1"],
+        files: [textFile("docs/T1/guide.md"), textFile("top.ts")],
+      })
+    )
+  )
+    .filter((node) => node.attributes["class"] === "name")
+    .map((node) => renderHtml(node));
+
+  assert.deepEqual(
+    new Set(rows),
+    new Set([
+      '<span class="name"><span class="dir">docs/T1/</span><b>guide.md</b></span>',
+      '<span class="name"><b>top.ts</b></span>',
+    ])
+  );
+});
+
+test("the top box links its counts to lists that the page holds, and the cold read links neither", () => {
+  const overrides = reviewFinding(null);
+  const page = html(overrides);
+
+  for (const anchor of ["all-claims", "all-findings"]) {
+    assert.ok(page.includes(`<a href="#${anchor}">`), anchor);
+    assert.ok(page.includes(`id="${anchor}"`), anchor);
+  }
+
+  const cold = renderHtml(coldReadPage(view(overrides)));
+
+  assert.doesNotMatch(cold, /href="#all-/u);
+  assert.ok(!html().includes('href="#all-findings"'));
+});
+
+test("only a needed decision carries the warning class", () => {
+  assert.ok(
+    html(reviewFinding(null)).includes(
+      '<div class="ask"><b>Needs your decision (1)</b>'
+    )
+  );
+  assert.ok(!html().includes('class="ask"'));
+});
+
 test("one checkbox switches the theme away from the system theme, with intact icons and a focus outline", () => {
   const page = html();
 
@@ -1572,6 +1658,8 @@ test("every palette colour has a light and a dark value, and other rules take th
     "in",
     "inherit",
     "inset",
+    "linear-gradient",
+    "transparent",
     "dashed",
     "none",
     "repeating-linear-gradient",
@@ -2313,29 +2401,16 @@ const luminance = (rgb: readonly number[]) => {
   return 0.2126 * r + 0.7152 * g + 0.0722 * b;
 };
 
-test("the text of each severity and ruling chip reaches 4.5 to 1 in both themes", () => {
+test("chip text reaches 4.5 to 1, and serious stands out more than moderate, in both themes", () => {
   for (const theme of [0, 1]) {
-    const ink = luminance(channels("ink", theme));
-    const card = channels("card", theme);
+    const of = (name: string) => luminance(channels(name, theme));
 
-    // The ruling chip.
-    assert.ok(contrast(ink, luminance(channels("code", theme))) >= 4.5);
-
-    for (const severity of ["must", "should", "consider"]) {
-      const share =
-        Number(
-          new RegExp(
-            `\\.chip\\.sev\\.${severity}\\{[^}]*var\\(--${severity}\\) (?<share>\\d+)%,var\\(--card\\)`,
-            "u"
-          ).exec(WALKTHROUGH_CSS)?.groups?.["share"]
-        ) / 100;
-
-      const mixed = channels(severity, theme).map(
-        (byte, at) => byte * share + (card[at] ?? 0) * (1 - share)
-      );
-
-      assert.ok(contrast(ink, luminance(mixed)) >= 4.5, `${severity} ${theme}`);
-    }
+    // Severity and ruling chips share the code background.
+    assert.ok(contrast(of("ink"), of("code")) >= 4.5);
+    assert.ok(
+      contrast(of("must"), of("card")) > contrast(of("should"), of("card")),
+      `${theme}`
+    );
   }
 });
 

@@ -21,7 +21,7 @@ Before any proof, write `{{cycleDir}}/proof-list.md`, or continue it if it exist
 1. From the spec<!-- scenarios --> and scenarios<!-- /scenarios -->, before you read the diff, which narrows a list to what the code does.
 2. From the diff and its tests, mark what credited checks prove and add what could still break for users.
 
-Screenshot each change people see into `evidence`; where no tool can, a limit says why.
+Screenshot each visible change, the whole page only if that is the change, into `evidence`; if no tool can, a limit says why.
 
 <!-- /lead -->
 <!-- rows -->
@@ -123,7 +123,7 @@ Lasting and external effects are the user's risk: no agent changes persistent or
 
 Write `{{cycleDir}}/{{reportFile}}` with method, issues `V<k>` (expected, observed, reproduction, evidence) and approval requests; omit the toolkit-derived outcome, claims, limits and concerns.<!-- continuation --> On a continuation, leave earlier files unchanged and write the next numbered pair with only changed rows and concerns that no earlier claims file raised, as the toolkit keeps earlier ones. Answer a batch of rejected issues once: withdraw each, or uphold it with evidence.<!-- /continuation --> If a write is refused, reply inline.
 
-Write claims to `{{cycleDir}}/{{claimsFile}}`: `{"rows":[{"id":"A{{cycle}}.{{idBase}}","req":"REQ-1","claim":"...","grade":"observed","action":"...","observed":"...","evidence":["{{cycleRel}}/a.png"],"captions":{"{{cycleRel}}/a.png":"phone, dark"}},{"id":"A{{cycle}}.<k>","req":"REQ-2","claim":"...","grade":"tested","evidence":["{{cycleRel}}/a.log"]}],"limits":["..."],"concerns":[{"id":"C1","questions":"...","evidence":"...","alternative":"..."}]}`. Number rows `A{{cycle}}.<k>`, issues `{{cycle}}:V<k>` and concerns `C<k>`, `<k>` from {{idBase}}<!-- continuation -->; a re-graded claim keeps its ID, `req` and `claim`<!-- /continuation -->. `evidence`: session-relative files or HTTPS links; `source`: a checkout-relative `<path>:<n>-<m>` list.<!-- continuation --> `limits` replaces the earlier list, this pass's earlier files included, so state all that still hold.<!-- /continuation --> Several screenshots on one claim need `captions` by `evidence` path, telling them apart.
+Write claims to `{{cycleDir}}/{{claimsFile}}`: `{"rows":[{"id":"A{{cycle}}.{{idBase}}","req":"REQ-1","claim":"...","grade":"observed","action":"...","observed":"...","evidence":["{{cycleRel}}/a.png"],"captions":{"{{cycleRel}}/a.png":"phone, dark"}},{"id":"A{{cycle}}.<k>","req":"REQ-2","claim":"...","grade":"tested","evidence":["{{cycleRel}}/a.log"]}],"limits":["..."],"concerns":[{"id":"C1","questions":"...","evidence":"...","alternative":"..."}]}`. Number rows `A{{cycle}}.<k>`, issues `{{cycle}}:V<k>` and concerns `C<k>`, `<k>` from {{idBase}}<!-- continuation -->; a re-graded claim keeps its ID, `req` and `claim`<!-- /continuation -->. `evidence`: session-relative files or HTTPS links; `source`: a checkout-relative `<path>:<n>-<m>` list.<!-- continuation --> `limits` replaces the earlier list, this pass's earlier files included, so state all that still hold.<!-- /continuation --> Screenshots on one claim need distinct `captions`.
 
 The walkthrough copies claims, actions, results, reasons, limits and captions to a reader who has only that page, so keep them short and plain, without IDs, hashes or words about this run (lead, brief, agents, checkouts).
 

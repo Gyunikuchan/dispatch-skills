@@ -22,6 +22,7 @@ import {
   reviewKindOf,
   TASK_ID_SOURCE,
 } from "./domain/ids.ts";
+import { imageSize } from "./domain/image-size.ts";
 import type { DeliveredFile } from "./domain/patch.ts";
 import { includeSpec } from "./domain/pathspec.ts";
 import { HTTPS_LINK, imageType, isScreenshot } from "./domain/relative-path.ts";
@@ -51,13 +52,20 @@ import type { LateFixScope } from "./late-fix-paths.ts";
 import type { ProofView } from "./proof-view.ts";
 import { VERIFICATION_DIR } from "./verification-layout.ts";
 import { collapsible, hidden } from "./walkthrough-parts.ts";
-import { WALKTHROUGH_CSS } from "./walkthrough-style.ts";
+import { PREVIEW_HEIGHT, WALKTHROUGH_CSS } from "./walkthrough-style.ts";
 
 export const FILE_DIFF_BYTES = 65_536;
 export const PAGE_DIFF_BYTES = 1024 * 1024;
 export const FINDINGS_ANCHOR = "all-findings";
+export const CLAIMS_ANCHOR = "all-claims";
 export const IMAGE_BYTES = 2 * 1024 * 1024;
 export const PAGE_IMAGE_BYTES = 8 * 1024 * 1024;
+
+/** The widest that the page's column shows an image. */
+export const PREVIEW_COLUMN = 736;
+
+/** Below this share of its column size, a shrunk image is no longer readable. */
+export const PREVIEW_SHRINK = 0.6;
 
 export interface WalkthroughView {
   /** The plan title, or the plan stem; the title of a page without a story. */
@@ -445,13 +453,15 @@ const recordCleaner = (view: WalkthroughView) => {
     );
 };
 
-/** Cleans the finished tree, so no part can forget it; diff text, the style and image data stay as they are, and a command keeps its hashes and IDs. */
+/** Cleans the finished tree, so no part can forget it; diff text, file names (cleaned before their split), the style and image data stay as they are, and a command keeps its hashes and IDs. */
 const cleanTree = (
   node: HtmlElement,
   clean: (text: string) => string,
   asCommand: (text: string) => string
 ): HtmlElement => {
-  if (node.raw === true || node.attributes["class"] === "diff") {
+  const kept = node.attributes["class"];
+
+  if (node.raw === true || kept === "diff" || kept === "name") {
     return node;
   }
 
@@ -585,13 +595,28 @@ const refProof = (view: WalkthroughView, ref: string): RefProof => {
 
 // SECTION: screenshots
 
+/** Whether the preview can show the image whole and still readable; else the style cuts it. */
+const fitsPreview = (bytes: Uint8Array) => {
+  const size = imageSize(bytes);
+
+  return (
+    size !== undefined &&
+    size.height * Math.min(1, PREVIEW_COLUMN / size.width) * PREVIEW_SHRINK <=
+      PREVIEW_HEIGHT
+  );
+};
+
 /** An image in a popover: the style keeps it in the page while closed and lays it over the window while open, so no script and no second copy. */
-const enlargeable = (image: HtmlElement, caption: string, number: number) => {
+const enlargeable = (
+  { image, whole }: { image: HtmlElement; whole: boolean },
+  caption: string,
+  number: number
+) => {
   const id = `shot-${number}`;
 
   return el(
     "div",
-    { class: "shot" },
+    { class: whole ? "shot whole" : "shot" },
     el(
       "div",
       { class: "viewer", id, popover: true },
@@ -629,17 +654,20 @@ const claimFigures = (view: WalkthroughView) => {
   let shots = 0;
 
   // Numbered as the figures are built, so that two images with one caption get different names.
-  const numbered = (image: HtmlElement, caption: string) => {
+  const numbered = (
+    shot: Parameters<typeof enlargeable>[0],
+    caption: string
+  ) => {
     shots += 1;
 
-    return enlargeable(image, caption, shots);
+    return enlargeable(shot, caption, shots);
   };
 
   for (const row of [
     ...cited.flatMap((ref) => rows.filter(({ id }) => id === ref)),
     ...rows,
   ]) {
-    const captioned = new Map<string, HtmlElement[]>();
+    const captioned = new Map<string, Parameters<typeof enlargeable>[0][]>();
     const leftOut: HtmlElement[] = [];
 
     for (const entry of row.evidence.filter(isScreenshot)) {
@@ -665,10 +693,13 @@ const claimFigures = (view: WalkthroughView) => {
 
         captioned.set(caption, [
           ...(captioned.get(caption) ?? []),
-          el("img", {
-            alt: caption,
-            src: `data:image/${imageType(entry)};base64,${Buffer.from(bytes).toString("base64")}`,
-          }),
+          {
+            image: el("img", {
+              alt: caption,
+              src: `data:image/${imageType(entry)};base64,${Buffer.from(bytes).toString("base64")}`,
+            }),
+            whole: fitsPreview(bytes),
+          },
         ]);
         continue;
       }
@@ -676,16 +707,18 @@ const claimFigures = (view: WalkthroughView) => {
       leftOut.push(p(`Screenshot left out: ${left}.`));
     }
 
+    const own = [...captioned].map(([caption, images]) =>
+      el(
+        "figure",
+        {},
+        ...images.map((shot) => numbered(shot, caption)),
+        el("figcaption", {}, caption)
+      )
+    );
+
     figures.set(row.id, [
       ...(figures.get(row.id) ?? []),
-      ...[...captioned].map(([caption, images]) =>
-        el(
-          "figure",
-          {},
-          ...images.map((image) => numbered(image, caption)),
-          el("figcaption", {}, caption)
-        )
-      ),
+      ...(own.length > 0 ? [el("div", { class: "shots" }, ...own)] : []),
       ...leftOut,
     ]);
   }
@@ -712,12 +745,14 @@ const proofLines = (
     return el(
       "li",
       {},
-      p(
+      el(
+        "p",
+        { class: "res" },
         chip(
           LABELS.find((label) => proofs.some((item) => item.label === label)) ??
             "Not proved"
         ),
-        ...(result === undefined ? [] : [" ", result])
+        ...(result === undefined ? [] : [" ", el("span", {}, result)])
       ),
       ...how,
       ...(reasons.length > 0
@@ -966,9 +1001,13 @@ const fileEntry = (
   file: DeliveredFile,
   anchor: string,
   spent: { bytes: number },
-  reasons: readonly string[]
+  reasons: readonly string[],
+  clean: (text: string) => string
 ) => {
   const action = file.action === "changed" ? "" : ` (${file.action})`;
+  // Cleaned whole and then split, because a folder alone does not read as a path and would lose words.
+  const path = clean(file.path);
+  const folder = path.slice(0, path.length - baseName(path).length);
 
   const head = [
     el(
@@ -977,7 +1016,13 @@ const fileEntry = (
       ...(reasons.length > 0
         ? [flag(), hidden("Worth special attention"), " "]
         : []),
-      `${file.path}${action}`
+      el(
+        "span",
+        { class: "name" },
+        ...(folder ? [el("span", { class: "dir" }, folder)] : []),
+        el("b", {}, baseName(path)),
+        action
+      )
     ),
     ...lineCounts(file),
   ];
@@ -1034,7 +1079,10 @@ const groupHeading = (title: string, files: readonly DeliveredFile[]) => [
   el("small", {}, plural(files.length, "file")),
 ];
 
-const changedFiles = (view: WalkthroughView) => {
+const changedFiles = (
+  view: WalkthroughView,
+  clean: (text: string) => string
+) => {
   const cited =
     view.story?.ideas.flatMap((idea) => idea.code.map((item) => item.path)) ??
     [];
@@ -1047,7 +1095,9 @@ const changedFiles = (view: WalkthroughView) => {
     const anchor = `f-${anchors.size}`;
     anchors.set(file.path, anchor);
 
-    return fileEntry(view, file, anchor, spent, flagged.get(file.path) ?? []);
+    const reasons = flagged.get(file.path) ?? [];
+
+    return fileEntry(view, file, anchor, spent, reasons, clean);
   };
 
   const taskGroup = ({
@@ -1357,10 +1407,14 @@ const UNCHECKED: ReadonlySet<Label> = new Set([
 ]);
 
 /** The space keeps the two apart in the plain text of the cold read. */
-const cell = (title: string, ...line: HtmlNode[]) =>
+const cell = (title: HtmlNode, ...line: HtmlNode[]) =>
   el("div", {}, el("b", {}, title), " ", el("span", {}, ...line));
 
-const checkedCell = (view: WalkthroughView) => {
+/** The title as a link to its evidence, on a page that holds it. */
+const toEvidence = (title: string, anchor: string, detailed: boolean) =>
+  detailed ? el("a", { href: `#${anchor}` }, title) : title;
+
+const checkedCell = (view: WalkthroughView, detailed: boolean) => {
   const claims = view.proof?.rows ?? [];
 
   const labels =
@@ -1386,14 +1440,18 @@ const checkedCell = (view: WalkthroughView) => {
   const live = claims.some((row) => row.grade === "observed");
 
   return cell(
-    checked === labels.length
-      ? `${all} ${done}`
-      : `${checked} of ${all} ${done}`,
+    toEvidence(
+      checked === labels.length
+        ? `${all} ${done}`
+        : `${checked} of ${all} ${done}`,
+      CLAIMS_ANCHOR,
+      detailed
+    ),
     `${labelCounts(labels).join(", ")}.${live ? "" : " Nothing was tried live."}`
   );
 };
 
-const reviewCell = (view: WalkthroughView) => {
+const reviewCell = (view: WalkthroughView, detailed: boolean) => {
   if (reviewsUnreadable(view)) {
     return cell("Code review unknown", "The review records cannot be read.");
   }
@@ -1407,29 +1465,36 @@ const reviewCell = (view: WalkthroughView) => {
 
   return cell(
     findings.length > 0
-      ? `${plural(findings.length, "finding")}, ${open > 0 ? `${open} open` : "none open"}`
+      ? toEvidence(
+          `${plural(findings.length, "finding")}, ${open > 0 ? `${open} open` : "none open"}`,
+          FINDINGS_ANCHOR,
+          detailed
+        )
       : "No findings",
     `${plural(view.reviewRounds, "round")} of code review by AI agents.`
   );
 };
 
-const status = (view: WalkthroughView, count: number) => {
+const status = (view: WalkthroughView, count: number, detailed: boolean) => {
   const open = blockers(view).length;
 
   return el(
     "div",
     { class: "status" },
     open > 0
-      ? cell(
-          `Needs your decision (${open})`,
-          "Each item is listed under the risks."
-        )
+      ? {
+          ...cell(
+            `Needs your decision (${open})`,
+            "Each item is listed under the risks."
+          ),
+          attributes: { class: "ask" },
+        }
       : cell(
           "No open blockers",
           "No open decision, open finding, failed claim or check without a result."
         ),
-    checkedCell(view),
-    reviewCell(view),
+    checkedCell(view, detailed),
+    reviewCell(view, detailed),
     cell(
       TIERS[view.risk.tier],
       el(
@@ -2037,7 +2102,7 @@ const fullDetail = (
     files,
     fold(
       `All ${plural(claims.length, "claim")} and ${plural(view.criteria.length, "check")}${counts.length > 0 ? `: ${counts.join(", ")}` : ""}`,
-      el("h3", {}, "Claims"),
+      el("h3", { id: CLAIMS_ANCHOR }, "Claims"),
       ...(claims.length > 0
         ? claims.map((row) => claimEntry(row, figuresOf(row.id)))
         : [p("None recorded.")]),
@@ -2177,7 +2242,8 @@ const page = (
   measured: readonly HtmlNode[],
   detailed: boolean
 ): HtmlElement => {
-  const files = changedFiles(view);
+  const clean = recordCleaner(view);
+  const files = changedFiles(view, clean);
   const figuresOf = claimFigures(view);
   const open = unsettled(view);
 
@@ -2194,7 +2260,7 @@ const page = (
           {},
           themeSwitch(),
           ...header(view),
-          status(view, open.count),
+          status(view, open.count, detailed),
           ...why(view),
           ...whatChanged(view, files.anchors, figuresOf),
           ...couldGoWrong(view, open.nodes),
@@ -2204,7 +2270,7 @@ const page = (
         )
       )
     ),
-    recordCleaner(view),
+    clean,
     textCleaner(view)
   );
 };

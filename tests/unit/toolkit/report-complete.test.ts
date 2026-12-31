@@ -969,14 +969,14 @@ test("report complete lists the integration changes against the current base aft
   );
 
   assert.match(page, /3 files changed/u);
-  assert.ok(page.includes("src/task-1.ts"));
+  assert.ok(page.includes("<b>task-1.ts</b>"));
   assert.ok(page.includes("<li>src/unplanned.ts</li>"));
   assert.ok(!page.includes("<li>checks/undeclared.check.ts</li>"));
 
   const [, others] = page.split("Other changes");
 
   assert.ok(defined(others).includes("src/unplanned.ts"));
-  assert.ok(defined(others).includes("checks/undeclared.check.ts"));
+  assert.ok(defined(others).includes("<b>undeclared.check.ts</b>"));
 });
 
 /** Completes a session with three commits of the work; returns how many of them the report offers to squash. */

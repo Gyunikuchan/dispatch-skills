@@ -704,7 +704,7 @@ test("report render counts a fix that got a light review as reviewed, and a late
   assert.doesNotMatch(after, /put off|unreviewed fix/u);
   assert.match(
     after,
-    /<b>1 finding, none open<\/b> <span>1 round of code review by AI agents\.<\/span>/u
+    /<b><a href="#all-findings">1 finding, none open<\/a><\/b> <span>1 round of code review by AI agents\.<\/span>/u
   );
 });
 
@@ -1011,9 +1011,11 @@ test("report render names each integration change as a new, edited or deleted fi
 
   assert.deepEqual(
     new Set(
-      [...pageOf(f).matchAll(/<span class="path">(?<entry>[^<]+)</gu)].map(
-        ({ groups }) => groups?.["entry"]
-      )
+      [
+        ...pageOf(f).matchAll(
+          /<span class="path"><span class="name">(?<entry>.*?)<\/span><\/span>/gu
+        ),
+      ].map(({ groups }) => groups?.["entry"]?.replaceAll(/<[^>]*>/gu, ""))
     ),
     new Set(["edited.txt", "removed.txt (deleted)", "src/task-1.ts (added)"])
   );
@@ -1832,7 +1834,7 @@ test("report render shows a claim's recorded image beside the claim in the idea 
 
     assert.match(
       defined(page),
-      /it worked<\/p><p class="how"><b>How:<\/b> ran the flow<\/p><figure><div class="shot"><div class="viewer" id="shot-1" popover><img alt="claim an internal reference" src="data:image\/png;base64,cG5n">/u
+      /<span>it worked<\/span><\/p><p class="how"><b>How:<\/b> ran the flow<\/p><div class="shots"><figure><div class="shot"><div class="viewer" id="shot-1" popover><img alt="claim an internal reference" src="data:image\/png;base64,cG5n">/u
     );
   });
 });
