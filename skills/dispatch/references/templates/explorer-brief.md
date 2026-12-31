@@ -8,55 +8,40 @@ You are the explorer lead, unless an explorer lead launched you.
 
 {{objective}}
 
-<!-- kind: map -->
-Map what surrounds the request (constraints, consumers, reuse candidates, conventions and precedent) so that no load-bearing detail is missed.
-
-<!-- /kind: map -->
 ## Questions
 
 {{questions}}
 
 <!-- kind: map -->
-Answer them in the map. They set the scope, and the Coverage section adds the surfaces that the request can reach.
+They set the scope: answer them in the map, and map what surrounds the request (constraints, consumers, reuse candidates, conventions and precedent), so that no load-bearing detail is missed.
 <!-- /kind: map -->
 <!-- kind: research -->
 Answer the questions, not a general survey.
 <!-- /kind: research -->
 
-<!-- nesting -->
-## Limit and nesting rules
-<!-- /nesting -->
-<!-- solo -->
-## Limit
-<!-- /solo -->
+## Finish whole
+
+However much you read, close each gap that could change an answer and that more reading in scope would settle, because closing it later costs the caller more. Leave open, with the reason, only what is out of scope or reading cannot settle.
 
 <!-- solo -->
-Finish the topic whole in this explorer, however much you read, and launch no subagent.
+Work alone: launch no subagent.
+
 <!-- /solo -->
-
 <!-- nesting -->
-Split threshold for this host: {{budget}}. It is no reading limit: finish the topic whole, even past it.
+## Nesting
 
-Work solo by default. Add up the file and command output you expect to read; look for a split only above the threshold.
+Split threshold for this host: {{budget}}. It is no reading limit.
+
+Work solo by default. Add up the file and command output you expect to read, and look for a split only above the threshold.
 
 After recon, hand off only an independent sub-topic (no other shard reads its files) that saves more reading than an explorer's startup cost (brief, rules, recon). Use the fewest explorers that bring the remaining reading below the threshold, at most four, as each adds claims to verify.
-
-If none qualifies, stay solo.
 
 {{dispatchRules}}
 
 <!-- /nesting -->
-## Host rules and tools
+## Tools
 
-Use repository read tools and skills named by applicable host rules (for example, a wiki reader) before the tool order below.
-
-## Tool order
-
-For callers and references, use the first available tool in this order, moving on when it cannot answer the question:
-
-1. Code index
-2. Language-server references
-3. Text search
+First use read tools and skills that host rules name (e.g. a wiki reader). For callers and references, use the first of these that answers: code index, language-server references, text search.
 
 <!-- kind: research -->
 Mark text-search-only consumers `(text-only)`.
@@ -85,7 +70,7 @@ Use the embedded context map template below, including its source commit and too
 Size this map to the request: {{mapBudget}} UTF-8 bytes is a budget, not a target (`lint run` warns above it). Compress wording, never entries or `Not covered` items.
 
 <!-- phase: scope -->
-For a scope round, use the REQs and DECs of the spec sent for confirmation as the baseline, then answer any related or unrelated planning questions the caller adds. The caller provides that spec path and the spec-phase map path when it exists. Read the spec and map; if the map is absent, use the spec alone. The caller also provides the findings of a fresh `lint run` on the spec-phase map; carry forward an entry only when no finding names it and it has no `(uncommitted)` marker, otherwise re-read the file. Dedicate the search budget to thorough discovery of refined `REQ`s, `DEC`s, local seams, callers, invariants and `Not covered` items. Write the full scope map to your assigned path. When the caller later sends changed spec items, correct the map for them and lint it again.
+For a scope round, map against the REQs and DECs of the spec that the caller names, then answer any other planning questions. When the caller also names a spec-phase map, read it and carry forward an entry only when no supplied lint finding names it and it has no `(uncommitted)` marker; otherwise re-read the file. Search mainly for refined `REQ`s, `DEC`s, local seams, callers, invariants and earlier `Not covered` items. Write the full map, not a delta. When the caller later sends changed spec items, correct the map for them and lint it again.
 
 <!-- /phase: scope -->
 <!-- nesting -->
@@ -121,9 +106,8 @@ Each explorer you launch replies with its partial-map path and the same counts, 
 
 Write no files. Reply inline within {{replyLimit}} UTF-8 bytes, because the caller reads nothing else. Include:
 
-- the distilled answer
-- the cited sources
-- open items: what you did not read or settle, and why; for each item reported not found, where you searched; unresolved dynamic dispatch{{friction}}
+- the distilled answer, with cited sources
+- open items; where you searched for anything not found; unresolved dynamic dispatch{{friction}}
 <!-- nesting -->
 - the model and tokens of each explorer you launched, or `unavailable`
 

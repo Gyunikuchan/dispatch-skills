@@ -13,16 +13,17 @@ Who consumes it?
 
 Answer the questions, not a general survey.
 
-## Limit and nesting rules
+## Finish whole
 
+However much you read, close each gap that could change an answer and that more reading in scope would settle, because closing it later costs the caller more. Leave open, with the reason, only what is out of scope or reading cannot settle.
 
-Split threshold for this host: 150 KB of file and command output. It is no reading limit: finish the topic whole, even past it.
+## Nesting
 
-Work solo by default. Add up the file and command output you expect to read; look for a split only above the threshold.
+Split threshold for this host: 150 KB of file and command output. It is no reading limit.
+
+Work solo by default. Add up the file and command output you expect to read, and look for a split only above the threshold.
 
 After recon, hand off only an independent sub-topic (no other shard reads its files) that saves more reading than an explorer's startup cost (brief, rules, recon). Use the fewest explorers that bring the remaining reading below the threshold, at most four, as each adds claims to verify.
-
-If none qualifies, stay solo.
 
 ## Launch
 
@@ -48,17 +49,9 @@ When no subagent tool exists at all, do the work yourself, one part at a time, a
 
 An explorer lead, which the orchestrator or a child orchestrator launches, may launch explorers; an explorer launches nothing.
 
-## Host rules and tools
+## Tools
 
-Use repository read tools and skills named by applicable host rules (for example, a wiki reader) before the tool order below.
-
-## Tool order
-
-For callers and references, use the first available tool in this order, moving on when it cannot answer the question:
-
-1. Code index
-2. Language-server references
-3. Text search
+First use read tools and skills that host rules name (e.g. a wiki reader). For callers and references, use the first of these that answers: code index, language-server references, text search.
 
 Mark text-search-only consumers `(text-only)`.
 
@@ -66,9 +59,8 @@ Mark text-search-only consumers `(text-only)`.
 
 Write no files. Reply inline within 8,192 UTF-8 bytes, because the caller reads nothing else. Include:
 
-- the distilled answer
-- the cited sources
-- open items: what you did not read or settle, and why; for each item reported not found, where you searched; unresolved dynamic dispatch
+- the distilled answer, with cited sources
+- open items; where you searched for anything not found; unresolved dynamic dispatch
 - only when a Dispatch instruction conflicted, forced a guess or wasted work, at most two lines `Dispatch friction: <rule>; <what happened>; <cost>`, with no user source or absolute path
 - the model and tokens of each explorer you launched, or `unavailable`
 

@@ -6,25 +6,24 @@ You are the explorer lead, unless an explorer lead launched you.
 
 Map the fixture area before planning.
 
-Map what surrounds the request (constraints, consumers, reuse candidates, conventions and precedent) so that no load-bearing detail is missed.
-
 ## Questions
 
 Which module owns the fixture state?
 Who consumes it?
 
-Answer them in the map. They set the scope, and the Coverage section adds the surfaces that the request can reach.
+They set the scope: answer them in the map, and map what surrounds the request (constraints, consumers, reuse candidates, conventions and precedent), so that no load-bearing detail is missed.
 
-## Limit and nesting rules
+## Finish whole
 
+However much you read, close each gap that could change an answer and that more reading in scope would settle, because closing it later costs the caller more. Leave open, with the reason, only what is out of scope or reading cannot settle.
 
-Split threshold for this host: 150 KB of file and command output. It is no reading limit: finish the topic whole, even past it.
+## Nesting
 
-Work solo by default. Add up the file and command output you expect to read; look for a split only above the threshold.
+Split threshold for this host: 150 KB of file and command output. It is no reading limit.
+
+Work solo by default. Add up the file and command output you expect to read, and look for a split only above the threshold.
 
 After recon, hand off only an independent sub-topic (no other shard reads its files) that saves more reading than an explorer's startup cost (brief, rules, recon). Use the fewest explorers that bring the remaining reading below the threshold, at most four, as each adds claims to verify.
-
-If none qualifies, stay solo.
 
 ## Launch
 
@@ -50,17 +49,9 @@ When no subagent tool exists at all, do the work yourself, one part at a time, a
 
 An explorer lead, which the orchestrator or a child orchestrator launches, may launch explorers; an explorer launches nothing.
 
-## Host rules and tools
+## Tools
 
-Use repository read tools and skills named by applicable host rules (for example, a wiki reader) before the tool order below.
-
-## Tool order
-
-For callers and references, use the first available tool in this order, moving on when it cannot answer the question:
-
-1. Code index
-2. Language-server references
-3. Text search
+First use read tools and skills that host rules name (e.g. a wiki reader). For callers and references, use the first of these that answers: code index, language-server references, text search.
 
 List unresolved dynamic dispatch under `Not covered`.
 
@@ -82,7 +73,7 @@ For reuse candidates (helpers, utilities and types) and host conventions the cha
 Use the embedded context map template below, including its source commit and tool fields. Write only your assigned map (`<repo>/fixture.context.md`), host tool caches or indexes, and tool output that you direct by absolute path to `<session>/.state/scratch/`; edit no other file. An explorer you launch writes its assigned partial map in `<session>`.
 Size this map to the request: 16,384 UTF-8 bytes is a budget, not a target (`lint run` warns above it). Compress wording, never entries or `Not covered` items.
 
-For a scope round, use the REQs and DECs of the spec sent for confirmation as the baseline, then answer any related or unrelated planning questions the caller adds. The caller provides that spec path and the spec-phase map path when it exists. Read the spec and map; if the map is absent, use the spec alone. The caller also provides the findings of a fresh `lint run` on the spec-phase map; carry forward an entry only when no finding names it and it has no `(uncommitted)` marker, otherwise re-read the file. Dedicate the search budget to thorough discovery of refined `REQ`s, `DEC`s, local seams, callers, invariants and `Not covered` items. Write the full scope map to your assigned path. When the caller later sends changed spec items, correct the map for them and lint it again.
+For a scope round, map against the REQs and DECs of the spec that the caller names, then answer any other planning questions. When the caller also names a spec-phase map, read it and carry forward an entry only when no supplied lint finding names it and it has no `(uncommitted)` marker; otherwise re-read the file. Search mainly for refined `REQ`s, `DEC`s, local seams, callers, invariants and earlier `Not covered` items. Write the full map, not a delta. When the caller later sends changed spec items, correct the map for them and lint it again.
 
 When you nest and the change touches a shared contract, schema or predicate with consumers in several areas, assign one explorer the objective and the covered paths, not the findings, to report surfaces absent from them.
 
