@@ -365,6 +365,11 @@ const materialize = (
     review = { rows: [], rounds: [] };
   }
 
+  // The page shows a rejected finding in place of its escalation.
+  const rejections = new Set(
+    review.rows.map((row) => rejectionId(row.review, row.id))
+  );
+
   const proof = story.proofs.integration;
   const commit = landed?.commit ?? null;
 
@@ -402,7 +407,7 @@ const materialize = (
         )
       : [],
     screenshots: screenshotsOf(ctx.session, proof),
-    openEscalations,
+    openEscalations: openEscalations.filter(({ id }) => !rejections.has(id)),
     ids: story.ids,
     taskGroups,
     reviewRounds: snapshot.reviewRounds,
@@ -417,7 +422,6 @@ const materialize = (
       ...(row.category !== undefined && { category: row.category }),
       ...(row.locus !== undefined && { locus: row.locus }),
       integration: row.review === INTEGRATION_REVIEW,
-      // The open escalation of a disputed rejection already names this finding.
       escalated: openEscalations.some(
         ({ id }) => id === rejectionId(row.review, row.id)
       ),

@@ -39,6 +39,9 @@ type Identity = ReturnType<typeof yieldIdentityOf>;
 
 const KINDS_LISTED = 5;
 
+// The least length of a full bar, so that a single issue does not look like a large count.
+const SCALE_FLOOR = 5;
+
 const severityParts = (issues: readonly Issue[]) =>
   SEVERITIES.map((severity) => ({
     css: severity.toLowerCase(),
@@ -50,7 +53,7 @@ type Part = ReturnType<typeof severityParts>[number];
 
 // SECTION: rows
 
-/** One bar per row, each as wide as its share of the longest one. */
+/** One bar per row, each as wide as its share of the longest one or of the scale floor. */
 const chart = (
   title: string,
   rows: readonly {
@@ -62,7 +65,7 @@ const chart = (
   list: Readonly<Record<string, string>> = {}
 ) => {
   const max = Math.max(
-    0,
+    SCALE_FLOOR,
     ...rows.map(({ parts }) => parts.reduce((n, { count }) => n + count, 0))
   );
 
@@ -291,14 +294,19 @@ const countsLine = (issues: readonly Issue[], rejected: number) =>
           ]
         : []
     ),
-    el(
-      "span",
-      { class: rejected > 0 ? "rej" : "rej none" },
-      el("b", {}, String(rejected)),
-      " rejected"
-    )
+    ...(rejected > 0
+      ? [
+          el(
+            "span",
+            { class: "rej" },
+            el("b", {}, String(rejected)),
+            " rejected"
+          ),
+        ]
+      : [])
   );
 
+/** The reviewers that raised something as a chart, then those that found nothing in one sentence. */
 const reviewerSection = (
   reviewers: readonly Reviewer[],
   issues: readonly Issue[]
@@ -306,43 +314,83 @@ const reviewerSection = (
   const alone = reviewers.length === 1;
   const differ = new Set(reviewers.map(roundsOf)).size > 1;
 
-  return chart(
-    "Who found it",
-    reviewers.map((reviewer) => {
-      const { name, only, value } = reviewer;
-      const { accepted, rejected, unique } = value;
-      const key = yieldRowKey(reviewer.row);
-      const own = issues.filter((issue) => issue.reviewers.includes(key));
+  // The platform tells apart only the reviewers whose model and effort are the same.
+  const detailsOf = (reviewer: Reviewer) => {
+    const { effort } = reviewer.row;
+    const model = modelOf(reviewer.row);
 
-      return {
-        label: [
-          name,
-          ...(differ
-            ? [el("small", {}, plural(roundsOf(reviewer), "round"))]
-            : []),
-        ],
-        parts: [
-          {
-            css: "so",
-            label: alone ? "Accepted" : "Only this reviewer",
-            count: alone ? accepted : only,
-          },
-          {
-            css: "sh",
-            label: "Others found it too",
-            count: alone ? 0 : accepted - only,
-          },
-          { css: "nw", label: "Not accepted", count: unique - accepted },
-        ],
-        cells: [
-          el("em", {}, String(unique), hidden(" found")),
-          el("em", {}, ...costCell(reviewer)),
-        ],
-        ...(own.length > 0 && { counts: countsLine(own, rejected) }),
-      };
-    }),
-    { class: "who" }
-  );
+    const tied =
+      reviewers.filter(
+        ({ row }) => modelOf(row) === model && row.effort === effort
+      ).length > 1;
+
+    return [
+      ...(effort === null ? [] : [`${effort} effort`]),
+      ...(differ ? [plural(roundsOf(reviewer), "round")] : []),
+      ...(tied ? [platformOf(reviewer.row)] : []),
+    ];
+  };
+
+  const found = reviewers.filter(({ value }) => value.unique > 0);
+
+  const rows = found.map((reviewer) => {
+    const { only, value } = reviewer;
+    const { accepted, rejected, unique } = value;
+    const key = yieldRowKey(reviewer.row);
+    const details = detailsOf(reviewer);
+
+    return {
+      label: [
+        modelOf(reviewer.row),
+        ...(details.length > 0 ? [el("small", {}, details.join(" · "))] : []),
+      ],
+      parts: [
+        {
+          css: "so",
+          label: alone ? "Accepted" : "Only this reviewer",
+          count: alone ? accepted : only,
+        },
+        {
+          css: "sh",
+          label: "Others found it too",
+          count: alone ? 0 : accepted - only,
+        },
+        { css: "nw", label: "Not accepted", count: unique - accepted },
+      ],
+      cells: [
+        el("em", {}, String(unique), hidden(" found")),
+        el("em", {}, ...costCell(reviewer)),
+      ],
+      counts: countsLine(
+        issues.filter((issue) => issue.reviewers.includes(key)),
+        rejected
+      ),
+    };
+  });
+
+  const nothing = reviewers
+    .filter(({ value }) => value.unique === 0)
+    .flatMap((reviewer, index) => {
+      const { cost, costPartial } = reviewer.value;
+
+      const facts = [
+        ...detailsOf(reviewer),
+        "low" in cost ? costValueText(cost) : UNMEASURED,
+      ];
+
+      return [
+        `${index > 0 ? ", " : ""}${modelOf(reviewer.row)} (${facts.join(", ")}`,
+        ...gapMark(costPartial),
+        ")",
+      ];
+    });
+
+  return [
+    ...(rows.length > 0 ? chart("Who found it", rows, { class: "who" }) : []),
+    ...(nothing.length > 0
+      ? [el("p", { class: "meta" }, "Found nothing: ", ...nothing, ".")]
+      : []),
+  ];
 };
 
 // SECTION: section
@@ -505,7 +553,9 @@ export const reviewsSection = ({ sections, runs }: ReportData) => {
         "p",
         { class: "meta" },
         [
-          "An issue that several reviewers reported counts once. A duplicate finding counts with its original here, and the list of all findings shows each one.",
+          distinctIssues.some((issue) => issue.reviewers.length > 1)
+            ? "An issue that several reviewers reported counts once."
+            : "",
           reviewerCostBasis(yieldEntries),
           faults
             ? "Some review records could not be read, so the figures may be incomplete."

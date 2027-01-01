@@ -201,10 +201,7 @@ export const reviewRows = (
           .filter((id): id is string => typeof id === "string")
           .map((id) => slotLabel(round, id)),
         ruling: isRuling(rulingValue) ? rulingValue : null,
-        rationale:
-          (confirmation && confirmation.state !== "confirmed"
-            ? `[${confirmation.state} reviewer confirmation] `
-            : "") + (ruling?.data.rationale ?? ""),
+        rationale: ruling?.data.rationale ?? "",
         ...(confirmation && { confirmation: confirmation.state }),
         summary: finding.defect ?? "",
         ...(fix && { fix }),
@@ -254,7 +251,12 @@ const findingRow = (row: ReviewRow) => {
     ...markers,
   ].join(" ");
 
-  return `| ${cell(row.id)} | ${cell(row.severity)} | ${cell(row.sources.join(", ") || "—")} | ${cell(status)} | ${cell(clip(row.rationale, 80))} |`;
+  const rationale =
+    (row.confirmation !== undefined && row.confirmation !== "confirmed"
+      ? `[${row.confirmation} reviewer confirmation] `
+      : "") + row.rationale;
+
+  return `| ${cell(row.id)} | ${cell(row.severity)} | ${cell(row.sources.join(", ") || "—")} | ${cell(status)} | ${cell(clip(rationale, 80))} |`;
 };
 
 const tally = (values: readonly string[], order: readonly string[]) => {

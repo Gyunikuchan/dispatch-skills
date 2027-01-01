@@ -12,6 +12,11 @@ import { isRecord } from "../skills/dispatch/scripts/lib/json.ts";
 import { isEntry } from "../skills/dispatch/scripts/lib/node-fs-ext.ts";
 import { SESSION_ROOT } from "../skills/dispatch/scripts/lib/session-paths.ts";
 import { canonicalRepositoryRoot } from "../skills/dispatch/scripts/lib/session.ts";
+import { diagnosticSubject } from "../skills/dispatch/scripts/toolkit/domain/diagnostic-events.ts";
+import {
+  reviewGenerationDirectory,
+  scanReviews,
+} from "../skills/dispatch/scripts/toolkit/review-state.ts";
 
 interface Run {
   status: number | null;
@@ -133,7 +138,26 @@ const cloneAt = async (ports: Ports, commit: string, clone: string) => {
   }
 };
 
-const copySession = (session: string, clone: string) => {
+/** Maps the subject of each live review folder, under each spelling of the session path, to its subject in the copy. */
+const copiedSubjects = (session: string, typed: string, copy: string) => {
+  const folders = scanReviews(session).rounds.flatMap(({ dir, generations }) =>
+    generations.map((generation) =>
+      path.relative(session, reviewGenerationDirectory(dir, generation))
+    )
+  );
+
+  return [session, typed].flatMap((spelling) =>
+    folders.map(
+      (folder) =>
+        [
+          diagnosticSubject(path.join(spelling, folder)),
+          diagnosticSubject(path.join(copy, folder)),
+        ] as const
+    )
+  );
+};
+
+const copySession = (session: string, typed: string, clone: string) => {
   const copy = path.join(clone, SESSION_ROOT, path.basename(session));
   const skipped = new Set(["controller", path.join(".state", "worktrees")]);
 
@@ -161,6 +185,13 @@ const copySession = (session: string, clone: string) => {
         repositoryRoot: canonicalRepositoryRoot(clone),
       })
     );
+
+    // Launch records name their review round by a hash of its folder path.
+    for (const [from, to] of copiedSubjects(session, typed, copy)) {
+      db.prepare(
+        "UPDATE docs SET body = replace(body, ?, ?) WHERE store = 'diagnostics'"
+      ).run(`"subject":"${from}"`, `"subject":"${to}"`);
+    }
   } finally {
     db.close();
   }
@@ -584,13 +615,14 @@ const check = async (
   ports: Ports,
   commit: string,
   session: string,
+  typed: string,
   output: string,
   temporary: string
 ) => {
   const clone = path.join(temporary, "clone");
 
   await cloneAt(ports, commit, clone);
-  const copy = copySession(session, clone);
+  const copy = copySession(session, typed, clone);
   const { page, state, notice } = await renderPage(ports, clone, copy);
   const html = fs.readFileSync(page, "utf-8");
   const written = path.join(output, path.basename(page));
@@ -645,7 +677,7 @@ export const main = async (argv: string[], ports: Ports) => {
   );
 
   try {
-    await check(ports, commit, live, target, temporary);
+    await check(ports, commit, live, path.resolve(session), target, temporary);
 
     return 0;
   } catch (error) {

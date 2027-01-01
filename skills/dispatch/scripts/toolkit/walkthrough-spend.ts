@@ -163,9 +163,7 @@ const gapNotes = (
     notes.push(`Agents started were not measured: ${hostReasonOf(runs)}.`);
   }
 
-  return notes.length > 0
-    ? notes.join(" ")
-    : "Nothing was left unmeasured in this run.";
+  return notes;
 };
 
 /** What the times leave out, or can hold, of the time while the work was delivered. */
@@ -374,21 +372,24 @@ const stageCost = (row: StageRow, max: number) => {
   );
 };
 
+/** The time cell, then the notes of the stage on a line of their own. */
 const stageTime = (row: StageValues, max: number, totalMeasured: boolean) => {
   const time = numberOf(row.timeMs);
 
   if (time === undefined) {
-    return el(
-      "span",
-      { class: "right" },
+    return [
       el(
-        "em",
-        {},
-        row.stage === "walkthrough" && totalMeasured
-          ? "inside the others"
-          : `time ${UNMEASURED}`
-      )
-    );
+        "span",
+        { class: "right" },
+        el(
+          "em",
+          {},
+          row.stage === "walkthrough" && totalMeasured
+            ? "inside the others"
+            : `time ${UNMEASURED}`
+        )
+      ),
+    ];
   }
 
   const wait = numberOf(row.userWaitMs);
@@ -411,22 +412,22 @@ const stageTime = (row: StageValues, max: number, totalMeasured: boolean) => {
     notes.push(`${countText(row.userWaitMs, formatDuration)} waiting`);
   }
 
-  return el(
-    "span",
-    { class: "right" },
-    bar("bar", [
-      ...(wait === undefined
-        ? segment("nw", time, max)
-        : [...segment("t", time - wait, max), ...segment("wait", wait, max)]),
-      ...segment("lap", (numberOf(row.elapsedMs) ?? time) - time, max),
-    ]),
+  return [
     el(
-      "em",
-      {},
-      countText(row.elapsedMs, formatDuration),
-      ...notes.map((note) => el("small", {}, note))
-    )
-  );
+      "span",
+      { class: "right" },
+      bar("bar", [
+        ...(wait === undefined
+          ? segment("nw", time, max)
+          : [...segment("t", time - wait, max), ...segment("wait", wait, max)]),
+        ...segment("lap", (numberOf(row.elapsedMs) ?? time) - time, max),
+      ]),
+      el("em", {}, countText(row.elapsedMs, formatDuration))
+    ),
+    ...(notes.length > 0
+      ? [el("small", { class: "note" }, notes.join(" · "))]
+      : []),
+  ];
 };
 
 /** The legend names only the bars that a row shows. */
@@ -481,7 +482,7 @@ const stageList = (stageRows: ReportData["stageRows"], summary: Summary) => {
           { class: "fly" },
           el("b", {}, stageName(row.value.stage)),
           stageCost(row, maxCost),
-          stageTime(row.value, maxTime, totalMeasured)
+          ...stageTime(row.value, maxTime, totalMeasured)
         )
       )
     ),
@@ -669,7 +670,10 @@ export const spendSection = (data: ReportData) => {
     el(
       "p",
       { class: "meta" },
-      `${data.provenance.rateBasis.originCounts.billing > 0 ? "Costs use Copilot billing telemetry ($0.01/AIU) or list-price estimates." : "Cost is an estimate at list price; a subscription may bill less."}${countedUpTo(runs, "low" in summary.cost)}${idleNote(runs)} ${gapNotes(runs, summary, agents)}`
+      [
+        `${data.provenance.rateBasis.originCounts.billing > 0 ? "Costs use Copilot billing telemetry ($0.01/AIU) or list-price estimates." : "Cost is an estimate at list price; a subscription may bill less."}${countedUpTo(runs, "low" in summary.cost)}${idleNote(runs)}`,
+        ...gapNotes(runs, summary, agents),
+      ].join(" ")
     ),
   ]);
 };

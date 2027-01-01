@@ -540,6 +540,48 @@ test("report edit scope: reports the bound plan and spec edits when plans share 
   assert.doesNotMatch(page, /updated the first plan/u);
 });
 
+test("report render shows a rejected finding with an open escalation once, in place of the escalation", async () => {
+  const f = await fixture();
+
+  saveRound(f.session, "review-alpha", 1, {
+    findings: [{ id: "R1-F001", severity: "MUST", defect: "Lost write" }],
+  });
+
+  await append(f, {
+    kind: "ruling",
+    by: "orchestrator",
+    data: {
+      subject: "review:review-alpha:R1-F001",
+      ruling: "rejected",
+      rationale: "Writes are atomic",
+    },
+  });
+
+  for (const id of ["rejection:review-alpha:R1-F001", "other:question"]) {
+    await appendRecords(
+      f.session,
+      {
+        kind: "escalation",
+        by: "orchestrator",
+        key: id,
+        data: { id, state: "open", summary: `Decide ${id}` },
+      },
+      f.deps
+    );
+  }
+
+  const result = await invoke(f, "report", "render");
+  assert.equal(result.exit, 0, result.output.summary);
+
+  const page = pageOf(f);
+
+  assert.doesNotMatch(page, /Decide rejection/u);
+  assert.match(page, /Lost write/u);
+  assert.match(page, /Decide other:question/u);
+  // The finding, the other escalation and five missing proofs of the fixture.
+  assert.match(page, /Needs your decision \(7\)/u);
+});
+
 test("report render lists the open findings of every completed review round", async () => {
   const f = await fixture();
 
@@ -649,7 +691,6 @@ test("report render groups the files by plan task, only when there are several",
       /<summary>Task 1 <small>1 file<\/small>/u.test(pageOf(f)),
       grouped
     );
-    assert.equal(/<h3>Read first /u.test(pageOf(f)), !grouped);
   }
 });
 
@@ -704,7 +745,7 @@ test("report render counts a fix that got a light review as reviewed, and a late
   assert.doesNotMatch(after, /put off|unreviewed fix/u);
   assert.match(
     after,
-    /<b><a href="#all-findings">1 finding, none open<\/a><\/b> <span>1 round of code review by AI agents\.<\/span>/u
+    /<b><a href="#all-findings">1 code finding, none open<\/a><\/b> <span>1 round by AI agents\.<\/span>/u
   );
 });
 
@@ -822,7 +863,7 @@ test("the delivered size is that of the walkthrough's files, and unmeasured with
   };
 
   assert.deepEqual(sizeOf(f), size);
-  assert.match(pageOf(f), /2 files changed, 1 line added, 0 removed/u);
+  assert.match(pageOf(f), /2 files changed<\/a>, 1 line added, 0 removed/u);
 
   fs.rmSync(diagnosticsJsonPath(f));
   await invoke(f, "diagnostics", "render");

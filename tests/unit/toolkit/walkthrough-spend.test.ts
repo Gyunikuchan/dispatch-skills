@@ -115,8 +115,8 @@ test("the section gives the totals, the costliest stage and the stages ranked by
     "10m 0s",
     "[+] Costliest agents",
     "Counted up to 20 Nov 2026, 10:40 UTC.",
-    "Nothing was left unmeasured in this run.",
   ]);
+  assert.ok(!text.includes("unmeasured"), text);
   assert.ok(!text.includes("Changes after delivery"));
   // The fold is closed, so its rows are not visible text.
   assert.ok(!text.includes("model response"));
@@ -544,6 +544,11 @@ test("an overlapped stage shows its elapsed time, the stages beside it and where
   assert.match(markup, /<em class="v1">counted in implementation and plan</u);
   assert.match(markup, /<em class="v2">none</u);
   assert.ok(markup.includes('<i class="lap" style="width:'));
+  // The notes stand beside the time cell, in the item of their stage.
+  assert.match(
+    markup,
+    /<li class="fly"><b>Verification<\/b>(?:(?!<\/li>).)*<\/span><small class="note">20m 0s of it alongside implementation, 1m 0s alongside plan<\/small><\/li>/u
+  );
 });
 
 test("the takeaway gives the elapsed time's share of an overlapped stage", () => {

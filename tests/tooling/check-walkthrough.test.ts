@@ -7,6 +7,7 @@ import { test } from "node:test";
 
 import { main } from "../../scripts/check-walkthrough.ts";
 import type { Ports } from "../../scripts/check-walkthrough.ts";
+import { diagnosticSubject } from "../../skills/dispatch/scripts/toolkit/domain/diagnostic-events.ts";
 
 const PAGE =
   '<dl class="kpi"><div><dt>Estimated cost</dt><dd>~$3.90</dd></div><div><dt>Total time</dt><dd>15m 2s</dd></div><div><dt>Waiting for you</dt><dd class="gap">not measured</dd></div></dl>' +
@@ -30,6 +31,13 @@ const snapshot = (dir: string) =>
       ];
     });
 
+const launchRecord = (...folders: string[]) =>
+  JSON.stringify({
+    invocations: folders.map((folder) => ({
+      subject: diagnosticSubject(folder),
+    })),
+  });
+
 const fixture = (override: Partial<Ports> = {}) => {
   const base = fs.realpathSync.native(
     fs.mkdtempSync(path.join(os.tmpdir(), "check-walkthrough-test-"))
@@ -43,6 +51,7 @@ const fixture = (override: Partial<Ports> = {}) => {
   const err: string[] = [];
   const copied: string[] = [];
   const git: string[] = [];
+  const records: { copy: string; body: string }[] = [];
 
   for (const file of [
     "controller/a.ts",
@@ -58,6 +67,7 @@ const fixture = (override: Partial<Ports> = {}) => {
   fs.writeFileSync(path.join(root, CONFIG), "prices");
   const db = new DatabaseSync(path.join(session, "session.db"));
   db.exec("CREATE TABLE manifest (body TEXT)");
+  db.exec("CREATE TABLE docs (store TEXT, key TEXT, body TEXT)");
   db.prepare("INSERT INTO manifest VALUES (?)").run(
     JSON.stringify({ repositoryRoot: root })
   );
@@ -78,6 +88,11 @@ const fixture = (override: Partial<Ports> = {}) => {
     render: async (clone, copy) => {
       const opened = new DatabaseSync(path.join(copy, "session.db"));
       const row = opened.prepare("SELECT body FROM manifest").get();
+
+      for (const doc of opened.prepare("SELECT body FROM docs").all()) {
+        records.push({ copy, body: String(doc["body"]) });
+      }
+
       opened.close();
       copied.push(
         String(row?.["body"]),
@@ -120,6 +135,7 @@ const fixture = (override: Partial<Ports> = {}) => {
     tmpRoot,
     copied,
     git,
+    records,
     text: () => out.join(""),
     errors: () => err.join(""),
     remove: () => {
@@ -166,6 +182,37 @@ test("renders in a copy, prints the figures and leaves the live session alone", 
     assert.ok(fs.existsSync(path.join(run.output, "run.walkthrough.html")));
     assert.deepEqual(snapshot(run.session), before);
     assert.deepEqual(fs.readdirSync(run.tmpRoot), []);
+  } finally {
+    run.remove();
+  }
+});
+
+test("names the copy's review folders in the copy's launch records", async () => {
+  const run = fixture();
+  const round = path.join(".state", "reviews", "code", "round-1", "gen-1");
+  const linked = path.join(run.tmpRoot, "..", "linked-session");
+
+  try {
+    fs.mkdirSync(path.join(run.session, round), { recursive: true });
+    fs.symlinkSync(run.session, linked, "junction");
+    const db = new DatabaseSync(path.join(run.session, "session.db"));
+    db.prepare("INSERT INTO docs VALUES ('diagnostics', 'launch', ?)").run(
+      launchRecord(
+        path.join(run.session, round),
+        path.join(linked, round),
+        "no review folder"
+      )
+    );
+    db.close();
+    const before = snapshot(run.session);
+
+    assert.equal(await main(["abc", linked, run.output], run.ports), 0);
+
+    const [{ copy, body } = { copy: "", body: "" }] = run.records;
+    const copied = path.join(copy, round);
+
+    assert.equal(body, launchRecord(copied, copied, "no review folder"));
+    assert.deepEqual(snapshot(run.session), before);
   } finally {
     run.remove();
   }

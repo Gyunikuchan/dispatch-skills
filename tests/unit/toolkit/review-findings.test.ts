@@ -554,6 +554,61 @@ test("corrected severity: a row names its stored severity only while the current
   }
 });
 
+test("a rejection's confirmation state marks the findings table and stays out of the recorded reason", () => {
+  const review = "plan-work.plan";
+  const reason = "Retries are off.";
+
+  for (const [state, shown] of [
+    ["pending", `[pending reviewer confirmation] ${reason}`],
+    ["escalated", `[escalated reviewer confirmation] ${reason}`],
+    ["confirmed", reason],
+  ] as const) {
+    const f = fixture();
+
+    addRound(f.session, review, 1, [{ id: "R1-F001", severity: "MUST" }]);
+    ledgerWith(f, [{ ruling: "rejected", rationale: reason }]);
+
+    const result = reviewRows(
+      f.session,
+      foldLedger(f.session),
+      [
+        {
+          request: {
+            requestId: "request-1",
+            review,
+            finding: "R1-F001",
+            rulingSeq: 1,
+            claim: {
+              id: "R1-F001",
+              severity: "MUST",
+              impact: "blocks",
+              trigger: "realistic",
+              category: "correctness",
+              locus: "a.ts:L1",
+              defect: "Data is lost.",
+              proposedFix: "Cap it.",
+              sources: [],
+              scope: "in",
+              origin: "original",
+            },
+            rationale: reason,
+            target: "work.plan.md",
+            spec: { path: "mission.spec.md", hash: "sha256:0" },
+            sourceSlots: [],
+          },
+          state,
+          disagreements: 0,
+          noResponses: 0,
+        },
+      ],
+      [review]
+    );
+
+    assert.equal(defined(result.rows[0]).rationale, reason);
+    assert.ok(render(f, result).includes(`| Rejected | ${shown} |`), state);
+  }
+});
+
 // SECTION: Budget summary
 
 test("review summary refreshes budget from current ledger", () => {

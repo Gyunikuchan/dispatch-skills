@@ -58,6 +58,7 @@ export const FILE_DIFF_BYTES = 65_536;
 export const PAGE_DIFF_BYTES = 1024 * 1024;
 export const FINDINGS_ANCHOR = "all-findings";
 export const CLAIMS_ANCHOR = "all-claims";
+const FILES_ANCHOR = "all-files";
 export const IMAGE_BYTES = 2 * 1024 * 1024;
 export const PAGE_IMAGE_BYTES = 8 * 1024 * 1024;
 
@@ -126,7 +127,7 @@ export interface WalkthroughView {
     locus?: string;
     /** A finding of the integration code review. */
     integration: boolean;
-    /** An open escalation already names this finding. */
+    /** An open escalation names this finding, which then stands for both on the page. */
     escalated?: boolean;
     summary: string;
     severity: string;
@@ -453,11 +454,28 @@ const recordCleaner = (view: WalkthroughView) => {
     );
 };
 
-/** Cleans the finished tree, so no part can forget it; diff text, file names (cleaned before their split), the style and image data stay as they are, and a command keeps its hashes and IDs. */
+/** A pair of backtick runs of equal length; `split` keeps the run and the text between. */
+const CODE_PAIR = /(?<!`)(?<run>`+)(?!`)(?<code>[\s\S]+?)(?<!`)\k<run>(?!`)/u;
+
+const inlineCode = (text: string): HtmlNode[] =>
+  // Each match adds its two groups after the text before it.
+  text.split(CODE_PAIR).flatMap((part, index): HtmlNode[] => {
+    if (index % 3 === 2) {
+      return [el("code", {}, part)];
+    }
+
+    return index % 3 === 0 && part !== "" ? [part] : [];
+  });
+
+/** Elements whose text stays exact. */
+const VERBATIM_TAGS: ReadonlySet<string> = new Set(["pre", "code", "title"]);
+
+/** Cleans the finished tree, so no part can forget it; diff text, file names (cleaned before their split), the style and image data stay as they are, and a command keeps its hashes and IDs. A backtick pair in other text becomes inline code after its cleaning. */
 const cleanTree = (
   node: HtmlElement,
   clean: (text: string) => string,
-  asCommand: (text: string) => string
+  asCommand: (text: string) => string,
+  verbatim = false
 ): HtmlElement => {
   const kept = node.attributes["class"];
 
@@ -465,7 +483,8 @@ const cleanTree = (
     return node;
   }
 
-  const own = node.attributes["class"] === "cmd" ? asCommand : clean;
+  const own = kept === "cmd" ? asCommand : clean;
+  const exact = verbatim || kept === "cmd" || VERBATIM_TAGS.has(node.tag);
 
   return {
     ...node,
@@ -475,9 +494,13 @@ const cleanTree = (
         value === true || name === "src" ? value : own(value),
       ])
     ),
-    children: node.children.map((child) =>
-      typeof child === "string" ? own(child) : cleanTree(child, own, asCommand)
-    ),
+    children: node.children.flatMap((child) => {
+      if (typeof child !== "string") {
+        return [cleanTree(child, own, asCommand, exact)];
+      }
+
+      return exact ? [own(child)] : inlineCode(own(child));
+    }),
   };
 };
 
@@ -1137,22 +1160,29 @@ const changedFiles = (
       : [];
   };
 
+  const plainGroups = () => {
+    const ordered = readingOrder(view.files, cited, view.scope);
+
+    return ordered.flatMap(({ group, files }) => [
+      // A lone "Read first" heading orders nothing.
+      ...(group === "cited" && ordered.length === 1
+        ? []
+        : [el("h3", {}, ...groupHeading(GROUP_TITLES[group], files))]),
+      ...files.map(entry),
+    ]);
+  };
+
   const groups =
     view.taskGroups.length > 0
       ? view.taskGroups.flatMap(taskGroup)
-      : readingOrder(view.files, cited, view.scope).flatMap(
-          ({ group, files }) => [
-            el("h3", {}, ...groupHeading(GROUP_TITLES[group], files)),
-            ...files.map(entry),
-          ]
-        );
+      : plainGroups();
 
   const count = view.files.length;
 
   return {
     anchors,
     node: collapsible(
-      { class: "fold", open: true },
+      { class: "fold", id: FILES_ANCHOR, open: true },
       [`All ${plural(count, "changed file")}, in reading order`],
       ...groups
     ),
@@ -1174,16 +1204,66 @@ const problem = (kind: string, recorded: string, plain?: string) =>
     )
   );
 
+/** An item that waits for the user: its first sentence stays in view, and the rest folds. */
+const decision = (kind: string, recorded: string, reason = "") => {
+  const text = recorded.trim();
+  const headline = firstSentence(text);
+  const rest = text.slice(headline.length).trim();
+
+  const more = [
+    ...(rest ? [p(rest)] : []),
+    ...(reason.trim()
+      ? [
+          el(
+            "dl",
+            { class: "said" },
+            el("dt", {}, "Reason for the rejection"),
+            el("dd", {}, reason)
+          ),
+        ]
+      : []),
+  ];
+
+  return risk(
+    p(el("b", {}, `${kind}: `), headline),
+    ...(more.length > 0
+      ? [collapsible({ class: "detail" }, ["Details"], ...more)]
+      : [])
+  );
+};
+
 const missingName = (row: Criterion) =>
   row.commands
     ? `${criterionName(row)} (no pass for ${row.commands.join(", ")})`
     : criterionName(row);
 
+// An open escalation keeps its finding open, whatever its severity became.
 const isOpenFinding = (finding: WalkthroughView["findings"][number]) =>
+  finding.escalated === true ||
   finding.ruling === null ||
   (finding.ruling === "rejected" &&
     finding.severity === "MUST" &&
     finding.confirmed !== true);
+
+const openFindingItem = ({
+  ruling,
+  severity,
+  summary,
+  rationale,
+}: WalkthroughView["findings"][number]) => {
+  if (ruling === "rejected") {
+    return decision(
+      `Rejected ${severity === "MUST" ? "serious " : ""}finding that its reviewer has not confirmed`,
+      summary,
+      rationale
+    );
+  }
+
+  return decision(
+    ruling === null ? "Open review finding" : "Open decision",
+    summary
+  );
+};
 
 const reviewsUnreadable = (view: WalkthroughView) =>
   view.reviewsUnreadable || view.coverage.state === "unreadable";
@@ -1205,18 +1285,9 @@ const blockers = (view: WalkthroughView) => {
 
   return [
     ...view.openEscalations.map((item) =>
-      problem("Open decision", item.summary)
+      decision("Open decision", item.summary)
     ),
-    ...view.findings
-      .filter((finding) => isOpenFinding(finding) && finding.escalated !== true)
-      .map((finding) =>
-        problem(
-          finding.ruling === null
-            ? "Open review finding"
-            : "Rejected serious finding that its reviewer has not confirmed",
-          finding.summary
-        )
-      ),
+    ...view.findings.filter(isOpenFinding).map(openFindingItem),
     ...claimProblems(view, "failed"),
     ...view.criteria
       .filter((row) => row.state === "missing")
@@ -1451,27 +1522,53 @@ const checkedCell = (view: WalkthroughView, detailed: boolean) => {
   );
 };
 
+/** "2 findings in plan review" for the reviews that precede the code; empty without one. */
+const earlierFindings = ({ findings }: WalkthroughView) => {
+  const kinds = findings.map(({ review }) => reviewKindOf(review));
+
+  const earlier = (["design", "plan"] as const).filter((k) =>
+    kinds.includes(k)
+  );
+
+  const count = kinds.filter((k) => k === "design" || k === "plan").length;
+
+  return count > 0
+    ? `${plural(count, "finding")} in ${earlier.join(" and ")} review`
+    : "";
+};
+
 const reviewCell = (view: WalkthroughView, detailed: boolean) => {
+  const linked = (title: string) =>
+    view.findings.length > 0
+      ? toEvidence(title, FINDINGS_ANCHOR, detailed)
+      : title;
+
   if (reviewsUnreadable(view)) {
-    return cell("Code review unknown", "The review records cannot be read.");
+    return cell(
+      linked("Code review unknown"),
+      "The review records cannot be read."
+    );
   }
 
+  const earlier = earlierFindings(view);
+
   if (view.reviewRounds === 0) {
-    return cell("No code review", "No independent review ran.");
+    return cell(
+      linked("No code review"),
+      earlier ? `${earlier}.` : "No independent review ran."
+    );
   }
 
   const findings = view.findings.filter((finding) => finding.integration);
   const open = findings.filter(isOpenFinding).length;
 
   return cell(
-    findings.length > 0
-      ? toEvidence(
-          `${plural(findings.length, "finding")}, ${open > 0 ? `${open} open` : "none open"}`,
-          FINDINGS_ANCHOR,
-          detailed
-        )
-      : "No findings",
-    `${plural(view.reviewRounds, "round")} of code review by AI agents.`
+    linked(
+      findings.length > 0
+        ? `${plural(findings.length, "code finding")}, ${open > 0 ? `${open} open` : "none open"}`
+        : "No code findings"
+    ),
+    `${plural(view.reviewRounds, "round")} by AI agents${earlier ? `, plus ${earlier}` : ""}.`
   );
 };
 
@@ -2018,6 +2115,13 @@ const reviewFold = (view: WalkthroughView) => {
       ...(unreadable
         ? [p("Some review records cannot be read, so rounds may be missing.")]
         : []),
+      ...(view.findings.some((item) => item.ruling === "duplicate")
+        ? [
+            p(
+              "A duplicate repeats another finding. Reviews counts both as one issue."
+            ),
+          ]
+        : []),
       ...rounds.map(({ review, round, title }) =>
         roundFold(
           title,
@@ -2092,16 +2196,11 @@ const fullDetail = (
 ) => {
   const claims = view.proof?.rows ?? [];
 
-  const counts = labelCounts([
-    ...claims.map((row) => CLAIM_LABELS[row.grade]),
-    ...view.criteria.map((row) => CRITERION_LABELS[row.state]),
-  ]);
-
   return [
     el("h2", {}, "Full detail"),
     files,
     fold(
-      `All ${plural(claims.length, "claim")} and ${plural(view.criteria.length, "check")}${counts.length > 0 ? `: ${counts.join(", ")}` : ""}`,
+      `All ${plural(claims.length, "claim")} and ${plural(view.criteria.length, "check")}`,
       el("h3", { id: CLAIMS_ANCHOR }, "Claims"),
       ...(claims.length > 0
         ? claims.map((row) => claimEntry(row, figuresOf(row.id)))
@@ -2151,10 +2250,11 @@ const updateList = ({ story, updates, followUpOpen }: WalkthroughView) => {
   ];
 };
 
-const header = (view: WalkthroughView) => {
+const header = (view: WalkthroughView, detailed: boolean) => {
   const { branch, commits, noop, updates, followUpOpen } = view;
 
-  const size = `${plural(view.files.length, "file")} changed, ${plural(lineTotal(view.files, "added"), "line")} added, ${lineTotal(view.files, "removed")} removed`;
+  const changed = `${plural(view.files.length, "file")} changed`;
+  const lines = `${plural(lineTotal(view.files, "added"), "line")} added, ${lineTotal(view.files, "removed")} removed`;
   const on = branch === null ? "" : ` on ${branch}`;
   const delivered = commits.length > 0;
   const held = noop && updates.length === 0 ? " already held this change" : "";
@@ -2170,7 +2270,15 @@ const header = (view: WalkthroughView) => {
   return [
     el("h1", {}, view.story?.title ?? view.planTitle),
     ...(view.story ? [el("p", { class: "lead" }, view.story.outcome)] : []),
-    el("p", { class: "meta" }, `${delivery} · ${size}`),
+    el(
+      "p",
+      { class: "meta" },
+      `${delivery} · `,
+      view.files.length > 0
+        ? toEvidence(changed, FILES_ANCHOR, detailed)
+        : changed,
+      `, ${lines}`
+    ),
     ...(followUpOpen || !delivered
       ? [el("p", { class: "alert" }, pending)]
       : []),
@@ -2259,7 +2367,7 @@ const page = (
           "main",
           {},
           themeSwitch(),
-          ...header(view),
+          ...header(view, detailed),
           status(view, open.count, detailed),
           ...why(view),
           ...whatChanged(view, files.anchors, figuresOf),

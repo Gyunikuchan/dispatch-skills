@@ -119,9 +119,11 @@ const run = (
   over: Partial<RunFacts> = {}
 ): RunFacts => ({
   ...EMPTY_RUN,
-  invocations: rows.map(({ model, effort, platform }) =>
-    reply(model, { platform, ...(effort !== null && { effort }) })
-  ),
+  invocations: rows.map(({ model, effort, platform }) => {
+    const { effort: _default, ...launch } = reply(model, { platform });
+
+    return effort === null ? launch : { ...launch, effort };
+  }),
   reviewYield: { rows, issues: issues(seeds) },
   ...over,
 });
@@ -219,18 +221,9 @@ test("the figures and costs are those of the report model, each issue counted on
 test("each reviewer row counts its distinct issues by severity, and apart the rejected ones", () => {
   // Alpha and gamma hold an open or replaced issue at most, and beta one rejected.
   assert.deepEqual(countsOfRows(mixed()), {
-    alpha: "1 serious, 1 moderate, 0 rejected",
+    alpha: "1 serious, 1 moderate",
     beta: "1 serious, 2 moderate, 1 rejected",
-    gamma: "2 moderate, 1 minor, 0 rejected",
-  });
-});
-
-test("a reviewer without issues has no counts line", () => {
-  const facts = run([row("beta"), row("gamma")], [{ rows: [0], ...ok }]);
-
-  assert.deepEqual(countsOfRows(facts), {
-    beta: "1 moderate, 0 rejected",
-    gamma: undefined,
+    gamma: "2 moderate, 1 minor",
   });
 });
 
@@ -496,20 +489,80 @@ test("the sentence names the cheapest only among reviewers with a complete cost"
   assert.match(lost, /incomplete/u);
 });
 
-test("rounds show only when reviewers differ, and one that found nothing keeps its row with its total cost", () => {
-  const same = run([row("beta"), row("gamma")], [{ rows: [0], ...ok }]);
-  const rows = reviewerRows(same);
+test("rounds join the effort only when the reviewers differ in them", () => {
+  const same = run([row("beta"), row("gamma")], [{ rows: [0, 1], ...ok }]);
 
   assert.ok(!textOf(same).includes("1 round"));
-  assert.equal(defined(rows[1])[0], "gamma");
-  assert.match(defined(defined(rows[1]).at(-1)), / total$/u);
 
   const differ = run(
-    [row("beta", { rounds: 3 }), row("gamma")],
+    [row("beta", { rounds: 3 }), row("gamma", { effort: null })],
+    [{ rows: [0, 1], ...ok }]
+  );
+
+  assert.deepEqual(
+    reviewerRows(differ).map(([name, details]) => [name, details]),
+    [
+      ["beta", "medium effort · 3 rounds"],
+      ["gamma", "1 round"],
+    ]
+  );
+});
+
+const labelsOf = (facts: RunFacts) =>
+  reviewerItems(facts)
+    .map((li) => /<b>(?<label>.*?)<\/b>/u.exec(li)?.groups?.["label"])
+    .toSorted((a, b) => String(a).localeCompare(String(b)));
+
+test("a row names its model, then its effort, and the platform only on a tie of both", () => {
+  const facts = run(
+    [
+      row("org/beta", { effort: "low" }),
+      row("beta", { effort: "high" }),
+      row("gamma"),
+      row("gamma", { platform: "codex" }),
+      row("alpha", { effort: null }),
+      row("delta", { effort: null }),
+      row("delta", { effort: null, platform: "codex" }),
+    ],
+    [{ rows: [0, 1, 2, 3, 4, 5, 6], ...ok }]
+  );
+
+  assert.deepEqual(labelsOf(facts), [
+    "alpha",
+    "beta<small>high effort</small>",
+    "beta<small>low effort</small>",
+    "delta<small>claude</small>",
+    "delta<small>codex</small>",
+    "gamma<small>medium effort · claude</small>",
+    "gamma<small>medium effort · codex</small>",
+  ]);
+});
+
+test("reviewers that raised nothing have no row and are named in one sentence with effort and cost", () => {
+  const facts = run(
+    [row("beta"), row("gamma"), row("alpha", { effort: null })],
     [{ rows: [0], ...ok }]
   );
 
-  assert.match(textOf(differ), /3 rounds/u);
+  const unpriced = {
+    ...facts,
+    invocations: [
+      ...facts.invocations.map(({ usage, ...i }) =>
+        i.model === "alpha" ? i : { ...i, ...(usage && { usage }) }
+      ),
+      refused("delta"),
+    ],
+  };
+
+  assert.deepEqual(namesOfRows(unpriced), ["beta"]);
+
+  const page = textOf(unpriced);
+
+  assert.match(
+    page,
+    /Found nothing: alpha \(not measured\), gamma \(medium effort, ~?\$[\d.]+\)\./u
+  );
+  assert.match(page, /No reply from: delta\./u);
 });
 
 test("a reviewer that never replied is named apart, also after a quota or capacity refusal", () => {
@@ -538,7 +591,7 @@ test("a reviewer that never replied is named apart, also after a quota or capaci
   assert.equal(yieldRowOf(defined(asked[1])), undefined);
 });
 
-test("names drop the provider, add effort then platform when shared, and keep unnamed models apart", () => {
+test("other lists add effort then platform to a shared name, and keep unnamed models apart", () => {
   const facts = run(
     [
       row("org/beta", { effort: "low" }),
@@ -547,19 +600,16 @@ test("names drop the provider, add effort then platform when shared, and keep un
       row("gamma", { platform: "codex" }),
       row("unavailable", { platform: "codex" }),
     ],
-    [{ rows: [0], ...ok }]
+    [{ rows: [0, 1, 2, 3, 4], ...ok }]
   );
 
-  assert.deepEqual(
-    namesOfRows(facts).toSorted((a, b) => String(a).localeCompare(String(b))),
-    [
-      "beta high",
-      "beta low",
-      "gamma medium, claude",
-      "gamma medium, codex",
-      "unnamed model, codex",
-    ]
-  );
+  assert.deepEqual(reviewsOf(facts).reviewers.get(keyOf(0))?.toSorted(), [
+    "beta high",
+    "beta low",
+    "gamma medium, claude",
+    "gamma medium, codex",
+    "unnamed model, codex",
+  ]);
 });
 
 test("replaced and unruled issues are not called rejected or open", () => {
@@ -601,13 +651,13 @@ test("without a review, with unreadable records and after a failure the section 
   assert.match(textOf(some), /figures may be incomplete/u);
 });
 
-test("replies without an issue keep the reviewers; no reply at all names them", () => {
+test("replies without an issue name the reviewers without a chart; no reply at all names them", () => {
   const quiet = textOf(run([row("beta")], []));
 
   assert.match(quiet, /raised no issue/u);
   assert.ok(!quiet.includes("What was raised"));
-  assert.match(quiet, /Who found it/u);
-  assert.match(quiet, /total/u);
+  assert.ok(!quiet.includes("Who found it"));
+  assert.match(quiet, /Found nothing: beta \(medium effort, /u);
 
   const silent = textOf({ ...EMPTY_RUN, invocations: [reply("beta")] });
 
@@ -621,12 +671,43 @@ test("the section holds no script, outside link, key or id, and links to the fin
   assert.ok(!page.includes("<script"));
   assert.ok(!page.includes("review-0123456789abcdef"));
   assert.ok(!page.includes("R1-F"));
-  assert.match(page, /A duplicate finding counts with its original here/u);
   assert.deepEqual(
     [...page.matchAll(/ href="(?<href>[^"]*)"/gu)].map(
       ({ groups }) => groups?.["href"]
     ),
     ["#all-findings"]
+  );
+});
+
+/** The widths of the bar segments of a section where one reviewer raised `count` issues of one severity. */
+const widths = (count: number) => {
+  const seeds = Array.from({ length: count }, () => ({ rows: [0], ...ok }));
+
+  return [
+    ...htmlOf(run([row("beta")], seeds)).matchAll(
+      /style="width:(?<w>[^"]+)"/gu
+    ),
+  ].map(({ groups }) => groups?.["w"]);
+};
+
+test("a bar of one issue fills a fifth in both charts, and a longer row sets the scale", () => {
+  assert.deepEqual(widths(1), ["20.00%", "20.00%"]);
+  assert.deepEqual(widths(8), ["100.00%", "100.00%"]);
+});
+
+test("the note on shared issues shows only when an issue has several reviewers", () => {
+  const note = /An issue that several reviewers reported counts once\./u;
+  const rows = [row("beta"), row("gamma")];
+
+  assert.match(textOf(run(rows, [{ rows: [0, 1], ...ok }])), note);
+  assert.doesNotMatch(
+    textOf(
+      run(rows, [
+        { rows: [0], ...ok },
+        { rows: [1], ...ok },
+      ])
+    ),
+    note
   );
 });
 

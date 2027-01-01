@@ -180,7 +180,7 @@ test("the page shows its parts in the reader's order", () => {
     "Commit 1234567890ab on main",
     "No open blockers",
     "1 claim checked",
-    "No findings",
+    "No code findings",
     "Medium risk",
     "Nothing unsettled",
     "Why this change",
@@ -731,6 +731,15 @@ const reviewFinding = (ruling: Finding["ruling"]): Overrides => ({
   ],
 });
 
+const fault = (overrides: Partial<Finding> = {}) => ({
+  integration: false,
+  summary: "The fault.",
+  severity: "SHOULD",
+  ruling: "rejected" as const,
+  rationale: "",
+  ...overrides,
+});
+
 const link = (text: string) => `<a href="#wrong">${text}</a>`;
 
 const boxCases: [string, Overrides, number, string, string][] = [
@@ -818,15 +827,15 @@ const boxCases: [string, Overrides, number, string, string][] = [
     "a review without findings",
     { reviewRounds: 2 },
     2,
-    "No findings",
-    "2 rounds of code review by AI agents.",
+    "No code findings",
+    "2 rounds by AI agents.",
   ],
   [
     "a review with a settled finding",
     reviewFinding("accepted"),
     2,
-    "1 finding, none open",
-    "1 round of code review by AI agents.",
+    "1 code finding, none open",
+    "1 round by AI agents.",
   ],
   [
     "a review of the integration and of a task",
@@ -841,8 +850,8 @@ const boxCases: [string, Overrides, number, string, string][] = [
       })),
     },
     2,
-    "1 finding, 1 open",
-    "3 rounds of code review by AI agents.",
+    "1 code finding, 1 open",
+    "3 rounds by AI agents.",
   ],
   [
     "no review",
@@ -850,6 +859,45 @@ const boxCases: [string, Overrides, number, string, string][] = [
     2,
     "No code review",
     "No independent review ran.",
+  ],
+  [
+    "plan findings beside the code review",
+    {
+      findings: ["plan-work", "plan-work", "code-integration"].map((review) =>
+        fault({ review, integration: review === "code-integration" })
+      ),
+    },
+    2,
+    "1 code finding, none open",
+    "1 round by AI agents, plus 2 findings in plan review.",
+  ],
+  [
+    "design findings only",
+    { findings: [fault({ review: "design-work" })] },
+    2,
+    "No code findings",
+    "1 round by AI agents, plus 1 finding in design review.",
+  ],
+  [
+    "design and plan findings",
+    {
+      findings: ["plan-work", "design-work", "design-work"].map((review) =>
+        fault({ review })
+      ),
+    },
+    2,
+    "No code findings",
+    "1 round by AI agents, plus 3 findings in design and plan review.",
+  ],
+  [
+    "plan findings without a code review",
+    {
+      reviewRounds: 0,
+      findings: ["plan-work", "plan-work"].map((review) => fault({ review })),
+    },
+    2,
+    "No code review",
+    "2 findings in plan review.",
   ],
   [
     "unreadable review records",
@@ -1528,6 +1576,22 @@ test("a file row splits its folder from its name and keeps its text, a folder na
   );
 });
 
+test("the findings title links to its list whenever the list holds a finding", () => {
+  const findings = [fault({ review: "plan-work" })];
+
+  for (const [title, overrides] of [
+    ["No code findings", {}],
+    [
+      "Code review unknown",
+      { coverage: { state: "unreadable", message: "bad" } },
+    ],
+  ] as const) {
+    const page = html({ findings, ...overrides });
+
+    assert.ok(page.includes(`<a href="#all-findings">${title}</a>`), title);
+  }
+});
+
 test("the top box links its counts to lists that the page holds, and the cold read links neither", () => {
   const overrides = reviewFinding(null);
   const page = html(overrides);
@@ -1733,7 +1797,6 @@ test("each unsettled item counts once, also when two sources name it", () => {
       proofFinal: false,
     },
     {
-      openEscalations: [{ summary: "Settle the race" }],
       findings: [
         {
           integration: true,
@@ -1929,15 +1992,6 @@ const byClass = (node: HtmlNode, name: string): HtmlElement[] => {
 
   return [...own, ...node.children.flatMap((child) => byClass(child, name))];
 };
-
-const fault = (overrides: Partial<Finding> = {}) => ({
-  integration: false,
-  summary: "The fault.",
-  severity: "SHOULD",
-  ruling: "rejected" as const,
-  rationale: "",
-  ...overrides,
-});
 
 const roundTitles = (overrides: Overrides) =>
   [
@@ -2288,7 +2342,10 @@ test("the words for IDs fit the sentence around them", () => {
   };
 
   for (const [summary, words] of Object.entries(cases)) {
-    const text = seen({ ids: ["T7"], openEscalations: [{ summary }] });
+    const text = seen({
+      ids: ["T7"],
+      story: story({ risks: [{ text: summary, effect: "x" }] }),
+    });
 
     assert.ok(text.includes(words), `${summary}: ${text}`);
   }
@@ -2297,17 +2354,19 @@ test("the words for IDs fit the sentence around them", () => {
 test("an ID starts a sentence with a capital and takes its brackets with it", () => {
   const text = seen({
     ids: ["T2"],
-    openEscalations: [
-      {
-        summary:
-          "(SC1) The cap holds (REQ-1). T2 stays [I02] (REQ-1, SC2) in app/(T4)/a.ts",
-      },
-    ],
+    story: story({
+      risks: [
+        {
+          text: "(SC1) The cap holds (REQ-1). T2 stays [I02] (REQ-1, SC2) in app/(T4)/a.ts",
+          effect: "x",
+        },
+      ],
+    }),
   });
 
   assert.ok(
     text.includes(
-      "Open decision: The cap holds. A task stays (a requirement, a success check) in app/(T4)/a.ts"
+      "The cap holds. A task stays (a requirement, a success check) in app/(T4)/a.ts"
     ),
     text
   );
@@ -2323,11 +2382,7 @@ test("the other folds count results, group departures and show answered question
 
   const page = html(overrides);
 
-  assert.ok(
-    page.includes(
-      "All 2 claims and 1 check: 1 tried live, 2 shown by an automated test"
-    )
-  );
+  assert.ok(page.includes("All 2 claims and 1 check</summary>"));
   assertOrder(page, [
     "3 departures from the plan",
     "<h3>Changes to the plan or spec (1)</h3><ul><li>Changed the plan (intent): moved</li></ul>",
@@ -2462,4 +2517,105 @@ test("only the ruling chip of an accepted finding takes the colour of accepted f
 
   assert.match(page, /<span class="chip kept">Accepted<\/span>/u);
   assert.match(page, /<span class="chip">Rejected<\/span>/u);
+});
+
+test("a backtick pair becomes inline code of cleaned and escaped text, and other backticks stay", () => {
+  const page = html({
+    risk: {
+      tier: "med",
+      reason:
+        "Run `a<b>` on ``x`y`` in `/work/repo/.scratch/session/r.md` or a ` alone",
+    },
+  });
+
+  assert.ok(
+    page.includes(
+      "Run <code>a&lt;b&gt;</code> on <code>x`y</code> in <code>[session file]</code> or a ` alone"
+    ),
+    page
+  );
+});
+
+test("backticks stay in diffs and commands, whose session paths are still replaced", () => {
+  const page = html({
+    files: [textFile("src/a.ts", "@@ -1 +1 @@\n-`old`\n+`new`")],
+    story: story({
+      checks: [
+        {
+          title: "Run",
+          why: "See.",
+          run: "cat `/work/repo/.scratch/session/r.md`",
+        },
+      ],
+    }),
+  });
+
+  assert.ok(page.includes("+`<mark>new</mark>`"), page);
+  assert.ok(page.includes("<code>cat `[session file]`</code>"), page);
+});
+
+const rejected = (rationale: string, extra: Partial<Finding> = {}) => ({
+  integration: true,
+  summary: "Data is lost. It happens on retry.",
+  severity: "MUST",
+  ruling: "rejected" as const,
+  rationale,
+  ...extra,
+});
+
+const disputed = (severity: string) =>
+  `<b>Rejected ${severity}finding that its reviewer has not confirmed: </b>Data is lost.</p><details class="detail"><summary>Details</summary><div class="nest"><p>It happens on retry.</p><dl class="said"><dt>Reason for the rejection</dt><dd>Retries are off.</dd></dl>`;
+
+test("an item to decide shows its first sentence and folds the rest with the reason of a rejection", () => {
+  // With an open escalation the finding stands for both, whatever its severity became.
+  for (const [severity, extra] of [
+    ["serious ", {}],
+    ["", { escalated: true, severity: "SHOULD" }],
+  ] as const) {
+    const overrides = { findings: [rejected("Retries are off.", extra)] };
+
+    assert.ok(html(overrides).includes(disputed(severity)), html(overrides));
+    assert.match(seen(overrides), /Needs your decision \(1\)/u);
+  }
+
+  assert.ok(
+    html({ openEscalations: [{ summary: "Pick a cap. Then run." }] }).includes(
+      '<b>Open decision: </b>Pick a cap.</p><details class="detail"><summary>Details</summary><div class="nest"><p>Then run.</p>'
+    )
+  );
+  assert.ok(
+    html({ openEscalations: [{ summary: "Pick a cap" }] }).includes(
+      "<b>Open decision: </b>Pick a cap</p></div>"
+    )
+  );
+});
+
+test("the list of findings explains duplicates only when it holds one", () => {
+  const note =
+    "A duplicate repeats another finding. Reviews counts both as one issue.";
+
+  assert.ok(!html({ findings: [fault()] }).includes(note));
+  assert.equal(
+    html({ findings: [fault({ ruling: "duplicate" })] }).split(note).length,
+    2
+  );
+});
+
+test("the file count links to the changed files only on a page that holds them", () => {
+  assert.ok(html().includes('<a href="#all-files">1 file changed</a>'));
+  assert.ok(html().includes('id="all-files"'));
+
+  const cold = renderHtml(coldReadPage(view()));
+
+  assert.ok(!cold.includes('href="#all-files"'));
+  assert.ok(cold.includes("1 file changed"));
+});
+
+test("a lone Read first heading is absent, and it stays beside another group", () => {
+  assert.ok(!html().includes("<h3>Read first "));
+  assert.ok(
+    html({ files: [textFile("src/a.ts"), textFile("src/b.ts")] }).includes(
+      "<h3>Read first "
+    )
+  );
 });
