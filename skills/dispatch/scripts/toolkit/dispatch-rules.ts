@@ -102,7 +102,7 @@ const diagnosticsPointer = (references: string) => {
   readSource(path.join(references, "diagnostics.md"));
 
   return absoluteLinks(
-    "## Diagnostics\n\nRead [diagnostics rules](diagnostics.md) before your first note in `<session>/.state/retro.json` (a Dispatch defect, in the turn it happens, or one note per grounding round) and, at each verb's final handoff, to complete the notes (`[]` if none) and render (`report complete` or `diagnostics render`).",
+    "## Diagnostics\n\nIn the turn it happens, note in `<session>/.state/retro.json` whatever in Dispatch misled, slowed or failed anyone (e.g. a guess, workaround, rework), and each grounding round. Read [diagnostics rules](diagnostics.md) before your first note and at each verb's final handoff, to finish and render them (`[]` if none).",
     references
   );
 };

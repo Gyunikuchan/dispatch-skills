@@ -89,10 +89,10 @@ Two task writers never share a worktree: each lands as one change.
 <!-- role: host, child-orchestrator -->
 Keep temporary files (scripts, data, backups) in `<session>/.state/scratch/`, and assign it to utility workers you brief.
 
-Each role writes only inside its boundary.
+Each role you launch writes only inside its boundary and runs no Git writes.
 <!-- /role: host, child-orchestrator -->
 <!-- role: child-orchestrator -->
-No role you launch runs Git writes ([Git boundary](../quality-bar.md#shared)).
+The [Git boundary](../quality-bar.md#shared) lists them.
 <!-- /role: child-orchestrator -->
 <!-- role: host, child-orchestrator -->
 You launch:

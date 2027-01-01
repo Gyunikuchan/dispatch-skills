@@ -43,7 +43,7 @@ Two task writers never share a worktree: each lands as one change.
 
 Keep temporary files (scripts, data, backups) in `<session>/.state/scratch/`, and assign it to utility workers you brief.
 
-Each role writes only inside its boundary.
+Each role you launch writes only inside its boundary and runs no Git writes.
 You launch:
 
 - Utility worker (Utility): launches nothing; writes assigned paths only; runs only the toolkit commands its brief assigns (e.g., `lint run` on an assigned map), never one that appends to the live session's ledger.
@@ -70,4 +70,4 @@ It has no `&&`: chain as `a; if ($?) { b }`.
 
 ## Diagnostics
 
-Read [diagnostics rules](<<skill-root>/references/diagnostics.md>) before your first note in `<session>/.state/retro.json` (a Dispatch defect, in the turn it happens, or one note per grounding round) and, at each verb's final handoff, to complete the notes (`[]` if none) and render (`report complete` or `diagnostics render`).
+In the turn it happens, note in `<session>/.state/retro.json` whatever in Dispatch misled, slowed or failed anyone (e.g. a guess, workaround, rework), and each grounding round. Read [diagnostics rules](<<skill-root>/references/diagnostics.md>) before your first note and at each verb's final handoff, to finish and render them (`[]` if none).

@@ -167,12 +167,13 @@ test("diagnostics render a short pointer to their rules only for the host and ch
     assert.equal(pointer.split(link).length, 2, pointer);
 
     for (const trigger of [
-      /before your first note in `<session>\/\.state\/retro\.json`/u,
-      /in the turn it happens/u,
-      /per grounding round/u,
+      /note in `<session>\/\.state\/retro\.json` whatever in Dispatch misled, slowed or failed/u,
+      /before your first note/u,
+      /in the turn it happens/iu,
+      /each grounding round/u,
       /each verb's final handoff/u,
       /`\[\]` if none/u,
-      /`report complete` or `diagnostics render`/u,
+      /finish and render them/u,
     ]) {
       assert.match(pointer, trigger, role);
     }
