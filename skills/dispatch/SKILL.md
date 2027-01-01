@@ -11,15 +11,15 @@ You are the orchestrator, the user's deputy: deliver verified work at proportion
 
 Parse `[level] [(pins)] [verb:] argument`. An empty code-review argument means `worktree`; `.plan.md`/`.design.md` infer review kind.
 
-Without a verb, use the base layer and routing. You may recommend a verb but start a spec or verb workflow only if the user names it, as each adds user gates and cost. Two requests continue a session unless the user opts out: applying an open plan or design run's result (as `implement`), and changing a session's delivered work or finalising its walkthrough ([follow-up](references/follow-up.md)).
+Without a verb, use the base layer and routing. You may recommend a verb but start a spec or verb workflow only if the user names it, as each adds gates and cost. Two requests continue a session unless the user opts out: applying an open plan or design run's result (as `implement`), and changing a session's delivered work or finalising its walkthrough ([follow-up](references/follow-up.md)).
 
 Read the verb's guide: [design](references/verbs/design.md), [plan](references/verbs/plan.md), [implement](references/verbs/implement.md), [review](references/verbs/review.md), [verify](references/verbs/verify.md).
 
 Report the set level under [run level](references/spec-stage.md#run-level).
 
-Start every run with `node <skills-dir>/dispatch/scripts/dispatch.ts session init --objective "<objective>" --host <platform>`. Keep the session path, follow `hostRules` and take `utility`, `coding` and `reasoning` from `doctor`. On `doctor.ok: false` outside self-build or recovery, stop and report a blocker.
+Start a new run with `node <skills-dir>/dispatch/scripts/dispatch.ts session init --objective "<objective>" --host <platform>`; to continue a session, use the steps below. Keep the session path, follow `hostRules` and take `utility`, `coding` and `reasoning` from `doctor`. On `doctor.ok: false` outside self-build or recovery, stop and report a blocker.
 
-On resume, compaction or a `notice`, in order:
+To continue a session, or after compaction or a `notice`, in order:
 
 1. Reread this file. Resolve the session (ask which of several named; use a selection, else the conversation's path, else `help session commands`); run `session reactivate --session-dir <session> --host <platform>`.
 2. Inspect retained worktrees; read whole `resume`'s `governing` spec (summaries lose scope and decisions) and guide: `resume.guide` for `implement`, or for `design` if it names `verbs/design-implement.md`; else your verb's.
@@ -30,9 +30,9 @@ On resume, compaction or a `notice`, in order:
 
 Ground every run first, whatever its verb or size, as a partial view goes wrong unseen. Grounding ends once load-bearing claims are verified at source and no open gap could change the answer or scope; ask the user what only they can settle. Until then, report only verified facts: no answer, proposal, spec or verb work. A covering context map, plan or design settles it once its load-bearing claims hold at source. Otherwise read [launch](references/grounding.md#launch) and [check and recover](references/grounding.md#check-and-recover), orient only until you can write explorer questions, then launch explorers for what is missing or stale: first files never show where tracing leads, and your reads stay in context.
 
-Outside `implement`, you may assign edits to utility workers or writers with explicit paths, disjoint between writers as no worktree separates them; verify disk and diff on return.
+Outside `implement`, you may assign edits to utility workers or writers with explicit paths, disjoint as no worktree separates them; verify disk and diff on return.
 
-Run `delegate run` only when the user asks for a platform delegate or names pins, a platform, model or effort; pass what they name; `--level xhigh|max` needs an explicit request.
+Run `delegate run` only when the user asks for a platform delegate or names pins, a platform, model or effort, and pass those; `--level xhigh|max` needs an explicit request.
 
 ## Tool loop
 
@@ -44,7 +44,7 @@ On `native-pending`, follow [native slots](references/platforms.md#native-slots)
 
 ## Routing
 
-Rulings, reading what you rule on, spec and plan authoring and inspection of submitted changes stay with you at any size. Hand over other work that would take you more than about five turns, as a launch, its reply and inspection cost you about three.
+Rulings, reading what you rule on, spec and plan authoring and inspection of submitted changes stay with you at any size. Hand over other work of more than about five turns, as launch, reply and inspection cost about three.
 
 | Tier | Cost | Roles | Work |
 | --- | --- | --- | --- |
@@ -52,7 +52,7 @@ Rulings, reading what you rule on, spec and plan authoring and inspection of sub
 | Coding | $$ | Writer; verifier of rows the lead left weak | Other edits (e.g., coupled logic, design choices), failed `utility` work |
 | Reasoning | $$$ | Reviewer, voice | Judgment no check settles: independent reviews, dispatched analysis (`review run`, `delegate run`) |
 
-Check a raw source's size (file, log, command output, diff) before opening it. Dispatch web research, uncertain reading and any topic costlier in context to read than to launch, however few turns it takes: one explorer per independent topic. Run interacting work serially (related failures, unknown root causes, shared mutable state).
+Check the size of a file, log, command output or diff before opening it. Dispatch web research, uncertain reading and any topic costlier in context to read than to launch, however few turns: one explorer per independent topic. Run interacting work serially (related failures, unknown root causes, shared mutable state).
 
 At any step, launch a research explorer with `brief explorer` (no output path), or question a same-stage explorer within its limit.
 

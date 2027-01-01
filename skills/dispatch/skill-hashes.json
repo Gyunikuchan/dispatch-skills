@@ -1,6 +1,6 @@
 {
   "$version": "0.9.7",
-  "SKILL.md": "47861a1689018b9738a6584134edd157f794b7ba21e51e641975627226e30b17",
+  "SKILL.md": "45aeca1552ac83fc12f81b36d2266ab33632e19f7fd4cb9a3b2d83382c1555a6",
   "references/artifact-readability.md": "612b0b84c07284b34ed28992e1eef962c1d7a3fb2b264412c09b2c535bcf5820",
   "references/decision-frame.md": "f4162015e7b9dd5fbcae07286e6650d20c6b3625cfb2c8efd8b2766c7f6d01a0",
   "references/diagnostics-format.md": "59c7c4f842a7fc533687de196d996c996f150c92ce7bab749e5094bad63ed055",
@@ -19,7 +19,7 @@
   "references/platforms.md": "806a754eaa350282e8a485dc601059cb5c73789c724db7e36500b1ac870d398a",
   "references/pricing.json": "36de4037cd9105039e4bb431417ff40e93fe644b58ee0c9613294a277824cd25",
   "references/quality-bar.md": "94ba11f65af70d184952d50f392ffdb12c06e183aaebc6bc48fe5a5f51eb236d",
-  "references/readme/concepts.md": "f52a692b1dcc648d0405230cc42b279667d83a33498bc39feb5e845b80403180",
+  "references/readme/concepts.md": "30d61cd9cde3f5d06622af4a959d584d72f4ff6dc00b02095195e7189121217b",
   "references/readme/configuration.md": "ab2c76ff69763dfdadfb8973b88eae72a3fb7aa5cc0305fe857882e1814222e4",
   "references/readme/design.md": "22b850815570d56e9918a05112b9e67aaa468969eff505dc2fd04162e5699d01",
   "references/readme/implement.md": "27854e75ee994228fe6fca0f440436f23cb71fcc6bddbb739fdee8f4944acc70",
