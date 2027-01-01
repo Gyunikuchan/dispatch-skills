@@ -437,6 +437,8 @@ test("drive-qualified, home, and rooted paths are rejected as absolute", () => {
     "c:file.ts",
     "/etc/passwd",
     "~/x.ts",
+    "./C:/outside/file.ts",
+    ".//./~/x.ts",
   ]) {
     assert.equal(normalizePlanPath(raw).reason, "absolute", raw);
   }

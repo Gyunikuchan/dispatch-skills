@@ -12,24 +12,20 @@ export const normalizePlanPath = (raw: string) => {
     return { path: null, reason: "backslash" };
   }
 
-  // NOTE: drive-qualified (`C:/x`, `C:x`) and home (`~`) forms escape the workspace on resolve.
-  if (
-    rawPath.startsWith("/") ||
-    /^[A-Za-z]:/u.test(rawPath) ||
-    rawPath.startsWith("~")
-  ) {
+  const segments = rawPath
+    .split("/")
+    .filter((segment) => segment !== "" && segment !== ".");
+
+  const normalized = segments.join("/");
+
+  // NOTE: drive-qualified (`C:/x`, `C:x`) and home (`~`) forms escape the workspace on resolve, also behind a `./` that normalizing removes.
+  if (rawPath.startsWith("/") || /^(?:[A-Za-z]:|~)/u.test(normalized)) {
     return { path: null, reason: "absolute" };
   }
-
-  const segments = rawPath.replace(/^\.\/+/u, "").split("/");
 
   if (segments.includes("..")) {
     return { path: null, reason: "parent-segment" };
   }
-
-  const normalized = segments
-    .filter((segment) => segment !== "" && segment !== ".")
-    .join("/");
 
   return normalized
     ? { path: normalized, reason: null }
