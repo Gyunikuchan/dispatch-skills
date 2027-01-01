@@ -1,6 +1,6 @@
 {
   "$version": "0.9.7",
-  "SKILL.md": "bbc5da445eef275e5cd7eccd22a9ef4ab4d1cac4073c4aafebd16a78921397ae",
+  "SKILL.md": "52862a853abc56b09d7529a9f6e92bea7b3f6cd47ae4f39f34f1bcc5184438d3",
   "references/artifact-readability.md": "612b0b84c07284b34ed28992e1eef962c1d7a3fb2b264412c09b2c535bcf5820",
   "references/decision-frame.md": "f4162015e7b9dd5fbcae07286e6650d20c6b3625cfb2c8efd8b2766c7f6d01a0",
   "references/diagnostics-format.md": "59c7c4f842a7fc533687de196d996c996f150c92ce7bab749e5094bad63ed055",
@@ -29,7 +29,7 @@
   "references/readme/verify.md": "331ec9e53033c6cf8e5197e328483416a6470b5ed2f57a0e51a85fd9753ced94",
   "references/review-coverage.md": "95cac354b82beec434ca8326800b337a03f22eb33be9cf7438db30d34b99339e",
   "references/review-fixes.md": "cdc59ebe60aa95ac16ee69bb117320ae01d8dbd4e99ee4b8cdb5666dd7147357",
-  "references/review-rules.md": "bfd352ed2bb1cd72ecbc719a6a6f8d6e688f608425605c140f212e29c276d2a4",
+  "references/review-rules.md": "0663f30841c8523210ed4dd74175c2b2aac77ff4587d893f8d4054ae5b3aff9d",
   "references/self-build.md": "20d95061664f5a551ed3c43a8c5ea2f0fcce10d5fad90062396c27e7624214c9",
   "references/spec-authoring.md": "21aae4f292d448b3c76f1a30c71dd6a548ad257d3510f376509fb76bb2bbbc62",
   "references/spec-stage.md": "4ca841227ec6d5de600ac76b86163fb129a8f1891bcd97f731d9ff7f5e011494",

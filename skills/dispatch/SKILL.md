@@ -44,7 +44,7 @@ On `native-pending`, follow [native slots](references/platforms.md#native-slots)
 
 ## Routing
 
-Rulings, spec and plan authoring and inspection of submitted changes stay with you at any size. Hand over other work (e.g. a ruling's evidence) of more than about five turns, as launch, reply and inspection cost about three.
+Rulings, reading what you rule on, spec and plan authoring and inspection of submitted changes stay with you at any size. Hand over other work of more than about five turns, as launch, reply and inspection cost about three.
 
 | Tier | Cost | Roles | Work |
 | --- | --- | --- | --- |
