@@ -19,7 +19,7 @@ Native subagents may run host read tools that create or update only the tool's o
 ## Shared platform controls
 
 - Platform delegates run headless and can write their checkout without an approval prompt, so review the diff after a `delegate run` that could write. `sandbox` is their OS containment, on by default where supported; an unsupported sandbox fails the slot, and only the user's configuration turns it off.
-- The sensitive-file guard keeps credential files from platform delegates and review packets, so check a change to such a file yourself.
+- The sensitive-file guard keeps credential files from platform delegates and review packets, so no review covers a change to one. Check it yourself by path, change size and key names, never printing a value, and name it in the final report as unreviewed. Read it as usual when these show no credential (e.g. `design-token.json`).
 - Native voices run under the host's own agent controls, not these: the guard and the write boundary bind them only through their prompt.
 
 A failed model falls back to the next in its array, then to a reserve, then saves `failed`. A MUST rejection request stays on its source slot through each fallback, and only the assigned request can confirm it ([rejection confirmation](review-rules.md#rejections-and-confirmation)). Keep the failure and coverage evidence, and tell the user about each `fallbacks` model that needs a config or sign-in fix, because it fails again every round until they act.

@@ -47,12 +47,12 @@ export const PACK_CEILINGS: readonly Pack[] = [
   { label: "explorer brief (scope map)", limit: 8440, render: "explorer-map" },
   {
     label: "explorer brief (research)",
-    limit: 3340,
+    limit: 3400,
     render: "explorer-research",
   },
   {
     label: "explorer brief (solo research)",
-    limit: 1450,
+    limit: 1530,
     render: "explorer-research-solo",
   },
   { label: "verifier brief", limit: 9600, render: "verifier" },
