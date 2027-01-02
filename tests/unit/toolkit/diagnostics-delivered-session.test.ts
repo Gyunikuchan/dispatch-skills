@@ -192,7 +192,6 @@ const designWithIncrements = async (
   const f = diagnosedSession();
 
   const design = f.session;
-  const designName = path.basename(design);
 
   const bind = {
     spec: "mission.spec.md",
@@ -213,12 +212,7 @@ const designWithIncrements = async (
     f.deps
   );
 
-  capture(design, "design", 1000, 1100, [
-    {
-      role: "child-orchestrator",
-      file: launchDigest(".state/briefs/child-orchestrator-1.md"),
-    },
-  ]);
+  capture(design, "design", 1000, 1100, []);
 
   const increments: { dir: string; name: string }[] = [];
 
@@ -286,7 +280,7 @@ const designWithIncrements = async (
     return stored.report;
   };
 
-  return { f, designName, increments, render };
+  return { f, increments, render };
 };
 
 type Report = Awaited<
@@ -311,20 +305,13 @@ const hostTranscript = (...extra: string[]) =>
     assistant("after", 5000, 50, 5),
   ].join("\n");
 
-test("a design report counts a host session once with its increment report and labels the increment orchestrator", async () => {
-  const { f, designName, increments, render } = await designWithIncrements([
-    [3000, 4000],
-  ]);
+test("a design report counts a host session once with its increment report", async () => {
+  const { f, increments, render } = await designWithIncrements([[3000, 4000]]);
 
   const [first] = increments;
 
   const files = {
     [path.join(CLAUDE_DIR, `${HOST}.jsonl`)]: hostTranscript(),
-    [path.join(CLAUDE_DIR, HOST, "subagents", "agent-orchestrator.jsonl")]: [
-      prompt(`Read ${designName}/.state/briefs/child-orchestrator-1.md`),
-      assistant("o1", 3000, 60, 6),
-      assistant("o2", 4000, 70, 7),
-    ].join("\n"),
     [path.join(CLAUDE_DIR, HOST, "subagents", "agent-writer.jsonl")]: [
       prompt(`Read ${first?.name}/.state/briefs/writer-1.md`),
       assistant("w1", 3600, 80, 8),
@@ -339,7 +326,7 @@ test("a design report counts a host session once with its increment report and l
   });
 
   // Both window edges belong to the increment; the design keeps the rows outside the window (11 and 55 tokens).
-  assert.equal(stageTokens(standalone), 450);
+  assert.equal(stageTokens(standalone), 307);
   assert.equal(stageTokens(combined), 66 + stageTokens(standalone));
 
   for (const [report, run] of [
@@ -360,10 +347,6 @@ test("a design report counts a host session once with its increment report and l
     });
     assert.partialDeepStrictEqual(responseOf("subagent-1"), {
       role: "subagent",
-      dispatchRole: "child-orchestrator",
-    });
-    assert.partialDeepStrictEqual(responseOf("subagent-2"), {
-      role: "subagent",
       dispatchRole: "writer",
       model: { state: "value", value: "m" },
       cost: { state: "unavailable" },
@@ -371,16 +354,9 @@ test("a design report counts a host session once with its increment report and l
       observed: { state: "exact", value: 2 },
     });
 
-    const orchestrator = report.tiers?.find(
-      (row) => row.tier === "orchestrator"
-    );
-
-    assert.deepEqual(orchestrator?.tokens, { state: "exact", value: 143 });
-    assert.deepEqual(orchestrator?.roles, ["child-orchestrator"]);
-
     // The advisor call keeps its parent's agent, role and tier, and adds no turn.
     const advisedDriver = report.costDrivers?.find(
-      (row) => row.agent === `${run}subagent-2`
+      (row) => row.agent === `${run}subagent-1`
     );
 
     assert.partialDeepStrictEqual(advisedDriver, {
@@ -395,7 +371,7 @@ test("a design report counts a host session once with its increment report and l
   }
 });
 
-test("parallel increments with overlapping windows count a shared row once", async () => {
+test("increments with overlapping windows count a shared row once", async () => {
   const { f, render } = await designWithIncrements([
     [3000, 4000],
     [3500, 4500],
@@ -415,6 +391,41 @@ test("parallel increments with overlapping windows count a shared row once", asy
   // All six host rows count once: 11 + 22 + 33 + 44 + 99 + 55.
   assert.equal(stageTokens(combined), 264);
   assert.equal(combined.summary?.runs, 3);
+});
+
+test("one conversation that runs a design and two increments is counted once, each part under its own session", async () => {
+  const { f, render } = await designWithIncrements([
+    [2000, 3000],
+    [4000, 5000],
+  ]);
+
+  // Turns before, in and between the increments, and after: 11, 22, 33, 44 and 55 tokens.
+  const files = {
+    [path.join(CLAUDE_DIR, `${HOST}.jsonl`)]: [
+      assistant("before", 1500, 10, 1),
+      assistant("first", 2500, 20, 2),
+      assistant("between", 3500, 30, 3),
+      assistant("second", 4500, 40, 4),
+      assistant("after", 5500, 50, 5),
+    ].join("\n"),
+  };
+
+  const report = await render(f.session, files, {
+    CLAUDE_CODE_SESSION_ID: HOST,
+  });
+
+  assert.equal(stageTokens(report), 165);
+  assert.deepEqual(
+    report.agents?.responseRows?.map((row) => [
+      row.agent?.state === "value" && row.agent.value,
+      row.tokens,
+    ]),
+    [
+      ["run 1 host-1", { state: "exact", value: 99 }],
+      ["run 2 host-1", { state: "exact", value: 22 }],
+      ["run 3 host-1", { state: "exact", value: 44 }],
+    ]
+  );
 });
 
 /** The reconcile warnings of a design report whose increment ran on its own host session with one subagent. */

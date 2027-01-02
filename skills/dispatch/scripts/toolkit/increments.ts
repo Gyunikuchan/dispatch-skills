@@ -2,10 +2,8 @@ import fs from "node:fs";
 import path from "node:path";
 
 import type { PhasePolicy } from "../lib/config-types.ts";
-import { ToolError } from "../lib/tool-error.ts";
-import type { RefusalReason } from "../lib/tool-error.ts";
-import { incompatibleIncrements, parseDesign } from "./domain/design.ts";
-import type { DesignIncrement, ParsedDesign } from "./domain/types.ts";
+import { parseDesign } from "./domain/design.ts";
+import type { ParsedDesign } from "./domain/types.ts";
 import { confirmGate, designApprovalCurrent } from "./gates.ts";
 import { currentSnapshot } from "./ledger.ts";
 import { binding, rowsOf } from "./records.ts";
@@ -16,7 +14,6 @@ export type IncrementState =
   | "blocked"
   | "missing"
   | "seeded"
-  | "launched"
   | "ready"
   | "waiting";
 
@@ -31,7 +28,7 @@ const isDirectory = (dir: string) => {
 const latestIncrement = (fold: Fold, id: string) =>
   rowsOf(fold, "increment").findLast((row) => row.data.increment === id);
 
-/** `missing` is a `seeded` or `launched` record whose folder is gone. */
+/** `missing` is a `seeded` record whose folder is gone. */
 const incrementStates = (
   design: ParsedDesign,
   fold: Fold,
@@ -106,62 +103,10 @@ export const incrementBoard = (
       .map(({ id }) => id)
       .filter((id) => wanted.includes(stateOf(id)));
 
-  const clashes = (id: string, admitted: readonly string[] = []) =>
-    incompatibleIncrements(design, id, [
-      ...inState("seeded", "launched"),
-      ...admitted,
-    ]);
-
   return {
     stateOf,
     inState,
-    clashes,
+    /** The increments in progress; seeding admits only one. */
+    active: inState("seeded", "missing"),
   };
-};
-
-/** The one gate order of every action that works on an increment of the approved design. */
-export const admitIncrement = <T>(
-  {
-    fold,
-    repositoryRoot,
-    gates: { parsed, approved },
-  }: {
-    fold: Fold;
-    repositoryRoot: string;
-    gates: ReturnType<typeof designGates>;
-  },
-  id: string,
-  refusal: {
-    unapproved: string;
-    unknown: { reason: RefusalReason; design: string };
-  },
-  /** The action's own conditions, which refuse before the clash check. */
-  own: (row: DesignIncrement, board: ReturnType<typeof incrementBoard>) => T
-) => {
-  if (!approved) {
-    throw new ToolError("design-approval-pending", refusal.unapproved);
-  }
-
-  const design = parsed?.ok === true ? parsed.design : undefined;
-  const row = design?.increments.find((item) => item.id === id);
-
-  if (design === undefined || row === undefined) {
-    throw new ToolError(
-      refusal.unknown.reason,
-      `${id} is not an increment of ${refusal.unknown.design}`
-    );
-  }
-
-  const board = incrementBoard(design, fold, repositoryRoot);
-  const admitted = own(row, board);
-  const beside = board.clashes(id);
-
-  if (beside.length > 0) {
-    throw new ToolError(
-      "increment-unsafe",
-      `${id} is unsafe beside ${beside.join(", ")}; rerun status show --resume after they complete or block`
-    );
-  }
-
-  return { row, board, own: admitted };
 };

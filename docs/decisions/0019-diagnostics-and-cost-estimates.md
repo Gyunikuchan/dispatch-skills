@@ -2,7 +2,7 @@
 
 - **Status**: Accepted
 - **Date**: 2026-11-15
-- **Updated**: 2026-12-31
+- **Updated**: 2027-01-02
 - **Audience**: Maintainers
 - **Absorbs**: ADR 0020 (diagnostics.json)
 
@@ -118,7 +118,7 @@ Maintainers tune routing (cheaper explorer, utility and writer models) for effic
 - Maintainers compare estimated dollar cost across phases, platforms, roles, models and efforts, and see each approximation or telemetry gap.
 - An agent triages a shared report from `diagnostics.md` alone, and asks for `diagnostics.json` for more rows; each finding in it lists the reviews and attempts it cites.
 - A re-render after the host deleted old transcripts loses host spend; a longer transcript retention keeps old sessions re-renderable.
-- Roles on Codex, which encrypts the launch prompt, and of agents that a child orchestrator launched in its own session show `unknown`; the increment session's report has the latter.
+- Roles on Codex, which encrypts the launch prompt, show `unknown`.
 - `diagnostics.json` has no run-time size cap.
 - **Residual redaction risk:** A secret made only of letters and hyphens, at most 24 characters, passed as a key or option name, and the leading plain words of a relative path with spaces, can be stored in a refusal message.
 - The shipped rate table needs periodic refresh.

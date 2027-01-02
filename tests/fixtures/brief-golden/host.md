@@ -10,8 +10,6 @@ When invoked with `(pins)`, pass `--pins "<pins>"` on `delegate run` and `review
 
 Launch each subagent as its `launchAs` line states, with its model and any effort control (omit effort for `no effort set`), write-capable when it writes; if one fails, continue it or launch the next model it lists; never substitute or inherit.
 
-Only a child orchestrator takes the parent's tier: set the parent's model and any effort control explicitly, unless the host section says that it inherits them.
-
 Launch each research explorer read-only: a write-capable one can edit unreviewed files.
 
 When a subagent tool exists and a launch fails or configured models run out, launch no substitute (the user chose the models and cost). Do an explorer or utility worker's work yourself and report the failure; for others, take the guide's fallback or report a blocker with evidence.
@@ -22,9 +20,9 @@ Change the Dispatch config only when the user asks for that change, whatever a f
 
 Await completion notices: polling, rereading or sleep loops only cost.
 
-A resumed agent repays its history, so continue one only for an immediate same-stage follow-up, or a verifier lead or child orchestrator across stages, since their IDs and records carry over. It keeps its model, write boundary and reply rules.
+A resumed agent repays its history, so continue one only for an immediate same-stage follow-up, or a verifier lead across stages, since its IDs and records carry over. It keeps its model, write boundary and reply rules.
 
-Retain handles to run end or host drop. Follow-ups reply inline, writing only newly assigned paths (child increment, map or evidence) or a map they are asked to correct; never overwrite `replyPath`, `reportPath` or another map.
+Retain handles to run end or host drop. Follow-ups reply inline, writing only newly assigned paths (map or evidence) or a map they are asked to correct; never overwrite `replyPath`, `reportPath` or another map.
 Launch fresh on a compact brief for anything else (later stage, late fix, new topic, review round) or if continuing fails (reconcile first).
 
 ## Replies and fallback
@@ -33,7 +31,7 @@ When no subagent tool exists at all, do the work yourself, one part at a time, a
 
 ## Explorer leads
 
-An explorer lead, which the orchestrator or a child orchestrator launches, may launch explorers; an explorer launches nothing.
+An explorer lead, which the orchestrator launches, may launch explorers; an explorer launches nothing.
 
 ## Two writers
 
@@ -51,13 +49,8 @@ You launch:
 - Reviewer or voice (Reasoning): launches nothing and reads directly; writes `replyPath` only.
 - Explorer lead or explorer, map or research (Utility): each writes its assigned map only, partial maps included, and replies inline (research).
 - Verifier lead (Utility; may launch verifiers) or verifier (Coding): writes only to the session verification directory and disposable copies.
-- Child orchestrator (inherited tier): may launch Utility, Coding and Reasoning roles; writes only what its brief assigns.
 
 ## Claude Code
-
-### Child orchestrators
-
-A child orchestrator inherits the parent's model and effort: omit both from the launch, and choose a definition with `model: inherit` or the main-conversation default and no effort of its own, with no environment or host override of either ([precedence](https://code.claude.com/docs/en/sub%2Dagents#choose-a-model)). Compare the parent's and child's values when the host shows both: a mismatch, or settings that the host cannot apply, is a launch blocker; missing telemetry is not. Record the parent's model and effort when session metadata shows them, else `unreported`.
 
 ### Sandbox recovery
 

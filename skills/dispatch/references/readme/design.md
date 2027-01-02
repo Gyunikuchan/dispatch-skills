@@ -43,14 +43,14 @@ The first command develops and reviews the design. After you approve it, pass it
 
 ## Deliver the increments
 
-After you approve the design, `implement` runs each increment in its own retained session. Your host agent works from `status show --resume` on the design session, which lists the increments that are ready, active, blocked or missing:
+After you approve the design, `implement` delivers the increments one at a time in the main conversation, each in its own retained session with its own commit. Your host agent works from `status show --resume`: on the design session it lists the state of each increment, and on an increment session it names the design session, so a resumed run finds its place from either one.
 
-1. **Seed:** `session seed-increment` creates the increment session, carrying over the design session's spec, level and your spec confirmation. After an interruption it reuses the session it already made.
-2. **Brief:** The same `session seed-increment --brief` call writes the child orchestrator's brief from the design session and the design, so the host fills in no values by hand (a host that does not inherit the parent's model and effort adds `--parent-model-effort`). If the brief cannot render, the seed still holds and the reply says why; rerun the call to retry.
-3. **Track:** The host records each increment as launched, completed (with its landed commit and plan) or blocked in the design ledger, so a resumed run knows where it stopped. A blocked increment waits for your decision and never holds back the others.
+1. **Seed:** `session seed-increment` creates the increment session, carrying over the design session's spec, level and your spec confirmation. After an interruption it reuses the session it already made. Only one increment is in progress at a time.
+2. **Deliver:** Your host agent plans, reviews, builds, verifies and commits the increment in that session.
+3. **Track:** The design ledger records each increment as seeded, then completed (with its landed commit and plan) or blocked. A blocked increment waits for your decision, while increments that do not depend on it go on.
 4. **Final integration:** After the last increment completes, the host runs the design's `## Final Integration` checks at HEAD and records the passing `final-integration` result. Until then `status show --resume` reports `final-integration-pending`; with diagnostics on, the design report then covers every completed increment session.
 
-Increments that do not depend on each other run in parallel only when each one's `Parallel with` field admits the other and neither lists the other in `Conflicts with`; an increment whose field is unreadable waits for it, and an omitted `Conflicts with` reads as `none`. Delivery serializes the caller commits. The all-increments opt-in on your design approval lets the host approve each increment plan for you; it covers nothing else. See [`increment`](../toolkit.md#increment) for the exact safety rule and resume routes, and [Troubleshooting](troubleshooting.md#find-and-resume-a-retained-session) if a run stops.
+The all-increments opt-in on your design approval lets the host approve each increment plan for you; it covers nothing else. See [`increment`](../toolkit.md#increment) for the exact rules and resume routes, and [Troubleshooting](troubleshooting.md#find-and-resume-a-retained-session) if a run stops.
 
 ## Choose between design and plan
 

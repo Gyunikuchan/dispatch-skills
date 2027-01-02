@@ -13,7 +13,6 @@ import type { LintDefect } from "./document-lint.ts";
 import {
   DESIGN_DECISION_ID_SOURCE,
   INCREMENT_ID_SOURCE,
-  isIncrementId,
   namesIncrement,
   requirementRefs,
 } from "./ids.ts";
@@ -51,7 +50,6 @@ const lint = linter({
   "unknown-requirement": "defect",
   "unsatisfied-requirement": "defect",
   "unmapped-increment": "defect",
-  "parallel-contract": "defect",
   "missing-boundary-tokens": "defect",
   "increment-behaviour": "warning",
   "section-order": "warning",
@@ -342,124 +340,6 @@ const approachMappings = (lines: readonly StructuralLine[]) => {
   });
 };
 
-// SECTION: Parallel contract
-
-/** `null` for a value that is not a list of increment IDs. */
-const relationIds = (value = "") => {
-  if (value === "" || value === "none") {
-    return [];
-  }
-
-  const ids = value.split(",").map((id) => id.trim());
-
-  return ids.every(isIncrementId) ? ids : null;
-};
-
-/** One side decides, because the parse refuses a pair whose sides disagree. */
-const admits = ({ parallelWith }: DesignIncrement, other: string) =>
-  parallelWith === "all" || parallelWith.includes(other);
-
-const incrementMessages = (
-  { id, parallelWith, conflictsWith }: DesignIncrement,
-  ids: readonly string[]
-) => {
-  const joins = parallelWith === "all" ? [] : parallelWith;
-
-  return [
-    ...(
-      [
-        ["Parallel with", joins],
-        ["Conflicts with", conflictsWith],
-      ] as const
-    ).flatMap(([field, relation]) =>
-      relation
-        .filter((named) => named === id || !ids.includes(named))
-        .map((named) =>
-          named === id
-            ? `Increment ${id} "${field}" names itself.`
-            : `Increment ${id} "${field}" names unknown increment ${named}.`
-        )
-    ),
-    ...(parallelWith === "all" && conflictsWith.length > 0
-      ? [`Increment ${id} holds "Parallel with: all" beside conflicts.`]
-      : []),
-    ...conflictsWith
-      .filter((named) => joins.includes(named))
-      .map(
-        (named) =>
-          `Increment ${id} names ${named} in both "Parallel with" and "Conflicts with".`
-      ),
-  ];
-};
-
-const pairMessages = (increments: readonly DesignIncrement[]) =>
-  increments.flatMap((left, index) =>
-    increments.slice(index + 1).flatMap((right) => {
-      const pair = `Increments ${left.id} and ${right.id}`;
-
-      if (
-        left.conflictsWith.includes(right.id) !==
-        right.conflictsWith.includes(left.id)
-      ) {
-        return [
-          `${pair} disagree: only one lists the other in "Conflicts with".`,
-        ];
-      }
-
-      return admits(left, right.id) === admits(right, left.id)
-        ? []
-        : [`${pair} disagree: only one lists the other in "Parallel with".`];
-    })
-  );
-
-const parallelDefects = (increments: readonly DesignIncrement[]) => {
-  const unreadable = increments.flatMap(({ id, contract }) =>
-    (
-      [
-        ["Parallel with", "all, none"],
-        ["Conflicts with", "none"],
-      ] as const
-    ).flatMap(([field, words]) => {
-      const value = contract[field] ?? "";
-
-      return relationIds(value) !== null ||
-        (value === "all" && field === "Parallel with")
-        ? []
-        : [
-            {
-              id,
-              message: `Increment ${id} "${field}" must be ${words} or bare comma-separated increment IDs, found "${value}".`,
-            },
-          ];
-    })
-  );
-
-  const readable = increments.filter(
-    ({ id }) => !unreadable.some((fault) => fault.id === id)
-  );
-
-  const ids = increments.map(({ id }) => id);
-
-  return [
-    ...unreadable.map(({ message }) => message),
-    ...readable.flatMap((increment) => incrementMessages(increment, ids)),
-    ...pairMessages(readable),
-  ].map((message) => lint("parallel-contract", null, message));
-};
-
-export const incompatibleIncrements = (
-  { increments }: ParsedDesign,
-  id: string,
-  others: readonly string[]
-) => {
-  const increment = increments.find((row) => row.id === id);
-
-  return others.filter(
-    (other) =>
-      other !== id && (increment === undefined || !admits(increment, other))
-  );
-};
-
 // SECTION: Parse
 
 const incrementCountNote = (value: string, count: number) => {
@@ -551,11 +431,6 @@ const parseIncrements = (lines: readonly StructuralLine[]) => {
       requirements: [...new Set(requirements)].toSorted(
         (a, b) => Number(a.slice(4)) - Number(b.slice(4))
       ),
-      parallelWith:
-        contract["Parallel with"] === "all"
-          ? ("all" as const)
-          : (relationIds(contract["Parallel with"]) ?? []),
-      conflictsWith: relationIds(contract["Conflicts with"]) ?? [],
       contract,
     };
 
@@ -576,12 +451,7 @@ const parseIncrements = (lines: readonly StructuralLine[]) => {
 
   return {
     increments,
-    defects: [
-      ...defects,
-      ...unfoldedDecisions(lines),
-      ...graph.defects,
-      ...parallelDefects(increments),
-    ],
+    defects: [...defects, ...unfoldedDecisions(lines), ...graph.defects],
   };
 };
 
@@ -650,7 +520,7 @@ export const parseDesign = (source: string) => {
   return { ok: true as const, warnings, design };
 };
 
-/** Each increment must map to a REQ, so its child plan can resolve scoped requirements. */
+/** Each increment must map to a REQ, so its plan can resolve scoped requirements. */
 export const validateIncrementRequirements = ({ increments }: ParsedDesign) =>
   increments
     .filter(({ requirements }) => requirements.length === 0)

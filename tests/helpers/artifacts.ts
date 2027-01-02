@@ -276,7 +276,7 @@ export const warnedPlan = () =>
 
 /** A design that lints clean against `cleanSpec()`; `tail` appends sections. */
 export const cleanDesign = (tail = "") =>
-  `${incrementDesignSource([["I01", "none", "none", "none"]]).replace("REQ-1 strategy", "- REQ-1 → I01")}${tail}`;
+  `${incrementDesignSource([["I01", "none"]]).replace("REQ-1 strategy", "- REQ-1 → I01")}${tail}`;
 
 /** The context map that plan and design lint require beside the artifact. Its Coverage stays empty, so plan lint adds no coverage warnings. */
 export const contextMap = (...entries: string[]) =>

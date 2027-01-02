@@ -246,7 +246,7 @@ const withApproval = (
   const bound = confirmedBinding(view);
   const document = bound && boundReviews(bound, manifest.repositoryRoot).at(0);
 
-  // A plan's approval is asked as its review starts; a design's review ends first. An increment's parent owns its approval.
+  // A plan's approval is asked as its review starts; a design's review ends first. An increment session gets no record here, because its author depends on the user's all-increments choice, which the design session holds.
   if (
     typeof hint === "object" ||
     !document ||

@@ -7,14 +7,13 @@ A row says what a term is, not the rules or fields it carries: those live in the
 | dispatch | Catch-all verb (lowercase; `Dispatch` capitalized for the product) for sending or offloading work to any agent, whether a native subagent or an external platform delegate. | delegate reading, delegate work, delegated default |
 | base layer | Orchestrator rules that apply to every run, with or without a verb: ground first, parallel fresh subagents, scoped writes outside `implement`. |  |
 | orchestrator | Host agent that acts as the user's deputy: middle-manages native subagents and platform delegates, verifies claims and keeps decisions. | master agent |
-| child orchestrator | Subagent that drives one design increment session for the orchestrator. |  |
 | subagent | Native agent launched by the host agent with bounded permissions. | slave agent, sub-agent |
 | utility tier | Cheapest capability tier (`utility`), fixed per host rather than scaled by level. | lowest subagent |
 | coding tier | Level-scaled capability tier (`coding`) for writers. | write subagent |
 | reasoning tier | Level-scaled capability tier (`reasoning`) for reviewers and voices. | read delegate |
 | cache rebuild | Prompt content that an agent had cached on its previous call and wrote again while its prompt did not shrink. |  |
 | explorer | Utility-tier subagent that researches and distils; it writes only its assigned map or replies inline. | read-only delegate |
-| explorer lead | Explorer launched by the orchestrator or a child orchestrator; only a lead may launch explorers. | lead explorer, nested explorer |
+| explorer lead | Explorer launched by the orchestrator; only a lead may launch explorers. | lead explorer, nested explorer |
 | utility worker | Utility-tier subagent that makes assigned small, mechanical or prose edits outside plan tasks. |  |
 | writer | Subagent that owns a plan task's paths in a private worktree, or assigned paths in the base layer; Coding tier unless its well-specified, self-contained task declares `- Tier: utility`. |  |
 | platform delegate | External platform agent invoked through `review run` or `delegate run`, whatever the transport. | CLI delegate, provider delegate, external delegate |

@@ -1,6 +1,5 @@
 import path from "node:path";
 
-import { inheritsModelEffort } from "../lib/platform-registry.ts";
 import type { Manifest } from "../lib/session.ts";
 import { ToolError } from "../lib/tool-error.ts";
 import { artifactKind, readSpec } from "./artifacts.ts";
@@ -148,6 +147,12 @@ export const RESUME_ROUTES = {
   },
   delivered: { next: "continue", action: "report complete", guide: "finish" },
   complete: { next: "done", guide: "finish" },
+  // a completed increment session still owes its design the `completed` record
+  "increment-landed": {
+    next: "continue",
+    action: "ledger append",
+    guide: "designImplement",
+  },
   closed: { next: "inspect", action: "worktree cleanup", guide: "finish" },
   // follow-up of a delivered session
   "move-pending": { next: "continue", guide: "followUp" },
@@ -179,12 +184,12 @@ export const RESUME_ROUTES = {
   },
   "increment-active": {
     next: "inspect",
-    action: "session seed-increment",
+    action: "status show",
     guide: "designImplement",
   },
   "increment-blocked": {
     next: "inspect",
-    action: "increment",
+    action: "session seed-increment",
     guide: "designImplement",
   },
   "final-integration-pending": {
@@ -265,6 +270,7 @@ interface ResumeView {
   owedLite?: OwedRound;
   untouched?: true;
   increments?: readonly IncrementEntry[];
+  designSession?: string;
 }
 
 // SECTION: design-session resume
@@ -273,7 +279,6 @@ interface IncrementEntry {
   id: string;
   state: IncrementState;
   action: string;
-  blockedBy?: string[];
   reason?: string;
 }
 
@@ -304,44 +309,48 @@ const defectEvidence = (defects: readonly LintDefect[]) => {
   );
 };
 
-/** A host that does not inherit the parent's model and effort needs the flag for the brief. */
-const SEED_COMMAND = (id: string, host: string | undefined) =>
-  `session seed-increment --design-session <session> --increment ${id} --host <platform> --brief${
-    host === undefined || inheritsModelEffort(host)
-      ? ""
-      : " --parent-model-effort <text>"
-  }`;
+const SEED_COMMAND = (id: string) =>
+  `session seed-increment --design-session <session> --increment ${id} --host <platform>`;
 
 const incrementEntry = (
+  { fold, repositoryRoot }: { fold: Fold; repositoryRoot: string },
   id: string,
   state: IncrementState,
-  fold: Fold,
-  waits: string[] | undefined,
-  host: string | undefined
+  /** Whether this increment is one that may be seeded now. */
+  offered: boolean
 ): IncrementEntry[] => {
   if (state === "completed" || state === "waiting") {
     return [];
   }
 
-  const action = {
-    seeded: SEED_COMMAND(id, host),
-    launched: "increment",
-    blocked: "increment",
-    missing: waits ? "wait" : SEED_COMMAND(id, host),
-    ready: waits ? "wait" : SEED_COMMAND(id, host),
-  }[state];
+  const ofThis = (row: { data: { increment: string } }) =>
+    row.data.increment === id;
+
+  if (state === "seeded") {
+    const seeded = present(
+      rowsOf(fold, "increment", "seeded").findLast(ofThis),
+      "the seeded increment record"
+    );
+
+    const session = path.resolve(repositoryRoot, seeded.data.sessionDir);
+
+    return [
+      {
+        id,
+        state,
+        action: `status show --resume --session "${session}"`,
+      },
+    ];
+  }
 
   return [
     {
       id,
       state,
-      action,
-      ...(waits && { blockedBy: waits }),
+      action: state === "missing" || offered ? SEED_COMMAND(id) : "wait",
       ...(state === "blocked" && {
         reason: present(
-          rowsOf(fold, "increment", "blocked").findLast(
-            (row) => row.data.increment === id
-          ),
+          rowsOf(fold, "increment", "blocked").findLast(ofThis),
           "the blocked increment record"
         ).data.reason,
       }),
@@ -382,34 +391,26 @@ const designResume = (ctx: SessionScope, fold: Fold): DesignView => {
   const { design } = parsed;
   const ids = design.increments.map((row) => row.id);
 
-  const { stateOf, inState, clashes } = incrementBoard(
+  const { stateOf, inState, active } = incrementBoard(
     design,
     fold,
     manifest.repositoryRoot
   );
 
-  const admitted: string[] = [];
-  const blockedBy = new Map<string, string[]>();
-
-  for (const id of [...inState("missing"), ...inState("ready")]) {
-    const beside = clashes(id, admitted);
-
-    if (beside.length > 0) {
-      blockedBy.set(id, beside);
-    } else {
-      admitted.push(id);
-    }
-  }
+  const ready = inState("ready");
+  const first = ready.length > 0 ? ready.slice(0, 1) : inState("blocked");
+  const offered = active.length > 0 ? [] : first;
 
   const increments = ids.flatMap((id) =>
-    incrementEntry(id, stateOf(id), fold, blockedBy.get(id), manifest.host)
+    incrementEntry(
+      { fold, repositoryRoot: manifest.repositoryRoot },
+      id,
+      stateOf(id),
+      offered.includes(id)
+    )
   );
 
-  const reseedable = (state: IncrementState) =>
-    admitted.some((id) => stateOf(id) === state);
-
-  // An unlaunched seeded brief comes before `ready` work, and `ready` work before the wait on a launched child, so a long-running increment never starves parallel work.
-  if (reseedable("missing")) {
+  if (inState("missing").length > 0) {
     return { reason: "increment-missing", increments };
   }
 
@@ -417,12 +418,8 @@ const designResume = (ctx: SessionScope, fold: Fold): DesignView => {
     return { reason: "increment-active", increments };
   }
 
-  if (reseedable("ready")) {
+  if (ready.length > 0) {
     return { reason: "increment-ready", increments };
-  }
-
-  if (inState("launched").length > 0) {
-    return { reason: "increment-active", action: "increment", increments };
   }
 
   if (inState("blocked").length > 0) {
@@ -678,6 +675,12 @@ export const resumeStatus = async (ctx: SessionScope) => {
         ...(action !== undefined && { action }),
         ...(guide !== undefined && { guide }),
         ...fields,
+        ...(manifest.designSession !== undefined && {
+          designSession: path.resolve(
+            manifest.repositoryRoot,
+            manifest.designSession
+          ),
+        }),
         ...(postFold && compactLateFixes(postFold)),
         governing: governingDocuments(ctx, postFold),
         ...(documents.length > 0 && { documents }),
@@ -793,7 +796,13 @@ export const resumeStatus = async (ctx: SessionScope) => {
     }
 
     if (hold?.state === "landed") {
-      return result(completionRecorded(fold) ? "complete" : "delivered");
+      if (!completionRecorded(fold)) {
+        return result("delivered");
+      }
+
+      return result(
+        manifest.designSession === undefined ? "complete" : "increment-landed"
+      );
     }
 
     const write = unlandedWrite(fold);

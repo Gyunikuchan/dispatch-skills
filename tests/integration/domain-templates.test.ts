@@ -106,15 +106,10 @@ test("the design template parses without a defect or warning", () => {
         return line;
       }
 
-      // NOTE: relation fields take `none` and boundary fields a backticked contract, which keeps the skeleton clear of `missing-boundary-tokens`.
-      const field =
-        /^- (?<cap1>Parallel with|Conflicts with|Rollback boundary|Affected contracts):/u.exec(
-          line
-        )?.[1];
-
-      if (field === "Parallel with" || field === "Conflicts with") {
-        return `- ${field}: none`;
-      }
+      // NOTE: boundary fields a backticked contract, which keeps the skeleton clear of `missing-boundary-tokens`.
+      const field = /^- (?<cap1>Rollback boundary|Affected contracts):/u.exec(
+        line
+      )?.[1];
 
       return line.replaceAll(
         /<[^>]+>/gu,

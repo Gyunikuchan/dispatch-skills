@@ -123,7 +123,7 @@ States: a measured value is `{"state":"exact","value":12}` or `{"state":"lowerBo
 | Platform delegate lineage and billing | `accounting` |
 
 - `reconcile` checks: `usage-counted-once`, `drivers-sum` (cents), `yield-total`, `yield-unresolved`, `round-critical`, `stage-split`, `stage-times`. A failed check warns and both files are still written.
-- `dispatchRole` comes from launch records, never from the model: `explorer`, `utility`, `writer`, `reviewer`, `voice` (`delegate run`), `child-orchestrator`, `verifier-lead`, `verifier` (named rows, on the coding tier), `ad hoc` (subagent without a Dispatch brief), `unknown`. Codex encrypts launch prompts, and agents of a child orchestrator are in the increment's report.
+- `dispatchRole` comes from launch records, never from the model: `explorer`, `utility`, `writer`, `reviewer`, `voice` (`delegate run`), `verifier-lead`, `verifier` (named rows, on the coding tier), `ad hoc` (subagent without a Dispatch brief), `unknown`. Codex encrypts launch prompts.
 - `agents.noLabel` counts agents past the 32-label cap of a run.
 
 ## Gaps and recovery

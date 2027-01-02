@@ -20,7 +20,6 @@ const AGENT_APPENDED = [
   "integrate (verification)",
   "integrate (verification-recheck)",
   "integrate (final-integration)",
-  "increment (launched)",
   "increment (completed)",
   "increment (blocked)",
 ];

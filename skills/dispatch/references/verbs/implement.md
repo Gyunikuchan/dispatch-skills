@@ -4,7 +4,7 @@ This part builds an approved plan (from the `plan` verb, a design increment or t
 
 ## Procedure
 
-Resolve the [governing spec](../spec-stage.md#readers-and-document-layers) and plan, following any `Parent` line to a design. For an objective, author the [spec](../spec-authoring.md#resolve-and-author) and [plan](plan.md) first. When authoring a design, follow the [design guide](design.md); for a supplied design, follow the [ordered increment loop](design-implement.md) before this single-plan procedure. A child orchestrator assigned an increment follows its brief, not that loop.
+Resolve the [governing spec](../spec-stage.md#readers-and-document-layers) and plan, following any `Parent` line to a design. For an objective, author the [spec](../spec-authoring.md#resolve-and-author) and [plan](plan.md) first. When authoring a design, follow the [design guide](design.md); for a supplied design, follow the [increment loop](design-implement.md), which runs this procedure for each increment.
 
 1. **Ground and approve** (`plan`, `approval`; plan review: `review run`, `adjudicate`, `brief fix-review-lite`), so writers build a user-accepted plan on verified repo facts.
    - Ground each plan or design that this invocation authors under [phases](../grounding.md#phases).

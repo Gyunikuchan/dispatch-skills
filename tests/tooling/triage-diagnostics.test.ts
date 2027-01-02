@@ -697,7 +697,7 @@ const measuredRun = runReport(
   {
     tiers: [
       { tier: "host", cost: dollars(9) },
-      { tier: "orchestrator", cost: { low: 1, high: 2 } },
+      { tier: "coding", cost: { low: 1, high: 2 } },
     ],
     reviewHealth: { rounds: 3, yieldTotal: { accepted: 4 } },
   }
@@ -737,8 +737,8 @@ test("triage --view runs prints one row per session, newest first, and names ano
   assert.deepEqual(
     lines.filter((line) => line.startsWith("| 2026")),
     [
-      "| 2026-12-02 | b-newer | 2 | implement | high | ~$24.30 | ~$9.00 | — | — | — | ~$1.00–$2.00 | — | ~$6.45 (partial) | ≥1m 30s | 3 | 4 | partial |",
-      "| 2026-12-01 | a-older | 1 | — | — | — | — | — | — | — | — | — | — | — | — | — | complete |",
+      "| 2026-12-02 | b-newer | 2 | implement | high | ~$24.30 | ~$9.00 | — | ~$1.00–$2.00 | — | — | ~$6.45 (partial) | ≥1m 30s | 3 | 4 | partial |",
+      "| 2026-12-01 | a-older | 1 | — | — | — | — | — | — | — | — | — | — | — | — | complete |",
     ]
   );
   assert.ok(lines.some((line) => line.includes("overlap")));

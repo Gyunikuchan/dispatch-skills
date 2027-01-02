@@ -19,7 +19,6 @@ export const TIER_LABELS = {
   utility: "Utility",
   coding: "Coding",
   reasoning: "Reasoning",
-  orchestrator: "Orchestrator",
   unknown: "Unknown",
 } as const;
 
@@ -37,7 +36,6 @@ const TIER_BY_DISPATCH_ROLE: Readonly<
   writer: "coding",
   reviewer: "reasoning",
   voice: "reasoning",
-  "child-orchestrator": "orchestrator",
   "verifier-lead": "utility",
   verifier: "coding",
   "ad hoc": undefined,
@@ -52,7 +50,6 @@ export const WORK_NAMES: Readonly<Record<DispatchRole | "host", string>> = {
   writer: "Writer",
   reviewer: "Reviewer",
   voice: "Voice",
-  "child-orchestrator": "Child orchestrator",
   "verifier-lead": "Verifier",
   verifier: "Coding verifier",
   "ad hoc": "Ad hoc helper",

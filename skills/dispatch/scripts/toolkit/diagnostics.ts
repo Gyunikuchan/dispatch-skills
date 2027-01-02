@@ -71,11 +71,7 @@ import { positive } from "./domain/diagnostics-gates.ts";
 import { serializeDiagnostics } from "./domain/diagnostics-json.ts";
 import { comparedRunOf } from "./domain/diagnostics-model.ts";
 import { renderDiagnostics } from "./domain/diagnostics-render.ts";
-import type {
-  LaunchRole,
-  LaunchScope,
-  ScopedLaunch,
-} from "./domain/dispatch-role.ts";
+import type { LaunchRole, ScopedLaunch } from "./domain/dispatch-role.ts";
 import { joinWarnings } from "./domain/format.ts";
 import { clockFromRequests, followUpStartOf } from "./domain/host-calls.ts";
 import { reviewStageOf } from "./domain/ids.ts";
@@ -170,34 +166,6 @@ interface HostRenderContext extends Pick<HandlerContext, "manifest" | "host"> {
   deps: HostPorts & { skillRoot?: string };
   excludeWindows?: readonly HostWindow[];
 }
-
-/** `undefined` for a session that is not a design increment, or an unreadable design. */
-const designScopeOf = (
-  fold: Fold,
-  { manifest }: HostRenderContext
-): LaunchScope | undefined => {
-  const bound = binding(fold)?.design;
-
-  if (manifest.increment === undefined || bound === undefined) {
-    return undefined;
-  }
-
-  const dir = path.dirname(path.resolve(manifest.repositoryRoot, bound));
-
-  try {
-    const orchestrations = readCaptures(dir).captures.flatMap((capture) =>
-      (capture.launches ?? []).filter(
-        (launch) => launch.role === "child-orchestrator"
-      )
-    );
-
-    return orchestrations.length > 0
-      ? { sessionName: path.basename(dir), launches: orchestrations }
-      : undefined;
-  } catch {
-    return undefined;
-  }
-};
 
 /** The waits and idle times of the run; absent when not measured. */
 const waitSpansOf = (
@@ -617,7 +585,6 @@ const readRun = (
       launches: [...captures, ...renders].flatMap(scopedLaunchesOf),
     },
     renderMarks: renderMarksOf(renders),
-    parentLaunches: designScopeOf(fold, hostContext),
     excludeWindows: hostContext.excludeWindows,
     roundPhases: roundMilestones(windows),
   });
@@ -943,7 +910,7 @@ const incrementRuns = (
 
   for (const [id, dir] of dirs) {
     try {
-      // NOTE: An increment reads only its own captured host sessions, and the earliest-completed increment owns a row that parallel windows share. The design run drops every window read here, so one run counts each row.
+      // NOTE: An increment reads only its own captured host sessions, and the earliest-completed increment owns a row that two windows share. The design run drops every window read here, so one run counts each row.
       runs.push(
         readRun(dir, foldLedger(dir), "rendered", {
           manifest: readManifest(dir),

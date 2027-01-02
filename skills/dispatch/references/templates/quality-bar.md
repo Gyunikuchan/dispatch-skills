@@ -143,4 +143,4 @@
 - Shared criteria: a design flaw multiplies across tasks. <!-- slot:design -->At design altitude, verify feasibility; require no file-by-file plans.<!-- /slot:design -->
 - **architecture** — An unowned contract strands its consumers, so define separation of concerns, component ownership, contracts, data flow and boundaries; each new contract names the existing code producing each input it reads. Weigh alternatives, apply the shared simplicity order, check consistency and step order.
 - **testing** — An unobservable criterion proves nothing, so make each observable and together sufficient for the goals and each increment's acceptance criteria, with a verifiable acceptance strategy.
-- **decomposition** — Oversized increments surface risk late: choose independently deliverable, ordered, INVEST-sized vertical slices, safe parallel work, final integration and no concentrated risk.
+- **decomposition** — Oversized increments surface risk late: choose independently deliverable, ordered, INVEST-sized vertical slices, final integration and no concentrated risk.

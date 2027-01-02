@@ -19,10 +19,7 @@ import { stubDeps } from "../tests/helpers/cli-deps.ts";
 import { sessionManifest } from "../tests/helpers/session-world.ts";
 import {
   BRIEF_GOLDEN_INPUTS as FIXTURE,
-  goldenDesignRecords,
-  goldenIncrementFolder,
   goldenLedgerRecords,
-  incrementDesignSource,
 } from "./fixtures/brief-golden-inputs.ts";
 import {
   REVIEW_PROMPT_INPUTS,
@@ -30,7 +27,6 @@ import {
 } from "./fixtures/review-prompt-inputs.ts";
 
 const SESSION_FOLDER = "20260101T0000Z-brief-golden";
-const DESIGN_SESSION_FOLDER = "20260101T0001Z-brief-golden-design";
 
 // NOTE: renderers read `config.local.jsonc` before `config.jsonc`, and the first is git-ignored, so a fixture reads this fixed config instead.
 const fixedConfig = (diagnostics: boolean) =>
@@ -206,13 +202,11 @@ interface Layout {
   skillRoot: string;
   repo: string;
   session: string;
-  designSession: string;
   taskWorktree: string;
   integration: string;
   specPath: string;
   planPath: string;
   designPath: string;
-  incrementDesignPath: string;
 }
 
 const layoutOf = (fixtureRoot: string): Layout => {
@@ -225,13 +219,11 @@ const layoutOf = (fixtureRoot: string): Layout => {
     skillRoot: path.join(fixtureRoot, "skill"),
     repo,
     session,
-    designSession: path.join(sessions, DESIGN_SESSION_FOLDER),
     taskWorktree: path.join(worktrees, `${FIXTURE.task}-1`),
     integration: path.join(worktrees, "integration"),
     specPath: path.join(repo, FIXTURE.specFile),
     planPath: path.join(repo, FIXTURE.planFile),
     designPath: path.join(repo, FIXTURE.designFile),
-    incrementDesignPath: path.join(repo, FIXTURE.orchestrator.designFile),
   };
 };
 
@@ -328,46 +320,9 @@ const seedSession = (layout: Layout, kit: Toolkit) => {
   );
 };
 
-const seedDesignSession = (layout: Layout, kit: Toolkit) => {
-  const { repo, designSession, incrementDesignPath } = layout;
-  const { designFile, rows, planFile } = FIXTURE.orchestrator;
-
-  fs.mkdirSync(designSession, { recursive: true });
-  fs.mkdirSync(path.dirname(path.join(repo, planFile)), {
-    recursive: true,
-  });
-  fs.writeFileSync(path.join(repo, planFile), "I01 plan\n");
-  fs.writeFileSync(incrementDesignPath, incrementDesignSource(rows));
-
-  for (const [id] of rows) {
-    fs.mkdirSync(path.join(repo, goldenIncrementFolder(id)), {
-      recursive: true,
-    });
-  }
-
-  const hashes = kit.ledger.currentHashes(repo, {
-    spec: FIXTURE.specFile,
-    design: designFile,
-  });
-
-  writeSession(
-    layout,
-    designSession,
-    DESIGN_SESSION_FOLDER,
-    "brief-design",
-    goldenDesignRecords({
-      spec: hashes.spec ?? "",
-      design: hashes.design ?? "",
-    })
-  );
-};
-
 // SECTION: Renders
 
-type BriefRunner = (
-  argv: readonly string[],
-  session?: string
-) => Promise<string>;
+type BriefRunner = (argv: readonly string[]) => Promise<string>;
 
 const briefRunner = (
   layout: Layout,
@@ -391,11 +346,14 @@ const briefRunner = (
     hostOs: FIXTURE.hostOs,
   });
 
-  return async (argv, session = layout.session) => {
+  return async (argv) => {
     const action = argv.slice(0, 2).join(" ");
     lines.length = 0;
 
-    const exit = await kit.cli.main([...argv, "--session", session], deps);
+    const exit = await kit.cli.main(
+      [...argv, "--session", layout.session],
+      deps
+    );
 
     const out: unknown = JSON.parse(lines.join("").trim());
 
@@ -489,21 +447,6 @@ export const briefRenders = (fixture: BriefFixture): BriefRender[] => {
         ])
     ),
     onIntegration(
-      "child-orchestrator",
-      async () =>
-        await brief(
-          [
-            "brief",
-            "orchestrator",
-            "--increment",
-            FIXTURE.orchestrator.increment,
-            "--parent-model-effort",
-            FIXTURE.orchestrator.parentModelEffort,
-          ],
-          layout.designSession
-        )
-    ),
-    onIntegration(
       "verifier",
       async () =>
         await brief([
@@ -557,7 +500,6 @@ export const renderAll = async (
       ...tag(layout.skillRoot, "<skill-root>"),
       ...tag(layout.repo, "<repo>"),
       ...tag(layout.session, "<session>"),
-      ...tag(layout.designSession, "<design-session>"),
       ...tag(worktree, "<worktree>"),
     ];
 
@@ -590,7 +532,6 @@ export const withBriefFixture = async <T>(
       fixedConfig(options.diagnostics)
     );
     seedSession(layout, kit);
-    seedDesignSession(layout, kit);
 
     return await body({
       layout,

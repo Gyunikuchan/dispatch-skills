@@ -3,25 +3,12 @@ import fs from "node:fs";
 import path from "node:path";
 import test from "node:test";
 
-import {
-  BRIEF_GOLDEN_INPUTS,
-  goldenDesignRecords,
-  goldenIncrementFolder,
-  incrementDesignSource,
-} from "../../../scripts/fixtures/brief-golden-inputs.ts";
 import { isRecord } from "../../../skills/dispatch/scripts/lib/json.ts";
-import {
-  insertLedgerRows,
-  writeDb,
-} from "../../../skills/dispatch/scripts/lib/session-db.ts";
 import { readManifest } from "../../../skills/dispatch/scripts/lib/session.ts";
 import { withNativeSpans } from "../../../skills/dispatch/scripts/toolkit/diagnostics-launches.ts";
 import { diagnosticSubject } from "../../../skills/dispatch/scripts/toolkit/domain/diagnostic-events.ts";
 import { launchDigest } from "../../../skills/dispatch/scripts/toolkit/domain/dispatch-role.ts";
-import {
-  currentHashes,
-  foldRows,
-} from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
+import { foldRows } from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
 import type { Fold } from "../../../skills/dispatch/scripts/toolkit/records.ts";
 import { reviewGenerationDirectory } from "../../../skills/dispatch/scripts/toolkit/review-state.ts";
 import { cleanSpec } from "../../helpers/artifacts.ts";
@@ -45,7 +32,7 @@ import {
   HOSTED_CONFIG,
   diagnosedSession,
 } from "./helpers/diagnosed-session.ts";
-import { ledgerRow, seedRows } from "./helpers/ledger-row.ts";
+import { ledgerRow } from "./helpers/ledger-row.ts";
 import { writeCapture, captureBody, fanOutIn } from "./helpers/session.ts";
 
 const LAUNCH_SUBJECT = "0123456789abcdef";
@@ -468,60 +455,8 @@ interface LaunchEntry {
   file: string;
 }
 
-const byFile = (a: LaunchEntry, b: LaunchEntry) => a.file.localeCompare(b.file);
-
 const launchesOfSession = (session: string): LaunchEntry[] =>
   captureBodies(session).flatMap((capture) => launchesOf(capture) ?? []);
-
-const { orchestrator } = BRIEF_GOLDEN_INPUTS;
-
-const orchestratorFlags = [
-  "brief",
-  "orchestrator",
-  "--increment",
-  orchestrator.increment,
-  "--parent-model-effort",
-  orchestrator.parentModelEffort,
-];
-
-const seedDesignSession = (f: ReturnType<typeof sessionFixture>) => {
-  const spec = f.artifact(
-    BRIEF_GOLDEN_INPUTS.specFile,
-    BRIEF_GOLDEN_INPUTS.spec
-  );
-
-  f.artifact(orchestrator.designFile, incrementDesignSource(orchestrator.rows));
-  fs.mkdirSync(path.dirname(path.join(f.root, orchestrator.planFile)), {
-    recursive: true,
-  });
-  fs.writeFileSync(path.join(f.root, orchestrator.planFile), "done\n");
-
-  for (const [id] of orchestrator.rows) {
-    fs.mkdirSync(path.join(f.root, goldenIncrementFolder(id)), {
-      recursive: true,
-    });
-  }
-
-  const hashes = currentHashes(f.root, {
-    spec: path.basename(spec),
-    design: orchestrator.designFile,
-  });
-
-  const rows = goldenDesignRecords({
-    spec: hashes.spec ?? "",
-    design: hashes.design ?? "",
-  }).map((entry, index) => ({
-    seq: index + 1,
-    at: BRIEF_GOLDEN_INPUTS.at,
-    key: `record-${index + 1}`,
-    by: "orchestrator",
-    ...entry,
-  }));
-
-  writeDb(f.session, (tx) => {
-    insertLedgerRows(tx, seedRows(rows));
-  });
-};
 
 const skillWithConfig = (root: string, enabled: boolean) =>
   copySkill(path.join(root, "skill"), {
@@ -529,12 +464,11 @@ const skillWithConfig = (root: string, enabled: boolean) =>
     diagnostics: enabled,
   });
 
-test("launch record: brief explorer and brief orchestrator each record the brief they wrote", async () => {
+test("launch record: brief explorer records the brief it wrote", async () => {
   const f = sessionFixture();
 
   const skill = skillWithConfig(f.root, true);
   const deps = { ...f.deps, skillRoot: skill };
-  seedDesignSession(f);
 
   await expectCall(
     f,
@@ -549,20 +483,9 @@ test("launch record: brief explorer and brief orchestrator each record the brief
     ],
     deps
   );
-  await expectCall(f, 0, [...orchestratorFlags, "--host", "codex"], deps);
-  assert.deepEqual(
-    launchesOfSession(f.session).toSorted(byFile),
-    [
-      {
-        role: "explorer",
-        file: launchDigest(".state/briefs/explorer-1.md"),
-      },
-      {
-        role: "child-orchestrator",
-        file: launchDigest(".state/briefs/orchestrator-1.md"),
-      },
-    ].toSorted(byFile)
-  );
+  assert.deepEqual(launchesOfSession(f.session), [
+    { role: "explorer", file: launchDigest(".state/briefs/explorer-1.md") },
+  ]);
 });
 
 test("launch record: brief verifier records the verifier lead brief it wrote as a verifier-lead launch", async () => {
@@ -647,17 +570,14 @@ test("launch record: a verifier brief of named rows records a verifier launch", 
   ]);
 });
 
-test("launch record: a failed brief orchestrator writes no record", async () => {
+test("launch record: a refused brief writes no record", async () => {
   const f = sessionFixture();
 
   const skill = skillWithConfig(f.root, true);
 
-  seedDesignSession(f);
-
-  // The seeded increment is complete but for one required flag, so the render refuses before it writes a brief.
   const { exit } = await callTool(
     f,
-    [...orchestratorFlags.slice(0, 4), "--host", "codex"],
+    ["brief", "explorer", "--objective", "Explore", "--host", "codex"],
     { skillRoot: skill }
   );
 

@@ -13,6 +13,7 @@ Active ADRs record long-term rationale for maintainers. Operational rules live i
 | [0014](0014-ground-first-intent-and-evidence-based-level.md) | Ground-first intent and evidence-based level | Grounding before recommendations, level selection, and specs. |
 | [0015](0015-subagent-routing-and-dispatch-rules.md) | Subagent routing and single-sourced dispatch rules | Capability tiers, where implement cost goes, role-tagged dispatch rules, explorer nesting, and native voices. |
 | [0023](0023-terminology-and-platform-alignment.md) | Terminology and platform alignment | Canonical glossary terms across docs, flags, payloads, and modules. |
+| [0028](0028-increments-run-in-the-orchestrator.md) | Design increments run in the orchestrator | Why child orchestrators were removed, with the measurements and rejected fixes. |
 
 ## Reviews & Quality Bar
 

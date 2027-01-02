@@ -6,8 +6,6 @@ On-demand guide for re-entry into `implement` or `implement-finish` after interr
 
 Follow the [resume rules](../SKILL.md#invocation). Then read any session-relative evidence that the result names and the changes in each retained worktree, and execute its `action` at the matching workflow stage.
 
-A child orchestrator, whose brief bars `session reactivate`, runs `status show --resume` on its increment session instead.
-
 ## Single-word actions
 
 - `plan`, `approval`: resume grounding and approval in [implement build](verbs/implement.md).

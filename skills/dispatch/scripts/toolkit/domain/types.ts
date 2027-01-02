@@ -200,11 +200,9 @@ export const INCREMENT_FIELDS = [
   "Rollback boundary",
 ] as const;
 
-/** The relation fields and `Grounding leads` are optional; an omitted relation reads as `none`. */
+/** `Grounding leads` is optional. */
 export const CONTRACT_FIELDS = [
   ...INCREMENT_FIELDS,
-  "Parallel with",
-  "Conflicts with",
   "Grounding leads",
 ] as const;
 
@@ -218,8 +216,6 @@ export interface DesignIncrement {
   paths: readonly string[];
   /** The REQs of the Approach bullets that name the increment and of its Scope, in number order. */
   requirements: readonly string[];
-  parallelWith: "all" | readonly string[];
-  conflictsWith: readonly string[];
   /** Every authored contract field, in order, also a label outside the known set; the design template's spelling names a known field. */
   contract: Readonly<Partial<Record<ContractField, string>>>;
 }

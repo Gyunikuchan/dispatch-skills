@@ -2038,9 +2038,9 @@ const DESIGN_PATH = "docs/verified.design.md";
 // I01 owns REQ-3, I02 owns REQ-1 and REQ-2, and I03 owns no REQ.
 const incrementDesign = () =>
   incrementDesignSource([
-    ["I01", "none", "all", "none"],
-    ["I02", "none", "all", "none"],
-    ["I03", "none", "all", "none"],
+    ["I01", "none"],
+    ["I02", "none"],
+    ["I03", "none"],
   ]).replace(
     "REQ-1 strategy\nWhat.",
     "- REQ-3 → Persist rows in `I01`.\n- REQ-1, REQ-2 → Load rows in `I02`."

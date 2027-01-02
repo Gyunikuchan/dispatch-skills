@@ -35,19 +35,14 @@ export const PACK_CEILINGS: readonly Pack[] = [
   { label: "host brief", render: "host" },
   { label: "writer brief", limit: 9230, render: "writer" },
   {
-    label: "increment orchestrator brief",
-    limit: 6680,
-    render: "child-orchestrator",
-  },
-  {
     label: "explorer brief (pre-spec map)",
-    limit: 7760,
+    limit: 7736,
     render: "explorer-pre-spec",
   },
-  { label: "explorer brief (scope map)", limit: 8440, render: "explorer-map" },
+  { label: "explorer brief (scope map)", limit: 8416, render: "explorer-map" },
   {
     label: "explorer brief (research)",
-    limit: 3400,
+    limit: 3380,
     render: "explorer-research",
   },
   {
@@ -59,7 +54,7 @@ export const PACK_CEILINGS: readonly Pack[] = [
   { label: "fix-review-lite brief", limit: 3810, render: "fix-review-lite" },
   { label: "review prompt (code)", limit: 13_550, render: "review-code" },
   { label: "review prompt (plan)", limit: 13_240, render: "review-plan" },
-  { label: "review prompt (design)", limit: 11_580, render: "review-design" },
+  { label: "review prompt (design)", limit: 11_560, render: "review-design" },
   { label: "cold-read brief", limit: 535, render: "cold-read" },
   { label: "delegate prompt", render: "delegate" },
 ];

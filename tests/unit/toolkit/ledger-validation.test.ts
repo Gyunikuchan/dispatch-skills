@@ -71,23 +71,18 @@ const INCREMENT_COMMIT = "c".repeat(40);
 
 const keyPart = (value: unknown) => (typeof value === "string" ? value : "?");
 
-// The tool seeds keyless; an orchestrator keys every other phase by its attempt.
 const incrementRecord = (
   data: JsonObject,
   attempt = 1
-): Parameters<typeof recordInput>[0] =>
-  data["phase"] === "seeded"
-    ? { kind: "increment", by: "tool", data }
-    : {
-        kind: "increment",
-        by: "orchestrator",
-        key: `increment:${keyPart(data["increment"])}:${keyPart(data["phase"])}:${attempt}`,
-        data,
-      };
+): Parameters<typeof recordInput>[0] => ({
+  kind: "increment",
+  by: data["phase"] === "seeded" ? "tool" : "orchestrator",
+  key: `increment:${keyPart(data["increment"])}:${keyPart(data["phase"])}:${attempt}`,
+  data,
+});
 
 const INCREMENT_PHASES = {
   seeded: { phase: "seeded", increment: "I01", sessionDir: SEEDED_DIR },
-  launched: { phase: "launched", increment: "I02", sessionDir: SEEDED_DIR },
   completed: {
     phase: "completed",
     increment: "I10",
@@ -208,9 +203,9 @@ test("a final-integration record needs a non-empty list of commands and a passed
   }
 });
 
-test("an orchestrator or user increment record needs a key of its increment, phase and attempt", () => {
-  const { launched } = INCREMENT_PHASES;
-  const { key: _key, ...keyless } = incrementRecord(launched);
+test("every increment record needs a key of its increment, phase and attempt", () => {
+  const { seeded } = INCREMENT_PHASES;
+  const { key: _key, ...keyless } = incrementRecord(seeded);
 
   for (const author of [{}, { by: "user", quote: "ok" }]) {
     assert.throws(() => validateRecord({ ...keyless, ...author }), {
@@ -219,12 +214,12 @@ test("an orchestrator or user increment record needs a key of its increment, pha
   }
 
   for (const key of [
-    "increment:I02:launched",
-    "increment:I02:launched:0",
-    "increment:I02:launched:1:x",
+    "increment:I01:seeded",
+    "increment:I01:seeded:0",
+    "increment:I01:seeded:1:x",
     // Well-formed but naming another phase or increment than the record's own.
-    "increment:I02:blocked:12",
-    "increment:I03:launched:1",
+    "increment:I01:blocked:12",
+    "increment:I03:seeded:1",
   ]) {
     assert.throws(
       () => validateRecord({ ...keyless, key }),
@@ -234,59 +229,39 @@ test("an orchestrator or user increment record needs a key of its increment, pha
   }
 
   assert.doesNotThrow(() =>
-    validateRecord({ ...keyless, key: "increment:I02:launched:12" })
-  );
-
-  assert.doesNotThrow(() =>
-    validateRecord({
-      kind: "increment",
-      by: "tool",
-      data: INCREMENT_PHASES.seeded,
-    })
+    validateRecord({ ...keyless, key: "increment:I01:seeded:12" })
   );
 });
 
-test("a relaunch after blocked appends a new record under its next attempt", async () => {
+test("a retry after blocked appends a new record under its next attempt", async () => {
   const f = sessionFixture({ memory: true });
 
-  const { launched } = INCREMENT_PHASES;
+  const { seeded } = INCREMENT_PHASES;
 
   const blocked = {
     ...INCREMENT_PHASES.blocked,
-    increment: launched.increment,
+    increment: seeded.increment,
   };
 
-  const first = await appendOne(
-    f.session,
-    incrementRecord(launched, 1),
-    f.deps
-  );
+  const first = await appendOne(f.session, incrementRecord(seeded, 1), f.deps);
 
   await appendRecords(f.session, incrementRecord(blocked, 1), f.deps);
 
-  const again = await appendOne(
-    f.session,
-    incrementRecord(launched, 2),
-    f.deps
-  );
+  const again = await appendOne(f.session, incrementRecord(seeded, 2), f.deps);
 
   assert.equal(first.deduped, false);
   assert.equal(again.deduped, false);
   assert.equal(again.seq, 3);
 
-  const repeat = await appendOne(
-    f.session,
-    incrementRecord(launched, 2),
-    f.deps
-  );
+  const repeat = await appendOne(f.session, incrementRecord(seeded, 2), f.deps);
 
   assert.equal(repeat.deduped, true, "the same attempt is the same record");
   assert.deepEqual(
     foldLedger(f.session).records.map((row) => row.key),
     [
-      "increment:I02:launched:1",
-      "increment:I02:blocked:1",
-      "increment:I02:launched:2",
+      "increment:I01:seeded:1",
+      "increment:I01:blocked:1",
+      "increment:I01:seeded:2",
     ]
   );
 });
@@ -304,7 +279,7 @@ test("an increment record refuses a malformed id and a session dir that is not a
     assert.throws(
       () =>
         validateRecord(
-          incrementRecord({ ...INCREMENT_PHASES.launched, ...patch })
+          incrementRecord({ ...INCREMENT_PHASES.seeded, ...patch })
         ),
       { reason: "invalid-record" },
       JSON.stringify(patch)

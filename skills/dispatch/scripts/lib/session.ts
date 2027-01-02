@@ -44,6 +44,8 @@ export interface Manifest {
   objective: string;
   // the increment ID of a session that `session seed-increment` created
   increment?: string;
+  // the repository-relative, forward-slash folder of the design session that seeded an increment session
+  designSession?: string;
 }
 
 // SECTION: Repository root
@@ -349,7 +351,12 @@ const takeClaim = (claim: string) => {
 
 interface InitOptions extends Pick<
   Manifest,
-  "sessionId" | "sessionTitle" | "host" | "objective" | "increment"
+  | "sessionId"
+  | "sessionTitle"
+  | "host"
+  | "objective"
+  | "increment"
+  | "designSession"
 > {
   repositoryRoot: string;
   now: Date;

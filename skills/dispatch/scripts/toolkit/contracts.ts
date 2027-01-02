@@ -6,7 +6,6 @@ import {
 import { ToolError } from "../lib/tool-error.ts";
 import type { ReplyReason, StepName } from "../lib/tool-error.ts";
 import { SPECS } from "../platforms/index.ts";
-import { renderOrchestratorBrief } from "./brief-orchestrator.ts";
 import { renderExplorerBrief } from "./brief-utility.ts";
 import { renderVerifierBrief } from "./brief-verifier.ts";
 import { createWorktree, renderBrief } from "./brief.ts";
@@ -186,10 +185,6 @@ export const ACTION_CONTRACTS = {
       "lint-errors",
       "nothing-to-review",
     ]),
-  },
-  "brief orchestrator": {
-    onHost: true,
-    handler: renderOrchestratorBrief,
   },
   "worktree continue": {
     handler: continueIntegration,

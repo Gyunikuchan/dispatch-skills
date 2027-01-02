@@ -986,7 +986,7 @@ test("an exclusion window also names a descendant session by its actor id", () =
   assert.equal(inputOf(result), 20);
 });
 
-test("a role matches a launch in the parent or own scope and nothing else", () => {
+test("a role matches a launch of the session and nothing else", () => {
   const own = {
     sessionName: "inc-folder",
     launches: [
@@ -997,39 +997,36 @@ test("a role matches a launch in the parent or own scope and nothing else", () =
     ],
   };
 
-  const parent = {
-    sessionName: "design-folder",
+  const roleOf = (prompt: string) => dispatchRoleOf(prompt, own);
+
+  const both = {
+    ...own,
     launches: [
+      ...own.launches,
       {
-        role: "child-orchestrator" as const,
-        file: launchDigest(".state/briefs/orch.md"),
+        role: "reviewer" as const,
+        file: launchDigest(".state/briefs/review.md"),
       },
     ],
   };
 
-  const roleOf = (prompt: string) => dispatchRoleOf(prompt, [own, parent]);
-
   assert.equal(
-    roleOf("Read design-folder/.state/briefs/orch.md"),
-    "child-orchestrator"
+    dispatchRoleOf(
+      "Read inc-folder/.state/briefs/writer-1.md and inc-folder/.state/briefs/review.md",
+      both
+    ),
+    "unknown",
+    "two roles"
   );
+
   assert.equal(roleOf("Read inc-folder/.state/briefs/writer-1.md"), "writer");
   assert.equal(roleOf("Read inc-folder/.state/briefs/orch.md"), "unknown");
   assert.equal(
-    roleOf(
-      "Read design-folder/.state/briefs/orch.md and inc-folder/.state/briefs/writer-1.md"
-    ),
+    roleOf("Read design-folder/.state/briefs/writer-1.md"),
     "unknown"
   );
   // A bound design path is lower case on a case-insensitive OS; the brief path keeps its case.
-  assert.equal(
-    roleOf("Read DESIGN-FOLDER/.state/briefs/orch.md"),
-    "child-orchestrator"
-  );
-  assert.equal(
-    dispatchRoleOf("Read design-folder/.state/briefs/orch.md", [own]),
-    "unknown"
-  );
+  assert.equal(roleOf("Read INC-FOLDER/.state/briefs/writer-1.md"), "writer");
 });
 
 test("codex rows label host and subagent roles and keep an advisor row apart under its parent agent", () => {
@@ -1562,7 +1559,6 @@ const markedStages = (
       launches: {
         sessionName: "design",
         launches: [
-          { role: "child-orchestrator", file: launchDigest("child.md") },
           {
             role: "utility",
             file: launchDigest("cold.md"),
@@ -1638,21 +1634,21 @@ test("a mark stays with the agent that ran the render, and an agent whose launch
   ];
 
   const agents = [
-    { id: "c", launchPrompt: "Read design/child.md" },
+    { id: "c" },
     { id: "w" },
     { id: "r", launchPrompt: "Read design/cold.md" },
   ];
 
-  // Without a host id of another session, the latest of host and child orchestrator ran it.
+  // Without a host id of another session, the host ran it.
   assert.deepEqual(markedStages(calls, [{ atMs: 3000 }], agents), [
-    "host/-/code review",
-    "subagent/child-orchestrator/walkthrough",
+    "host/-/walkthrough",
+    "subagent/unknown/code review",
     "subagent/unknown/code review",
     "subagent/utility/walkthrough",
   ]);
   assert.deepEqual(markedStages(calls, [{ atMs: 3000, hostId: "w" }], agents), [
     "host/-/code review",
-    "subagent/child-orchestrator/code review",
+    "subagent/unknown/code review",
     "subagent/unknown/walkthrough",
     "subagent/utility/walkthrough",
   ]);
@@ -1660,7 +1656,7 @@ test("a mark stays with the agent that ran the render, and an agent whose launch
     markedStages(calls, [{ atMs: 3000, hostId: "elsewhere" }], agents),
     [
       "host/-/code review",
-      "subagent/child-orchestrator/code review",
+      "subagent/unknown/code review",
       "subagent/unknown/code review",
       "subagent/utility/walkthrough",
     ]

@@ -47,7 +47,7 @@ When no subagent tool exists at all, do the work yourself, one part at a time, a
 
 ## Explorer leads
 
-An explorer lead, which the orchestrator or a child orchestrator launches, may launch explorers; an explorer launches nothing.
+An explorer lead, which the orchestrator launches, may launch explorers; an explorer launches nothing.
 
 ## Tools
 

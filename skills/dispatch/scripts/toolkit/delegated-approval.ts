@@ -104,7 +104,7 @@ const planReviewGap = (
     : `MUST finding ${open.id} of the plan review is not settled`;
 };
 
-/** A delegated child plan approval needs the user's own `allIncrements` approval with the same quote, a clean plan, no open escalation and a settled plan review. */
+/** A delegated increment plan approval needs the user's own `allIncrements` approval with the same quote, a clean plan, no open escalation and a settled plan review. */
 export const checkDelegatedApproval = (
   session: string,
   root: string,

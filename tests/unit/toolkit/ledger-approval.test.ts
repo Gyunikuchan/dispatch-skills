@@ -672,7 +672,7 @@ test("a design-only approval binds spec and design, takes allIncrements either w
   );
 });
 
-// SECTION: Delegated child plan approval
+// SECTION: Delegated increment plan approval
 
 test("a delegated approval refuses every record that is not the orchestrator carrying the user's quote and a plan", async () => {
   await scenario(async ({ f, hashes }) => {
@@ -776,7 +776,7 @@ interface DelegationOptions {
   allIncrements?: boolean;
 }
 
-/** A real repository holding a user-approved design session and the child session that `seedIncrement` creates for `I01`, with a lint-clean plan bound in the child. */
+/** A real repository holding a user-approved design session and the increment session that `seedIncrement` creates for `I01`, with a lint-clean plan bound in the increment session. */
 const delegation = async ({ allIncrements = true }: DelegationOptions = {}) => {
   const f = sessionFixture();
 

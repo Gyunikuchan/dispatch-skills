@@ -26,7 +26,7 @@ A new approval or plan keeps accepted work and review evidence. See [document la
 
 If you do not remember a session folder, ask your host agent to run `session list` ([session commands](../toolkit.md#session-commands)). It lists this repository's sessions, newest first, with objective, host, last use and resume status. `--limit <n>` changes the default of 20 rows. A row marked `unreadable` shows the fault; the other rows still list. Choose a folder, then resume it with `session reactivate --session-dir <session> --host <platform>`. Its reply holds the host rules and, under `resume`, the status: `reason`, `action`, guide and governing documents.
 
-A design session reports one route per design increment, and asks for your decision on a blocked one. An increment whose session folder you deleted shows as missing and is seeded again.
+A design session reports the state of each increment, and asks for your decision on a blocked one while independent increments go on. Resume from the design session or an increment session: each leads to your place in the design. An increment whose session folder you deleted shows as missing and is seeded again.
 
 ## Inspect a session database
 

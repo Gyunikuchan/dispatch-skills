@@ -9,7 +9,6 @@ import { isRelativeLinkTarget } from "./template-blocks.ts";
 
 export const DISPATCH_RULES_ROLES = [
   "host",
-  "child-orchestrator",
   "explorer",
   "verifier-lead",
 ] as const satisfies readonly (LaunchRole | "host")[];
@@ -135,9 +134,7 @@ export const renderDispatchRules = (input: DispatchRulesInput) => {
     ...(hostOs === "win32"
       ? [sourceSection(path.join(hosts, "windows.md"), role, hosts)]
       : []),
-    ...(diagnostics && (role === "host" || role === "child-orchestrator")
-      ? [diagnosticsPointer(references)]
-      : []),
+    ...(diagnostics && role === "host" ? [diagnosticsPointer(references)] : []),
   ]
     .filter((section) => section !== "")
     .join("\n\n");

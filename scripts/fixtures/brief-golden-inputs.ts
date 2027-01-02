@@ -1,7 +1,4 @@
-import {
-  SESSION_ROOT,
-  stateRel,
-} from "../../skills/dispatch/scripts/lib/session-paths.ts";
+import { stateRel } from "../../skills/dispatch/scripts/lib/session-paths.ts";
 
 const COMMIT = "a".repeat(40);
 
@@ -75,12 +72,7 @@ const PLAN = [
   "",
 ].join("\n");
 
-export type IncrementRow = readonly [
-  id: string,
-  prerequisites: string,
-  parallelWith: string,
-  conflictsWith: string,
-];
+export type IncrementRow = readonly [id: string, prerequisites: string];
 
 export const incrementDesignSource = (rows: readonly IncrementRow[]) =>
   [
@@ -116,7 +108,7 @@ export const incrementDesignSource = (rows: readonly IncrementRow[]) =>
     ),
     "",
     "## Increment Details",
-    ...rows.flatMap(([id, , parallelWith, conflictsWith]) => [
+    ...rows.flatMap(([id]) => [
       `### ${id} Step`,
       `- ${id} behaviour is implemented.`,
       "<details>",
@@ -127,8 +119,6 @@ export const incrementDesignSource = (rows: readonly IncrementRow[]) =>
       `- Affected contracts: \`${id} contract\``,
       `- Validation: node --test ${id}`,
       `- Rollback boundary: revert \`${id} contract\``,
-      `- Parallel with: ${parallelWith}`,
-      `- Conflicts with: ${conflictsWith}`,
       "</details>",
       "",
     ]),
@@ -177,18 +167,6 @@ export const BRIEF_GOLDEN_INPUTS = {
     questions: ["Which module owns the fixture state?", "Who consumes it?"],
     mapFile: "fixture.context.md",
     preSpecMapFile: "fixture.spec.context.md",
-  },
-  // NOTE: the child orchestrator brief reads a fixture design session: I01 completed with a plan, I02 seeded with one note, and an approval that holds the all-increments opt-in.
-  orchestrator: {
-    increment: "I02",
-    parentModelEffort: "claude-sonnet, high",
-    designFile: "fixture-increments.design.md",
-    rows: [
-      ["I01", "none", "I02", "none"],
-      ["I02", "I01", "I01", "none"],
-    ] satisfies readonly IncrementRow[],
-    planFile: "docs/i01.plan.md",
-    note: "Keep the fixture state pure.",
   },
   verifier: {
     cycle: "1",
@@ -254,62 +232,3 @@ export const goldenLedgerRecords = (
     },
   },
 ];
-
-export const goldenIncrementFolder = (id: string) =>
-  `${SESSION_ROOT}/20260101T0002Z-${id.toLowerCase()}`;
-
-interface CompletedData {
-  commit?: string;
-  plan?: string;
-}
-
-const goldenIncrement = (
-  id: string,
-  phase: string,
-  data: CompletedData = {}
-) => ({
-  kind: "increment",
-  key: `increment:${id}:${phase}:1`,
-  by: phase === "seeded" ? "tool" : "orchestrator",
-  data: {
-    phase,
-    increment: id,
-    sessionDir: goldenIncrementFolder(id),
-    ...data,
-  },
-});
-
-export const goldenDesignRecords = (hashes: {
-  spec: string;
-  design: string;
-}) => {
-  const { designFile, planFile, note } = BRIEF_GOLDEN_INPUTS.orchestrator;
-
-  return [
-    {
-      kind: "bind",
-      by: "tool",
-      data: { spec: BRIEF_GOLDEN_INPUTS.specFile, design: designFile },
-    },
-    { kind: "level", data: { level: BRIEF_GOLDEN_INPUTS.level } },
-    {
-      kind: "confirm",
-      by: "user",
-      quote: "Approved",
-      data: { spec: hashes.spec },
-    },
-    {
-      kind: "approval",
-      by: "user",
-      quote: "Approved",
-      data: { ...hashes, allIncrements: true },
-    },
-    goldenIncrement("I01", "seeded"),
-    goldenIncrement("I01", "completed", {
-      commit: COMMIT,
-      plan: planFile,
-    }),
-    goldenIncrement("I02", "seeded"),
-    { kind: "note", key: "increment:I02:decision", data: { text: note } },
-  ];
-};

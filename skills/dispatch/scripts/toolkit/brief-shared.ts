@@ -193,7 +193,7 @@ export const RESEARCH_REPLY_LIMIT = 8192;
 export const readingBudget = (contextLimit: number) =>
   `${Math.max(1, Math.floor(contextLimit / 1000)).toLocaleString("en-US")} KB`;
 
-/** `reserve` leaves summary room for text the caller appends. Without `launch` the reply names no model, because the child takes it from its parent. */
+/** `reserve` leaves summary room for text the caller appends. */
 export const publishBrief = (
   ctx: HandlerContext,
   {
@@ -213,7 +213,7 @@ export const publishBrief = (
     role: LaunchRole;
     text: string;
     resolved: Resolved;
-    launch?: LaunchValues;
+    launch: LaunchValues;
     details?: Record<string, string | number | null>;
     warnings?: readonly string[];
     lintWarnings?: readonly string[];
@@ -223,10 +223,6 @@ export const publishBrief = (
   const warnings = [...resolved.warnings, ...more];
   writeBrief(ctx, file, role, text);
   const bytes = Buffer.byteLength(text);
-
-  const published = launch
-    ? briefSummary(title, resolved.host, launch, file, bytes)
-    : `${title} written to ${file} (${bytes} bytes)`;
 
   return {
     ok: true as const,
@@ -239,7 +235,11 @@ export const publishBrief = (
       ...(lintWarnings.length > 0 && { lintWarnings }),
     },
     summary: capSummary(
-      warnedSummary(published, [...warnings, ...lintWarnings], reserve)
+      warnedSummary(
+        briefSummary(title, resolved.host, launch, file, bytes),
+        [...warnings, ...lintWarnings],
+        reserve
+      )
     ),
   };
 };

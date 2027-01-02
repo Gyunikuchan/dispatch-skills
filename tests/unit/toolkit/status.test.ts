@@ -612,7 +612,7 @@ test("resume lists the session documents until a plan is bound", async () => {
 });
 
 test("resume of a design session lists the documents beside its bound design", async () => {
-  const d = await designFixture([["I01", "none", "all", "none"]]);
+  const d = await designFixture([["I01", "none"]]);
   inFolder(d.f, "draft.plan.md");
 
   const { documents } = await resumeShown(d.f);
@@ -622,7 +622,7 @@ test("resume of a design session lists the documents beside its bound design", a
 });
 
 test("resume names the bound design of a design session", async () => {
-  const d = await designFixture([["I01", "none", "all", "none"]]);
+  const d = await designFixture([["I01", "none"]]);
 
   const { governing } = await resumeShown(d.f);
 
@@ -1141,6 +1141,32 @@ test("a delivered session is complete once its completion is recorded, and a lat
 
   await recordCompletion();
   assert.deepEqual(await resumeCompact(f), complete);
+});
+
+test("a landed increment session goes back to its design instead of completing the run", async () => {
+  const f = await endedSession(["noop"]);
+  const designSession = ".scratch/dispatch-skills/20261023T0000Z-design";
+  const manifest = { ...readManifest(f.session), designSession };
+
+  writeDb(f.session, (tx) => {
+    writeManifestBody(tx, { ...manifest, increment: "I01" });
+  });
+
+  const back = {
+    designSession: path.resolve(manifest.repositoryRoot, designSession),
+  };
+
+  // Delivered and not yet reported stays delivered.
+  assert.deepEqual(await resumeCompact(f), { ...DELIVERED, ...back });
+
+  await appendRecords(f.session, completionNote(foldLedger(f.session)), f.deps);
+  assert.deepEqual(await resumeRoute(f), {
+    next: "continue",
+    reason: "increment-landed",
+    action: "ledger append",
+    guide: "references/verbs/design-implement.md",
+    ...back,
+  });
 });
 
 test("compact status asks for the confirmation, then for the approval, then for the baseline", async () => {
@@ -2186,7 +2212,7 @@ test("an accepted ruling below MUST on a put-off finding opens no review step on
 });
 
 test("a design session and its increments take no follow-up", async () => {
-  const { f } = await designFixture([["I01", "none", "all", "none"]]);
+  const { f } = await designFixture([["I01", "none"]]);
 
   for (const args of [["reopen"], ["drop", "--reason", "stop"]]) {
     // oxlint-disable-next-line eslint/no-await-in-loop -- one session.
@@ -2767,7 +2793,7 @@ const designFixture = async (
 
   const mark = async (
     id: string,
-    phase: "seeded" | "launched" | "completed" | "blocked",
+    phase: "seeded" | "completed" | "blocked",
     { dir = true }: { dir?: boolean } = {}
   ) => {
     if (dir) {
@@ -2825,7 +2851,7 @@ type DesignFixture = Awaited<ReturnType<typeof designFixture>>;
 const designResume = async ({ f }: DesignFixture) => await resumeCompact(f);
 
 const SEED = (id: string) =>
-  `session seed-increment --design-session <session> --increment ${id} --host <platform> --brief`;
+  `session seed-increment --design-session <session> --increment ${id} --host <platform>`;
 
 const seedEntry = (id: string, state = "ready") => ({
   id,
@@ -2833,11 +2859,22 @@ const seedEntry = (id: string, state = "ready") => ({
   action: SEED(id),
 });
 
-const waitEntry = (id: string, blockedBy: string[], state = "ready") => ({
+const waitEntry = (id: string, state = "ready") => ({
   id,
   state,
   action: "wait",
-  blockedBy,
+});
+
+/** The resume action of the active increment names its session by the absolute folder. */
+const activeEntry = (root: string, id: string) => ({
+  id,
+  state: "seeded",
+  action: `status show --resume --session "${path.resolve(root, incrementDir(id))}"`,
+});
+
+const blocked = (entry: JsonObject) => ({
+  ...entry,
+  reason: "needs a user decision",
 });
 
 const READY = {
@@ -2846,9 +2883,21 @@ const READY = {
   action: "session seed-increment",
 };
 
+const ACTIVE = {
+  next: "inspect",
+  reason: "increment-active",
+  action: "status show",
+};
+
+const BLOCKED = {
+  next: "inspect",
+  reason: "increment-blocked",
+  action: "session seed-increment",
+};
+
 type Mark = readonly [
   id: string,
-  phase: "seeded" | "launched" | "completed" | "blocked",
+  phase: "seeded" | "completed" | "blocked",
   dir?: boolean,
 ];
 
@@ -2856,228 +2905,136 @@ interface Scenario {
   name: string;
   rows: readonly IncrementRow[];
   marks?: readonly Mark[];
-  expected: JsonObject;
+  expected: (root: string) => JsonObject;
 }
+
+const TWO: readonly IncrementRow[] = [
+  ["I01", "none"],
+  ["I02", "none"],
+];
+
+const CHAIN: readonly IncrementRow[] = [
+  ["I01", "none"],
+  ["I02", "I01"],
+];
 
 const SCENARIOS: readonly Scenario[] = [
   {
-    name: "all-admitting fields admit every ready increment and a dependent waits",
+    name: "only the first ready increment in design order can be seeded and a dependent is not listed",
     rows: [
-      ["I01", "none", "all", "none"],
-      ["I02", "none", "all", "none"],
-      ["I03", "I01", "all", "none"],
+      ["I01", "none"],
+      ["I02", "none"],
+      ["I03", "I01"],
     ],
-    expected: { ...READY, increments: [seedEntry("I01"), seedEntry("I02")] },
-  },
-  {
-    name: "a listed conflict makes the named increment wait",
-    rows: [
-      ["I01", "none", "all", "none"],
-      ["I02", "none", "I01", "I03"],
-      ["I03", "none", "I01", "I02"],
-    ],
-    expected: {
+    expected: () => ({
       ...READY,
-      increments: [
-        seedEntry("I01"),
-        seedEntry("I02"),
-        waitEntry("I03", ["I02"]),
-      ],
-    },
+      increments: [seedEntry("I01"), waitEntry("I02")],
+    }),
   },
   {
-    name: "a Parallel with that omits a ready increment makes it wait",
-    rows: [
-      ["I01", "none", "I02", "none"],
-      ["I02", "none", "I01, I03", "none"],
-      ["I03", "none", "I02", "none"],
-    ],
-    expected: {
-      ...READY,
-      increments: [
-        seedEntry("I01"),
-        seedEntry("I02"),
-        waitEntry("I03", ["I01"]),
-      ],
-    },
-  },
-  {
-    name: "a blocked increment never suppresses a ready one",
-    rows: [
-      ["I01", "none", "all", "none"],
-      ["I02", "none", "all", "none"],
-    ],
+    name: "a blocked increment gets no seed command while another is ready",
+    rows: TWO,
     marks: [["I01", "blocked"]],
-    expected: {
+    expected: () => ({
       ...READY,
-      increments: [
-        {
-          id: "I01",
-          state: "blocked",
-          action: "increment",
-          reason: "needs a user decision",
-        },
-        seedEntry("I02"),
-      ],
-    },
+      increments: [blocked(waitEntry("I01", "blocked")), seedEntry("I02")],
+    }),
   },
   {
-    name: "an active increment and a compatible ready one are listed together",
+    name: "a seeded increment makes a ready and a blocked one wait",
     rows: [
-      ["I01", "none", "all", "none"],
-      ["I02", "none", "all", "none"],
-    ],
-    marks: [["I01", "launched"]],
-    expected: {
-      ...READY,
-      increments: [
-        { id: "I01", state: "launched", action: "increment" },
-        seedEntry("I02"),
-      ],
-    },
-  },
-  {
-    name: "a ready increment in conflict with the active one leaves the design active",
-    rows: [
-      ["I01", "none", "I03", "I02"],
-      ["I02", "none", "I03", "I01"],
-      ["I03", "I01", "all", "none"],
-    ],
-    marks: [["I01", "launched"]],
-    expected: {
-      next: "inspect",
-      reason: "increment-active",
-      action: "increment",
-      increments: [
-        { id: "I01", state: "launched", action: "increment" },
-        waitEntry("I02", ["I01"]),
-      ],
-    },
-  },
-  {
-    name: "a seeded increment routes to its orchestrator brief beside a launched one",
-    rows: [
-      ["I01", "none", "none", "I02"],
-      ["I02", "none", "none", "I01"],
-    ],
-    marks: [
-      ["I01", "seeded"],
-      ["I02", "launched"],
-    ],
-    expected: {
-      next: "inspect",
-      reason: "increment-active",
-      action: "session seed-increment",
-      increments: [
-        {
-          id: "I01",
-          state: "seeded",
-          action: SEED("I01"),
-        },
-        { id: "I02", state: "launched", action: "increment" },
-      ],
-    },
-  },
-  {
-    name: "two missing increments that exclude each other admit the first",
-    rows: [
-      ["I01", "none", "none", "I02"],
-      ["I02", "none", "none", "I01"],
-    ],
-    marks: [
-      ["I01", "seeded", false],
-      ["I02", "seeded", false],
-    ],
-    expected: {
-      next: "continue",
-      reason: "increment-missing",
-      action: "session seed-increment",
-      increments: [
-        seedEntry("I01", "missing"),
-        waitEntry("I02", ["I01"], "missing"),
-      ],
-    },
-  },
-  {
-    name: "a seeded increment outranks a ready one",
-    rows: [
-      ["I01", "none", "all", "none"],
-      ["I02", "none", "all", "none"],
-    ],
-    marks: [["I01", "seeded"]],
-    expected: {
-      next: "inspect",
-      reason: "increment-active",
-      action: "session seed-increment",
-      increments: [
-        {
-          id: "I01",
-          state: "seeded",
-          action: SEED("I01"),
-        },
-        seedEntry("I02"),
-      ],
-    },
-  },
-  {
-    name: "a completed takeover releases the incompatible increment",
-    rows: [
-      ["I01", "none", "none", "I02"],
-      ["I02", "none", "none", "I01"],
+      ["I01", "none"],
+      ["I02", "none"],
+      ["I03", "none"],
     ],
     marks: [
       ["I01", "blocked"],
-      ["I01", "launched"],
-      ["I01", "completed"],
+      ["I02", "seeded"],
     ],
-    expected: { ...READY, increments: [seedEntry("I02")] },
+    expected: (root) => ({
+      ...ACTIVE,
+      increments: [
+        blocked(waitEntry("I01", "blocked")),
+        activeEntry(root, "I02"),
+        waitEntry("I03"),
+      ],
+    }),
   },
   {
-    name: "a blocked increment alone needs a user decision",
-    rows: [
-      ["I01", "none", "all", "none"],
-      ["I02", "I01", "all", "none"],
+    name: "a missing increment is reseeded before a ready one",
+    rows: TWO,
+    marks: [["I01", "seeded", false]],
+    expected: () => ({
+      next: "continue",
+      reason: "increment-missing",
+      action: "session seed-increment",
+      increments: [seedEntry("I01", "missing"), waitEntry("I02")],
+    }),
+  },
+  {
+    name: "each of two blocked increments can be seeded",
+    rows: TWO,
+    marks: [
+      ["I01", "blocked"],
+      ["I02", "blocked"],
     ],
-    marks: [["I01", "blocked"]],
-    expected: {
-      next: "inspect",
-      reason: "increment-blocked",
-      action: "increment",
+    expected: () => ({
+      ...BLOCKED,
       increments: [
-        {
-          id: "I01",
-          state: "blocked",
-          action: "increment",
-          reason: "needs a user decision",
-        },
+        blocked(seedEntry("I01", "blocked")),
+        blocked(seedEntry("I02", "blocked")),
       ],
-    },
+    }),
+  },
+  ...(["I01", "I02"] as const).map((chosen): Scenario => {
+    const other = chosen === "I01" ? "I02" : "I01";
+
+    return {
+      name: `seeding the blocked ${chosen} first makes the blocked ${other} wait`,
+      rows: TWO,
+      marks: [
+        ["I01", "blocked"],
+        ["I02", "blocked"],
+        [chosen, "seeded"],
+      ],
+      expected: (root) => {
+        const entries = {
+          [chosen]: activeEntry(root, chosen),
+          [other]: blocked(waitEntry(other, "blocked")),
+        };
+
+        return { ...ACTIVE, increments: [entries["I01"], entries["I02"]] };
+      },
+    };
+  }),
+  {
+    name: "a blocked increment alone needs a user decision",
+    rows: CHAIN,
+    marks: [["I01", "blocked"]],
+    expected: () => ({
+      ...BLOCKED,
+      increments: [blocked(seedEntry("I01", "blocked"))],
+    }),
   },
   {
     name: "a completed prerequisite readies its dependent",
-    rows: [
-      ["I01", "none", "all", "none"],
-      ["I02", "I01", "all", "none"],
-    ],
+    rows: CHAIN,
     marks: [["I01", "completed"]],
-    expected: { ...READY, increments: [seedEntry("I02")] },
+    expected: () => ({ ...READY, increments: [seedEntry("I02")] }),
   },
   {
     name: "a design with every increment completed is complete",
-    rows: [
-      ["I01", "none", "all", "none"],
-      ["I02", "I01", "all", "none"],
-    ],
+    rows: CHAIN,
     marks: [
       ["I01", "completed"],
       ["I02", "completed"],
     ],
-    expected: {
+    expected: () => ({
       next: "continue",
       reason: "final-integration-pending",
       action: "ledger append",
       increments: [],
-    },
+    }),
   },
 ];
 
@@ -3089,30 +3046,15 @@ for (const scenario of SCENARIOS) {
       await d.mark(id, phase, { dir: dir ?? true });
     }
 
-    assert.deepEqual(await designResume(d), scenario.expected);
-  });
-}
-
-for (const [host, suffix] of [
-  ["codex", " --parent-model-effort <text>"],
-  ["claude", ""],
-] as const) {
-  test(`a design session on ${host} lists the seed action ${suffix === "" ? "without" : "with"} the effort flag`, async () => {
-    const d = await designFixture([["I01", "none", "all", "none"]]);
-
-    patchManifest(d.f.session, { host });
-
-    assert.deepEqual(await designResume(d), {
-      ...READY,
-      increments: [
-        { id: "I01", state: "ready", action: `${SEED("I01")}${suffix}` },
-      ],
-    });
+    assert.deepEqual(
+      await designResume(d),
+      scenario.expected(readManifest(d.f.session).repositoryRoot)
+    );
   });
 }
 
 const completedDesign = async () => {
-  const d = await designFixture([["I01", "none", "all", "none"]]);
+  const d = await designFixture([["I01", "none"]]);
   await d.mark("I01", "completed");
 
   return d;
@@ -3182,7 +3124,7 @@ const gate = (reason: string, action: string) => ({
 });
 
 test("a design session resumes through its gates before any increment", async () => {
-  const rows: readonly IncrementRow[] = [["I01", "none", "all", "none"]];
+  const rows: readonly IncrementRow[] = [["I01", "none"]];
 
   const unconfirmed = await designFixture(rows, {
     confirm: false,
@@ -3220,7 +3162,7 @@ test("a design session names the authoring guide before approval and the increme
 });
 
 test("a design session needs no approval at a level that staffs no plan review", async () => {
-  const d = await designFixture([["I01", "none", "all", "none"]], {
+  const d = await designFixture([["I01", "none"]], {
     approve: false,
   });
 
@@ -3236,7 +3178,7 @@ test("a design session needs no approval at a level that staffs no plan review",
 
 // SECTION: design review resume
 
-const DESIGN_ROWS: readonly IncrementRow[] = [["I01", "none", "all", "none"]];
+const DESIGN_ROWS: readonly IncrementRow[] = [["I01", "none"]];
 const DESIGN_REVIEW = "design-work.design";
 const REVIEW_ROOT = `.state/reviews/${DESIGN_REVIEW}`;
 const OLD_TARGET = "sha256:old";
@@ -3527,7 +3469,7 @@ test("an approved design ignores an open review round of an older design", async
 });
 
 test("an increment session bound to a design without a plan still routes to plan-pending", async () => {
-  const d = await designFixture([["I01", "none", "all", "none"]]);
+  const d = await designFixture([["I01", "none"]]);
 
   const manifest = { ...readManifest(d.f.session), increment: "I01" };
 
@@ -3539,9 +3481,9 @@ test("an increment session bound to a design without a plan still routes to plan
 });
 
 test("an unreadable graph header resumes as state-unreadable with the graph-header defect as evidence", async () => {
-  const d = await designFixture([["I01", "none", "all", "none"]]);
+  const d = await designFixture([["I01", "none"]]);
 
-  const legacy = designSource([["I01", "none", "all", "none"]])
+  const legacy = designSource([["I01", "none"]])
     .replace("| ID | Summary |", "| ID | Priority | Summary |")
     .replace("| --- | --- |", "| --- | --- | --- |")
     .replace("| I01 | Step I01 |", "| I01 | 1 | Step I01 |");
@@ -3981,7 +3923,7 @@ test("an accepted MUST plan batch that round 2 re-reviews routes review-required
 });
 
 test("an accepted design batch routes to its lite round or, with a MUST, to a full review after spec confirmation and ahead of design approval", async () => {
-  const rows: readonly IncrementRow[] = [["I01", "none", "all", "none"]];
+  const rows: readonly IncrementRow[] = [["I01", "none"]];
 
   for (const [severity, route] of [
     [
@@ -4017,7 +3959,7 @@ test("an accepted design batch routes to its lite round or, with a MUST, to a fu
 });
 
 test("the user's close hands an accepted design MUST to its lite round", async () => {
-  const d = await designFixture([["I01", "none", "all", "none"]], {
+  const d = await designFixture([["I01", "none"]], {
     approve: false,
   });
 
@@ -4051,7 +3993,7 @@ test("the user's close hands an accepted design MUST to its lite round", async (
 });
 
 test("a recorded design lite round gives way to the design approval", async () => {
-  const d = await designFixture([["I01", "none", "all", "none"]], {
+  const d = await designFixture([["I01", "none"]], {
     approve: false,
   });
 

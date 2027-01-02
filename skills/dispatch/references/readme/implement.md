@@ -106,4 +106,4 @@ Squash the commits of this work into one.
 
 ## Design delivery
 
-For a supplied design, Dispatch delivers increments in dependency order, each in its own retained session; increments that the design marks parallel-safe can run side by side (see [Design](design.md#deliver-the-increments)). Each session lands its own local commit, and delivery serializes the commits. You record the all-increments opt-in on the design approval; it covers increment plan approvals only.
+For a supplied design, Dispatch delivers increments one at a time in the main conversation, in dependency order, each in its own retained session with its own local commit (see [Design](design.md#deliver-the-increments)). A blocked increment waits for your decision while independent ones go on, and a resumed run finds its place from either the design session or an increment session. You record the all-increments opt-in on the design approval; it covers increment plan approvals only.

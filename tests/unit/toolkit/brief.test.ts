@@ -4,16 +4,13 @@ import path from "node:path";
 import { describe, test } from "node:test";
 
 import { incrementDesignSource } from "../../../scripts/fixtures/brief-golden-inputs.ts";
-import type { IncrementRow } from "../../../scripts/fixtures/brief-golden-inputs.ts";
 import type { JsonObject as StoredObject } from "../../../skills/dispatch/scripts/lib/json.ts";
 import type { PlatformId } from "../../../skills/dispatch/scripts/lib/platform-registry.ts";
 import {
-  createSessionDb,
   insertLedgerRows,
   writeDb,
 } from "../../../skills/dispatch/scripts/lib/session-db.ts";
 import type { SeedRow } from "../../../skills/dispatch/scripts/lib/session-db.ts";
-import { readManifest } from "../../../skills/dispatch/scripts/lib/session.ts";
 import { WHOLE_SPEC_MAX_BYTES } from "../../../skills/dispatch/scripts/toolkit/brief.ts";
 import { appendRecords } from "../../../skills/dispatch/scripts/toolkit/ledger-append.ts";
 import {
@@ -26,7 +23,6 @@ import {
 } from "../../../skills/dispatch/scripts/toolkit/records.ts";
 import {
   cleanSpec,
-  minimalSpec,
   planHeader,
   taskMap,
   successCriteria,
@@ -654,7 +650,7 @@ describe("writer brief added context", () => {
 
   // Only an increment plan can cite an ID that its spec lacks: its governing design scopes its REQs.
   test("a task that cites no ID with a section adds no excerpt block", async () => {
-    const strategy = incrementDesignSource([["I01", "none", "none", "none"]])
+    const strategy = incrementDesignSource([["I01", "none"]])
       .replace("REQ-1 strategy", "- REQ-98 → I01")
       .replace("| src/i01.ts |", "| src/ |");
 
@@ -1260,36 +1256,7 @@ const stored = (session: string) =>
     )
   );
 
-const workerDesign = async (f: Awaited<ReturnType<typeof fixture>>) => {
-  const session = path.join(
-    f.root,
-    ".scratch",
-    "dispatch-skills",
-    "20261023T0001Z-worker-design"
-  );
-
-  if (!fs.existsSync(session)) {
-    fs.mkdirSync(session, { recursive: true });
-    const manifest = readManifest(f.session);
-
-    createSessionDb(session, {
-      manifest: {
-        ...manifest,
-        folderName: path.basename(session),
-        host: "codex",
-      },
-    });
-
-    const design = await seedDesignSession(f, session, SAFE_INCREMENTS);
-    await design.mark("I01", "seeded");
-  }
-
-  return session;
-};
-
 const renderWorkers = async (f: Awaited<ReturnType<typeof fixture>>) => {
-  const design = await workerDesign(f);
-
   const values = (name: string, body: unknown) => {
     const file = path.join(f.session, `${name}-values.json`);
     fs.writeFileSync(file, JSON.stringify(body));
@@ -1297,7 +1264,7 @@ const renderWorkers = async (f: Awaited<ReturnType<typeof fixture>>) => {
     return file;
   };
 
-  const calls: [string, string[], string?][] = [
+  const calls: [string, string[]][] = [
     ["writer", ["brief", "render", "T1"]],
     [
       "explorer",
@@ -1324,11 +1291,6 @@ const renderWorkers = async (f: Awaited<ReturnType<typeof fixture>>) => {
         }),
       ],
     ],
-    [
-      "orchestrator",
-      ["brief", "orchestrator", ...orchestratorFlags("I01")],
-      design,
-    ],
   ];
 
   const results: {
@@ -1338,12 +1300,12 @@ const renderWorkers = async (f: Awaited<ReturnType<typeof fixture>>) => {
     value: unknown;
   }[] = [];
 
-  for (const [label, args, session = f.session] of calls) {
+  for (const [label, args] of calls) {
     const {
       exit,
       output: out,
       value,
-    } = await callTool(f, [...args, "--session", session, "--host", "codex"]);
+    } = await callTool(f, [...args, "--session", f.session, "--host", "codex"]);
 
     results.push({ label, exit, out, value });
   }
@@ -1369,8 +1331,6 @@ test("worker renders refuse an existing invalid config before any brief, directo
       },
     };
 
-    const design = await workerDesign(f);
-
     for (const config of ["{", '{"unknown":true}']) {
       f.deps.skillRoot = workerSkill(f, "invalid-skill", config);
 
@@ -1385,11 +1345,6 @@ test("worker renders refuse an existing invalid config before any brief, directo
 
       assert.deepEqual(launched, [], config);
       assert.deepEqual(stored(f.session), before, config);
-      assert.equal(
-        fs.existsSync(path.join(design, ".state", "briefs")),
-        false,
-        config
-      );
     }
   } finally {
     f.deps.skillRoot = skillRoot;
@@ -1856,622 +1811,6 @@ test("write-concurrency caps the verifiers that the lead runs at once, and an om
       /at most (?<n>\d+) at once/u.exec(briefText(defined(value).briefPath))
         ?.groups?.["n"],
       limit
-    );
-  }
-});
-
-// SECTION: orchestrator brief
-const SAFE_INCREMENTS: readonly IncrementRow[] = [
-  ["I01", "none", "all", "none"],
-  ["I02", "I01", "all", "none"],
-  ["I03", "I02", "all", "none"],
-];
-
-const GIT_COMMIT = "c".repeat(40);
-
-const incrementFolder = (id: string) =>
-  `.scratch/dispatch-skills/20261023T0000Z-${id.toLowerCase()}`;
-
-const priorPlanFile = (id: string) => `docs/${id.toLowerCase()}.plan.md`;
-
-type IncrementPhase = "seeded" | "launched" | "completed" | "blocked";
-
-interface DesignSessionOptions {
-  /** Appends the design approval; `allIncrements` adds the opt-in flag to it. */
-  approval?: { allIncrements?: boolean } | null;
-  level?: string;
-  /** The design text to bind, in place of `incrementDesignSource(rows)`. */
-  source?: string;
-}
-
-const seedDesignSession = async (
-  f: ReturnType<typeof sessionFixture>,
-  session: string,
-  rows: readonly IncrementRow[],
-  { approval = {}, level = "high", source }: DesignSessionOptions = {}
-) => {
-  fs.mkdirSync(f.root, { recursive: true });
-  fs.writeFileSync(
-    path.join(f.root, "increments.design.md"),
-    source ?? incrementDesignSource(rows)
-  );
-
-  const append = async (record: {
-    kind: string;
-    key?: string;
-    by: string;
-    quote?: string;
-    data: JsonObject;
-  }) => await appendRecords(session, record, f.deps);
-
-  await append({
-    kind: "bind",
-    key: "bind",
-    by: "tool",
-    data: { spec: "mission.spec.md", design: "increments.design.md" },
-  });
-  await append({
-    kind: "level",
-    key: "level",
-    by: "orchestrator",
-    data: { level },
-  });
-
-  const hashes = () => currentHashes(f.root, binding(foldLedger(session)));
-
-  await append({
-    kind: "confirm",
-    key: "confirm",
-    by: "user",
-    quote: "confirmed",
-    data: { spec: defined(hashes().spec) },
-  });
-
-  const approve = async (flags: { allIncrements?: boolean } = {}) => {
-    await append({
-      kind: "approval",
-      key: `approval:${foldLedger(session).lastSeq}`,
-      by: "user",
-      quote: "approved",
-      data: {
-        spec: defined(hashes().spec),
-        design: defined(hashes().design),
-        ...flags,
-      },
-    });
-  };
-
-  if (approval !== null) {
-    await approve(approval);
-  }
-
-  const mark = async (
-    id: string,
-    phase: IncrementPhase,
-    { folder = true }: { folder?: boolean } = {}
-  ) => {
-    if (folder) {
-      fs.mkdirSync(path.join(f.root, incrementFolder(id)), { recursive: true });
-    }
-
-    if (phase === "completed" && folder) {
-      fs.mkdirSync(path.join(f.root, "docs"), { recursive: true });
-      fs.writeFileSync(path.join(f.root, priorPlanFile(id)), `${id} plan\n`);
-    }
-
-    await append({
-      kind: "increment",
-      key: `increment:${id}:${phase}:1`,
-      by: phase === "seeded" ? "tool" : "orchestrator",
-      data: {
-        phase,
-        increment: id,
-        sessionDir: incrementFolder(id),
-        ...(phase === "completed" && {
-          commit: GIT_COMMIT,
-          plan: priorPlanFile(id),
-        }),
-        ...(phase === "blocked" && { reason: "needs a user decision" }),
-      },
-    });
-  };
-
-  return { append, approve, mark };
-};
-
-const designFixture = async (
-  rows: readonly IncrementRow[],
-  marks: readonly (readonly [string, IncrementPhase])[],
-  options: DesignSessionOptions = {}
-) => {
-  const f = sessionFixture({ memory: true });
-  f.artifact("mission.spec.md", minimalSpec());
-  const design = await seedDesignSession(f, f.session, rows, options);
-
-  for (const [id, phase] of marks) {
-    await design.mark(id, phase);
-  }
-
-  return { f, ...design };
-};
-
-const orchestratorFlags = (id: string) => [
-  "--increment",
-  id,
-  "--parent-model-effort",
-  "claude-sonnet, high",
-];
-
-const orchestratorSkillRoot = (f: Fixture, name: string, config?: string) =>
-  copySkill(path.join(f.root, name), config);
-
-const runOrchestratorBrief = async (
-  f: Fixture,
-  args: readonly string[],
-  skillRoot = f.deps.skillRoot,
-  hostOs?: NodeJS.Platform,
-  host = "codex"
-) => {
-  const {
-    exit,
-    output: out,
-    value,
-  } = await callTool(
-    f,
-    ["brief", "orchestrator", ...args, "--host", host],
-    hostOs === undefined ? { skillRoot } : { skillRoot, hostOs }
-  );
-
-  return {
-    exit,
-    out,
-    value: exit === 0 ? narrow(value, orchestratorBriefCheck) : undefined,
-  };
-};
-
-const orchestratorBriefCheck = withFields({
-  briefPath: text,
-  bytes: numeric,
-});
-
-const orchestratorBriefs = (f: Fixture) =>
-  path.join(f.session, ".state", "briefs");
-
-const renderedOrchestrator = async (
-  f: Fixture,
-  id: string,
-  skillRoot = f.deps.skillRoot
-) => {
-  const run = await runOrchestratorBrief(f, orchestratorFlags(id), skillRoot);
-
-  assert.equal(run.exit, 0, run.out.summary);
-
-  return fs.readFileSync(defined(run.value).briefPath, "utf-8");
-};
-
-test("brief orchestrator gives an increment its own facts and notes and only the completed increments as prior", async () => {
-  const { f, append, mark } = await designFixture(SAFE_INCREMENTS, [
-    ["I01", "seeded"],
-    ["I01", "launched"],
-    ["I01", "completed"],
-    ["I02", "seeded"],
-  ]);
-
-  for (const [id, note] of [
-    ["I02", "Keep the parser pure"],
-    ["I03", "Only the third increment"],
-  ] as const) {
-    await append({
-      kind: "note",
-      key: `increment:${id}:decision`,
-      by: "orchestrator",
-      data: { text: note },
-    });
-  }
-
-  await mark("I03", "seeded");
-
-  const brief = await renderedOrchestrator(f, "I02");
-  const { repositoryRoot } = readManifest(f.session);
-
-  for (const line of [
-    `- Prior increments: \`${path.join(repositoryRoot, priorPlanFile("I01"))}\` at ${GIT_COMMIT.slice(0, 12)} (I01)`,
-    "- Inherited level: high",
-    "- Behaviour: I02 behaviour is implemented.",
-    "- Note: Keep the parser pure",
-  ]) {
-    assert.ok(brief.includes(`${line}\n`), line);
-  }
-
-  assert.doesNotMatch(
-    brief,
-    /I03 behaviour|Only the third increment|I01 behaviour|\{\{\w+\}\}/u
-  );
-});
-
-/** `incrementDesignSource` with approach bullets that map REQs to increments, which its default design lacks. */
-const requirementDesign = () =>
-  incrementDesignSource(SAFE_INCREMENTS).replace(
-    "REQ-1 strategy\nWhat.",
-    "- REQ-3 → finish in `I02`\n- REQ-1 → stage in `I01`, `I02`"
-  );
-
-const designRevision = (f: Fixture) =>
-  defined(currentHashes(f.root, binding(foldLedger(f.session))).design);
-
-test("brief orchestrator names the design revision, the inherited requirements and the design context maps after the paths", async () => {
-  const { f } = await designFixture(
-    SAFE_INCREMENTS,
-    [
-      ["I01", "seeded"],
-      ["I01", "completed"],
-      ["I02", "seeded"],
-    ],
-    { source: requirementDesign() }
-  );
-
-  const revision = designRevision(f);
-  const map = (name: string) => path.join(f.session, name);
-
-  const brief1 = await renderedOrchestrator(f, "I02");
-  assert.ok(
-    brief1.includes(
-      `  - Paths: src/i02.ts\n  - Design revision: ${revision}\n  - Inherited requirements: REQ-1, REQ-3\n  - Design context maps: none\n`
-    )
-  );
-
-  fs.writeFileSync(map("increments.design.context.md"), "design map");
-  const brief2 = await renderedOrchestrator(f, "I02");
-  assert.ok(
-    brief2.includes(
-      `  - Design context maps: \`${map("increments.design.context.md")}\`\n`
-    )
-  );
-
-  fs.writeFileSync(map("mission.spec.context.md"), "spec map");
-  fs.writeFileSync(map("other.plan.context.md"), "unrelated map");
-  const brief3 = await renderedOrchestrator(f, "I01");
-  assert.ok(
-    brief3.includes(
-      `  - Inherited requirements: REQ-1\n  - Design context maps: \`${map("mission.spec.context.md")}\`, \`${map("increments.design.context.md")}\`\n`
-    )
-  );
-});
-
-test("brief orchestrator takes the parent model and effort from the host that inherits it and refuses the flag's absence elsewhere", async () => {
-  const { f } = await designFixture(SAFE_INCREMENTS, [["I01", "seeded"]]);
-
-  const read = async (args: readonly string[], host: string) => {
-    const run = await runOrchestratorBrief(
-      f,
-      args,
-      f.deps.skillRoot,
-      undefined,
-      host
-    );
-
-    return {
-      run,
-      brief:
-        run.value === undefined
-          ? ""
-          : fs.readFileSync(run.value.briefPath, "utf-8"),
-    };
-  };
-
-  const inherited = await read(["--increment", "I01"], "claude");
-  assert.equal(inherited.run.exit, 0, inherited.run.out.summary);
-  assert.ok(inherited.brief.includes("- Parent model and effort: inherited\n"));
-
-  const given = await read(orchestratorFlags("I01"), "claude");
-  assert.ok(
-    given.brief.includes("- Parent model and effort: claude-sonnet, high\n")
-  );
-
-  for (const host of ["agy", "codex", "copilot", "opencode"]) {
-    const { run } = await read(["--increment", "I01"], host);
-
-    assert.equal(run.exit, 1, host);
-    assert.equal(run.out.reason, "invalid-input", host);
-    assert.ok(run.out.summary.includes("--parent-model-effort"), host);
-  }
-});
-
-test("brief orchestrator states no prior increments when no increment is completed", async () => {
-  const { f } = await designFixture(SAFE_INCREMENTS, [["I01", "seeded"]]);
-
-  assert.match(
-    await renderedOrchestrator(f, "I01"),
-    /- Prior increments: none\n/u
-  );
-});
-
-// The template text names the opt-in for every brief, so only the launch authority line decides.
-const authority = async (f: Fixture) =>
-  defined(
-    /^- Launch authority: .*$/mu.exec(await renderedOrchestrator(f, "I01"))
-  )[0];
-
-test("brief orchestrator names the all-increments plan approval authority only for a current approval that holds the opt-in", async () => {
-  const granted = await designFixture(SAFE_INCREMENTS, [["I01", "seeded"]], {
-    approval: { allIncrements: true },
-  });
-
-  const withheld = await designFixture(SAFE_INCREMENTS, [["I01", "seeded"]]);
-
-  const superseded = await designFixture(SAFE_INCREMENTS, [["I01", "seeded"]], {
-    approval: { allIncrements: true },
-  });
-
-  // A later approval without the flag replaces the opt-in, though an older one granted it.
-  await superseded.approve();
-
-  assert.equal(
-    await authority(granted.f),
-    "- Launch authority: Level high: the parent appends your plan approval under the all-increments opt-in."
-  );
-
-  const returned = await Promise.all(
-    [withheld, superseded].map(async ({ f }) => await authority(f))
-  );
-
-  assert.deepEqual(returned, [
-    "- Launch authority: Level high: your plan returns to the user for approval.",
-    "- Launch authority: Level high: your plan returns to the user for approval.",
-  ]);
-});
-
-test("brief orchestrator follows the plan-review config: zero targets at the level need no approval, and any other level keeps the approval pause", async () => {
-  for (const [level, approval, expected] of [
-    [
-      "low",
-      null,
-      /^- Launch authority: Level low: plan approval is not required, so after a clean plan checkpoint .* continue without waiting\.$/u,
-    ],
-    [
-      "medium",
-      undefined,
-      /^- Launch authority: Level medium: your plan returns to the user for approval\.$/u,
-    ],
-  ] as const) {
-    const { f } = await designFixture(SAFE_INCREMENTS, [["I01", "seeded"]], {
-      ...(approval === null && { approval }),
-      level,
-    });
-
-    skipLowApproval(f);
-
-    assert.match(await authority(f), expected, level);
-  }
-});
-
-test("brief orchestrator refuses an unusable request and writes no brief", async () => {
-  const noApproval = await designFixture(SAFE_INCREMENTS, [["I01", "seeded"]], {
-    approval: null,
-  });
-
-  const editedDesign = await designFixture(SAFE_INCREMENTS, [
-    ["I01", "seeded"],
-  ]);
-
-  const unseeded = await designFixture(SAFE_INCREMENTS, []);
-
-  const lostPlan = await designFixture(SAFE_INCREMENTS, [
-    ["I01", "seeded"],
-    ["I01", "completed"],
-    ["I02", "seeded"],
-  ]);
-
-  // An approval of an earlier design hash is no current approval.
-  const designFile = path.join(editedDesign.f.root, "increments.design.md");
-
-  fs.writeFileSync(
-    designFile,
-    fs
-      .readFileSync(designFile, "utf-8")
-      .replace("Run everything.", "Run all twice.")
-  );
-  fs.rmSync(path.join(lostPlan.f.root, priorPlanFile("I01")));
-
-  const cases: [string, Fixture, string[], string, string][] = [
-    [
-      "no design approval",
-      noApproval.f,
-      orchestratorFlags("I01"),
-      "design-approval-pending",
-      "",
-    ],
-    [
-      "an edited design",
-      editedDesign.f,
-      orchestratorFlags("I01"),
-      "design-approval-pending",
-      "",
-    ],
-    [
-      "an increment without a seeded record",
-      unseeded.f,
-      orchestratorFlags("I01"),
-      "increment-not-seeded",
-      "I01",
-    ],
-    [
-      "an unknown increment",
-      unseeded.f,
-      orchestratorFlags("I09"),
-      "invalid-input",
-      "I09",
-    ],
-    [
-      "an unreadable prior plan",
-      lostPlan.f,
-      orchestratorFlags("I02"),
-      "invalid-input",
-      path.normalize(priorPlanFile("I01")),
-    ],
-    [
-      "a values file",
-      unseeded.f,
-      ["values.json", ...orchestratorFlags("I01")],
-      "usage",
-      "Unexpected argument values.json",
-    ],
-    [
-      "a missing increment flag",
-      unseeded.f,
-      ["--parent-model-effort", "high"],
-      "usage",
-      "increment",
-    ],
-  ];
-
-  for (const [label, f, args, reason, mention] of cases) {
-    const run = await runOrchestratorBrief(f, args);
-
-    assert.equal(run.exit, 1, label);
-    assert.equal(run.out.reason, reason, label);
-    assert.ok(
-      run.out.summary.includes(mention),
-      `${label}: ${run.out.summary}`
-    );
-    assert.equal(fs.existsSync(orchestratorBriefs(f)), false, label);
-  }
-});
-
-// The ledger order below differs from the graph order, so a refusal that lists ids in ledger order fails.
-const UNSAFE_INCREMENTS: readonly IncrementRow[] = [
-  ["I01", "none", "all", "none"],
-  ["I02", "none", "I01, I04, I05", "I03"],
-  ["I03", "none", "I01, I05", "I02, I04"],
-  ["I04", "none", "I01, I02, I05", "I03"],
-  ["I05", "none", "all", "none"],
-];
-
-test("brief orchestrator refuses increment-unsafe beside exactly the incompatible active increments in graph order", async () => {
-  const active: readonly (readonly [string, IncrementPhase])[] = [
-    ["I05", "launched"],
-    ["I04", "seeded"],
-    ["I02", "launched"],
-    ["I03", "seeded"],
-  ];
-
-  const clash = await designFixture(UNSAFE_INCREMENTS, active);
-
-  const settled = await designFixture(UNSAFE_INCREMENTS, [
-    ["I05", "launched"],
-    ["I04", "seeded"],
-    ["I04", "completed"],
-    ["I02", "launched"],
-    ["I02", "completed"],
-    ["I03", "seeded"],
-  ]);
-
-  const refused = await runOrchestratorBrief(clash.f, orchestratorFlags("I03"));
-
-  assert.equal(refused.exit, 1, refused.out.summary);
-  assert.equal(refused.out.reason, "increment-unsafe");
-  // The target leads the message; I05 is active and unnamed, so it stays out.
-  assert.deepEqual(refused.out.summary.match(/I\d{2,}/gu), [
-    "I03",
-    "I02",
-    "I04",
-  ]);
-  assert.equal(fs.existsSync(orchestratorBriefs(clash.f)), false);
-
-  const rendered = await runOrchestratorBrief(
-    settled.f,
-    orchestratorFlags("I03")
-  );
-
-  assert.equal(rendered.exit, 0, rendered.out.summary);
-  assert.ok(fs.existsSync(defined(rendered.value).briefPath));
-});
-
-test("brief orchestrator refuses a retried blocked increment beside an incompatible launched one", async () => {
-  const blocked: readonly (readonly [string, IncrementPhase])[] = [
-    ["I03", "seeded"],
-    ["I03", "launched"],
-    ["I03", "blocked"],
-    ["I02", "launched"],
-  ];
-
-  const { f, mark } = await designFixture(UNSAFE_INCREMENTS, blocked);
-
-  const refused = await runOrchestratorBrief(f, orchestratorFlags("I03"));
-
-  assert.equal(refused.out.reason, "increment-unsafe", refused.out.summary);
-  assert.equal(fs.existsSync(orchestratorBriefs(f)), false);
-
-  // The blocked increment keeps its seeded record, so it retries once the clash completes.
-  await mark("I02", "completed");
-  assert.match(
-    await renderedOrchestrator(f, "I03"),
-    /- Increment facts:\n {2}- Summary:/u
-  );
-});
-
-test("brief orchestrator renders beside a blocked incompatible increment", async () => {
-  // I02 names I03 unsafe but waits blocked on a user decision, so it holds nothing back.
-  const { f } = await designFixture(UNSAFE_INCREMENTS, [
-    ["I02", "seeded"],
-    ["I02", "launched"],
-    ["I02", "blocked"],
-    ["I03", "seeded"],
-  ]);
-
-  assert.match(
-    await renderedOrchestrator(f, "I03"),
-    /- Increment facts:\n {2}- Summary:/u
-  );
-});
-
-test("brief orchestrator embeds the diagnostics and Windows sections by config and injected OS", async () => {
-  const { f } = await designFixture(SAFE_INCREMENTS, [["I01", "seeded"]]);
-
-  const disabled = orchestratorSkillRoot(f, "skill-disabled");
-
-  const enabled = orchestratorSkillRoot(
-    f,
-    "skill-enabled",
-    JSON.stringify({
-      reasoning: { codex: { targets: [{ low: { model: "reader" } }] } },
-      diagnostics: true,
-    })
-  );
-
-  const read = async (skillRoot: string, hostOs: NodeJS.Platform) => {
-    const run = await runOrchestratorBrief(
-      f,
-      orchestratorFlags("I01"),
-      skillRoot,
-      hostOs
-    );
-
-    assert.equal(run.exit, 0, run.out.summary);
-
-    return fs.readFileSync(defined(run.value).briefPath, "utf-8");
-  };
-
-  const off = await read(disabled, "linux");
-  const on = await read(enabled, "win32");
-
-  // NOTE: diagnostics and Windows sections follow the config and the injected OS, never the machine that renders.
-  assert.doesNotMatch(off, /retro\.json|OutputEncoding/u);
-  assert.match(on, /retro\.json/u);
-  assert.match(on, /\$OutputEncoding = \[Text\.Encoding\]::UTF8/u);
-
-  const targets = [...on.matchAll(/\]\(<(?<target>[^>]+)>\)/gu)].map(
-    (match) => defined(match.groups?.["target"]).split("#")[0] ?? ""
-  );
-
-  assert.ok(targets.length > 0);
-
-  for (const file of targets) {
-    assert.ok(path.isAbsolute(file), `${file} is absolute`);
-    // NOTE: the copied skill root holds only the render's sources, so each link target is checked in the shipped skill at the same relative path.
-    assert.ok(
-      fs.existsSync(path.join(f.deps.skillRoot, path.relative(enabled, file))),
-      `${file} exists`
     );
   }
 });

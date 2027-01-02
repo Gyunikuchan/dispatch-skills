@@ -92,8 +92,6 @@ test("a session action refuses a flag of another action, a repeated flag and a s
     ["quota-reprobe", "--model", " "],
     ["quota-reprobe", "--"],
     ["quota-reprobe", "--", "x"],
-    ["seed-increment", "--brief", "--brief"],
-    ["seed-increment", "--brief", "true"],
   ] as const) {
     assert.throws(
       () => parse(action, ...extra),
@@ -151,25 +149,6 @@ test("a session flag refuses a value outside its form", () => {
       ]),
     /--increment must be/u
   );
-});
-
-test("seed-increment reads --brief as a flag without a value", () => {
-  const { values } = parseSessionCommand([
-    "session",
-    "seed-increment",
-    "--brief",
-    ...REQUIRED["seed-increment"].flat(),
-    "--parent-model-effort",
-    "gpt-5, high",
-  ]);
-
-  assert.deepEqual(values, {
-    "design-session": "chat",
-    increment: "I03",
-    host: "claude",
-    brief: true,
-    "parent-model-effort": "gpt-5, high",
-  });
 });
 
 test("--session names the session folder for each action that takes --session-dir, and only once", () => {

@@ -535,7 +535,6 @@ interface HostRun {
   stages: readonly Milestone[];
   followUps: NonNullable<HostInput["followUps"]>;
   launches: LaunchScope;
-  parentLaunches: LaunchScope | undefined;
   /** `host` is the platform that ran the render, when it was detected. */
   renderMarks: readonly (RenderMark & { host?: string | undefined })[];
   excludeWindows: readonly HostWindow[] | undefined;
@@ -564,7 +563,6 @@ const readHostSessions = (sessions: readonly HostSession[], run: HostRun) => {
     stages: run.stages,
     followUps: run.followUps,
     launches: run.launches,
-    parentLaunches: run.parentLaunches,
     // A mark without a host id belongs to the rendering host's session.
     renderMarks: run.renderMarks.filter(
       ({ host, hostId }) =>

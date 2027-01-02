@@ -211,8 +211,6 @@ const incrementBlock = (id: string) => [
   `- Affected contracts: ${AFFECTED}`,
   "- Validation: node --test",
   `- Rollback boundary: ${ROLLBACK}`,
-  "- Parallel with: none",
-  "- Conflicts with: none",
   "</details>",
   "",
 ];
@@ -1052,7 +1050,7 @@ describe("lint run claims files", () => {
           f.artifact("work.spec.md", cleanSpec(3));
           f.artifact(
             "work.design.md",
-            incrementDesignSource([["I01", "none", "all", "none"]]).replace(
+            incrementDesignSource([["I01", "none"]]).replace(
               "REQ-1 strategy\nWhat.",
               "- REQ-1, REQ-2 → Load rows in `I01`."
             )

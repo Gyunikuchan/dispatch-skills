@@ -806,7 +806,7 @@ const explorerLaunch = [
 const subagentRoles = (
   subagentText: string,
   launches: {
-    role: "explorer" | "writer" | "reviewer" | "utility" | "child-orchestrator";
+    role: "explorer" | "writer" | "reviewer" | "utility";
     file: string;
   }[]
 ) =>

@@ -54,8 +54,6 @@ export interface PlacementInput {
   /** The follow-ups in time order, dropped ones included; `deliveredMs` ends the landing or drop before one. */
   followUps?: readonly { reopenedMs: number; deliveredMs?: number }[];
   launches?: LaunchScope | undefined;
-  /** The design session of an increment: its `child-orchestrator` launches also match. */
-  parentLaunches?: LaunchScope | undefined;
   renderMarks?: readonly RenderMark[];
 }
 
@@ -207,7 +205,6 @@ const messageKey = ({ role, responseActor, atMs }: ModelCall) =>
 /** For each mark, the message of the latest call that the marking agent had started by then. A mark after the window marks nothing, because its turn was not read. */
 const markedMessages = (
   calls: readonly ModelCall[],
-  roles: ReadonlyMap<string, DispatchRole>,
   marks: readonly RenderMark[],
   { sessionId, endMs }: { sessionId: string; endMs: number }
 ) =>
@@ -217,12 +214,10 @@ const markedMessages = (
         return [];
       }
 
-      // The session's own id also covers a child orchestrator that shares it; another id names a child session of this read.
+      // The session's own id names the host; another id names a child session of this read.
       const marking =
         hostId === undefined || hostId === sessionId
-          ? ({ role, responseActor }: ModelCall) =>
-              role === "host" ||
-              roles.get(responseActor ?? "") === "child-orchestrator"
+          ? ({ role }: ModelCall) => role === "host"
           : ({ responseActor }: ModelCall) => responseActor === hostId;
 
       let latest: ModelCall | undefined;
@@ -248,7 +243,6 @@ export const placeCalls = (
     stages: clock,
     followUps = [],
     launches,
-    parentLaunches,
     renderMarks = [],
     sessionId,
     endMs,
@@ -259,7 +253,7 @@ export const placeCalls = (
   const roles = new Map(
     agents.map(({ id, launchPrompt }) => [
       id,
-      dispatchRoleOf(launchPrompt, [launches, parentLaunches]),
+      dispatchRoleOf(launchPrompt, launches),
     ])
   );
 
@@ -274,13 +268,13 @@ export const placeCalls = (
   const pinned = new Map(
     agents.map(({ id, launchPrompt }) => [
       id,
-      launchStageIn(launchPrompt, [launches, parentLaunches]),
+      launchStageIn(launchPrompt, launches),
     ])
   );
 
   const subagentSpans = spansOf(agents, calls, launches);
 
-  const marked = markedMessages(calls, roles, renderMarks, {
+  const marked = markedMessages(calls, renderMarks, {
     sessionId,
     endMs,
   });

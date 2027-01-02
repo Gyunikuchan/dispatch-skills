@@ -1,6 +1,5 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 
@@ -15,8 +14,9 @@ import {
 import { ToolError } from "../../../skills/dispatch/scripts/lib/tool-error.ts";
 import { artifactHash } from "../../../skills/dispatch/scripts/toolkit/artifacts.ts";
 import { parseSessionCommand } from "../../../skills/dispatch/scripts/toolkit/contracts.ts";
-import { parseDiagnostics } from "../../../skills/dispatch/scripts/toolkit/domain/diagnostics-json.ts";
+import { parseDesign } from "../../../skills/dispatch/scripts/toolkit/domain/design.ts";
 import { confirmGate } from "../../../skills/dispatch/scripts/toolkit/gates.ts";
+import { incrementBoard } from "../../../skills/dispatch/scripts/toolkit/increments.ts";
 import { appendRecords } from "../../../skills/dispatch/scripts/toolkit/ledger-append.ts";
 import {
   currentHashes,
@@ -38,23 +38,20 @@ import { cleanSpec } from "../../helpers/artifacts.ts";
 import {
   defined,
   flag,
+  jsonObject,
   listOf,
   narrow,
-  numeric,
   optional,
   text,
   toolFailure,
   withFields,
 } from "../../helpers/guards.ts";
 import type { JsonObject } from "../../helpers/guards.ts";
-import { callTool, expectCall } from "../../helpers/session-call.ts";
+import { expectCall } from "../../helpers/session-call.ts";
 import {
   sessionFixture,
   sessionManifest,
 } from "../../helpers/session-world.ts";
-import { copySkill } from "../../helpers/skill-copy.ts";
-import { usageFs } from "../../helpers/usage-fs.ts";
-import { listCaptures } from "./helpers/session.ts";
 
 const NOW = new Date("2026-12-08T10:00:00.000Z");
 const LATER = new Date("2026-12-08T10:07:00.000Z");
@@ -62,9 +59,9 @@ const HOST = "claude";
 const COMMIT = "c".repeat(40);
 
 const SAFE_ROWS: readonly IncrementRow[] = [
-  ["I01", "none", "all", "none"],
-  ["I02", "I01", "all", "none"],
-  ["I03", "none", "all", "none"],
+  ["I01", "none"],
+  ["I02", "I01"],
+  ["I03", "none"],
 ];
 
 const tree = (dir: string): string[] =>
@@ -93,13 +90,11 @@ const records = (session: string) =>
 interface RepoOptions {
   approve?: boolean;
   level?: string;
-  /** Keeps the design document in the design session folder, where the increment report looks for the launches. */
-  designInSession?: boolean;
 }
 
 const seedRepo = async (
   rows: readonly IncrementRow[] = SAFE_ROWS,
-  { approve = true, level = "medium", designInSession }: RepoOptions = {}
+  { approve = true, level = "medium" }: RepoOptions = {}
 ) => {
   const f = sessionFixture({ memory: true });
 
@@ -117,13 +112,7 @@ const seedRepo = async (
     now: NOW,
   }).path;
 
-  const designFile = path
-    .relative(
-      root,
-      path.join(designInSession === true ? design : root, "work.design.md")
-    )
-    .split(path.sep)
-    .join("/");
+  const designFile = "work.design.md";
 
   fs.writeFileSync(path.join(root, designFile), incrementDesignSource(rows));
 
@@ -188,19 +177,27 @@ const seedRepo = async (
 
   const mark = async (
     id: string,
-    phase: "seeded" | "launched" | "completed" | "blocked",
-    sessionDir = `.scratch/dispatch-skills/missing-${id.toLowerCase()}`
+    phase: "seeded" | "completed" | "blocked",
+    {
+      sessionDir = `.scratch/dispatch-skills/marked-${id.toLowerCase()}`,
+      folder = true,
+    } = {}
   ) => {
-    if (phase !== "seeded") {
+    if (folder) {
       fs.mkdirSync(path.join(root, sessionDir), { recursive: true });
     }
+
+    const attempt =
+      rowsOf(foldLedger(design), "increment", phase).filter(
+        (row) => row.data.increment === id
+      ).length + 1;
 
     await appendRecords(
       design,
       {
         kind: "increment",
         by: phase === "seeded" ? "tool" : "orchestrator",
-        ...(phase !== "seeded" && { key: `increment:${id}:${phase}:1` }),
+        key: `increment:${id}:${phase}:${attempt}`,
         data: {
           phase,
           increment: id,
@@ -258,6 +255,7 @@ test("seeding creates the increment session with verbatim bind, level and confir
     repositoryRoot: readManifest(r.design).repositoryRoot,
     host: HOST,
     increment: "I01",
+    designSession: `.scratch/dispatch-skills/${path.basename(r.design)}`,
     objective: "Design increment I01 of work.design.md",
   });
 
@@ -461,27 +459,24 @@ test("each refused seed writes nothing", async () => {
   const unapproved = await seedRepo(SAFE_ROWS, { approve: false });
   const gated = await seedRepo(SAFE_ROWS);
 
-  const unsafe = await seedRepo([
-    ["I01", "none", "none", "I02"],
-    ["I02", "none", "none", "I01"],
-  ]);
-
+  const active = await seedRepo();
+  const lost = await seedRepo();
   const foreign = await seedRepo();
 
-  await gated.mark("I03", "launched");
-  await unsafe.mark("I01", "launched");
+  await gated.mark("I03", "seeded");
+  await active.mark("I01", "seeded");
+  await lost.mark("I01", "seeded", { folder: false });
+
+  const heldByFirst = (error: unknown) =>
+    refusal("increment-active")(error) &&
+    error instanceof Error &&
+    /I03.*I01/u.test(error.message);
 
   const cases: readonly [SeedRepo, string, (error: unknown) => boolean][] = [
     [unapproved, "I01", refusal("design-approval-pending")],
     [gated, "I02", refusal("increment-not-ready")],
-    [
-      unsafe,
-      "I02",
-      (error) =>
-        refusal("increment-unsafe")(error) &&
-        error instanceof Error &&
-        /I02.*I01/u.test(error.message),
-    ],
+    [active, "I03", heldByFirst],
+    [lost, "I03", heldByFirst],
     [
       gated,
       "I09",
@@ -537,19 +532,10 @@ test("seeding needs no design approval at a level whose plan review has no targe
   assert.equal(seeded.reused, false);
 });
 
-const seedReply = withFields({
-  ok: flag,
-  summary: text,
-  path: text,
-  reused: flag,
-  increment: text,
-  briefPath: optional(text),
-  bytes: optional(numeric),
-  briefRefusal: optional(withFields({ reason: text, message: text })),
-});
+test("the seed command replies with the session path, the reuse flag and the increment", async () => {
+  const r = await seedRepo();
 
-const seedWith = async (r: SeedRepo, host: string, ...flags: string[]) =>
-  narrow(
+  const reply = narrow(
     await seedCommand({
       command: parseSessionCommand([
         "session",
@@ -559,107 +545,25 @@ const seedWith = async (r: SeedRepo, host: string, ...flags: string[]) =>
         "--increment",
         "I01",
         "--host",
-        host,
-        ...flags,
+        "codex",
       ]),
       repo: r.root,
       deps: r.f.deps,
     }),
-    seedReply
+    withFields({ ok: flag, path: text, reused: flag, increment: text })
   );
 
-const designBriefs = (r: SeedRepo) => path.join(r.design, ".state", "briefs");
-
-test("seeding with --brief returns the orchestrator brief and a rerun reuses the session for a fresh brief", async () => {
-  const r = await seedRepo();
-
-  const first = await seedWith(r, "claude", "--brief");
-
-  assert.equal(first.ok, true);
-  assert.equal(first.reused, false);
-  assert.equal(first.increment, "I01");
-  assert.equal(
-    first.briefPath,
-    path.join(designBriefs(r), "orchestrator-1.md")
-  );
-  assert.equal(fs.statSync(defined(first.briefPath)).size, first.bytes);
-  assert.ok(
-    fs
-      .readFileSync(defined(first.briefPath), "utf-8")
-      .includes("- Parent model and effort: inherited\n")
-  );
   assert.deepEqual(
-    fs.readdirSync(path.join(defined(first.path), ".state", "scratch")),
-    []
+    [reply.ok, reply.reused, reply.increment],
+    [true, false, "I01"]
   );
-  assert.equal(first.briefRefusal, undefined);
-
-  const again = await seedWith(r, "claude", "--brief");
-
-  assert.equal(again.ok, true);
-  assert.equal(again.reused, true);
-  assert.equal(again.path, first.path);
-  assert.equal(
-    again.briefPath,
-    path.join(designBriefs(r), "orchestrator-2.md")
-  );
-  assert.equal(seededRecords(r).length, 1);
-
-  const plain = await seedWith(r, "claude");
-
-  assert.equal(plain.reused, true);
-  assert.equal(plain.briefPath, undefined);
-  assert.equal(fs.readdirSync(designBriefs(r)).length, 2);
+  assert.equal(readManifest(reply.path).increment, "I01");
 });
 
-test("a refused brief render keeps the seeded session and a rerun with the missing flag reuses it", async () => {
-  const r = await seedRepo();
-
-  const refused = await seedWith(r, "codex", "--brief");
-
-  assert.equal(refused.ok, true);
-  assert.equal(refused.reused, false);
-  assert.equal(refused.briefPath, undefined);
-  assert.equal(refused.briefRefusal?.reason, "invalid-input");
-  assert.match(defined(refused.briefRefusal).message, /parent-model-effort/u);
-  assert.equal(fs.existsSync(designBriefs(r)), false);
-  assert.equal(seededRecords(r).length, 1);
-  assert.equal(readManifest(defined(refused.path)).increment, "I01");
-
-  const fixed = await seedWith(
-    r,
-    "codex",
-    "--brief",
-    "--parent-model-effort",
-    "gpt-5, high"
-  );
-
-  assert.equal(fixed.reused, true);
-  assert.equal(fixed.path, refused.path);
-  assert.equal(fixed.briefRefusal, undefined);
-  assert.ok(
-    fs
-      .readFileSync(defined(fixed.briefPath), "utf-8")
-      .includes("- Parent model and effort: gpt-5, high\n")
-  );
-});
-
-test("--parent-model-effort without --brief refuses usage before it seeds", async () => {
-  const r = await seedRepo();
-
-  const before = snapshot(r);
-
-  await assert.rejects(
-    seedWith(r, "claude", "--parent-model-effort", "high"),
-    refusal("usage")
-  );
-  assert.deepEqual(snapshot(r), before);
-});
-
-test("a rerun on a seeded increment reuses it although its own field excludes every other increment", async () => {
+test("a rerun on the active increment reuses its session", async () => {
   const r = await seedRepo([
-    ["I01", "none", "none", "I02"],
-    ["I02", "none", "none", "I01"],
+    ["I01", "none"],
+    ["I02", "none"],
   ]);
 
   const first = await r.seed("I01");
@@ -668,13 +572,52 @@ test("a rerun on a seeded increment reuses it although its own field excludes ev
   assert.equal(rerun.path, first.path);
 });
 
-test("a missing increment is reseeded into a new folder and the new directory is recorded", async () => {
-  const r = await seedRepo([
-    ["I01", "none", "none", "I02"],
-    ["I02", "none", "none", "I01"],
+test("the design's resume action leads to the increment's own next step, which names the design back", async () => {
+  const r = await seedRepo();
+  r.f.deps.skillRoot = path.join(r.f.root, "isolated-skill");
+  const seeded = await r.seed("I01");
+
+  const resume = async (session: string) => {
+    const { value } = await expectCall({ session, deps: r.f.deps }, 0, [
+      "status",
+      "show",
+      "--resume",
+    ]);
+
+    return narrow(value, jsonObject);
+  };
+
+  const { repositoryRoot } = readManifest(r.design);
+
+  const folder = (session: string) =>
+    path.resolve(repositoryRoot, path.relative(r.root, session));
+
+  const design = await resume(r.design);
+
+  assert.deepEqual(design["increments"], [
+    {
+      id: "I01",
+      state: "seeded",
+      action: `status show --resume --session "${folder(seeded.path)}"`,
+    },
+    { id: "I03", state: "ready", action: "wait" },
   ]);
 
-  await r.mark("I01", "seeded");
+  const increment = await resume(folder(seeded.path));
+
+  assert.deepEqual(
+    [increment["reason"], increment["designSession"]],
+    ["plan-pending", folder(r.design)]
+  );
+});
+
+test("a missing increment is reseeded into a new folder and the new directory is recorded", async () => {
+  const r = await seedRepo([
+    ["I01", "none"],
+    ["I02", "none"],
+  ]);
+
+  await r.mark("I01", "seeded", { folder: false });
   const reseeded = await r.seed("I01", LATER);
 
   assert.equal(reseeded.reused, false);
@@ -682,7 +625,7 @@ test("a missing increment is reseeded into a new folder and the new directory is
   assert.deepEqual(
     seededRecords(r).map((record) => record.data.sessionDir),
     [
-      ".scratch/dispatch-skills/missing-i01",
+      ".scratch/dispatch-skills/marked-i01",
       ".scratch/dispatch-skills/20261208T1007Z-i01-work",
     ]
   );
@@ -733,6 +676,75 @@ test("an existing session that differs from the design refuses with session-mism
     r.seed("I01"),
     (error) => toolFailure(error) && /session-mismatch/u.test(error.message)
   );
+  assert.equal(seededRecords(r).length, 1);
+});
+
+test("a blocked increment holds back only the increments that depend on it", async () => {
+  const r = await seedRepo();
+
+  await r.seed("I01");
+  await r.mark("I01", "blocked");
+
+  await assert.rejects(r.seed("I02"), refusal("increment-not-ready"));
+  const independent = await r.seed("I03");
+
+  assert.equal(independent.reused, false);
+});
+
+test("each retry of a blocked increment reuses its session and records one new seeded row", async () => {
+  const r = await seedRepo();
+
+  const stateOfFirst = () => {
+    const parsed = parseDesign(
+      fs.readFileSync(path.join(r.root, "work.design.md"), "utf-8")
+    );
+
+    assert.ok(parsed.ok);
+
+    return incrementBoard(parsed.design, foldLedger(r.design), r.root).stateOf(
+      "I01"
+    );
+  };
+
+  const first = await r.seed("I01");
+  const sessionDir = `.scratch/dispatch-skills/${path.basename(first.path)}`;
+
+  for (let retry = 0; retry < 2; retry += 1) {
+    // oxlint-disable-next-line eslint/no-await-in-loop -- each round builds on the last one's rows.
+    await r.mark("I01", "blocked", { sessionDir });
+    assert.equal(stateOfFirst(), "blocked");
+
+    // oxlint-disable-next-line eslint/no-await-in-loop -- each round builds on the last one's rows.
+    const again = await r.seed("I01");
+
+    assert.equal(again.path, first.path);
+    assert.equal(stateOfFirst(), "seeded");
+    // oxlint-disable-next-line eslint/no-await-in-loop -- each round builds on the last one's rows.
+    await r.seed("I01");
+  }
+
+  assert.deepEqual(
+    rowsOf(foldLedger(r.design), "increment").map((row) => row.key),
+    [
+      "increment:I01:seeded:1",
+      "increment:I01:blocked:1",
+      "increment:I01:seeded:2",
+      "increment:I01:blocked:2",
+      "increment:I01:seeded:3",
+    ]
+  );
+});
+
+test("a completed increment gets no new row for the same session", async () => {
+  const r = await seedRepo();
+
+  const first = await r.seed("I01");
+
+  await r.mark("I01", "completed", {
+    sessionDir: `.scratch/dispatch-skills/${path.basename(first.path)}`,
+  });
+  await r.seed("I01");
+
   assert.equal(seededRecords(r).length, 1);
 });
 
@@ -985,119 +997,4 @@ test("session list marks legacy folders without opening them and keeps listing t
     legacy: true,
   });
   assert.deepEqual(fs.readdirSync(dir(ledgerOnly)), ["ledger.jsonl"]);
-});
-
-const useDiagnostics = (r: SeedRepo, on: boolean) => {
-  const skill = path.join(r.root, "skill");
-
-  if (!fs.existsSync(skill)) {
-    copySkill(skill);
-  }
-
-  fs.writeFileSync(
-    path.join(skill, "config.local.jsonc"),
-    JSON.stringify({
-      diagnostics: on,
-      reasoning: { claude: { targets: [{ low: { model: "fake" } }] } },
-    })
-  );
-  r.f.deps.skillRoot = skill;
-};
-
-test("a seeded increment's report shows its orchestrator as a child orchestrator", async () => {
-  const r = await seedRepo(SAFE_ROWS, { designInSession: true });
-
-  useDiagnostics(r, true);
-  let now = 1000;
-  r.f.deps.clock = () => now;
-  r.f.deps.env = { CLAUDE_CODE_SESSION_ID: "shared-host" };
-
-  const seeded = await seedWith(r, "claude", "--brief");
-  const session = defined(seeded.path);
-
-  // The increment's own commands open and close the window that its report reads.
-  for (const at of [3000, 4000]) {
-    now = at;
-    await callTool(r.f, [
-      "status",
-      "show",
-      "--session",
-      session,
-      "--host",
-      "claude",
-    ]);
-  }
-
-  const project = path.join(os.homedir(), ".claude", "projects", "p");
-
-  r.f.deps.hostUsageFs = usageFs({
-    [path.join(project, "shared-host.jsonl")]: "",
-    [path.join(project, "shared-host", "subagents", "agent-child.jsonl")]: [
-      JSON.stringify({
-        type: "user",
-        timestamp: new Date(0).toISOString(),
-        message: {
-          role: "user",
-          content: `Read ${path.basename(r.design)}/.state/briefs/${path.basename(defined(seeded.briefPath))}`,
-        },
-      }),
-      JSON.stringify({
-        type: "assistant",
-        timestamp: new Date(3500).toISOString(),
-        message: {
-          id: "o1",
-          model: "m",
-          usage: { input_tokens: 60, output_tokens: 6 },
-        },
-      }),
-    ].join("\n"),
-  });
-
-  await expectCall(r.f, 0, ["diagnostics", "render", "--session", session]);
-
-  const stored = parseDiagnostics(
-    fs.readFileSync(path.join(session, "diagnostics.json"), "utf-8")
-  );
-
-  assert.ok("report" in stored);
-
-  const { agents, tiers } = stored.report;
-
-  assert.partialDeepStrictEqual(
-    agents?.responseRows?.find((row) => row.role === "subagent"),
-    {
-      agent: { state: "value", value: "subagent-1" },
-      dispatchRole: "child-orchestrator",
-    }
-  );
-  assert.deepEqual(tiers?.find((row) => row.tier === "orchestrator")?.roles, [
-    "child-orchestrator",
-  ]);
-});
-
-test("with diagnostics off the seed is recorded and its reply matches the reply with diagnostics on, bar brief size", async () => {
-  const r = await seedRepo();
-
-  const { path: session } = await r.seed("I01");
-
-  useDiagnostics(r, false);
-  const off = await seedWith(r, "claude", "--brief");
-
-  assert.equal(listCaptures(r.design).length, 1);
-  assert.deepEqual(listCaptures(session), []);
-
-  fs.rmSync(designBriefs(r), { recursive: true });
-  useDiagnostics(r, true);
-  const on = await seedWith(r, "claude", "--brief");
-
-  // NOTE: the diagnostics rules lengthen the brief, so only its size differs.
-  const unsized = (reply: typeof on) => ({
-    ...reply,
-    bytes: 0,
-    summary: reply.summary.replace(/\d+ bytes/u, "bytes"),
-  });
-
-  assert.deepEqual(unsized(on), unsized(off));
-  assert.equal(listCaptures(r.design).length, 2);
-  assert.deepEqual(listCaptures(session), []);
 });

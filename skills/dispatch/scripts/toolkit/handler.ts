@@ -44,7 +44,6 @@ type HostStep =
   | "adjudicate"
   | "approval"
   | "confirm"
-  | "increment"
   | "plan"
   | "re-check"
   | "user manual-complete"

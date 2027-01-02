@@ -2,7 +2,7 @@
 
 - **Status**: Accepted
 - **Date**: 2026-11-04
-- **Updated**: 2027-01-01
+- **Updated**: 2027-01-02
 - **Audience**: Maintainers
 - **Absorbs**: ADR 0022 (single-sourced delegation brief)
 
@@ -37,36 +37,31 @@ Heavy reading, routine utility work and multi-increment designs bloat orchestrat
 - **Rejected: earlier compaction.** It is a host setting, and the orchestrator reads its files again after each one.
 - **Rejected: plan drafts by a coding-tier agent.** It saves 5% to 7% (estimate), but planning is the orchestrator's judgment, and a weaker draft costs rework.
 - **Rejected: advise lower levels for small changes.** `low` drops outside voices and plan review, and the saving rests on one run.
-- **Rejected: child orchestrators within one plan.** They add a layer whose checks overlap the parent's. [Design increments](#child-orchestrators-for-design-increments) use them because each is a run of its own.
+- **Rejected: child orchestrators within one plan.** They add a layer whose checks overlap the orchestrator's. Design increments use none either ([ADR 0028](0028-increments-run-in-the-orchestrator.md)).
 - **Rejected: a cheaper orchestrator model.** This is the only large lever, about 34% of a run at equal turns (estimate), but a weaker model would then make every ruling, and the choice of host model belongs to the user.
 
 ### One role-tagged dispatch-rules template
 
 - **One home:** [`dispatch-rules.md`](../../skills/dispatch/references/templates/dispatch-rules.md) owns launch mechanics, the two-writer rule, launch permissions, write boundaries and the fallback for an agent that cannot launch subagents. Role tags select the blocks for each recipient, and a contract test fails on untagged rule text, so no rule drops silently.
 - **Renderer:** `skills/dispatch/scripts/toolkit/dispatch-rules.ts` adds the same-role blocks of the host file, `windows.md` on Windows and, when enabled, the diagnostics pointer. Host files hold only host deltas. A missing or unreadable file fails the render closed and names the file.
-- **No host-file pointers:** Explorer lead and child orchestrator briefs embed the render. No brief tells its recipient to read a host file.
+- **No host-file pointers:** Explorer lead briefs embed the render. No brief tells its recipient to read a host file.
 - **Host rules at session start:** `session init` and `session reactivate` print the `host` render as `hostRules`, so a run starts with no file read. After a compaction, `session reactivate` prints the rules again, and the modification time of the `host.md` copy marks that last recovery ([session commands](../../skills/dispatch/references/toolkit.md#session-commands)). The rules render before the host is recorded, so a render fault records no host and `session reactivate` retries both.
-- **Diagnostics for every verb:** With diagnostics enabled, `host` and `child-orchestrator` get a compact pointer to the [diagnostics rules](../../skills/dispatch/references/diagnostics.md) with both read moments, the first retro note and the final handoff, so every verb adds retro notes when friction happens. The pointer states what to note as a principle, because an agent that knows only "defects" never opens the rules for a workaround or rework. Why a pointer: `hostRules` prints at every start and recovery, while the rules serve only those moments. A missing rules file still fails the render. Writer, explorer and verifier lead briefs carry no retro rules, because retro is an orchestrator duty; their reply may hold short friction lines that the orchestrator turns into notes. Disabled diagnostics loads no bytes. `report complete` and `worktree deliver` results repeat no rules, so the rule keeps one home.
+- **Diagnostics for every verb:** With diagnostics enabled, `host` gets a compact pointer to the [diagnostics rules](../../skills/dispatch/references/diagnostics.md) with both read moments, the first retro note and the final handoff, so every verb adds retro notes when friction happens. The pointer states what to note as a principle, because an agent that knows only "defects" never opens the rules for a workaround or rework. Why a pointer: `hostRules` prints at every start and recovery, while the rules serve only those moments. A missing rules file still fails the render. Writer, explorer and verifier lead briefs carry no retro rules, because retro is an orchestrator duty; their reply may hold short friction lines that the orchestrator turns into notes. Disabled diagnostics loads no bytes. `report complete` and `worktree deliver` results repeat no rules, so the rule keeps one home.
 - **Lite briefs read named anchors:** `brief fix-review-lite` renders only the quality-bar, review-severity and altitude anchors that its reader applies, not a quality slice.
 - **Goldens:** `npm run maintain` writes one golden per brief type in `tests/fixtures/brief-golden/`, and `npm test` reports drift, so a maintainer reads the result of each edit.
 - **Rejected: an agent definition for Claude Code that removes unused tools.** Tool definitions of the desktop app are a large part of the 50,000 to 58,000 tokens at the start of an agent. Claude Code gives no launch option that limits tools and documents no way for a skill to supply a definition, so each user would add a file on each computer; the file also replaces the default agent's system prompt. A plugin could carry it later.
 
 ### Explorer nesting
 
-- **Depth:** An explorer that the orchestrator or a child orchestrator launches is an explorer lead and may launch explorers one level deep. An explorer launches nothing.
+- **Depth:** An explorer that the orchestrator launches is an explorer lead and may launch explorers one level deep. An explorer launches nothing.
 - **Explorer decides:** It decides after reconnaissance, which is better informed than a flag set before any reading. A grounding map explorer launches without `--solo`, because its scope is unknown until then.
 - **`--solo`:** The orchestrator passes it only for a topic bounded before launch to named files within `readingBudget` ([ADR 0014](0014-ground-first-intent-and-evidence-based-level.md)). The brief then drops all nesting and dispatch rules and tells the explorer to finish whole, because a recipient that cannot nest needs none of them.
 - **Rare:** Nesting is a safety valve for one very large topic, because the orchestrator already launches one explorer per independent topic. A lead hands off only an independent sub-topic that saves more reading than an explorer's startup cost (brief, rules, reconnaissance) ([explorer brief](../../skills/dispatch/references/templates/explorer-brief.md)).
-- **One launch rule:** Host, child orchestrator and explorer lead share it: an agent that writes launches write-capable, and a research explorer launches read-only.
+- **One launch rule:** Host and explorer lead share it: an agent that writes launches write-capable, and a research explorer launches read-only.
 
-### Child orchestrators for design increments
+### Design increments
 
-- **Own session and child:** Each design increment runs in its own parent-owned session through a child orchestrator on every supported host ([increment loop](../../skills/dispatch/references/verbs/design-implement.md)).
-- **Ownership:** The parent keeps the design session, user gates, every `by: "user"` record and deviation rulings; the increment session lands its own caller commit ([design implement](../../skills/dispatch/references/verbs/design-implement.md)).
-- **Derived launch:** `session seed-increment` and `brief orchestrator` derive the launch from the design ledger, so the parent assembles no brief values ([toolkit](../../skills/dispatch/references/toolkit.md#brief-orchestrator)).
-- **Model and effort:** The [launch rules](../../skills/dispatch/references/templates/dispatch-rules.md#launch) own inheritance. Only `claude` documents it, so on other hosts the parent passes the settings.
-- **No capability handshake:** A child that cannot launch agents returns `blocked`, and the parent runs that increment itself, because the parent can run it with independent agents.
-- **Parallel increments:** They run together only when their `Parallel with` and `Conflicts with` fields allow it. `worktree deliver` serializes their caller commits ([ADR 0013](0013-toolkit-and-ledger.md)). A blocked increment waits for the user and holds back no unrelated increment.
+The orchestrator runs each design increment itself ([ADR 0028](0028-increments-run-in-the-orchestrator.md)).
 
 ### Same-platform reasoning voices as native subagents
 
@@ -81,7 +76,7 @@ Heavy reading, routine utility work and multi-increment designs bloat orchestrat
 
 - **Rule:** The [await and continue rules](../../skills/dispatch/references/templates/dispatch-rules.md#await-and-continue) own when to continue an agent, when to launch a fresh one and what a follow-up may write. A new review round stays fresh, which keeps evaluation independent.
 - **Why:** In the audited runs, each resumed idle writer cost 274k to 285k input tokens. The accepted cost is that a fresh writer reads about 5k to 15k tokens again.
-- **Exception:** Verifier leads and child orchestrators continue across stages, because they own IDs and records that a new agent cannot take over.
+- **Exception:** Verifier leads continue across stages, because they own IDs and records that a new agent cannot take over.
 - **Rejected: a cache-TTL clock rule.** Agent cache state is unobservable and host TTLs vary.
 - **Escalation:** A failed `utility` task escalates to `coding`, because a retry on the same tier tends to repeat the miss.
 

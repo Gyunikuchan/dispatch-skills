@@ -527,7 +527,7 @@ const checkManualComplete = (data: JsonObject) => {
   }
 };
 
-/** The parent appends a child plan approval with the user's quote, and never the opt-in itself. */
+/** The orchestrator records an increment plan's approval under the user's all-increments choice, with the user's quote and never the opt-in itself. */
 const checkDelegatedAuthor = ({ by, quote, data }: Authored) => {
   if (data["delegatedFrom"] === undefined) {
     return;
@@ -656,12 +656,8 @@ const checkEscalation = ({ data }: Authored) => {
   }
 };
 
-// An orchestrator or user append keys its attempt, so a relaunch after `blocked` is a new record, not a dedupe of the earlier launch; the tool-authored `seeded` append stays keyless.
-const checkIncrementKey = ({ by, key, data }: Authored) => {
-  if (by === "tool") {
-    return;
-  }
-
+// Every row keys its attempt, the tool's `seeded` included, so a retry after `blocked` is a new record, not a dedupe of the earlier one.
+const checkIncrementKey = ({ key, data }: Authored) => {
   if (key === undefined) {
     throw new ToolError("missing-key", "record.key is required");
   }
@@ -1115,7 +1111,6 @@ const LEDGER_KINDS = {
   increment: {
     phases: {
       seeded: { fields: incrementIdentity },
-      launched: { fields: incrementIdentity, author: "agent" },
       completed: {
         fields: {
           ...incrementIdentity,

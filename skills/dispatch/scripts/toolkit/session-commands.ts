@@ -25,21 +25,21 @@ import {
 } from "../lib/session.ts";
 import { ToolError } from "../lib/tool-error.ts";
 import { sameContent } from "./append-rules.ts";
-import { renderOrchestratorBrief } from "./brief-orchestrator.ts";
 import { runCall } from "./call.ts";
 import { captureController } from "./controller-capture.ts";
 import { renderDispatchRules } from "./dispatch-rules.ts";
 import { doctorReport } from "./doctor.ts";
+import { INCREMENT_KEY } from "./domain/ids.ts";
 import type { OptionValues } from "./domain/tool-actions.ts";
 import { confirmGate, editsFrom, levelGate } from "./gates.ts";
 import type { CliDeps } from "./handler.ts";
 import { sessionInitHint, sessionReactivateHint } from "./hints.ts";
 import { assertConfigUsable, diagnosticsOn, phasesOf } from "./host-config.ts";
-import { admitIncrement, designGates } from "./increments.ts";
+import { designGates, incrementBoard } from "./increments.ts";
 import { appendRecords, seedRows } from "./ledger-append.ts";
 import { foldLedger } from "./ledger.ts";
 import { present } from "./narrow.ts";
-import { isPhase, latest } from "./records.ts";
+import { latest, rowsOf } from "./records.ts";
 import type { LedgerRecord, RecordInput } from "./records.ts";
 import { resumeStatus } from "./resume.ts";
 import { statusShow } from "./status.ts";
@@ -57,15 +57,21 @@ interface SeedOptions {
 const mismatch = (detail: string) =>
   new ToolError("fault", `session-mismatch: ${detail}`);
 
-/** Later child records never count. */
+/** Records that the increment session appends later never count. */
 const verifySeededSession = (
   dir: string,
-  expected: { increment: string; objective: string; seeds: RecordInput[] }
+  expected: {
+    increment: string;
+    designSession: string;
+    objective: string;
+    seeds: RecordInput[];
+  }
 ) => {
   const manifest = readManifest(dir);
 
   if (
     manifest.increment !== expected.increment ||
+    manifest.designSession !== expected.designSession ||
     manifest.objective !== expected.objective
   ) {
     throw mismatch(`${dir} belongs to another increment or objective`);
@@ -133,26 +139,45 @@ const readSeedSource = ({
     );
   }
 
-  admitIncrement(
-    { fold, repositoryRoot: designManifest.repositoryRoot, gates },
-    increment,
-    {
-      unapproved: "the design session holds no current design approval",
-      unknown: { reason: "usage", design: designPath },
-    },
-    (row, board) => {
-      const notCompleted = row.prerequisites.filter(
-        (id) => board.stateOf(id) !== "completed"
-      );
+  // The gate order: design approval, known increment, prerequisites, then the active increment.
+  if (!gates.approved) {
+    throw new ToolError(
+      "design-approval-pending",
+      "the design session holds no current design approval"
+    );
+  }
 
-      if (notCompleted.length > 0) {
-        throw new ToolError(
-          "increment-not-ready",
-          `${increment} waits for ${notCompleted.join(", ")}`
-        );
-      }
-    }
+  const parsed = gates.parsed?.ok === true ? gates.parsed.design : undefined;
+  const wanted = parsed?.increments.find((item) => item.id === increment);
+
+  if (parsed === undefined || wanted === undefined) {
+    throw new ToolError(
+      "usage",
+      `${increment} is not an increment of ${designPath}`
+    );
+  }
+
+  const board = incrementBoard(parsed, fold, designManifest.repositoryRoot);
+
+  const notCompleted = wanted.prerequisites.filter(
+    (id) => board.stateOf(id) !== "completed"
   );
+
+  if (notCompleted.length > 0) {
+    throw new ToolError(
+      "increment-not-ready",
+      `${increment} waits for ${notCompleted.join(", ")}`
+    );
+  }
+
+  const others = board.active.filter((id) => id !== increment);
+
+  if (others.length > 0) {
+    throw new ToolError(
+      "increment-active",
+      `${increment} cannot start while ${others.join(", ")} is active; rerun status show --resume on the design session`
+    );
+  }
 
   const seeds: RecordInput[] = [
     {
@@ -173,7 +198,7 @@ const readSeedSource = ({
     },
   ];
 
-  // The child gate follows the same chain.
+  // The increment session's confirmation gate follows the same chain.
   const edits: RecordInput[] = editsFrom(fold, "spec", confirm.data.spec).map(
     (row) => ({ kind: "edit", ...provenance(row), data: row.data })
   );
@@ -195,6 +220,7 @@ export const seedIncrement = async (options: SeedOptions) => {
 
   const slug = path.posix.basename(designPath).replace(/\.design\.md$/u, "");
   const objective = `Design increment ${increment} of ${designPath}`;
+  const designSession = `${SESSION_ROOT}/${path.basename(design)}`;
 
   const located = initSession({
     repositoryRoot,
@@ -203,12 +229,18 @@ export const seedIncrement = async (options: SeedOptions) => {
     now,
     host,
     increment,
+    designSession,
     objective,
     records: seedRows([...seeds, ...edits], now.toISOString(), hashes),
   });
 
   if (located.reused) {
-    verifySeededSession(located.path, { increment, objective, seeds });
+    verifySeededSession(located.path, {
+      increment,
+      designSession,
+      objective,
+      seeds,
+    });
   }
 
   // A reused session that a later spec edit left behind takes the recorded edits; its key dedupe skips those already present.
@@ -223,18 +255,24 @@ export const seedIncrement = async (options: SeedOptions) => {
   // A crash after the session is created lands here on the next run, so the record is appended once.
   const sessionDir = `${SESSION_ROOT}/${path.basename(located.path)}`;
 
-  const recorded = foldLedger(design).records.some(
-    (item) =>
-      isPhase(item, "increment", "seeded") &&
-      item.data.sessionDir === sessionDir
+  const rows = rowsOf(foldLedger(design), "increment").filter(
+    (item) => item.data.increment === increment
   );
 
-  if (!recorded) {
+  // A retry of a blocked increment reuses the folder, so its new row is what makes it active again.
+  if (
+    !rows.some((item) => item.data.sessionDir === sessionDir) ||
+    rows.at(-1)?.data.phase === "blocked"
+  ) {
+    const attempt =
+      rows.filter((item) => item.data.phase === "seeded").length + 1;
+
     await appendRecords(
       design,
       {
         kind: "increment",
         by: "tool",
+        key: `${INCREMENT_KEY.prefix}${increment}:seeded:${attempt}`,
         data: { phase: "seeded", increment, sessionDir },
       },
       deps
@@ -245,7 +283,6 @@ export const seedIncrement = async (options: SeedOptions) => {
     path: located.path,
     reused: located.reused,
     increment,
-    designSession: design,
   };
 };
 
@@ -490,13 +527,6 @@ export const listCommand = async ({ command, repo, deps }: SessionInput) => {
 };
 
 export const seedCommand = async ({ command, repo, deps }: SessionInput) => {
-  const withBrief = command.values.brief === true;
-  const parentModelEffort = command.values["parent-model-effort"];
-
-  if (parentModelEffort !== undefined && !withBrief) {
-    throw new ToolError("usage", "--parent-model-effort needs --brief");
-  }
-
   const host = present(command.host, "--host");
   const increment = present(command.values.increment, "--increment");
   const config = readConfig(deps.skillRoot);
@@ -516,61 +546,12 @@ export const seedCommand = async ({ command, repo, deps }: SessionInput) => {
     phases: phasesOf(config),
   });
 
-  const reply = {
-    ok: true as const,
+  return {
+    ok: true,
     summary: `Increment ${seeded.increment} ${seeded.reused ? "reused" : "seeded"}`,
     path: seeded.path,
     reused: seeded.reused,
     increment: seeded.increment,
-  };
-
-  if (!withBrief) {
-    return reply;
-  }
-
-  // The seed is durable by now, so a refused render keeps the session and a rerun reuses it.
-  // The render is a call on the design session, where the increment report reads the launch.
-  const call = await runCall(
-    {
-      session: seeded.designSession,
-      manifest: readManifest(seeded.designSession),
-      host,
-      config,
-      deps,
-      args: [],
-      values: {
-        increment,
-        ...(parentModelEffort !== undefined && {
-          "parent-model-effort": parentModelEffort,
-        }),
-      },
-    },
-    { name: "brief orchestrator" },
-    renderOrchestratorBrief
-  );
-
-  if (!("error" in call)) {
-    const { value } = call.outcome;
-
-    return {
-      ...reply,
-      summary: `${reply.summary}; orchestrator brief ${value.briefPath} (${value.bytes} bytes)`,
-      briefPath: value.briefPath,
-      bytes: value.bytes,
-      ...(value.warnings && { warnings: value.warnings }),
-    };
-  }
-
-  const { error } = call;
-
-  if (!(error instanceof ToolError)) {
-    throw error;
-  }
-
-  return {
-    ...reply,
-    summary: `${reply.summary}; no orchestrator brief: ${error.reason}`,
-    briefRefusal: { reason: error.reason, message: error.message },
   };
 };
 

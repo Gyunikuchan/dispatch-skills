@@ -9,7 +9,6 @@ export const CALL_STAGES = {
   "brief render": "implementation",
   "brief explorer": "implementation",
   "brief fix-review-lite": "implementation",
-  "brief orchestrator": "implementation",
   "worktree continue": "implementation",
   "worktree commit": "implementation",
   "worktree abort": "implementation",
@@ -50,8 +49,6 @@ export const USAGE = {
     "brief explorer [<values.json|->] [--json <json|->] [--objective <text> --questions <text> [--output-path <path>]] [--solo] --session <session>",
   "brief fix-review-lite":
     "brief fix-review-lite [<plan-or-design-path|code-review-id>] [--skip --reason <reason>] --session <session>",
-  "brief orchestrator":
-    "brief orchestrator --increment <id> [--parent-model-effort <text>] --session <session>",
   "worktree continue": "worktree continue <task> --session <session>",
   "worktree commit":
     "worktree commit --session <session> --reason <reason> [--review-fix <json-file|-> | --review-fix-json <json|->]",
@@ -92,7 +89,7 @@ export const USAGE = {
     "session quota-reprobe --session-dir <session> --platform <id> --mode <mode> [--model <alias>]",
   "session list": "session list [--limit <n>]",
   "session seed-increment":
-    "session seed-increment --design-session <dir> --increment <id> --host <platform> [--brief] [--parent-model-effort <text>]",
+    "session seed-increment --design-session <dir> --increment <id> --host <platform>",
   "session controller-capture":
     "session controller-capture --session-dir <session> --host <platform> [--ref <rev>]",
 } as const satisfies Readonly<Record<ToolAction | `session ${string}`, string>>;

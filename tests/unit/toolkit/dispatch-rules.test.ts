@@ -52,11 +52,7 @@ test("the host render ignores the utility entry and states no utility line", () 
 });
 
 test("non-host roles state the utility launch line of the host entry, or a blocker without one", () => {
-  for (const role of [
-    "child-orchestrator",
-    "explorer",
-    "verifier-lead",
-  ] as const) {
+  for (const role of ["explorer", "verifier-lead"] as const) {
     const configured = render(role);
 
     assert.match(
@@ -74,25 +70,18 @@ test("non-host roles state the utility launch line of the host entry, or a block
 });
 
 test("each rule renders only for the roles that it binds", () => {
-  // NOTE: the child orchestrator returns `blocked` where the others do the work themselves, so its parent can run the increment with independent agents.
   for (const [rule, ...roles] of [
     ["--pins", "host"],
-    ["child orchestrator inherits the parent's", "host"],
-    ["## Write boundaries", "host", "child-orchestrator"],
-    ["host-sandboxed", "host", "child-orchestrator"],
-    ["- Child orchestrator (", "host"],
-    ["research explorer", "host", "child-orchestrator", "explorer"],
+    ["## Write boundaries", "host"],
+    ["host-sandboxed", "host"],
+    ["research explorer", "host", "explorer"],
     ["do the work yourself", "host", "explorer", "verifier-lead"],
-    [
-      "verifier lead or child orchestrator across stages",
-      "host",
-      "child-orchestrator",
-    ],
+    ["verifier lead across stages", "host"],
     [
       "Continue a retained verifier only for an immediate follow-up",
       "verifier-lead",
     ],
-    ["Treat replies as claims", "child-orchestrator", "explorer"],
+    ["Treat replies as claims", "explorer"],
   ] as const) {
     assert.deepEqual(
       DISPATCH_RULES_ROLES.filter((role) => render(role).includes(rule)),
@@ -100,19 +89,14 @@ test("each rule renders only for the roles that it binds", () => {
       rule
     );
   }
-
-  assert.match(
-    render("child-orchestrator"),
-    /`blocked`[^.;]*\bcannot launch\b/u
-  );
 });
 
 /** The roles whose render a platform file adds text to; a file that names no block for a role leaves that render equal to the null-platform render. */
 const HOST_FILE_ROLES: Record<PlatformId, readonly DispatchRulesRole[]> = {
-  claude: ["host", "child-orchestrator"],
-  opencode: ["host", "child-orchestrator", "explorer", "verifier-lead"],
+  claude: ["host"],
+  opencode: ["host", "explorer", "verifier-lead"],
   codex: [],
-  agy: ["host", "child-orchestrator", "explorer", "verifier-lead"],
+  agy: ["host", "explorer", "verifier-lead"],
   copilot: [],
 };
 
@@ -139,7 +123,7 @@ test("a platform adds its host file after the template blocks only for the roles
 test("Windows rules render for win32 and the roles that pipe toolkit stdin or run its commands", () => {
   const stdin = /\$OutputEncoding = \[Text\.Encoding\]::UTF8/u;
 
-  for (const role of ["host", "child-orchestrator", "verifier-lead"] as const) {
+  for (const role of ["host", "verifier-lead"] as const) {
     assert.match(render(role, { hostOs: "win32" }), stdin, role);
     assert.doesNotMatch(render(role, { hostOs: "linux" }), stdin, role);
     assert.doesNotMatch(render(role, { hostOs: "darwin" }), stdin, role);
@@ -148,38 +132,36 @@ test("Windows rules render for win32 and the roles that pipe toolkit stdin or ru
   assert.doesNotMatch(render("explorer", { hostOs: "win32" }), stdin);
 });
 
-test("diagnostics render a short pointer to their rules only for the host and child orchestrator when on", () => {
+test("diagnostics render a short pointer to their rules only for the host when on", () => {
   const link = `](<${path.join(skillRoot, "references", "diagnostics.md")}>)`;
 
-  for (const role of ["host", "child-orchestrator"] as const) {
-    const off = render(role);
-    const on = render(role, { diagnostics: true });
+  const off = render("host");
+  const on = render("host", { diagnostics: true });
 
-    assert.ok(on.startsWith(off), role);
-    assert.ok(!off.includes("retro.json"), role);
+  assert.ok(on.startsWith(off));
+  assert.ok(!off.includes("retro.json"));
 
-    const pointer = on.slice(off.length);
+  const pointer = on.slice(off.length);
 
-    assert.ok(
-      Buffer.byteLength(pointer.replaceAll(skillRoot, "")) < 350,
-      pointer
-    );
-    assert.equal(pointer.split(link).length, 2, pointer);
+  assert.ok(
+    Buffer.byteLength(pointer.replaceAll(skillRoot, "")) < 350,
+    pointer
+  );
+  assert.equal(pointer.split(link).length, 2, pointer);
 
-    for (const trigger of [
-      /note in `<session>\/\.state\/retro\.json` whatever in Dispatch misled, slowed or failed/u,
-      /before your first note/u,
-      /in the turn it happens/iu,
-      /each grounding round/u,
-      /each verb's final handoff/u,
-      /`\[\]` if none/u,
-      /finish and render them/u,
-    ]) {
-      assert.match(pointer, trigger, role);
-    }
-
-    assert.doesNotMatch(pointer, /proposedFix/u, role);
+  for (const trigger of [
+    /note in `<session>\/\.state\/retro\.json` whatever in Dispatch misled, slowed or failed/u,
+    /before your first note/u,
+    /in the turn it happens/iu,
+    /each grounding round/u,
+    /each verb's final handoff/u,
+    /`\[\]` if none/u,
+    /finish and render them/u,
+  ]) {
+    assert.match(pointer, trigger);
   }
+
+  assert.doesNotMatch(pointer, /proposedFix/u);
 
   for (const role of ["explorer", "verifier-lead"] as const) {
     assert.equal(render(role, { diagnostics: true }), render(role), role);
@@ -187,11 +169,11 @@ test("diagnostics render a short pointer to their rules only for the host and ch
 });
 
 test("rendered links are absolute angle-bracket targets on every OS", () => {
-  const text = render("child-orchestrator");
+  const text = render("host", { diagnostics: true });
 
   assert.ok(
     text.includes(
-      `](<${path.join(skillRoot, "references", "quality-bar.md")}#shared>)`
+      `](<${path.join(skillRoot, "references", "diagnostics.md")}>)`
     ),
     text
   );
@@ -223,7 +205,7 @@ test("host files render under their own heading with nested headings demoted", (
 
   assert.match(text, /^## Claude Code$/mu);
   assert.doesNotMatch(text, /^### Launch$/mu);
-  assert.match(text, /^### Child orchestrators$/mu);
+  assert.match(text, /^### Sandbox recovery$/mu);
   assert.match(text, /^## Windows$/mu);
 });
 

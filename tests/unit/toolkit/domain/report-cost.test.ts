@@ -1650,7 +1650,6 @@ test("tier table: each Dispatch role reaches its documented tier, and an unmatch
     ["writer", 300],
     ["reviewer", 4000],
     ["voice", 6000],
-    ["child-orchestrator", 50_000],
     ["unknown", 600_000],
     [undefined, 7_000_000],
   ];
@@ -1682,7 +1681,6 @@ test("tier table: each Dispatch role reaches its documented tier, and an unmatch
       utility: 21,
       coding: 300,
       reasoning: 10_000,
-      orchestrator: 50_000,
       unknown: 7_600_000,
     }
   );

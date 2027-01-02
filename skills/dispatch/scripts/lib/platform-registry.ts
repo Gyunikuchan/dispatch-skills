@@ -2,8 +2,8 @@
 // `platforms/index.ts` `SPECS` stays the runtime registry of runners.
 // Per id: `aliases` (spellings that map to it), `sandbox` (the runner accepts the `sandbox` setting, so the adapter must
 // declare one), `sessionEnv` and `modelEnv` (variables naming the host session and the host model, in precedence order),
-// `inheritsModelEffort` (a child orchestrator runs on its parent's model and effort), `hostSandbox` (a host sandbox that
-// blocks platform delegates: the variables whose value, or any nonempty value for `null`, marks it, and the way out),
+// `hostSandbox` (a host sandbox that blocks platform delegates: the variables whose value, or any nonempty value for
+// `null`, marks it, and the way out),
 // `configEnv` (config-home variables a delegate inherits from the host), `storeEnv` (the variable that moves the host-side
 // usage store, or `null`; not inherited, because the adapter fixes the delegate store), `responseBasis` (the record that its
 // usage store counts as one model response), `limitedResponses` (that store cannot vouch for every response that it counts),
@@ -15,7 +15,6 @@ const REGISTRY = {
     sandbox: true,
     sessionEnv: ["CLAUDE_CODE_SESSION_ID"],
     modelEnv: ["CLAUDE_MODEL", "ANTHROPIC_MODEL"],
-    inheritsModelEffort: true,
     hostSandbox: {
       env: [
         ["SANDBOX_RUNTIME", null],
@@ -34,7 +33,6 @@ const REGISTRY = {
     sandbox: false,
     sessionEnv: ["ANTIGRAVITY_CONVERSATION_ID"],
     modelEnv: ["ANTIGRAVITY_MODEL", "GEMINI_MODEL"],
-    inheritsModelEffort: false,
     hostSandbox: null,
     configEnv: ["JETSKI_APP_DATA_DIR"],
     storeEnv: "ANTIGRAVITY_APP_DATA_DIR",
@@ -47,7 +45,6 @@ const REGISTRY = {
     sandbox: true,
     sessionEnv: ["COPILOT_AGENT_SESSION_ID", "COPILOT_CLI_SESSION_ID"],
     modelEnv: ["COPILOT_MODEL", "GITHUB_COPILOT_MODEL"],
-    inheritsModelEffort: false,
     hostSandbox: null,
     configEnv: [],
     storeEnv: null,
@@ -60,7 +57,6 @@ const REGISTRY = {
     sandbox: true,
     sessionEnv: ["OPENCODE_SESSION_ID"],
     modelEnv: ["OPENCODE_MODEL"],
-    inheritsModelEffort: false,
     hostSandbox: null,
     configEnv: ["OPENCODE_CONFIG", "OPENCODE_CONFIG_DIR"],
     storeEnv: null,
@@ -73,7 +69,6 @@ const REGISTRY = {
     sandbox: true,
     sessionEnv: ["CODEX_THREAD_ID"],
     modelEnv: ["CODEX_MODEL"],
-    inheritsModelEffort: false,
     hostSandbox: null,
     configEnv: ["CODEX_HOME"],
     storeEnv: "CODEX_HOME",
@@ -107,9 +102,6 @@ export const SANDBOX_PLATFORMS: ReadonlySet<string> = new Set(
 
 export const sessionEnv = (id: PlatformId): readonly string[] =>
   REGISTRY[id].sessionEnv;
-
-export const inheritsModelEffort = (id: string) =>
-  isPlatformId(id) && REGISTRY[id].inheritsModelEffort;
 
 export const modelEnv = (id: PlatformId): readonly string[] =>
   REGISTRY[id].modelEnv;

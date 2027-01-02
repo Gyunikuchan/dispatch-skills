@@ -343,7 +343,7 @@ describe("toolkit CLI contract", () => {
       [output.reason, output.summary],
       [
         "usage",
-        `Unknown option --knd, did you mean --kind; --brief is only for worktree create and session seed-increment; --session is required\nUsage: ${USAGE["ledger query"]}`,
+        `Unknown option --knd, did you mean --kind; --brief is only for worktree create; --session is required\nUsage: ${USAGE["ledger query"]}`,
       ]
     );
     assert.deepEqual(fs.readdirSync(f.session, { recursive: true }), before);
@@ -559,7 +559,6 @@ test("each action that starts agents needs a recorded host and the others run wi
     [["brief", "render", "T1"], true],
     [["brief", "explorer"], true],
     [["brief", "fix-review-lite"], true],
-    [["brief", "orchestrator", "--increment", "I1"], true],
     [["brief", "verifier"], true],
     [doctorRun, true],
     [["worktree", "create", "T1", "--brief"], true],

@@ -331,9 +331,6 @@ export const INCREMENT_KEY = prefixed(
   `(?<id>${INCREMENT_ID_SOURCE}):(?<phase>${PART}):${POSITIVE}`
 );
 
-export const incrementKeyPrefix = (id: string) =>
-  `${INCREMENT_KEY.prefix}${id}:`;
-
 /** The key of the note that records a direct commit made after a delivery. */
 export const STEERING_KEY = prefixed(
   "steering:",

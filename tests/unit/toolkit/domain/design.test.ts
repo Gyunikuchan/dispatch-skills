@@ -1,10 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { incrementDesignSource } from "../../../../scripts/fixtures/brief-golden-inputs.ts";
-import type { IncrementRow } from "../../../../scripts/fixtures/brief-golden-inputs.ts";
 import {
-  incompatibleIncrements,
   parseDesign,
   validateApproachRequirements,
   validateIncrementRequirements,
@@ -27,11 +24,7 @@ const hasDefects = (
 ): result is ReturnType<typeof parseDesign> & { defects: LintDefect[] } =>
   "defects" in result;
 
-const detail = (
-  id: string,
-  joins = "none",
-  conflicts = "none"
-) => `### ${id} Step
+const detail = (id: string) => `### ${id} Step
 - ${id} behaviour is implemented.
 <details>
 <summary>Increment contract</summary>
@@ -41,8 +34,6 @@ const detail = (
 - Affected contracts: \`${id} contract\`
 - Validation: node --test ${id}
 - Rollback boundary: revert \`${id} contract\`
-- Parallel with: ${joins}
-- Conflicts with: ${conflicts}
 </details>
 `;
 
@@ -688,176 +679,14 @@ test("design traceability needs the increment ID and a summary, not a copy of th
   ]);
 });
 
-const withRelations = (
-  first: readonly [string, string],
-  second: readonly [string, string]
-) =>
-  DESIGN.replace(detail("I01"), detail("I01", ...first)).replace(
-    detail("I02"),
-    detail("I02", ...second)
+test("a contract line outside the template is no defect", () => {
+  const source = DESIGN.replace(
+    "- Validation: node --test I01",
+    "- Unlisted field: I09\n- Validation: node --test I01"
   );
 
-test("parallel-contract accepts agreeing pairs", () => {
-  for (const [first, second] of [
-    [
-      ["none", "none"],
-      ["none", "none"],
-    ],
-    [
-      ["I02", "none"],
-      ["I01", "none"],
-    ],
-    [
-      ["all", "none"],
-      ["all", "none"],
-    ],
-    [
-      ["I02", "none"],
-      ["all", "none"],
-    ],
-    [
-      ["none", "I02"],
-      ["none", "I01"],
-    ],
-  ] as const) {
-    assert.deepEqual(designDefects(withRelations(first, second)), []);
-    assert.ok(parseDesign(withRelations(first, second)).ok);
-  }
-});
-
-test("parallel-contract rejects malformed, unknown, self, contradictory and asymmetric values", () => {
-  const cases: readonly [
-    string,
-    readonly [string, string],
-    readonly [string, string],
-    RegExp,
-  ][] = [
-    [
-      "prose",
-      ["safe", "none"],
-      ["none", "none"],
-      /"Parallel with" must be all, none or bare/u,
-    ],
-    [
-      "backticked ID",
-      ["`I02`", "none"],
-      ["none", "none"],
-      /"Parallel with" must be/u,
-    ],
-    [
-      "trailing comma",
-      ["I02,", "none"],
-      ["I01", "none"],
-      /"Parallel with" must be/u,
-    ],
-    [
-      "all in conflicts",
-      ["none", "all"],
-      ["none", "none"],
-      /"Conflicts with" must be none or bare/u,
-    ],
-    [
-      "mixed all",
-      ["all, I02", "none"],
-      ["none", "none"],
-      /"Parallel with" must be/u,
-    ],
-    [
-      "unknown ID",
-      ["I09", "none"],
-      ["none", "none"],
-      /names unknown increment I09/u,
-    ],
-    [
-      "self in parallel",
-      ["I01", "none"],
-      ["none", "none"],
-      /"Parallel with" names itself/u,
-    ],
-    [
-      "self in conflicts",
-      ["none", "I01"],
-      ["none", "none"],
-      /"Conflicts with" names itself/u,
-    ],
-    [
-      "all with conflicts",
-      ["all", "I02"],
-      ["none", "I01"],
-      /"Parallel with: all" beside conflicts/u,
-    ],
-    ["ID in both", ["I02", "I02"], ["I01", "I01"], /names I02 in both/u],
-    [
-      "asymmetric parallel",
-      ["I02", "none"],
-      ["none", "none"],
-      /disagree: only one lists the other in "Parallel with"/u,
-    ],
-    [
-      "all against none",
-      ["all", "none"],
-      ["none", "none"],
-      /disagree: only one lists the other in "Parallel with"/u,
-    ],
-    [
-      "asymmetric conflict",
-      ["none", "I02"],
-      ["none", "none"],
-      /disagree: only one lists the other in "Conflicts with"/u,
-    ],
-    [
-      "conflict beside parallel",
-      ["none", "I02"],
-      ["I01", "I01"],
-      /names I01 in both|contradict/u,
-    ],
-  ];
-
-  for (const [label, first, second, message] of cases) {
-    const defects = designDefects(withRelations(first, second));
-
-    assert.ok(defects.length > 0, label);
-    assert.ok(
-      defects.every(
-        ({ code, severity }) =>
-          code === "parallel-contract" && severity === "defect"
-      ),
-      label
-    );
-    assert.ok(
-      defects.some((item) => message.test(item.message)),
-      `${label}: ${JSON.stringify(defects)}`
-    );
-    assert.equal(parseDesign(withRelations(first, second)).ok, false, label);
-  }
-});
-
-test("an omitted relation field reads as none and still disagrees with a one-sided partner", () => {
-  const omitted = DESIGN.replaceAll(
-    /^- (?:Parallel|Conflicts) with: .*\n/gmu,
-    ""
-  );
-
-  assert.deepEqual(designDefects(omitted), []);
-  assert.ok(parseDesign(omitted).ok);
-
-  const oneSided = (field: string, partner: readonly [string, string]) =>
-    designDefects(
-      DESIGN.replace(
-        detail("I01"),
-        detail("I01").replace(`- ${field}: none\n`, "")
-      ).replace(detail("I02"), detail("I02", ...partner))
-    );
-
-  assert.match(
-    defined(oneSided("Parallel with", ["I01", "none"])[0]).message,
-    /disagree: only one lists the other in "Parallel with"/u
-  );
-
-  assert.match(
-    defined(oneSided("Conflicts with", ["none", "I01"])[0]).message,
-    /disagree: only one lists the other in "Conflicts with"/u
-  );
+  assert.deepEqual(designDefects(source), []);
+  assert.ok(parseDesign(source).ok);
 });
 
 test("missing-boundary-tokens blocks a token-free Rollback boundary or Affected contracts but not `none`", () => {
@@ -942,8 +771,8 @@ test("increment contract parses folded, open and unwrapped, warning only when un
 
 test("Grounding leads parse as an optional contract field", () => {
   const source = DESIGN.replace(
-    "- Conflicts with: none\n</details>\n",
-    "- Conflicts with: none\n- Grounding leads: check the loader\n</details>\n"
+    "- Rollback boundary: revert `I01 contract`\n</details>\n",
+    "- Rollback boundary: revert `I01 contract`\n- Grounding leads: check the loader\n</details>\n"
   );
 
   const result = parseDesign(source);
@@ -978,80 +807,4 @@ test("AD trade-offs and rejected alternatives warn unless folded, while visible 
       open
     );
   }
-});
-
-const parsedDesign = (rows: readonly IncrementRow[]) => {
-  const parsed = parseDesign(incrementDesignSource(rows));
-  assert.equal(parsed.ok, true, "the design fixture lints clean");
-
-  return defined(parsed.ok ? parsed.design : null);
-};
-
-test("increments are compatible only when each side admits the other and neither lists a conflict", () => {
-  const graph = parsedDesign([
-    ["I01", "none", "I02, I03, I04", "none"],
-    ["I02", "none", "I01, I03", "I04"],
-    ["I03", "none", "I01, I02, I04", "none"],
-    ["I04", "none", "I01, I03", "I02"],
-    ["I05", "none", "none", "none"],
-  ]);
-
-  const all = ["I01", "I02", "I03", "I04", "I05"];
-
-  assert.deepEqual(incompatibleIncrements(graph, "I01", all), ["I05"]);
-  assert.deepEqual(incompatibleIncrements(graph, "I02", all), ["I04", "I05"]);
-  assert.deepEqual(incompatibleIncrements(graph, "I03", all), ["I05"]);
-  assert.deepEqual(incompatibleIncrements(graph, "I04", all), ["I02", "I05"]);
-  // An increment that admits none excludes every other, from either side.
-  assert.deepEqual(incompatibleIncrements(graph, "I05", all), [
-    "I01",
-    "I02",
-    "I03",
-    "I04",
-  ]);
-  assert.deepEqual(incompatibleIncrements(graph, "I05", ["I03"]), ["I03"]);
-  assert.deepEqual(incompatibleIncrements(graph, "I03", ["I05"]), ["I05"]);
-
-  const everyone = parsedDesign([
-    ["I01", "none", "all", "none"],
-    ["I02", "none", "all", "none"],
-  ]);
-
-  assert.deepEqual(incompatibleIncrements(everyone, "I01", ["I02"]), []);
-});
-
-const omitField = (source: string, id: string, field: string) =>
-  source.replace(
-    new RegExp(`(### ${id} [\\s\\S]*?)- ${field}: .*\\n`, "u"),
-    "$1"
-  );
-
-test("an omitted Parallel with admits no increment, an omitted Conflicts with reads as none, and an unknown increment admits none", () => {
-  const source = incrementDesignSource([
-    ["I01", "none", "I03", "none"],
-    ["I02", "none", "none", "none"],
-    ["I03", "none", "I01", "none"],
-  ]);
-
-  const parsed = parseDesign(
-    omitField(
-      omitField(source, "I02", "Parallel with"),
-      "I03",
-      "Conflicts with"
-    )
-  );
-
-  assert.ok(parsed.ok, JSON.stringify(parsed));
-
-  assert.deepEqual(incompatibleIncrements(parsed.design, "I02", ["I01"]), [
-    "I01",
-  ]);
-  assert.deepEqual(
-    incompatibleIncrements(parsed.design, "I01", ["I02", "I03"]),
-    ["I02"]
-  );
-  assert.deepEqual(incompatibleIncrements(parsed.design, "I03", ["I01"]), []);
-  assert.deepEqual(incompatibleIncrements(parsed.design, "I09", ["I01"]), [
-    "I01",
-  ]);
 });

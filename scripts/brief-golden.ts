@@ -18,7 +18,7 @@ const REGENERATE = "run npm run maintain";
 
 // SECTION: Renders
 
-// NOTE: diagnostics are on so the host and child-orchestrator goldens show their fullest variant.
+// NOTE: diagnostics are on so the host golden shows its fullest variant.
 const renderBriefGoldens = async () =>
   await withBriefFixture(
     {

@@ -38,7 +38,7 @@ Run `delegate run` only when the user asks for a platform delegate or names pins
 
 Invoke tools with `node <skills-dir>/dispatch/scripts/dispatch.ts <tool> <action> ... --session <session>`. Inspect `ok` and `value`; read a large result's `path` only for what `summary` lacks. Each turn rereads your whole context, so save turns: batch independent calls and foreseeable reads or edits, and chain steps needing only the prior one's success in one fail-fast shell call.
 
-Actions: `session init|reactivate|quota-reprobe|list|seed-increment|controller-capture`, `doctor run`, `status show`, `ledger append|query`, `lint run`, `review run`, `delegate run`, `brief render|explorer|orchestrator|verifier|fix-review-lite`, `worktree create|land|continue|commit|abort|abandon|deliver|reopen|drop|squash|close|cleanup`, `check run`, `report render|complete`, `diagnostics render`. Use a reply's `hint` and `record` as is, filling empty strings. `help <tool|action|kind>` costs a turn: run it only for refusals or what replies and guides leave open.
+Actions: `session init|reactivate|quota-reprobe|list|seed-increment|controller-capture`, `doctor run`, `status show`, `ledger append|query`, `lint run`, `review run`, `delegate run`, `brief render|explorer|verifier|fix-review-lite`, `worktree create|land|continue|commit|abort|abandon|deliver|reopen|drop|squash|close|cleanup`, `check run`, `report render|complete`, `diagnostics render`. Use a reply's `hint` and `record` as is, filling empty strings. `help <tool|action|kind>` costs a turn: run it only for refusals or what replies and guides leave open.
 
 On `native-pending`, follow [native slots](references/platforms.md#native-slots).
 

@@ -256,7 +256,7 @@ test("session list marks a database of an older version as legacy and leaves the
   );
 });
 
-test("a child seeded from a design session resumes from its own session database", async () => {
+test("an increment session resumes from its own session database and names its design session", async () => {
   const f = sessionFixture({ memory: true });
   fs.mkdirSync(path.join(f.root, ".git"), { recursive: true });
   f.artifact("mission.spec.md", minimalSpec());
@@ -264,8 +264,8 @@ test("a child seeded from a design session resumes from its own session database
   f.artifact(
     "increments.design.md",
     incrementDesignSource([
-      ["I01", "none", "I02", "none"],
-      ["I02", "I01", "I01", "none"],
+      ["I01", "none"],
+      ["I02", "I01"],
     ])
   );
 
@@ -345,6 +345,10 @@ test("a child seeded from a design session resumes from its own session database
     reason: "plan-pending",
     action: "plan",
     guide: "references/verbs/implement.md",
+    designSession: path.resolve(
+      readManifest(f.session).repositoryRoot,
+      path.relative(f.root, f.session)
+    ),
     governing: { spec: "mission.spec.md", design: "increments.design.md" },
   });
 });

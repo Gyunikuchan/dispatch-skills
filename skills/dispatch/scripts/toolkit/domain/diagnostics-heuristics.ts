@@ -153,7 +153,6 @@ const TOOL_MODULES: ToolModules = {
   "brief render": "brief",
   "brief explorer": "brief-utility",
   "brief fix-review-lite": "fix-review-lite",
-  "brief orchestrator": "brief-orchestrator",
   "worktree continue": "integrate",
   "worktree commit": "commit",
   "worktree abort": "integrate",
@@ -621,7 +620,6 @@ const COST_COMPONENTS: Readonly<Record<RoleLabel, string>> = {
   reviewer: "references/review-rules.md",
   voice: "SKILL.md",
   utility: "SKILL.md",
-  "child-orchestrator": "SKILL.md",
   "ad hoc": "SKILL.md",
   unknown: "SKILL.md",
 };

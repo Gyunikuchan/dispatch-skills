@@ -10,9 +10,8 @@ interface Refusal {
 export const REFUSALS = {
   "approval-stale": { exit: 1, avoidable: true },
   "design-approval-pending": { exit: 1, avoidable: false },
+  "increment-active": { exit: 1, avoidable: false },
   "increment-not-ready": { exit: 1, avoidable: false },
-  "increment-not-seeded": { exit: 1, avoidable: false },
-  "increment-unsafe": { exit: 1, avoidable: false },
   "invalid-input": { exit: 1, avoidable: true },
   "invalid-record": { exit: 1, avoidable: true },
   "invalid-review-fix": { exit: 1, avoidable: true },

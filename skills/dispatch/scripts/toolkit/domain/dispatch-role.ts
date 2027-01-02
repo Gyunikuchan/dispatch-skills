@@ -13,7 +13,6 @@ export const LAUNCH_ROLES = [
   "utility",
   "reviewer",
   "voice",
-  "child-orchestrator",
   "verifier-lead",
   "verifier",
 ] as const;
@@ -82,17 +81,12 @@ const BRIEF_PATH = new RegExp(
   "u"
 );
 
-const matchesIn = (
-  prompt: string,
-  scopes: readonly (LaunchScope | undefined)[]
-) => scopes.flatMap((scope) => launchesIn(prompt, scope));
-
-/** The records of every scope match, those of an increment's design session too; two roles give `unknown`, and so does a brief without a record. */
+/** Two matched roles give `unknown`, and so does a brief without a record. */
 export const dispatchRoleOf = (
   prompt: string | undefined,
-  scopes: readonly (LaunchScope | undefined)[]
+  scope: LaunchScope | undefined
 ): DispatchRole => {
-  const matched = matchesIn(prompt ?? "", scopes);
+  const matched = launchesIn(prompt ?? "", scope);
 
   // An empty or absent prompt was not read.
   return matched.length === 0 &&
@@ -105,10 +99,10 @@ export const dispatchRoleOf = (
 /** The stage that every record that the prompt matches agrees on; none otherwise. */
 export const launchStageIn = (
   prompt: string | undefined,
-  scopes: readonly (LaunchScope | undefined)[]
+  scope: LaunchScope | undefined
 ) => {
   const [only, ...others] = new Set(
-    matchesIn(prompt ?? "", scopes).map((launch) => launch.stage)
+    launchesIn(prompt ?? "", scope).map((launch) => launch.stage)
   );
 
   return others.length === 0 ? only : undefined;
