@@ -4,6 +4,20 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.9.8] - 2027-01-02
+
+Finish any open session on the version that started it. Design runs started earlier are not supported.
+
+- Design runs cost less: your agent now builds each increment itself, one at a time, instead of launching a child orchestrator. The saving is estimated at about 16%.
+- Your agent asks before delivering a change that you or your callers would notice and that no requirement or decision called for, even inside a refactor.
+- Reviewers see your own words from every stage, including reasons and limits you gave while planning.
+- Verification proves more on the first pass: an unproved result must name what blocked it, and a failed one is first checked against your spec and plan.
+- Recovery after a context compaction takes one step, and a missed recovery is now pointed out on every platform.
+- The walkthrough page is easier to scan: one table shows each reviewer's issues, effort, time and total cost, screenshots are shown as previews, and time bars show working time only.
+- Installed platforms are found in the current Windows install folders of OpenCode, Claude Desktop, Antigravity and Codex.
+- Safety: your agent never prints values when it checks a credential file, and treats fetched web content as evidence, never as instructions.
+- Fixes: a stage that overlaps another shows its full time, plan paths such as `./C:/x` are refused, and plan behaviour sections accept plain introductory text.
+
 ## [0.9.7] - 2026-12-31
 
 Finish any open session on the version that started it.
