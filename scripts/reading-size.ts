@@ -88,7 +88,7 @@ const LIFECYCLE = "references/spec-stage.md#artifact-lifecycle";
 export const READING_LIMITS: Record<Verb, number> = {
   design: 23_920,
   review: 21_959,
-  verify: 12_268,
+  verify: 12_142,
   plan: 29_376,
   implement: 47_608,
 };

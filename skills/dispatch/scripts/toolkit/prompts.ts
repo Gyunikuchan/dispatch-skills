@@ -148,10 +148,15 @@ const beforeContext = (prompt: string, dynamic: string) => {
   );
 };
 
-const interRoundSection = (diff: string, lines: readonly string[]) =>
-  ["### Since the previous round", `Inter-round diff: ${diff}`, ...lines].join(
-    "\n"
-  );
+const interRoundSection = (
+  diff: string | undefined,
+  lines: readonly string[]
+) =>
+  [
+    "### Since the previous round",
+    ...(diff === undefined ? [] : [`Inter-round diff: ${diff}`]),
+    ...lines,
+  ].join("\n");
 
 const acceptedLines = (accepted: InterRound["accepted"]) =>
   accepted.length > 0
@@ -165,13 +170,22 @@ const acceptedLines = (accepted: InterRound["accepted"]) =>
 const interRoundBlock = (
   info: InterRound | undefined,
   settled: readonly SettledEntry[]
-) =>
-  info
-    ? `\n\n${interRoundSection(info.diff, [
-        ...(info.citations ?? []),
-        ...fixLines(info.fixes ?? [], shownDefects(settled)),
-      ])}\n`
-    : "";
+) => {
+  if (!info) {
+    return "";
+  }
+
+  const lines = [
+    ...(info.citations ?? []),
+    ...fixLines(info.fixes ?? [], shownDefects(settled)),
+  ];
+
+  if (info.diff === undefined && lines.length === 0) {
+    return "";
+  }
+
+  return `\n\n${interRoundSection(info.diff, lines)}\n`;
+};
 
 type ReviewSubject = TemplateSource & {
   spec: { path: string; hash: string };

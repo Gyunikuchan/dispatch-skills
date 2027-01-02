@@ -954,20 +954,28 @@ const syncNote = (merge: string, ...commits: string[]): Row => [
   `sync-review:${merge}:1`,
 ];
 
-test("a later full round clears a sync repair but not a hand-resolved merge, which only a note that names it clears", () => {
+test("a later full round at or after a sync clears both the hand-resolved merge and its repairs", () => {
   const rows = [opened(), synced(C, ["src/a.ts"]), fix(D)];
   const none = new Set<string>();
+  const fold = ledger(...rows);
+  const syncSeq = rows.findIndex((row) => row[1]["phase"] === "synced") + 1;
 
-  assert.deepEqual(owedSyncReview(ledger(...rows), none, 0), {
+  assert.deepEqual(owedSyncReview(fold, none, 0), {
     merge: C,
     paths: ["src/a.ts"],
     repairs: [D],
   });
-  assert.deepEqual(owedSyncReview(ledger(...rows), none, rows.length), {
+  assert.deepEqual(owedSyncReview(fold, none, syncSeq - 1), {
     merge: C,
     paths: ["src/a.ts"],
-    repairs: [],
+    repairs: [D],
   });
+  assert.deepEqual(owedSyncReview(fold, none, syncSeq), {
+    merge: C,
+    paths: [],
+    repairs: [D],
+  });
+  assert.equal(owedSyncReview(fold, none, rows.length), undefined);
   assert.equal(
     owedSyncReview(ledger(...rows, syncNote(C, C)), none, rows.length),
     undefined

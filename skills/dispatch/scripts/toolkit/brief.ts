@@ -60,10 +60,18 @@ const citedSpecIds = (...taskText: string[]) =>
     a.localeCompare(b, "en", { numeric: true })
   );
 
-const specScope = (ids: readonly string[]) =>
-  ids.length === 0
-    ? "read it whole"
-    : `read its \`${SPEC_HEADINGS.constraints}\`, \`${SPEC_HEADINGS.nonGoals}\` and the sections of ${ids.join(", ")}; read it whole when the change reaches behaviour another REQ or DEC governs`;
+const specScope = (ids: readonly string[], excerptedIds: readonly string[]) => {
+  if (ids.length === 0) {
+    return "read it whole";
+  }
+
+  const excerpted = new Set(excerptedIds);
+  const missing = ids.filter((id) => !excerpted.has(id));
+
+  return missing.length === 0
+    ? `read its \`${SPEC_HEADINGS.constraints}\` and \`${SPEC_HEADINGS.nonGoals}\`; read it whole when the change reaches behaviour another REQ or DEC governs`
+    : `read its \`${SPEC_HEADINGS.constraints}\`, \`${SPEC_HEADINGS.nonGoals}\` and the sections of ${missing.join(", ")}; read it whole when the change reaches behaviour another REQ or DEC governs`;
+};
 
 const writerChecks = ({ checks, integrationOnly = [] }: ParsedPlan) => {
   const own = checks
@@ -83,20 +91,32 @@ const specExcerpts = (spec: string, ids: readonly string[]) => {
     ({ level }) => level === 3
   );
 
+  const excerptedIds: string[] = [];
+
   const sections = ids.flatMap((id) => {
     const names = new RegExp(String.raw`^${id}\b`, "u");
     const block = blocks.find(({ title }) => names.test(title));
 
-    return block ? [sectionText(block)] : [];
+    if (!block) {
+      return [];
+    }
+
+    excerptedIds.push(id);
+
+    return [sectionText(block)];
   });
 
-  return sections.length === 0
-    ? ""
-    : `${[
-        "## Spec excerpts",
-        "These quote in full the spec sections of the IDs that this task cites, so you need not open them.",
-        ...sections,
-      ].join("\n\n")}\n\n`;
+  return {
+    excerptedIds,
+    text:
+      sections.length === 0
+        ? ""
+        : `${[
+            "## Spec excerpts",
+            "These quote in full the spec sections of the IDs that this task cites, so you need not open them.",
+            ...sections,
+          ].join("\n\n")}\n\n`,
+  };
 };
 
 const scopeMapEntries = (
@@ -235,11 +255,20 @@ const resolveWriterHost = (ctx: HandlerContext, task: string, tier: string) => {
   return resolved;
 };
 
-const renderWriterBrief = async (ctx: HandlerContext, reserve: number) => {
+interface PrecomputedBrief {
+  gates: ReturnType<typeof writerBriefGates>;
+  resolved: ReturnType<typeof resolveWriterHost>;
+}
+
+const renderWriterBrief = async (
+  ctx: HandlerContext,
+  reserve: number,
+  precomputed?: PrecomputedBrief
+) => {
   const task = present(ctx.args[0], "the task ID argument");
 
   const gated = await withLedger(ctx.session, ctx.deps, async (tx) => {
-    const gates = writerBriefGates(tx.fold, ctx, task);
+    const gates = precomputed?.gates ?? writerBriefGates(tx.fold, ctx, task);
 
     const launch = openLaunch(tx.fold, task);
     await ctx.deps.hook?.("brief:after-gate");
@@ -262,7 +291,7 @@ const renderWriterBrief = async (ctx: HandlerContext, reserve: number) => {
 
   // An invalid config refuses here, before the first brief write or launch.
   const tier = effectiveTier(postFold, task, selected.task.tier);
-  const resolved = resolveWriterHost(ctx, task, tier);
+  const resolved = precomputed?.resolved ?? resolveWriterHost(ctx, task, tier);
   const { section, criteria } = taskParts(selected);
 
   const worktree = path.resolve(ctx.session, launch.record.data.path);
@@ -286,6 +315,8 @@ const renderWriterBrief = async (ctx: HandlerContext, reserve: number) => {
 
   fs.mkdirSync(scratchDir, { recursive: true });
 
+  const excerpted = specExcerpts(textValue(snapshot.bytes.spec), specIds);
+
   const slots = {
     task,
     worktree,
@@ -303,9 +334,9 @@ const renderWriterBrief = async (ctx: HandlerContext, reserve: number) => {
     shared: writerPlanContext(plan, selected.task.id),
     section,
     criteria,
-    specScope: specScope(specIds),
+    specScope: specScope(specIds, excerpted.excerptedIds),
     excerpts: [
-      specExcerpts(textValue(snapshot.bytes.spec), specIds),
+      excerpted.text,
       scopeMapEntries(
         planFile,
         selected.task,
@@ -346,6 +377,8 @@ export const renderBrief = async (ctx: HandlerContext) =>
   await renderWriterBrief(ctx, 0);
 
 export const createWorktree = async (ctx: HandlerContext) => {
+  let precomputed: PrecomputedBrief | undefined;
+
   const created = await create(ctx, async (fold, task) => {
     // Only `--brief` needs an approval, and its own gates below refuse a missing one.
     const block = await firstLaunchBlock(ctx, fold, { approval: false });
@@ -372,11 +405,13 @@ export const createWorktree = async (ctx: HandlerContext) => {
     }
 
     // An invalid host config or a missing utility entry refuses here, before the worktree or launch record exists.
-    resolveWriterHost(
+    const resolved = resolveWriterHost(
       ctx,
       task,
       ctx.values.tier ?? effectiveTier(fold, task, brief.selected.task.tier)
     );
+
+    precomputed = { gates: brief, resolved };
   });
 
   if (ctx.values.brief !== true) {
@@ -386,7 +421,11 @@ export const createWorktree = async (ctx: HandlerContext) => {
   const { value } = created;
   const tail = `; worktree ${value.path}`;
 
-  const rendered = await renderWriterBrief(ctx, Buffer.byteLength(tail));
+  const rendered = await renderWriterBrief(
+    ctx,
+    Buffer.byteLength(tail),
+    precomputed
+  );
 
   const { lintWarnings, ...brief } = rendered.value;
 

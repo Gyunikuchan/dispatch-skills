@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import { governedText } from "../../../../skills/dispatch/scripts/toolkit/domain/document-lint.ts";
+import { parseChanges } from "../../../../skills/dispatch/scripts/toolkit/domain/plan-changes.ts";
+import { parseReview } from "../../../../skills/dispatch/scripts/toolkit/domain/plan-criteria.ts";
 import { parsePlan } from "../../../../skills/dispatch/scripts/toolkit/domain/plan-parse.ts";
 import {
   isTestPath,
@@ -269,19 +271,57 @@ test("readable plan syntax: unsafe paths, malformed nesting, aliases and fake au
     assert.ok(!parsed(source).changes.some((c) => c.path === "src/fake.ts"));
   }
 
-  const source = readable().replace(
-    "- #### [NEW]",
-    "    #### [MODIFY] src/fake.ts\n- #### [NEW]"
+  for (const indented of [
+    "    #### [MODIFY] src/fake.ts",
+    "  #### [MODIFY] src/fake.ts",
+  ]) {
+    const source = readable().replace(
+      "- #### [NEW]",
+      `${indented}\n- #### [NEW]`
+    );
+
+    const result = parsePlan(source);
+    assert.ok(!result.ok, indented);
+    assert.ok(
+      result.defects.some(
+        (defect) =>
+          defect.code === "change-heading" &&
+          defect.message.includes("column 0") &&
+          defect.message.includes("#### [ACTION] path")
+      ),
+      indented
+    );
+    const changesOut: Parameters<typeof parseChanges>[1] = [];
+
+    const lines = source.split("\n").map((text, index) => ({
+      line: index + 1,
+      text,
+      original: text,
+      prose: text,
+      fenced: false,
+    }));
+
+    assert.ok(
+      !parseChanges(lines, changesOut).changes.some(
+        (c) => c.path === "src/fake.ts"
+      ),
+      indented
+    );
+  }
+
+  // Indented dash action heading also gives the clear column-0 guidance.
+  const indentedDash = parsePlan(
+    readable().replace("- #### [MODIFY]", "  - #### [MODIFY]")
   );
 
-  assert.ok(!parsed(source).changes.some((c) => c.path === "src/fake.ts"));
+  assert.ok(!indentedDash.ok);
   assert.ok(
-    !parsed(
-      readable().replace(
-        "- #### [NEW]",
-        "  #### [MODIFY] src/fake.ts\n- #### [NEW]"
-      )
-    ).changes.some((c) => c.path === "src/fake.ts")
+    indentedDash.defects.some(
+      (defect) =>
+        defect.code === "change-heading" &&
+        defect.message.includes("column 0") &&
+        defect.message.includes("#### [ACTION] path")
+    )
   );
 });
 
@@ -913,15 +953,76 @@ test("task behaviour: warns on hidden, missing, count-only, and placeholder bull
     !taskField.ok && taskField.defects.some((item) => item.code === "task-map")
   );
   assert.ok(taskField.warnings.some((item) => item.code === "task-behaviour"));
-  const prose = parsePlan(sourceFor("Visible prose remains invalid."));
-  assert.ok(
-    !prose.ok && prose.defects.some((item) => item.code === "task-map")
+  const prose = parsePlan(sourceFor("Visible prose remains valid."));
+  assert.ok(prose.ok, JSON.stringify(prose));
+  assert.deepEqual(prose.plan.tasks[0]?.behaviour, [
+    "Visible prose remains valid.",
+  ]);
+
+  for (const misplaced of [
+    "Prerequisites: T1",
+    "  Prerequisites: T1",
+    "  - Outcome: belongs in Task Map.",
+    "**Outcome:** belongs in Task Map.",
+    "* Criteria: SC1",
+  ]) {
+    const rejected = parsePlan(sourceFor(misplaced));
+    assert.ok(
+      !rejected.ok && rejected.defects.some((item) => item.code === "task-map"),
+      misplaced
+    );
+  }
+
+  const indentedBullet = parsePlan(
+    sourceFor("  - Sub-bullet detail before fold.")
   );
+
+  assert.ok(indentedBullet.ok, JSON.stringify(indentedBullet));
+  assert.deepEqual(indentedBullet.plan.tasks[0]?.behaviour, [
+    "Sub-bullet detail before fold.",
+  ]);
+
   const emptySummary = parsePlan(sourceFor("Text summary:   "));
   assert.ok(
     !emptySummary.ok &&
       emptySummary.defects.some((item) => item.code === "task-map")
   );
+});
+
+test("missing Review: criterion defect template passes parseReview with no missing labels", () => {
+  const source = PLAN.replace("(REQ-1 · check)", "(REQ-1 · review)").replace(
+    "- `node --test tests/fetch.test.ts`\n- `npm test`\n- `npm run lint`",
+    "- `node --test tests/fetch.test.ts`"
+  );
+
+  const result = parsePlan(source);
+  assert.ok(result.ok, JSON.stringify(result));
+
+  const defect = defined(
+    result.warnings.find((item) => item.code === "criterion-review")
+  );
+
+  const template = defined(
+    /Review: (?<template>.+?)\.$/u.exec(defect.message)?.groups?.["template"]
+  );
+
+  assert.deepEqual([...parseReview(template).named].toSorted(), [
+    "artifact",
+    "pass",
+    "scenario",
+  ]);
+});
+
+test("unfolded-section and glance-restates-task-map remain warnings", () => {
+  const unfolded = parsePlan(
+    PLAN.replace(
+      "<details>\n<summary>Writer spec & file changes</summary>\n",
+      ""
+    ).replace("</details>\n\n## Key Decisions", "## Key Decisions")
+  );
+
+  assert.ok(unfolded.ok, JSON.stringify(unfolded));
+  assert.ok(unfolded.warnings.some((item) => item.code === "unfolded-section"));
 });
 
 const T1_ROW =

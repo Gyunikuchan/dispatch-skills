@@ -177,6 +177,23 @@ const refusesThen = async (w: World, reason: string) => {
   assert.deepEqual(await callerState(w), before);
 };
 
+const stubTwoTreeMerge = (w: World) => {
+  const { run } = w.f.deps;
+  const file = path.join(w.root, "src/file.ts");
+
+  w.f.deps.run = async (argv, options) => {
+    if (argv[0] === "git" && argv[1] === "read-tree" && argv.includes("-m")) {
+      fs.writeFileSync(file, "final\n");
+
+      return { exit: 0, stdout: "", stderr: "" };
+    }
+
+    return await run(argv, options);
+  };
+
+  return file;
+};
+
 // The model holds no two-way `read-tree`, so a pass is the delivery reaching its caller write.
 const delivers = async (w: World) => {
   let reached = false;
@@ -505,6 +522,49 @@ describe("worktree deliver records on the Git model", () => {
       await change(w, { "src/file.ts": "later\n" });
       await refusesThen(w, "reopen-required");
       await keepsIntegration(w);
+    });
+  });
+
+  it("refuses post-apply and post-delivered caller mutations without recording delivered on a failed requireApplied", async () => {
+    await withWorld(async (w) => {
+      await change(w, { "src/file.ts": "final\n" });
+      await w.review();
+      await w.prove();
+      const file = stubTwoTreeMerge(w);
+
+      w.f.deps.hook = (point) => {
+        if (point === "deliver:after-apply") {
+          fs.writeFileSync(file, "tampered-after-apply\n");
+        }
+      };
+
+      const result = await w.deliverCli();
+
+      assert.equal(result.reason, "caller-dirty", JSON.stringify(result));
+      assert.equal(phases(w, "delivered").length, 0);
+    });
+
+    await withWorld(async (w) => {
+      await change(w, { "src/file.ts": "final\n" });
+      await w.review();
+      await w.prove();
+      const file = stubTwoTreeMerge(w);
+
+      w.f.deps.hook = (point) => {
+        if (point === "deliver:after-delivered") {
+          fs.writeFileSync(file, "tampered-after-delivered\n");
+        }
+      };
+
+      const result = await w.deliverCli();
+
+      assert.equal(
+        result.reason,
+        "delivered-content-changed",
+        JSON.stringify(result)
+      );
+      assert.equal(phases(w, "delivered").length, 1);
+      assert.equal(phases(w, "committed").length, 0);
     });
   });
 

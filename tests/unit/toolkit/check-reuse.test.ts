@@ -225,6 +225,86 @@ describe("toolkit check reuse", () => {
     assert.equal(moved.executed, 2);
     assert.equal(moved.reused, 0);
   });
+
+  test("reuses clean pre-command tree hash across consecutive non-mutating commands while detecting inter-command, skip-worktree, and committing mutations", async () => {
+    // 1. Clean non-mutating streak skips pre-command `add -A` for command 2.
+    const clean = await checkRepo(FILE_PLAN);
+    const { run: cleanRun } = clean.deps;
+    let addCount = 0;
+
+    clean.deps.run = async (argv, options) => {
+      if (argv[0] === "git" && argv[1] === "add") {
+        addCount += 1;
+      }
+
+      return await cleanRun(argv, options);
+    };
+
+    const okRun = await clean.run(["check", "run"]);
+
+    assert.equal(okRun.exit, 0, JSON.stringify(okRun));
+    // 1 pre-command add for cmd1 + 2 post-command testedTree adds; cmd2 reuses cmd1's after hash.
+    assert.equal(addCount, 3);
+
+    // 2. Inter-command mutation injected via `check:after-evidence` is detected.
+    const afterHook = await checkRepo(FILE_PLAN);
+    let hooked = false;
+
+    const hookRun = await afterHook.run(["check", "run"], (name) => {
+      if (name === "check:after-evidence" && !hooked) {
+        hooked = true;
+        fs.writeFileSync(path.join(afterHook.integration, "stray.txt"), "x\n");
+      }
+    });
+
+    assert.equal(hookRun.output.reason, "dirty");
+    assert.deepEqual(
+      narrow(hookRun.value, withFields({ dirty: listOf(text) })).dirty,
+      ["node -e \"process.stdout.write('contract')\""]
+    );
+
+    // 3. A `skip-worktree` flagged file forces fallback to full `currentTree`.
+    const flagged = await checkRepo(FILE_PLAN);
+    const { run: flaggedRun } = flagged.deps;
+    let flaggedAdds = 0;
+
+    flagged.deps.run = async (argv, options) => {
+      if (argv[0] === "git" && argv[1] === "add") {
+        flaggedAdds += 1;
+      }
+
+      if (argv[0] === "git" && argv[1] === "ls-files" && argv.includes("-v")) {
+        return { exit: 0, stdout: "S src/file.ts\0", stderr: "" };
+      }
+
+      return await flaggedRun(argv, options);
+    };
+
+    const flaggedResult = await flagged.run(["check", "run"]);
+
+    assert.equal(flaggedResult.exit, 0, JSON.stringify(flaggedResult));
+    // Both commands run full pre-command `currentTree` + post-command `testedTree`.
+    assert.equal(flaggedAdds, 4);
+
+    // 4. A committing check command is caught by post-command `testedTree`.
+    const committing = await checkRepo(
+      FILE_PLAN.replace(PASS, 'node -e "process.exit(0)"')
+    );
+
+    committing.script(PASS, () => {
+      committing.commitInIntegration("src/committed.ts", "committed\n");
+
+      return { exit: 0 };
+    });
+
+    const committedRun = await committing.run(["check", "run"]);
+
+    assert.equal(committedRun.output.reason, "mutated");
+    assert.deepEqual(
+      narrow(committedRun.value, withFields({ mutated: listOf(text) })).mutated,
+      [PASS]
+    );
+  });
 });
 
 const openings = (r: CheckRepo) =>

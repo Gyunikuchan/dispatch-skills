@@ -32,7 +32,8 @@ const CHANGE_NOTE = /^[-*+]\s+(?:Changes|Purpose):[ \t]*(?<cap1>.*)$/u;
 const HEADER_FIELD =
   /^[-*+]\s+(?<cap1>Constraints|Overlap|Tier):\s*(?<cap2>.*?)\s*$/iu;
 
-const MAP_FIELD = /^[-*+]\s+(?<cap1>Outcome|Prerequisites|Criteria):/iu;
+const MAP_FIELD =
+  /^(?:[-*+]\s+)?(?:\*\*|__)?(?<cap1>Outcome|Prerequisites|Criteria)(?::(?:\*\*|__)?|(?:\*\*|__):)/iu;
 
 // SECTION: Change entries
 
@@ -55,12 +56,15 @@ const headingPaths = (action: ChangeAction, text: string) => {
 };
 
 const lintMarkers = (entry: StructuralLine, out: LintDefect[]) => {
-  if (/^\s*[-*+]\s+####\s+\[/u.test(entry.text)) {
+  if (
+    /^\s*[-*+]\s+####\s+\[/u.test(entry.text) ||
+    /^\s+####\s+\[/u.test(entry.text)
+  ) {
     out.push(
       lint(
         "change-heading",
         entry.line,
-        'Nested file entries require "- #### [ACTION] path" at task level.'
+        'Action headings start at column 0 ("#### [ACTION] path" or "- #### [ACTION] path"), never indented or behind "*"/"+".'
       )
     );
   }
@@ -416,7 +420,8 @@ const readBehaviour = (
   { text, line }: StructuralLine,
   out: LintDefect[]
 ) => {
-  const misplaced = MAP_FIELD.exec(text)?.[1];
+  const trimmed = text.trim();
+  const misplaced = MAP_FIELD.exec(trimmed)?.[1];
 
   if (misplaced !== undefined) {
     out.push(
@@ -430,18 +435,24 @@ const readBehaviour = (
     return [];
   }
 
-  const bullet = /^[-*+]\s+(?<cap1>.+?)\s*$/u.exec(text)?.[1];
+  const bullet = /^[-*+]\s+(?<cap1>.+?)\s*$/u.exec(trimmed)?.[1];
 
   if (bullet !== undefined) {
     return [bullet];
   }
 
-  const trimmed = text.trim();
+  if (
+    !trimmed ||
+    trimmed.startsWith("|") ||
+    /^Text summary:\s*\S/iu.test(trimmed)
+  ) {
+    return [];
+  }
 
   if (
-    trimmed &&
-    !trimmed.startsWith("|") &&
-    !/^Text summary:\s*\S/iu.test(trimmed)
+    trimmed.startsWith("<") ||
+    trimmed.startsWith("#") ||
+    /^Text summary:\s*$/iu.test(trimmed)
   ) {
     out.push(
       lint(
@@ -450,9 +461,11 @@ const readBehaviour = (
         `Task ${id} outcome belongs in Task Map; keep task-specific detail under Constraints or Overlap.`
       )
     );
+
+    return [];
   }
 
-  return [];
+  return [trimmed];
 };
 
 const unnested = (entries: readonly StructuralLine[]) => {

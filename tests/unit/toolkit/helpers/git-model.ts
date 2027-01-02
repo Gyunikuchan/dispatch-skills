@@ -1107,6 +1107,7 @@ export const gitModel = (ignored: readonly string[] = []) => {
     "-z",
     "-uall",
     "--untracked-files=all",
+    "--ignored=no",
     "--no-renames",
     "--ignore-submodules=none",
   ]);
@@ -1120,7 +1121,9 @@ export const gitModel = (ignored: readonly string[] = []) => {
     const rest = args.filter((arg) => arg !== format);
 
     if (
-      (format !== "--porcelain" && format !== "--porcelain=v2") ||
+      (format !== "--porcelain" &&
+        format !== "--porcelain=v1" &&
+        format !== "--porcelain=v2") ||
       !rest.every((arg) => STATUS_OPTIONS.has(arg))
     ) {
       return unmodelled(["status", ...args]);
@@ -1139,7 +1142,7 @@ export const gitModel = (ignored: readonly string[] = []) => {
       statusText(
         cwd,
         checkout,
-        format === "--porcelain" ? "v1" : "v2",
+        format === "--porcelain=v2" ? "v2" : "v1",
         rest.includes("-z") ? "\0" : "\n",
         rest.includes("-uall") || rest.includes("--untracked-files=all")
       )

@@ -532,32 +532,56 @@ test("seeding needs no design approval at a level whose plan review has no targe
   assert.equal(seeded.reused, false);
 });
 
-test("the seed command replies with the session path, the reuse flag and the increment", async () => {
+test("the seed command replies with the session path, the reuse flag, the increment and the resume view", async () => {
   const r = await seedRepo();
+  r.f.deps.skillRoot = path.join(r.f.root, "isolated-skill");
 
-  const reply = narrow(
-    await seedCommand({
-      command: parseSessionCommand([
-        "session",
-        "seed-increment",
-        "--design-session",
-        r.design,
-        "--increment",
-        "I01",
-        "--host",
-        "codex",
-      ]),
-      repo: r.root,
-      deps: r.f.deps,
-    }),
-    withFields({ ok: flag, path: text, reused: flag, increment: text })
-  );
+  const runSeed = async () =>
+    narrow(
+      await seedCommand({
+        command: parseSessionCommand([
+          "session",
+          "seed-increment",
+          "--design-session",
+          r.design,
+          "--increment",
+          "I01",
+          "--host",
+          "codex",
+        ]),
+        repo: r.root,
+        deps: r.f.deps,
+      }),
+      withFields({
+        ok: flag,
+        path: text,
+        reused: flag,
+        increment: text,
+        resume: jsonObject,
+      })
+    );
+
+  const first = await runSeed();
 
   assert.deepEqual(
-    [reply.ok, reply.reused, reply.increment],
+    [first.ok, first.reused, first.increment],
     [true, false, "I01"]
   );
-  assert.equal(readManifest(reply.path).increment, "I01");
+  assert.equal(readManifest(first.path).increment, "I01");
+
+  const expected = await expectCall(
+    { session: first.path, deps: r.f.deps },
+    0,
+    ["status", "show", "--resume"]
+  );
+
+  assert.deepEqual(first.resume, narrow(expected.value, jsonObject));
+
+  const reused = await runSeed();
+
+  assert.equal(reused.reused, true);
+  assert.equal(reused.path, first.path);
+  assert.deepEqual(reused.resume, narrow(expected.value, jsonObject));
 });
 
 test("a rerun on the active increment reuses its session", async () => {

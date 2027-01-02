@@ -293,10 +293,10 @@ const saveDiffPacket = async (
   generation: number,
   captured: Capture,
   patch: string | undefined
-) => {
+): Promise<{ written: boolean; truncated: boolean; omitted: boolean }> => {
   const since = previous && headOf(previous.metadata.target);
 
-  const packet = await diffPacket({
+  const { packet, truncated, omitted } = await diffPacket({
     deps,
     root: canonical(manifest.repositoryRoot),
     session,
@@ -315,7 +315,11 @@ const saveDiffPacket = async (
       reviewPacketFile(reviewGenerationDirectory(dir, generation)),
       packet
     );
+
+    return { written: true, truncated, omitted };
   }
+
+  return { written: false, truncated: false, omitted: false };
 };
 
 // SECTION: Round mode and scope
@@ -545,15 +549,28 @@ const writeGeneration = async (
     writeRoundSnapshots(dir, captured);
   }
 
-  let patch: string | undefined;
+  fs.mkdirSync(reviewGenerationDirectory(dir, generation), {
+    recursive: true,
+  });
 
-  if (n > 1) {
-    const since = await interRoundDiff(view, captured, mode);
-    ({ patch } = since);
+  const since = n > 1 ? await interRoundDiff(view, captured, mode) : undefined;
+
+  const savedPacket =
+    mode === "confirmation"
+      ? { written: false, truncated: false, omitted: false }
+      : await saveDiffPacket(view, generation, captured, since?.patch);
+
+  if (since !== undefined) {
     const acceptedSince = acceptedSinceReview(view);
 
+    const omitDiff =
+      captured.kind === "document" &&
+      mode !== "confirmation" &&
+      savedPacket.written &&
+      !savedPacket.omitted;
+
     value.interRound = {
-      diff: since.text,
+      ...(!omitDiff && { diff: since.text }),
       accepted: acceptedSince.map(({ id, locus }) => ({ id, locus })),
       ...(mode !== "confirmation" &&
         (await reviewerLookups({
@@ -570,14 +587,6 @@ const writeGeneration = async (
           findings: acceptedSince,
         }))),
     };
-  }
-
-  fs.mkdirSync(reviewGenerationDirectory(dir, generation), {
-    recursive: true,
-  });
-
-  if (mode !== "confirmation") {
-    await saveDiffPacket(view, generation, captured, patch);
   }
 
   cache.writeRound(() => {

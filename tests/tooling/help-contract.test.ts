@@ -440,7 +440,7 @@ const headingRefusal = async (...words: string[]) => {
 test("an unknown help heading that is part of real headings suggests them, at most three", async () => {
   assert.match(
     await headingRefusal("verification"),
-    /did you mean verification re-check\?$/u
+    /did you mean verification claims recovery or verification re-check\?$/u
   );
 
   // Several headings hold the word; each suggestion is a section that help prints.

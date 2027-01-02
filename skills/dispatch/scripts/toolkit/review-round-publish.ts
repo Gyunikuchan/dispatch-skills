@@ -86,29 +86,38 @@ const withSymbols = async (
     }
   };
 
-  const marked: RoundFinding[] = [];
+  const locations = findings.map((finding) => parseCodeLocus(finding.locus));
 
-  for (const finding of findings) {
-    const location = parseCodeLocus(finding.locus);
-
-    if (location === null) {
-      marked.push(finding);
-      continue;
+  for (const location of locations) {
+    if (location !== null && !files.has(location.file)) {
+      files.set(location.file, read(location.file));
     }
-
-    const { file, line } = location;
-    const pending = files.get(file) ?? read(file);
-    files.set(file, pending);
-    // oxlint-disable-next-line eslint/no-await-in-loop -- each path reads once, in finding order.
-    const source = await pending;
-
-    const symbol =
-      source === null ? undefined : enclosingSymbol(file, source, line);
-
-    marked.push({ ...finding, ...(symbol !== undefined && { symbol }) });
   }
 
-  return marked;
+  const resolved = new Map(
+    await Promise.all(
+      [...files.entries()].map(
+        async ([file, pending]) => [file, await pending] as const
+      )
+    )
+  );
+
+  return findings.map((finding, index) => {
+    const location = locations[index];
+
+    if (!location) {
+      return finding;
+    }
+
+    const source = resolved.get(location.file) ?? null;
+
+    const symbol =
+      source === null
+        ? undefined
+        : enclosingSymbol(location.file, source, location.line);
+
+    return { ...finding, ...(symbol !== undefined && { symbol }) };
+  });
 };
 
 const roundInputs = (

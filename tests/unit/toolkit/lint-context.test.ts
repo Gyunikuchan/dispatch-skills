@@ -470,6 +470,60 @@ describe("lint run on a context map", () => {
     }
   });
 
+  test("reports multiple quote/anchor defects in one pass with nearest-line, cited-range, and line-count diagnostics", async () => {
+    fs.writeFileSync(
+      path.join(scoped.root, "src", "multi.ts"),
+      "line one\nline two\nline three\nactual target\n"
+    );
+
+    const map = [
+      "# Context map: multi",
+      "",
+      `> **Commit:** ${HEAD}`,
+      ">",
+      "> **Tool:** text",
+      "",
+      "## Map",
+      "- Out of range — `src/multi.ts:10-12`",
+      "",
+      "## Flows",
+      "- multi: `src/multi.ts:1`",
+      "",
+      "## Invariants",
+      '- Moved quote — `src/multi.ts:1-2` — "actual target"',
+      '- Absent quote — `src/multi.ts:1-2` — "nowhere in file"',
+      "",
+      "## Coverage",
+      "- entry-points: `src/multi.ts:1`",
+      "",
+      "## Precedent",
+      "- multi: `src/multi.ts`",
+      "",
+      "## Surprises",
+      "- none — `src/multi.ts:1`",
+      "",
+      "## Not covered",
+      "- none",
+      "",
+    ].join("\n");
+
+    const result = await lint("multi-defect.context.md", map);
+    assert.equal(result.exit, 4);
+    assert.deepEqual(codes(result), [
+      "context-ref-range",
+      "context-quote-mismatch",
+      "context-quote-mismatch",
+    ]);
+
+    const [range, moved, absent] = result.result.errors;
+    assert.match(defined(range).message, /has 4 line\(s\)/u);
+    assert.match(defined(moved).message, /found at src\/multi\.ts:4-4/u);
+    assert.match(
+      defined(absent).message,
+      /cited range reads: "line one line two"/u
+    );
+  });
+
   test("invalid artifact fields persist actionable input failures", async () => {
     for (const artifact of [
       `${scoped.root}/missing.plan.md`,

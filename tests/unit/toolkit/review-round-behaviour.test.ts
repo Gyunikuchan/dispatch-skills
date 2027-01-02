@@ -1497,3 +1497,69 @@ test("a user-quoted rerun runs while a finding has no ruling", async () => {
   assert.equal(rerun.exit, 0, JSON.stringify(rerun.output));
   assert.ok(fs.existsSync(path.join(f.directory, "round-2/round.json")));
 });
+
+test("symbol extraction starts distinct-file git show reads concurrently and preserves symbols", async () => {
+  const f = await integratedTask("src/first.ts\0src/second.ts\0");
+
+  let inFlight = 0;
+  let maxInFlight = 0;
+  let bothStarted!: () => void;
+
+  // oxlint-disable-next-line promise/avoid-new -- deferred barrier proves both git show calls overlap.
+  const ready = new Promise<void>((resolve) => {
+    bothStarted = resolve;
+  });
+
+  const sources = new Map([
+    ["src/first.ts", "export function alpha() {\n  return 1;\n}\n"],
+    ["src/second.ts", "export function beta() {\n  return 2;\n}\n"],
+  ]);
+
+  f.deps.run = async (argv) => {
+    if (argv[1] === "show") {
+      inFlight += 1;
+      maxInFlight = Math.max(maxInFlight, inFlight);
+
+      if (inFlight >= 2) {
+        bothStarted();
+      }
+
+      const spec = argv[2] ?? "";
+      const file = spec.slice(spec.indexOf(":") + 1);
+
+      await ready;
+
+      inFlight -= 1;
+
+      return { exit: 0, stdout: sources.get(file) ?? "", stderr: "" };
+    }
+
+    return { exit: 0, stdout: "src/first.ts\0src/second.ts\0", stderr: "" };
+  };
+
+  scriptDelegate(f, (platform) =>
+    report(
+      platform === "claude" ? "src/first.ts:L2" : "src/second.ts:L2",
+      "Returns stale value"
+    )
+  );
+
+  const result = await f.call("code", "T1");
+  assert.equal(result.exit, 0, JSON.stringify(result.output));
+  assert.equal(maxInFlight, 2);
+
+  const { findings } = readJson(
+    findingsJsonOf(f.session, result.value),
+    withFields({ findings: listOf(withFields({ locus: text, symbol: text })) })
+  );
+
+  assert.deepEqual(
+    findings
+      .map(({ locus, symbol }) => [locus, symbol] as const)
+      .toSorted(([left], [right]) => left.localeCompare(right)),
+    [
+      ["src/first.ts:L2", "alpha"],
+      ["src/second.ts:L2", "beta"],
+    ]
+  );
+});

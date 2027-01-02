@@ -53,11 +53,27 @@ const refuseRecord = (message: string): never => {
   throw new ToolError("invalid-record", message);
 };
 
-export const sessionFile = (session: string, field: string, relative: string) =>
-  sessionRegularFile(session, relative) ??
-  refuseRecord(
+const refuseClaims = (message: string): never => {
+  throw new ToolError("verification-claims", message);
+};
+
+export const sessionFile = (
+  session: string,
+  field: string,
+  relative: string,
+  reason: "invalid-record" | "verification-claims" = "invalid-record"
+) => {
+  const found = sessionRegularFile(session, relative);
+
+  if (found !== undefined) {
+    return found;
+  }
+
+  throw new ToolError(
+    reason,
     `${field} must name an existing file in the session: ${relative}`
   );
+};
 
 interface VerifiedScope {
   /** The REQs of the verified increment; absent when every spec REQ is in scope. */
@@ -187,30 +203,36 @@ const claimDocument = (
   relative: string,
   file: string,
   cycle: number,
-  gaps: string[]
+  gaps: string[],
+  reason: "invalid-input" | "verification-claims" = "invalid-input"
 ) => {
   let bytes: Buffer;
 
   try {
     bytes = fs.readFileSync(file);
   } catch {
-    throw new ToolError(
-      "invalid-input",
-      `${field} ${relative}: cannot be read`
-    );
+    throw new ToolError(reason, `${field} ${relative}: cannot be read`);
   }
 
-  return parseClaimDocument(
-    kind,
-    field,
-    {
-      file: relative,
-      bytes,
-      cycle,
-      exists: (item) => sessionRegularFile(session, item) !== undefined,
-    },
-    gaps
-  );
+  try {
+    return parseClaimDocument(
+      kind,
+      field,
+      {
+        file: relative,
+        bytes,
+        cycle,
+        exists: (item) => sessionRegularFile(session, item) !== undefined,
+      },
+      gaps
+    );
+  } catch (error) {
+    if (reason !== "invalid-input" && error instanceof ToolError) {
+      throw new ToolError(reason, error.message);
+    }
+
+    throw error;
+  }
 };
 
 const readVerificationFiles = (
@@ -230,13 +252,23 @@ const readVerificationFiles = (
   }
 
   const claimFiles = claimPaths.map((relative, index) =>
-    sessionFile(session, `data.claims.${index}`, relative)
+    sessionFile(
+      session,
+      `data.claims.${index}`,
+      relative,
+      "verification-claims"
+    )
   );
 
   const correctionsFile =
     corrections === undefined
       ? undefined
-      : sessionFile(session, "data.corrections", corrections);
+      : sessionFile(
+          session,
+          "data.corrections",
+          corrections,
+          "verification-claims"
+        );
 
   const gaps: string[] = [];
 
@@ -248,7 +280,8 @@ const readVerificationFiles = (
       relative,
       present(claimFiles[index], "a claims file"),
       cycle,
-      gaps
+      gaps,
+      "verification-claims"
     )
   );
 
@@ -261,12 +294,13 @@ const readVerificationFiles = (
           corrections,
           correctionsFile,
           cycle,
-          gaps
+          gaps,
+          "verification-claims"
         )
       : undefined;
 
   if (gaps.length > 0) {
-    refuseRecord(gaps.join("; "));
+    refuseClaims(gaps.join("; "));
   }
 
   return { documents, correctionsDocument };
@@ -277,7 +311,7 @@ export const unrecordedClaims = (
   session: string,
   fold: Fold,
   cycle: number,
-  except?: string
+  except?: string | ReadonlySet<string>
 ) => {
   const folder = cycleRel(cycle);
 
@@ -287,14 +321,22 @@ export const unrecordedClaims = (
     )
   );
 
+  const excluded =
+    typeof except === "string"
+      ? new Set([path.posix.normalize(except)])
+      : except;
+
   const documents: ClaimDocument[] = [];
   const files: string[] = [];
+  const validFiles: string[] = [];
   const warnings: string[] = [];
 
   for (const name of cycleFiles(path.join(session, folder), "claims")) {
     const relative = `${folder}/${name}`;
 
-    if (!named.has(relative) && relative !== except) {
+    if (!named.has(relative) && !(excluded?.has(relative) ?? false)) {
+      const fileGaps: string[] = [];
+
       try {
         documents.push(
           claimDocument(
@@ -304,17 +346,22 @@ export const unrecordedClaims = (
             relative,
             sessionFile(session, "claims", relative),
             cycle,
-            warnings
+            fileGaps
           )
         );
         files.push(relative);
+        warnings.push(...fileGaps);
+
+        if (fileGaps.length === 0) {
+          validFiles.push(relative);
+        }
       } catch (error) {
         warnings.push(`${relative} not carried: ${errorMessage(error)}`);
       }
     }
   }
 
-  return { documents, files, warnings };
+  return { documents, files, validFiles, warnings };
 };
 
 const recordReports = (session: string, data: VerificationInput["data"]) => {
@@ -404,7 +451,7 @@ const carryAndMerge = (
   );
 
   if (assembled.reused.length > 0) {
-    refuseRecord(reuseRefusal(assembled.reused));
+    refuseClaims(reuseRefusal(assembled.reused));
   }
 
   return { assembled, scope };
@@ -426,7 +473,26 @@ export const prepareVerification = (
   const named = documents.length > 0 || correctionsDocument !== undefined;
 
   if (data.outcome === "no-op" && named) {
-    refuseRecord("no-op names no claims file and holds no rows");
+    refuseClaims("no-op names no claims file and holds no rows");
+  }
+
+  if (data.outcome !== "no-op") {
+    const currentNormalizedClaims = new Set(
+      (data.claims ?? []).map((file) => path.posix.normalize(file))
+    );
+
+    const { validFiles } = unrecordedClaims(
+      session,
+      fold,
+      cycle,
+      currentNormalizedClaims
+    );
+
+    if (validFiles.length > 0) {
+      refuseClaims(
+        `verification cycle ${cycle} omits valid claims file(s): ${validFiles.join(", ")}; name them in data.claims in order, or retire superseded files by renaming or removing them outside claims*.json`
+      );
+    }
   }
 
   const { assembled, scope } = carryAndMerge(

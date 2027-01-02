@@ -26,7 +26,7 @@ export const roundCheck = withFields({
   rulingSnapshot: text,
   interRound: optional(
     withFields({
-      diff: text,
+      diff: optional(text),
       accepted: listOf(jsonObject),
       citations: optional(listOf(text)),
       fixes: optional(listOf(jsonObject)),

@@ -329,7 +329,7 @@ const reviewDefects = (
       lint(
         "criterion-review",
         line,
-        "Review evidence requires Review: <artifact>; scenario: <scenario>; pass: <observable condition>."
+        "Review evidence requires Review: artifact: <artifact>; scenario: <scenario>; pass: <observable condition>."
       )
     );
 

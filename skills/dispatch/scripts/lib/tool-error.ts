@@ -19,6 +19,7 @@ export const REFUSALS = {
   "no-change": { exit: 1, avoidable: false },
   usage: { exit: 1, avoidable: true },
   "user-only": { exit: 1, avoidable: true },
+  "verification-claims": { exit: 1, avoidable: true },
   "config-invalid": { exit: 2, avoidable: false },
   fault: { exit: 2, avoidable: false },
   "key-conflict": { exit: 2, avoidable: true },

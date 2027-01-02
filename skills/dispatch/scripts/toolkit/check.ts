@@ -15,6 +15,7 @@ import {
   strictEvidence,
   testedTree,
 } from "./evidence.ts";
+import { git } from "./git.ts";
 import type { CliDeps, HandlerContext } from "./handler.ts";
 import { refreshIntegration } from "./integration.ts";
 import { appendRecords, withLedger } from "./ledger-append.ts";
@@ -59,6 +60,7 @@ interface RunState {
   dirty: string[];
   executed: number;
   reused: number;
+  prev?: { after: string; clean: boolean; mutated: boolean };
   postFold?: Fold;
 }
 
@@ -100,10 +102,49 @@ interface CommandOutcome {
   logPath: string;
 }
 
+const hasFlaggedEntries = (raw: string) =>
+  // `git ls-files -v`: a lowercase tag is assume-unchanged, `S` is skip-worktree.
+  raw.split("\0").some((entry) => /^[a-zS] /u.test(entry));
+
+const reusableBefore = async (env: RunEnv, state: RunState) => {
+  const { prev } = state;
+
+  if (prev === undefined || !prev.clean || prev.mutated) {
+    return null;
+  }
+
+  const [head, status, listed] = await Promise.all([
+    git(env.deps, env.cwd, ["rev-parse", "HEAD^{tree}"]),
+    git(env.deps, env.cwd, [
+      "status",
+      "--porcelain=v1",
+      "-z",
+      "-uall",
+      "--ignored=no",
+    ]),
+    git(env.deps, env.cwd, ["ls-files", "-v", "-z"]),
+  ]);
+
+  return head.exit === 0 &&
+    status.exit === 0 &&
+    listed.exit === 0 &&
+    head.stdout.trim() === prev.after &&
+    status.stdout === "" &&
+    !hasFlaggedEntries(listed.stdout)
+    ? prev.after
+    : null;
+};
+
 /** The log is written before the ledger append, so a crash leaves at most an unreferenced log. */
 const runCommand = async (env: RunEnv, state: RunState, command: string) => {
   const { session, deps, cwd, runId } = env;
-  const current = await currentTree(deps, session, cwd);
+  const reusedBefore = await reusableBefore(env, state);
+
+  const current =
+    reusedBefore === null
+      ? await currentTree(deps, session, cwd)
+      : { headTree: reusedBefore, testedTree: reusedBefore };
+
   const before = current.testedTree;
   const clean = isCleanTree(current);
 
@@ -158,6 +199,11 @@ const runCommand = async (env: RunEnv, state: RunState, command: string) => {
   );
 
   state.postFold = fold;
+  state.prev = {
+    after: ledgerData.after,
+    clean,
+    mutated: ledgerData.before !== ledgerData.after,
+  };
 
   state.executed += reuse ? 0 : 1;
   state.reused += reuse ? 1 : 0;

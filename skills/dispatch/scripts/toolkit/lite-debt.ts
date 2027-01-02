@@ -252,7 +252,7 @@ export const liteCoveredCommits = (fold: Fold) =>
     })
   );
 
-/** A later sync never clears an owed review; `reviewedSeq` is the last full round, which reads earlier repairs. */
+/** A later sync never clears an owed review; `reviewedSeq` is the last full round, clearing syncs and repairs at or before it. */
 export const owedSyncReview = (
   fold: Fold,
   generated: ReadonlySet<string>,
@@ -265,9 +265,10 @@ export const owedSyncReview = (
     const end = synced[index + 1]?.seq ?? Number.POSITIVE_INFINITY;
     const { merge, resolved = [] } = sync.data;
 
-    const paths = covered.has(merge)
-      ? []
-      : resolved.filter((file) => !generated.has(file));
+    const paths =
+      covered.has(merge) || reviewedSeq >= sync.seq
+        ? []
+        : resolved.filter((file) => !generated.has(file));
 
     const repairs = openingFixes(fold)
       .filter(

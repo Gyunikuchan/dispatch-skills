@@ -546,12 +546,15 @@ export const seedCommand = async ({ command, repo, deps }: SessionInput) => {
     phases: phasesOf(config),
   });
 
+  const resume = await resumeValue(seeded.path, host, deps);
+
   return {
     ok: true,
     summary: `Increment ${seeded.increment} ${seeded.reused ? "reused" : "seeded"}`,
     path: seeded.path,
     reused: seeded.reused,
     increment: seeded.increment,
+    ...(resume !== null && { resume }),
   };
 };
 

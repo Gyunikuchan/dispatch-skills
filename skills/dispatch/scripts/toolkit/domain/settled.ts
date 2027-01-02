@@ -101,7 +101,7 @@ export interface AcceptedFix {
 }
 
 export interface InterRound {
-  diff: string;
+  diff?: string;
   accepted: readonly { id: string; locus: string }[];
   /** The check of the citations that the governed-text diff adds, as prompt lines. */
   citations?: readonly string[];

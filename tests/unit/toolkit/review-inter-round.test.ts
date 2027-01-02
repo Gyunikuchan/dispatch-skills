@@ -82,10 +82,20 @@ const since = (diff: string, accepted: readonly string[]) =>
 const sinceStandard = (diff: string) =>
   blockBody([SINCE, `Inter-round diff: ${diff}`]);
 
-test("a plan round names the saved diff since the previous round", async () => {
+test("a plan round omits the inter-round diff pointer when the inline packet is complete and keeps the file on disk", async () => {
   const f = await fixture();
 
-  diffGit(f, { exit: 1, stdout: DIFF });
+  const patch = [
+    "diff --git a/x b/x",
+    "--- a/x",
+    "+++ b/x",
+    "@@ -1 +1 @@",
+    "-Original body.",
+    "+Changed body.",
+    "",
+  ].join("\n");
+
+  diffGit(f, { exit: 1, stdout: patch });
   const callResult20 = await f.call();
 
   assert.equal(callResult20.exit, 0);
@@ -102,12 +112,14 @@ test("a plan round names the saved diff since the previous round", async () => {
 
   assert.equal(callResult21.exit, 0);
   const file = path.join(f.directory, "round-2", "inter-round.diff");
-  const diff = `\`${file}\` (unified diff of the governed text)`;
   const later = promptsOf(f).slice(before);
   assert.ok(later.length > 0);
 
   for (const prompt of later) {
-    assert.ok(prompt.includes(`${sinceStandard(diff)}\n`), prompt);
+    assert.ok(!prompt.includes(SINCE), prompt);
+    assert.ok(!prompt.includes("inter-round.diff"), prompt);
+    assert.ok(!prompt.includes("read omitted parts"), prompt);
+    assert.ok(prompt.includes("+Changed body."), prompt);
     assert.doesNotMatch(prompt, /Check these accepted-finding loci/u);
     assert.doesNotMatch(
       prompt,
@@ -119,12 +131,106 @@ test("a plan round names the saved diff since the previous round", async () => {
     );
   }
 
-  assert.equal(fs.readFileSync(file, "utf-8"), DIFF);
+  assert.equal(fs.readFileSync(file, "utf-8"), patch);
   assert.deepEqual(readRound(f, 2).interRound, {
-    diff,
     accepted: [{ id: "R1-F001", locus: "§ Work" }],
   });
   assert.equal(readRound(f, 1).interRound, undefined);
+});
+
+test("a truncated plan round 2 prompt keeps both the truncated diff packet and the inter-round diff pointer", async () => {
+  const f = await fixture();
+
+  const patch = [
+    "diff --git a/x b/x",
+    "--- a/x",
+    "+++ b/x",
+    "@@ -1 +1 @@",
+    "-old",
+    `+${"x".repeat(7000)}`,
+    "@@ -20 +20 @@",
+    "-old",
+    `+${"y".repeat(7000)}`,
+    "",
+  ].join("\n");
+
+  diffGit(f, { exit: 1, stdout: patch });
+  const firstCall = await f.call();
+  assert.equal(firstCall.exit, 0);
+  await f.add("ruling", {
+    subject: "review:plan-work.plan:R1-F001",
+    ruling: "accepted",
+    fix: "proposed",
+    rationale: "Fixed",
+  });
+  fs.appendFileSync(f.plan, "\n## Fix\nChanged.\n");
+  const before = f.launches.length;
+  const secondCall = await f.call();
+  assert.equal(secondCall.exit, 0);
+
+  const file = path.join(f.directory, "round-2", "inter-round.diff");
+  const diff = `\`${file}\` (unified diff of the governed text)`;
+  assert.equal(fs.readFileSync(file, "utf-8"), patch);
+  assert.equal(readRound(f, 2).interRound?.diff, diff);
+
+  for (const prompt of promptsOf(f).slice(before)) {
+    assert.ok(prompt.includes(`${sinceStandard(diff)}\n`), prompt);
+    assert.match(prompt, /read omitted parts in the inter-round diff/u);
+    assert.match(prompt, /omitted by the size cap/u);
+  }
+});
+
+test("a sensitive-named document round 2 prompt retains the inter-round diff pointer", async () => {
+  const f = await fixture(false);
+
+  const plan = f.artifact(".env.plan.md", fs.readFileSync(f.plan, "utf-8"));
+  f.artifact(
+    ".env.plan.context.md",
+    fs.readFileSync(path.join(f.root, "work.plan.context.md"), "utf-8")
+  );
+  await f.add("bind", { spec: "mission.spec.md", plan: ".env.plan.md" });
+
+  const patch = [
+    "diff --git a/x b/x",
+    "--- a/x",
+    "+++ b/x",
+    "@@ -1 +1 @@",
+    "-secret-old",
+    "+secret-new",
+    "",
+  ].join("\n");
+
+  diffGit(f, { exit: 1, stdout: patch });
+  const firstCall = await f.call("plan", plan);
+  assert.equal(firstCall.exit, 0);
+  await f.add("ruling", {
+    subject: "review:plan-.env.plan:R1-F001",
+    ruling: "accepted",
+    fix: "proposed",
+    rationale: "Fixed",
+  });
+  fs.appendFileSync(plan, "\n## Fix\nChanged.\n");
+  const before = f.launches.length;
+  const secondCall = await f.call("plan", plan);
+  assert.equal(secondCall.exit, 0);
+
+  const reviewDir = path.join(f.session, ".state", "reviews", "plan-.env.plan");
+  const file = path.join(reviewDir, "round-2", "inter-round.diff");
+  const diff = `\`${file}\` (unified diff of the governed text)`;
+  assert.equal(fs.readFileSync(file, "utf-8"), patch);
+
+  const round2 = readJson(
+    path.join(reviewDir, "round-2", "round.json"),
+    withFields({ interRound: optional(withFields({ diff: optional(text) })) })
+  );
+
+  assert.equal(round2.interRound?.diff, diff);
+
+  for (const prompt of promptsOf(f).slice(before)) {
+    assert.ok(prompt.includes(`${sinceStandard(diff)}\n`), prompt);
+    assert.match(prompt, /1 sensitive path\(s\) omitted/u);
+    assert.ok(!prompt.includes("secret-new"), prompt);
+  }
 });
 
 test("a code round names the head range and equal heads state no change", async () => {
@@ -371,7 +477,6 @@ test("a rerun after an all-failed round diffs against that round", async () => {
   assert.equal(callResult29.exit, 0, JSON.stringify(callResult29.output));
   const file = path.join(f.directory, "round-2", "inter-round.diff");
   assert.deepEqual(readRound(f, 2).interRound, {
-    diff: `\`${file}\` (unified diff of the governed text)`,
     accepted: [],
   });
   assert.equal(fs.readFileSync(file, "utf-8"), DIFF);
@@ -515,26 +620,29 @@ const numbered = (prefix: string, suffix: string, count = 13) =>
       `${prefix}${String(index + 1).padStart(2, "0")}${suffix}`
   );
 
-/** The lines a full review prompt renders after its `Inter-round diff:` line, up to the next section. */
+/** The lines a full review prompt renders inside its `### Since the previous round` block, omitting an optional `Inter-round diff:` line. */
 const renderedPacket = (prompt: string) => {
-  const from = prompt.slice(prompt.indexOf(SINCE));
+  const at = prompt.indexOf(SINCE);
+
+  if (at === -1) {
+    return [];
+  }
+
+  const from = prompt.slice(at);
 
   const section = from
     .slice(0, from.indexOf("\n### ", 1))
     .trimEnd()
     .split("\n");
 
-  assert.match(section[1] ?? "", /^Inter-round diff: /u);
+  const start = (section[1] ?? "").startsWith("Inter-round diff: ") ? 2 : 1;
 
-  return section.slice(2);
+  return section.slice(start);
 };
 
 const changeInput = (f: ReviewFixture) => {
   fs.appendFileSync(f.plan, "\n## Fix\nChanged.\n");
 };
-
-const interDiffText = (f: ReviewFixture) =>
-  `\`${path.join(f.directory, "round-2", "inter-round.diff")}\` (unified diff of the governed text)`;
 
 test("packet: a plan round 2 prompt lists changed citations, the check and accepted fix choices after the diff line", async () => {
   const f = await fixture();
@@ -593,7 +701,6 @@ test("packet: a plan round 2 prompt lists changed citations, the check and accep
   ];
 
   assert.deepEqual(readRound(f, 2).interRound, {
-    diff: interDiffText(f),
     accepted: [
       { id: front.id, locus: "§ Work" },
       { id: back.id, locus: "§ Notes" },
@@ -614,11 +721,8 @@ test("packet: a plan round 2 prompt lists changed citations, the check and accep
 
   for (const prompt of delivered) {
     assert.deepEqual(renderedPacket(prompt), expected.join("\n").split("\n"));
-    assert.ok(
-      prompt.includes(
-        `${sinceStandard(interDiffText(f))}\n${expected.join("\n")}\n`
-      )
-    );
+    assert.ok(prompt.includes(`${SINCE}\n${expected.join("\n")}\n`));
+    assert.doesNotMatch(prompt, /Inter-round diff:/u);
   }
 });
 
@@ -707,7 +811,6 @@ test("packet: a file listing failure omits the packet while the round completes"
   assert.equal(result.exit, 0, JSON.stringify(result.output));
 
   assert.deepEqual(readRound(f, 2).interRound, {
-    diff: interDiffText(f),
     accepted: [{ id: "R1-F001", locus: "§ Work" }],
   });
 
@@ -716,6 +819,7 @@ test("packet: a file listing failure omits the packet while the round completes"
 
   for (const prompt of delivered) {
     assert.deepEqual(renderedPacket(prompt), []);
+    assert.ok(!prompt.includes(SINCE), prompt);
   }
 });
 

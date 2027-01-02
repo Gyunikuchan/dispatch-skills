@@ -11,6 +11,7 @@ import {
   structuralLines,
 } from "./markdown-structure.ts";
 import {
+  lineCount,
   lineRangeFits,
   parseLineRef,
   safeRelativePath,
@@ -272,7 +273,7 @@ const checkReference = (
   if (ref.start !== null && !lineRangeFits(ref, content)) {
     return failed(
       "context-ref-range",
-      `Reference line range ${ref.start}-${ref.end} is outside ${ref.path}.`,
+      `Reference line range ${ref.start}-${ref.end} is outside ${ref.path} (has ${lineCount(content)} line(s)).`,
       content
     );
   }
@@ -284,6 +285,61 @@ const checkReference = (
     content,
     lines: ref.start === null ? null : lines.slice(ref.start - 1, ref.end),
   };
+};
+
+const QUOTE_SNIPPET_MAX = 80;
+
+const findQuoteRange = (content: string, quote: string) => {
+  const index = normalizeWhitespace(content).indexOf(quote);
+
+  if (index === -1) {
+    return null;
+  }
+
+  let offset = 0;
+  let start = 0;
+  let end = 0;
+
+  for (const [at, raw] of content.split(/\r?\n/u).entries()) {
+    const part = normalizeWhitespace(raw);
+
+    if (part === "") {
+      continue;
+    }
+
+    const from = offset === 0 ? 0 : offset + 1;
+    const to = from + part.length;
+
+    if (start === 0 && to > index) {
+      start = at + 1;
+    }
+
+    if (to >= index + quote.length) {
+      end = at + 1;
+      break;
+    }
+
+    offset = to;
+  }
+
+  return start > 0 && end >= start ? `${start}-${end}` : null;
+};
+
+const quoteHint = (
+  quote: string,
+  cited: readonly { path: string; content: string; text: string }[]
+) => {
+  for (const item of cited) {
+    const range = findQuoteRange(item.content, quote);
+
+    if (range !== null) {
+      return ` found at ${item.path}:${range}.`;
+    }
+  }
+
+  const snippet = cited[0]?.text.slice(0, QUOTE_SNIPPET_MAX) ?? "";
+
+  return snippet === "" ? "" : ` cited range reads: "${snippet}".`;
 };
 
 const checkInvariantQuote = (
@@ -304,15 +360,17 @@ const checkInvariantQuote = (
     return;
   }
 
-  const cited = checked.flatMap(({ ref, lines }) =>
-    lines ? [{ ...ref, text: normalizeWhitespace(lines.join("\n")) }] : []
+  const cited = checked.flatMap(({ ref, content, lines }) =>
+    lines && content !== null
+      ? [{ ...ref, content, text: normalizeWhitespace(lines.join("\n")) }]
+      : []
   );
 
   if (cited.length > 0 && !cited.some((item) => item.text.includes(quote))) {
     add(
       "context-quote-mismatch",
       line,
-      `Invariant quote does not appear in ${cited.map((ref) => `${ref.path}:${ref.start}-${ref.end}`).join(", ")}.`
+      `Invariant quote does not appear in ${cited.map((ref) => `${ref.path}:${ref.start}-${ref.end}`).join(", ")}.${quoteHint(quote, cited)}`
     );
   }
 };

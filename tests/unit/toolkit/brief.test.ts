@@ -622,9 +622,10 @@ describe("writer brief added context", () => {
 
       await f.respec(padded(WHOLE_SPEC_MAX_BYTES + 1));
       const large = await f.render();
-      assert.match(
+      assert.match(large, /; read its [^\n]* sections of REQ-11, REQ-99;/u);
+      assert.doesNotMatch(
         large,
-        /; read its [^\n]* sections of DEC-3, REQ-1, REQ-11, REQ-99;/u
+        /; read its [^\n]*\b(?:DEC-3|REQ-1)\b[^\n]*;/u
       );
       const excerpts = defined(block(large, "Spec excerpts"));
 
@@ -643,6 +644,32 @@ describe("writer brief added context", () => {
       assert.ok(
         large.indexOf("## Spec excerpts") < large.indexOf("## Plan checks")
       );
+    } finally {
+      f.restore();
+    }
+  });
+
+  test("when all cited IDs are excerpted verbatim, specScope omits their section names and guides Constraints/Non-goals", async () => {
+    const allExcerptedPlan = CITING.replaceAll("REQ-11", "REQ-1").replaceAll(
+      "REQ-99",
+      "DEC-3"
+    );
+
+    const f = await scenario(
+      allExcerptedPlan,
+      padded(WHOLE_SPEC_MAX_BYTES + 1)
+    );
+
+    try {
+      const brief = await f.render();
+      assert.match(
+        brief,
+        /; read its `## Constraints` and `## Non-goals`; read it whole when the change reaches behaviour another REQ or DEC governs\./u
+      );
+      assert.doesNotMatch(brief, /and the sections of /u);
+      const excerpts = defined(block(brief, "Spec excerpts"));
+      assert.ok(excerpts.includes("### DEC-3 — Choice"));
+      assert.ok(excerpts.includes("### REQ-1 — Works"));
     } finally {
       f.restore();
     }

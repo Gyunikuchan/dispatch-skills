@@ -240,6 +240,7 @@ const reopenedCycle = async (f: Fixture) => {
     reason: "seed",
     open: ["2:V1"],
     report: "verification/2/report.txt",
+    claims: ["verification/2/claims.json"],
   });
 
   await add(f, "integrate", "orchestrator", {
@@ -959,6 +960,47 @@ test("claims files of the cycle that no record names are carried in run order be
 
   // The files hold runs 1 to 4, so the new lead takes run 5.
   assert.ok(brief.includes(cycleDir(f, "1", "claims-5.json")), brief);
+});
+
+test("brief verifier record.data.claims still names a partly faulty file whose valid rows were carried", async () => {
+  const f = sessionFixture({ memory: true });
+
+  await recordFirstCycle(f, "carried first");
+  put(
+    f,
+    "verification/1/claims-2.json",
+    thirdRow("good carried row", [
+      {
+        id: "A1.4",
+        req: "REQ-2",
+        claim: "needs a file",
+        grade: "inspected",
+        source: ["src/work.ts:2"],
+        evidence: ["verification/1/absent.txt"],
+      },
+    ])
+  );
+
+  const { exit, brief, value } = await render(
+    f,
+    values(f, { cycle: "1", specPath: "work.spec.md" })
+  );
+
+  const { record } = narrow(
+    value,
+    withFields({
+      record: withFields({
+        data: withFields({ claims: listOf(text) }),
+      }),
+    })
+  );
+
+  assert.equal(exit, 0);
+  assert.ok(brief.includes("- A1.3 REQ-2 inspected: good carried row"), brief);
+  assert.deepEqual(record.data.claims, [
+    "verification/1/claims-2.json",
+    "verification/1/claims-3.json",
+  ]);
 });
 
 test("an unrecorded claims file that reuses a carried row ID warns that the append refuses it, and the brief still renders", async () => {

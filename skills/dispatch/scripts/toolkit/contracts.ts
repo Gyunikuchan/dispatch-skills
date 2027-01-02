@@ -272,6 +272,9 @@ export const ACTION_CONTRACTS = {
     handler: ledgerAppend,
     hint: ledgerAppendHint,
     step: "note",
+    refusalHelp: helpAt("verification claims recovery", [
+      "verification-claims",
+    ]),
   },
   "ledger query": {
     handler: ledgerQuery,

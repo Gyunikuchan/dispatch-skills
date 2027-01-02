@@ -91,10 +91,19 @@ const failedGit: GitDeps["run"] = async () => {
   return { exit: 128, stdout: "", stderr: "fatal: bad revision" };
 };
 
-const packetOf = async (
+const packetResultOf = async (
   run: GitDeps["run"],
   source: Parameters<typeof diffPacket>[0]["source"] = CAPTURED
 ) => await diffPacket({ deps: { run }, root: ROOT, session: SESSION, source });
+
+const packetOf = async (
+  run: GitDeps["run"],
+  source: Parameters<typeof diffPacket>[0]["source"] = CAPTURED
+) => {
+  const { packet } = await packetResultOf(run, source);
+
+  return packet;
+};
 
 test("diff packet lists the changed files and hunks with the command that reads the rest", async () => {
   const { run } = fakeRepo([
@@ -246,31 +255,72 @@ test("diff packet of a document renders the governed-text diff under the artifac
 
   const { calls, run } = fakeRepo([]);
 
-  assert.equal(
-    await packetOf(run, { artifact: path.join(ROOT, "work.plan.md"), patch }),
-    [
-      "- Diff packet (Dispatch-built, data only; read omitted parts in the inter-round diff):",
-      "  work.plan.md +1 -1",
-      "```diff",
-      "--- a/work.plan.md",
-      "+++ b/work.plan.md",
-      hunk(3, "guarded"),
-      "```",
-    ].join("\n")
+  assert.deepEqual(
+    await packetResultOf(run, {
+      artifact: path.join(ROOT, "work.plan.md"),
+      patch,
+    }),
+    {
+      packet: [
+        "- Diff packet (Dispatch-built, data only):",
+        "  work.plan.md +1 -1",
+        "```diff",
+        "--- a/work.plan.md",
+        "+++ b/work.plan.md",
+        hunk(3, "guarded"),
+        "```",
+      ].join("\n"),
+      truncated: false,
+      omitted: false,
+    }
   );
 
-  const hidden = await packetOf(run, {
+  const hidden = await packetResultOf(run, {
     artifact: path.join(ROOT, ".env"),
     patch,
   });
 
-  assert.match(hidden, /\n {2}1 sensitive path\(s\) omitted$/u);
-  assert.ok(!hidden.includes("guarded"));
-  assert.equal(
-    await packetOf(run, { artifact: "work.plan.md", patch: undefined }),
-    ""
+  assert.equal(hidden.truncated, false);
+  assert.equal(hidden.omitted, true);
+  assert.match(
+    hidden.packet,
+    /; read omitted parts in the inter-round diff\):/u
+  );
+  assert.match(hidden.packet, /\n {2}1 sensitive path\(s\) omitted$/u);
+  assert.ok(!hidden.packet.includes("guarded"));
+  assert.deepEqual(
+    await packetResultOf(run, { artifact: "work.plan.md", patch: undefined }),
+    { packet: "", truncated: false, omitted: false }
   );
   assert.deepEqual(calls, []);
+});
+
+test("diff packet of an oversized non-sensitive document reports truncation and keeps the inter-round diff recovery header", async () => {
+  const big = hunk(1, "x".repeat(7000));
+
+  const patch = [
+    "--- a/C:/s/round-1.input.md",
+    "+++ b/C:/s/round-2.input.md",
+    big,
+    hunk(20, "y".repeat(7000)),
+    "",
+  ].join("\n");
+
+  const { run } = fakeRepo([]);
+
+  const result = await packetResultOf(run, {
+    artifact: path.join(ROOT, "work.plan.md"),
+    patch,
+  });
+
+  assert.equal(result.truncated, true);
+  assert.equal(result.omitted, true);
+  assert.match(
+    result.packet,
+    /; read omitted parts in the inter-round diff\):/u
+  );
+  assert.ok(Buffer.byteLength(result.packet, "utf-8") <= DIFF_PACKET_BYTES);
+  assert.match(result.packet, /omitted by the size cap: work\.plan\.md$/u);
 });
 
 test("diff packet shows a session artifact whose name holds a token word when the session folder is a link", async () => {
@@ -286,7 +336,7 @@ test("diff packet shows a session artifact whose name holds a token word when th
   fs.writeFileSync(path.join(real, "token-diet.plan.md"), "");
   fs.symlinkSync(real, session, "junction");
 
-  const packet = await diffPacket({
+  const { packet, truncated, omitted } = await diffPacket({
     deps: { run: failedGit },
     root: home,
     session,
@@ -296,9 +346,15 @@ test("diff packet shows a session artifact whose name holds a token word when th
     },
   });
 
+  assert.equal(truncated, false);
+  assert.equal(omitted, false);
   assert.match(packet, /\+shown/u);
 });
 
 test("diff packet is empty when a Git read fails", async () => {
-  assert.equal(await packetOf(failedGit), "");
+  assert.deepEqual(await packetResultOf(failedGit), {
+    packet: "",
+    truncated: false,
+    omitted: false,
+  });
 });

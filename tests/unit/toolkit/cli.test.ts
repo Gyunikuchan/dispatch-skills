@@ -799,12 +799,125 @@ test("cli ledger append summarises a refusal that names every row gap", async ()
   );
 
   const {
-    output: { reason, summary },
+    output: { reason, summary, help },
   } = await expectCall(f, 1, ["ledger", "append", file]);
 
-  assert.equal(reason, "invalid-record");
+  assert.equal(reason, "verification-claims");
+  assert.equal(help, "verification claims recovery");
   assert.match(summary, /id C1 field source/u);
   assert.match(summary, /id C2 field reason/u);
+});
+
+test("cli ledger append routes unnamed valid and malformed claims to verification claims recovery, not other refusals", async () => {
+  const f = sessionFixture({ memory: true });
+
+  fs.mkdirSync(path.join(f.session, "verification", "1"), {
+    recursive: true,
+  });
+  fs.writeFileSync(
+    path.join(f.session, "verification", "1", "report.txt"),
+    "# Report"
+  );
+  fs.writeFileSync(
+    path.join(f.session, "verification", "1", "claims.json"),
+    JSON.stringify({
+      rows: [
+        {
+          id: "C1",
+          req: "REQ-1",
+          claim: "a",
+          grade: "inspected",
+          source: ["src/a.ts:1"],
+        },
+      ],
+    })
+  );
+
+  // Omitting valid claims.json refuses with verification-claims and scoped help.
+  const omitted = await expectCall(f, 1, [
+    "ledger",
+    "append",
+    "--json",
+    JSON.stringify({
+      kind: "integrate",
+      by: "orchestrator",
+      data: {
+        phase: "verification",
+        cycle: 1,
+        head: "a".repeat(40),
+        reason: "done",
+        open: [],
+        report: "verification/1/report.txt",
+        claims: [],
+      },
+    }),
+  ]);
+
+  assert.equal(omitted.output.reason, "verification-claims");
+  assert.equal(omitted.output.help, "verification claims recovery");
+  assert.match(omitted.output.summary, /verification\/1\/claims\.json/u);
+
+  // Malformed JSON refuses with verification-claims and scoped help.
+  fs.writeFileSync(
+    path.join(f.session, "verification", "1", "claims-bad.json"),
+    "{not json"
+  );
+
+  const malformed = await expectCall(f, 1, [
+    "ledger",
+    "append",
+    "--json",
+    JSON.stringify({
+      kind: "integrate",
+      by: "orchestrator",
+      data: {
+        phase: "verification",
+        cycle: 1,
+        head: "a".repeat(40),
+        reason: "done",
+        open: [],
+        report: "verification/1/report.txt",
+        claims: ["verification/1/claims-bad.json"],
+      },
+    }),
+  ]);
+
+  assert.equal(malformed.output.reason, "verification-claims");
+  assert.equal(malformed.output.help, "verification claims recovery");
+
+  // Non-verification refusals and outcome refusals never route to claims recovery.
+  const badNote = await expectCall(f, 1, [
+    "ledger",
+    "append",
+    "--json",
+    JSON.stringify({ kind: "note", by: "orchestrator", key: "k", data: {} }),
+  ]);
+
+  assert.equal(badNote.output.reason, "invalid-record");
+  assert.notEqual(badNote.output.help, "verification claims recovery");
+
+  const badOutcome = await expectCall(f, 1, [
+    "ledger",
+    "append",
+    "--json",
+    JSON.stringify({
+      kind: "integrate",
+      by: "orchestrator",
+      data: {
+        phase: "verification",
+        cycle: 1,
+        head: "a".repeat(40),
+        reason: "done",
+        open: [],
+        outcome: "proved",
+        report: "verification/1/report.txt",
+        claims: ["verification/1/claims.json"],
+      },
+    }),
+  ]);
+
+  assert.equal(badOutcome.output.reason, "invalid-record");
+  assert.notEqual(badOutcome.output.help, "verification claims recovery");
 });
 
 test("ledger append gives each seq and what it deduplicated", async () => {

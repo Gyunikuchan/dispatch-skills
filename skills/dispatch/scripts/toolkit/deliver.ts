@@ -134,12 +134,16 @@ const pathsOffSource = async ({ caller, source, paths }: Delivery) => {
 // SECTION: caller writes
 
 // Paths a crashed attempt already wrote must enter the merge as `source`, or Git sees them as locally modified.
-const apply = async ({ caller, from, source, entries, paths }: Delivery) => {
+const apply = async (
+  { caller, from, source, entries, paths }: Delivery,
+  alreadyAtSource?: ReadonlySet<string>
+) => {
   if (!paths.length) {
     return;
   }
 
-  const written = await pathsEqualTo(caller, source, paths);
+  const written =
+    alreadyAtSource ?? (await pathsEqualTo(caller, source, paths));
 
   await moveTree(
     caller,
@@ -152,12 +156,11 @@ const apply = async ({ caller, from, source, entries, paths }: Delivery) => {
 const requireApplied = async (delivery: Delivery) => {
   const { caller, dest, from, source, paths } = delivery;
 
-  const [{ branch, head }, stray] = await Promise.all([
+  const [{ branch, head }, stray, off] = await Promise.all([
     headState(caller.deps, caller.root),
     strayStaged(caller, source, paths),
+    pathsOffSource(delivery),
   ]);
-
-  const off = await pathsOffSource(delivery);
 
   if (branch !== dest.branch || head !== from || stray.length || off.length) {
     refuse("caller-dirty");
@@ -184,7 +187,12 @@ const commitSource = async (
 ) => {
   const { caller, dest, from, source, paths } = delivery;
   const { deps, root } = caller;
-  const stray = await strayStaged(caller, source, paths);
+
+  const [stray, changed, index] = await Promise.all([
+    strayStaged(caller, source, paths),
+    pathsOffSource(delivery),
+    indexTree(caller),
+  ]);
 
   if (stray.length) {
     refuse(
@@ -195,8 +203,6 @@ const commitSource = async (
     );
   }
 
-  const changed = await pathsOffSource(delivery);
-
   if (changed.length) {
     refuse(
       "delivered-content-changed",
@@ -206,7 +212,6 @@ const commitSource = async (
     );
   }
 
-  const index = await indexTree(caller);
   await deps.hook?.("deliver:before-commit");
   // NOTE: Git has no lock spanning read-tree and commit; the checks after the commit cover the remaining window.
   const now = await headState(deps, root);
@@ -252,18 +257,18 @@ const commitSource = async (
   await deps.hook?.("deliver:after-commit");
   const { branch, head: commit } = await headState(deps, root);
 
-  if (
-    branch !== dest.branch ||
-    !(await isAncestor(deps, root, commit, `refs/heads/${dest.branch}`))
-  ) {
+  const [onBranch, parents, treeChanged] = await Promise.all([
+    isAncestor(deps, root, commit, `refs/heads/${dest.branch}`),
+    parentsOf(deps, root, commit),
+    diffPaths(deps, root, { from: source, to: commit }),
+  ]);
+
+  if (branch !== dest.branch || !onBranch) {
     refuse(
       "caller-moved",
       `Commit ${commit} is not on branch ${dest.branch}; a hook moved the caller`
     );
   }
-
-  const parents = await parentsOf(deps, root, commit);
-  const treeChanged = await diffPaths(deps, root, { from: source, to: commit });
 
   const mismatches = [
     ...(parents.length === 1 && parents[0] === from
@@ -328,13 +333,17 @@ const land = async (
   const noop = !entries.length;
 
   await deps.hook?.("deliver:before-apply");
-  await requireSource(deps, cwd, source);
-  await requireCallerFree(delivery, {
-    delivery,
-    resumed: true,
-    written: resuming,
-  });
-  await apply(delivery);
+
+  const [, alreadyAtSource] = await Promise.all([
+    requireSource(deps, cwd, source),
+    requireCallerFree(delivery, {
+      delivery,
+      resumed: true,
+      written: resuming,
+    }),
+  ]);
+
+  await apply(delivery, alreadyAtSource);
   await deps.hook?.("deliver:after-apply");
   await requireSource(deps, cwd, source);
   await requireApplied(delivery);
@@ -433,7 +442,8 @@ const deliverOnce = async (
   // A rerun of the same write skips the gates that its first call passed, but a rejection can follow that call.
   const resuming = write?.data.source === source && write.data.from === from;
 
-  await requireSource(deps, cwd, source);
+  // `source` was read at the top of `deliverOnce` with no intervening write or hook.
+  await requireClean(deps, cwd, uncommittedMessage("worktree deliver"));
 
   const block = resuming
     ? rejectionBlock(boundRejections(ctx, tx.fold))

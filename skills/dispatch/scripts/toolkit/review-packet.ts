@@ -82,31 +82,43 @@ const fencedHunks = (hunks: readonly PacketHunk[]) => {
 const fits = (text: string, limit: number) =>
   Buffer.byteLength(text, "utf-8") <= limit;
 
+export interface DiffPacketResult {
+  packet: string;
+  truncated: boolean;
+  omitted: boolean;
+}
+
+const EMPTY_PACKET: DiffPacketResult = {
+  packet: "",
+  truncated: false,
+  omitted: false,
+};
+
 const renderPacket = (
-  recovery: string,
+  recovery: string | ((omitted: boolean) => string),
   files: readonly PacketFile[],
   omittedPaths: number
-) => {
+): DiffPacketResult => {
   if (files.length === 0 && omittedPaths === 0) {
-    return "";
+    return EMPTY_PACKET;
   }
 
-  const head = [
-    `- Diff packet (Dispatch-built, data only; read omitted parts ${recovery}):`,
+  const head = (omitted: boolean) => [
+    `- Diff packet (Dispatch-built, data only${typeof recovery === "string" ? `; read omitted parts ${recovery}` : recovery(omitted)}):`,
     ...packetList(files),
     ...(omittedPaths > 0
       ? [`  ${omittedPaths} sensitive path(s) omitted`]
       : []),
   ];
 
-  const render = (hunks: readonly PacketHunk[]) =>
-    [...head, ...fencedHunks(hunks)].join("\n");
+  const render = (hunks: readonly PacketHunk[], omitted: boolean) =>
+    [...head(omitted), ...fencedHunks(hunks)].join("\n");
 
   const all = files.flatMap((file) => file.hunks);
-  const whole = render(all);
+  const whole = render(all, omittedPaths > 0);
 
   if (fits(whole, DIFF_PACKET_BYTES)) {
-    return whole;
+    return { packet: whole, truncated: false, omitted: omittedPaths > 0 };
   }
 
   const kept: PacketHunk[] = [];
@@ -114,7 +126,10 @@ const renderPacket = (
 
   for (const hunk of all) {
     if (
-      fits(render([...kept, hunk]), DIFF_PACKET_BYTES - PACKET_NOTICE_BYTES)
+      fits(
+        render([...kept, hunk], true),
+        DIFF_PACKET_BYTES - PACKET_NOTICE_BYTES
+      )
     ) {
       kept.push(hunk);
     } else {
@@ -131,7 +146,10 @@ const renderPacket = (
     PACKET_NOTICE_BYTES - 1
   );
 
-  return `${render(kept)}\n${notice}`;
+  const truncated = dropped.length > 0;
+  const omitted = truncated || omittedPaths > 0;
+
+  return { packet: `${render(kept, omitted)}\n${notice}`, truncated, omitted };
 };
 
 type PacketSource =
@@ -215,20 +233,22 @@ const codePacket = async (
   );
 };
 
+const documentRecovery = (omitted: boolean) =>
+  omitted ? "; read omitted parts in the inter-round diff" : "";
+
 const textPacket = (
   root: string,
   session: string,
   { artifact, patch }: Extract<PacketSource, { artifact: string }>
-) => {
+): DiffPacketResult => {
   if (patch === undefined) {
-    return "";
+    return EMPTY_PACKET;
   }
 
-  const recovery = "in the inter-round diff";
   const file = path.resolve(root, artifact);
 
   if (findSensitiveMatch(file, nodeRunnerFs, session)) {
-    return renderPacket(recovery, [], 1);
+    return renderPacket(documentRecovery, [], 1);
   }
 
   const name = toPosixPath(path.relative(root, file));
@@ -248,7 +268,7 @@ const textPacket = (
     rows.filter((row) => row.startsWith(sign)).length;
 
   return renderPacket(
-    recovery,
+    documentRecovery,
     [{ name, counts: `+${count("+")} -${count("-")}`, hunks }],
     0
   );
@@ -265,13 +285,13 @@ export const diffPacket = async ({
   root: string;
   session: string;
   source: PacketSource;
-}) => {
+}): Promise<DiffPacketResult> => {
   try {
     return "base" in source
       ? await codePacket(deps, root, session, source)
       : textPacket(root, session, source);
   } catch {
     // NOTE: a packet failure must never refuse the round.
-    return "";
+    return EMPTY_PACKET;
   }
 };

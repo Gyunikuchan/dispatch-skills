@@ -275,7 +275,7 @@ test("row contract refuses each broken row naming file, index, id and field", as
       await refused(
         f,
         { outcome: "partial" },
-        "invalid-record",
+        "verification-claims",
         "verification/1/claims.json",
         "row 1",
         `id ${id}`,
@@ -323,7 +323,7 @@ test("row contract refuses captions that name no screenshot of the row or are bl
           captions,
         })
       );
-      await refused(f, {}, "invalid-record", "id C1", "field captions");
+      await refused(f, {}, "verification-claims", "id C1", "field captions");
     }
   });
 });
@@ -335,7 +335,7 @@ test("row contract refuses repeated ids in one file but lets a later file of the
       "verification/1/claims.json",
       claims(SAMPLE.notProved, { ...SAMPLE.notProved })
     );
-    await refused(f, {}, "invalid-record", "row 1", "id C4", "field id");
+    await refused(f, {}, "verification-claims", "row 1", "id C4", "field id");
   });
 
   await withFixture(async (f) => {
@@ -366,7 +366,7 @@ test("row contract refuses a corrections row of any grade but not proved", async
     await refused(
       f,
       { corrections: "verification/1/corrections.json" },
-      "invalid-record",
+      "verification-claims",
       "verification/1/corrections.json",
       "row 0",
       "id C1",
@@ -386,7 +386,7 @@ test("row contract refuses a corrections row whose evidence file is absent", asy
     await refused(
       f,
       { corrections: "verification/1/corrections.json" },
-      "invalid-record",
+      "verification-claims",
       "verification/1/corrections.json",
       "row 0",
       "id C4",
@@ -408,7 +408,7 @@ test("row contract refuses a bad claims or corrections file and tool-stored fiel
       [{ limits: null }, "limits"],
     ] as const) {
       put(f, "verification/1/claims.json", body);
-      await refused(f, {}, "invalid-input", "data.claims.0", part);
+      await refused(f, {}, "verification-claims", "data.claims.0", part);
     }
 
     put(f, "verification/1/claims.json", claims(SAMPLE.notProved));
@@ -422,7 +422,7 @@ test("row contract refuses a bad claims or corrections file and tool-stored fiel
       await refused(
         f,
         { corrections: "verification/1/corrections.json" },
-        "invalid-input",
+        "verification-claims",
         "data.corrections",
         part
       );
@@ -441,25 +441,61 @@ test("session path refuses a missing, escaping or directory path naming the fiel
 
     const web = "https://example.test/claims.json";
 
-    const cases: [JsonObject, string, string][] = [
-      [{ report: "verification/none.md" }, "data.report", "none.md"],
-      [{ report: "verification/dir" }, "data.report", "verification/dir"],
-      [{ report: "../outside.md" }, "data.report", "../outside.md"],
+    const cases: [
+      JsonObject,
+      string,
+      string,
+      "invalid-record" | "verification-claims",
+    ][] = [
+      [
+        { report: "verification/none.md" },
+        "data.report",
+        "none.md",
+        "invalid-record",
+      ],
+      [
+        { report: "verification/dir" },
+        "data.report",
+        "verification/dir",
+        "invalid-record",
+      ],
+      [
+        { report: "../outside.md" },
+        "data.report",
+        "../outside.md",
+        "invalid-record",
+      ],
       [
         { reports: ["verification/1/report.txt", "../outside.md"] },
         "data.reports.1",
         "../outside.md",
+        "invalid-record",
       ],
-      [{ artifacts: ["../outside.png"] }, "data.artifacts.0", "outside.png"],
-      [{ claims: ["../outside.json"] }, "data.claims.0", "../outside.json"],
-      [{ corrections: "../outside.json" }, "data.corrections", "outside.json"],
+      [
+        { artifacts: ["../outside.png"] },
+        "data.artifacts.0",
+        "outside.png",
+        "invalid-record",
+      ],
+      [
+        { claims: ["../outside.json"] },
+        "data.claims.0",
+        "../outside.json",
+        "verification-claims",
+      ],
+      [
+        { corrections: "../outside.json" },
+        "data.corrections",
+        "outside.json",
+        "verification-claims",
+      ],
       // The toolkit reads these files, so a link names none.
-      [{ claims: [web] }, "data.claims.0", web],
-      [{ corrections: web }, "data.corrections", web],
+      [{ claims: [web] }, "data.claims.0", web, "verification-claims"],
+      [{ corrections: web }, "data.corrections", web, "verification-claims"],
     ];
 
-    for (const [data, field, value] of cases) {
-      await refused(f, data, "invalid-record", field, value);
+    for (const [data, field, value, reason] of cases) {
+      await refused(f, data, reason, field, value);
     }
 
     put(f, "verification/1/claims.json", claims(SAMPLE.observed));
@@ -467,7 +503,7 @@ test("session path refuses a missing, escaping or directory path naming the fiel
     await refused(
       f,
       {},
-      "invalid-record",
+      "verification-claims",
       /claims\.json row 0 id C1 field evidence: verification\/1\/login\.png/u
     );
   });
@@ -809,15 +845,13 @@ test("a stated outcome other than the derived one is refused", async () => {
   await withFixture(async (f) => {
     put(f, "verification/1/claims.json", claims(SAMPLE.observed));
 
-    await refused(f, { outcome: "no-op" }, "invalid-record", "no claims file");
-    await refused(f, { outcome: "partial" }, "invalid-record", '"proved"');
     await refused(
       f,
-      { ...NO_OP, outcome: "proved" },
-      "invalid-record",
-      "data.outcome",
-      "no-op"
+      { outcome: "no-op" },
+      "verification-claims",
+      "no claims file"
     );
+    await refused(f, { outcome: "partial" }, "invalid-record", '"proved"');
 
     put(
       f,
@@ -827,6 +861,15 @@ test("a stated outcome other than the derived one is refused", async () => {
     await refused(f, { outcome: "proved" }, "invalid-record", '"partial"');
     await append(f, { outcome: "partial" });
     assert.equal(lastRecord(f).data.outcome, "partial");
+
+    fs.rmSync(path.join(f.session, "verification/1/claims.json"));
+    await refused(
+      f,
+      { ...NO_OP, outcome: "proved" },
+      "invalid-record",
+      "data.outcome",
+      "no-op"
+    );
   });
 });
 
@@ -869,7 +912,7 @@ test("derived outcome refuses a no-op record that names a corrections file", asy
         claims: [],
         corrections: "verification/1/corrections.json",
       },
-      "invalid-record",
+      "verification-claims",
       "no-op names no claims file and holds no rows"
     );
   });
@@ -1219,7 +1262,6 @@ test("REQ gaps count a carried row of an earlier cycle and read the placeholder 
       "verification/1/claims.json",
       claims(claim("A1", "REQ-1"), claim("A2", "REQ-2"))
     );
-    put(f, "verification/2/claims.json", claims(claim("A3", "REQ-3")));
 
     await append(f, { spec: SPEC_PATH });
     assert.deepEqual(lastRecord(f).data.gaps, ["REQ-3"]);
@@ -1235,6 +1277,7 @@ test("REQ gaps count a carried row of an earlier cycle and read the placeholder 
     assert.deepEqual(lastRecord(f).data.gaps, ["REQ-3"]);
     assert.equal(storedTable(lastRecord(f).data).rows.length, 2);
 
+    put(f, "verification/2/claims.json", claims(claim("A3", "REQ-3")));
     await append(f, {
       cycle: 2,
       spec: SPEC_PATH,
@@ -1324,7 +1367,13 @@ test("a reused row ID that changes a carried REQ or claim refuses and names the 
         return;
       }
 
-      await refused(f, data, "invalid-record", expected, "give the new claim");
+      await refused(
+        f,
+        data,
+        "verification-claims",
+        expected,
+        "give the new claim"
+      );
       assert.equal(verifications(f).length, 1);
     });
   };
@@ -1364,7 +1413,7 @@ test("row contract names every gap of every row in one refusal", async () => {
     await refused(
       f,
       {},
-      "invalid-record",
+      "verification-claims",
       "row 0",
       "id C1",
       "field action",
@@ -1383,7 +1432,7 @@ test("row contract names every gap of every row in one refusal", async () => {
     await refused(
       f,
       {},
-      "invalid-record",
+      "verification-claims",
       "id C1",
       "field action",
       "field observed",
@@ -1407,7 +1456,7 @@ test("row contract names a bad row of the claims file and of the corrections fil
     await refused(
       f,
       { corrections: "verification/1/corrections.json" },
-      "invalid-record",
+      "verification-claims",
       "verification/1/claims.json",
       "id C4",
       "field reason",
@@ -1431,7 +1480,7 @@ test("row contract gives a row with an unknown grade no grade-specific gap", asy
     await assert.rejects(append(f), (error) => {
       message = narrow(error, refusal).message ?? "";
 
-      return assertRefusal(error, "invalid-record", ["field grade"]);
+      return assertRefusal(error, "verification-claims", ["field grade"]);
     });
     assert.doesNotMatch(message, /field (?:issue|reason)/u);
   });
@@ -1447,7 +1496,7 @@ test("row contract refuses a row with a null list and another gap as an invalid 
     await refused(
       f,
       {},
-      "invalid-record",
+      "verification-claims",
       "id C1",
       "field evidence",
       "field action"
@@ -1515,7 +1564,7 @@ test("concern contract refuses a malformed concern naming the file, index and ke
       await refused(
         f,
         {},
-        "invalid-input",
+        "verification-claims",
         "data.claims.0",
         "verification/1/claims.json",
         ...parts
@@ -1531,7 +1580,7 @@ test("concern contract refuses concerns in a corrections file", async () => {
     await refused(
       f,
       { corrections: "verification/1/corrections.json" },
-      "invalid-input",
+      "verification-claims",
       "data.corrections",
       "verification/1/corrections.json",
       "unknown key concerns"
@@ -2522,6 +2571,81 @@ test("carry reads the latest prior non-no-op record of the same target and spec"
     assert.deepEqual(
       storedTable(lastRecord(f).data).rows.map(({ id }) => id),
       ["C9"]
+    );
+  });
+});
+
+test("unnamed valid claims*.json files fail closed on non-no-op appends, while no-op, carried, corrections-only, retired, and faulty files behave correctly", async () => {
+  // Omitting claims, outcome, and open with a valid unnamed claims.json refuses instead of deriving no-op.
+  await withFixture(async (f) => {
+    put(f, "verification/1/claims.json", claims(SAMPLE.observed));
+    await refused(
+      f,
+      { claims: undefined, outcome: undefined, open: [] },
+      "verification-claims",
+      "verification/1/claims.json"
+    );
+
+    // Explicit no-op still succeeds without naming cycle files.
+    await append(f, NO_OP);
+    assert.equal(lastRecord(f).data.outcome, "no-op");
+  });
+
+  // Gap-bearing and malformed unnamed claims*.json files do not refuse prepareVerification,
+  // while carried/corrections-only records referencing already-recorded files succeed.
+  await withFixture(async (f) => {
+    put(f, "verification/1/claims.json", claims(SAMPLE.observed));
+    await append(f, { outcome: "proved" });
+
+    put(
+      f,
+      "verification/1/claims-2.json",
+      claims(omit(SAMPLE.notProved, "reason"))
+    );
+    put(f, "verification/1/claims-3.json", "{not json");
+    put(
+      f,
+      "verification/1/corrections.json",
+      claims({
+        id: SAMPLE.observed.id,
+        req: SAMPLE.observed.req,
+        claim: SAMPLE.observed.claim,
+        grade: "not proved",
+        reason: "downgraded",
+      })
+    );
+
+    await append(f, {
+      claims: [],
+      outcome: undefined,
+      corrections: "verification/1/corrections.json",
+    });
+    assert.equal(storedTable(lastRecord(f).data).rows.length, 1);
+  });
+
+  // Retiring a superseded valid claims file outside claims*.json unblocks replacement append.
+  await withFixture(async (f) => {
+    put(f, "verification/1/claims.json", claims(SAMPLE.observed));
+    put(f, "verification/1/claims-2.json", claims(SAMPLE.tested));
+
+    await refused(
+      f,
+      { claims: ["verification/1/claims-2.json"] },
+      "verification-claims",
+      "verification/1/claims.json"
+    );
+
+    fs.renameSync(
+      path.join(f.session, "verification/1/claims.json"),
+      path.join(f.session, "verification/1/superseded.json")
+    );
+    await append(f, {
+      claims: ["verification/1/claims-2.json"],
+      outcome: undefined,
+    });
+    assert.deepEqual(
+      storedTable(lastRecord(f).data).rows.map(({ id }) => id),
+      ["C2"]
     );
   });
 });

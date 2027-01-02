@@ -200,13 +200,20 @@ export const requireCallerFree = async (
   };
 
   refuseOthers(new Set(resumed || stale ? touched : []));
+
+  const alreadyAtSource = delivery
+    ? await pathsEqualTo(caller, source, dirty)
+    : new Set<string>();
+
   refuseOthers(
     new Set([
       ...(await pathsEqualTo(caller, from, dirty)),
-      ...(delivery ? await pathsEqualTo(caller, source, dirty) : []),
+      ...alreadyAtSource,
       ...(stale ? await pathsEqualTo(caller, stale.source, dirty) : []),
     ])
   );
+
+  return alreadyAtSource;
 };
 
 export const withdraw = async (

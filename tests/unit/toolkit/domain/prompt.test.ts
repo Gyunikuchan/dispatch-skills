@@ -1512,3 +1512,31 @@ test("diff packet: every review kind ends its Context block with it, and an empt
     );
   }
 });
+
+test("inter-round block omits the diff line when diff is undefined and omits the section when no extra lines remain", () => {
+  const withoutSection = reviewPrompt("plan", {
+    ...reviewContext("plan"),
+    round: 2,
+    scope: SECOND_ROUND_SCOPE,
+    interRound: { accepted: [{ id: "R1-F001", locus: "§ Work" }] },
+    diffPacket:
+      "- Diff packet (Dispatch-built, data only):\n  work.plan.md +1 -1",
+  });
+
+  assert.doesNotMatch(withoutSection, /### Since the previous round/u);
+  assert.doesNotMatch(withoutSection, /Inter-round diff:/u);
+
+  const withoutDiffLine = reviewPrompt("plan", {
+    ...reviewContext("plan"),
+    round: 2,
+    scope: SECOND_ROUND_SCOPE,
+    interRound: { accepted: [], ...LOOKUPS },
+  });
+
+  assert.ok(
+    withoutDiffLine.includes(
+      `### Since the previous round\n${LOOKUPS.citations[0]}`
+    )
+  );
+  assert.doesNotMatch(withoutDiffLine, /Inter-round diff:/u);
+});

@@ -27,7 +27,7 @@ const generatedPlan = FILE_PLAN.replace(
 const files = { "gen.txt": "gen\n", "gen-two.txt": "two\n" };
 
 // The gate after a sync that hand-resolved `resolved`, with the checks current and the review at the merged head.
-const gateAfterSync = async (resolved: string[]) => {
+const gateAfterSync = async (resolved: string[], roundAfterSync = false) => {
   const r = await checkRepo(generatedPlan, files);
 
   const checked = await r.run(["check", "run"]);
@@ -36,7 +36,10 @@ const gateAfterSync = async (resolved: string[]) => {
 
   const head = await r.gitOut(["rev-parse", "HEAD"], r.integration);
 
-  saveIntegrationRound(r, head);
+  if (!roundAfterSync) {
+    saveIntegrationRound(r, head);
+  }
+
   await appendRecords(
     r.session,
     {
@@ -53,6 +56,10 @@ const gateAfterSync = async (resolved: string[]) => {
     },
     r.deps
   );
+
+  if (roundAfterSync) {
+    saveIntegrationRound(r, head);
+  }
 
   const fold = foldLedger(r.session);
 
@@ -78,4 +85,8 @@ test("a sync that hand-resolved only GENERATED paths owes no lite review, while 
   assert.equal(mixed?.reason, "sync-review-required");
   assert.match(mixed?.message ?? "", /resolved other\.txt/u);
   assert.doesNotMatch(mixed?.message ?? "", /gen\.txt/u);
+
+  const reviewedAfterSync = await gateAfterSync(["gen.txt", "other.txt"], true);
+
+  assert.equal(reviewedAfterSync?.reason, "verification-required");
 });

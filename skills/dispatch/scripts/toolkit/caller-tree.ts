@@ -52,13 +52,15 @@ export const pathsEqualTo = async (
   });
 };
 
-export const dirtyPaths = async ({ deps, root }: CallerTree) => [
-  ...new Set([
-    ...(await diffPaths(deps, root, { from: "HEAD" })),
+export const dirtyPaths = async ({ deps, root }: CallerTree) => {
+  const [tracked, others] = await Promise.all([
+    diffPaths(deps, root, { from: "HEAD" }),
     // Without exclude rules, Git lists the untracked and the ignored paths together.
-    ...(await gitPaths(deps, root, ["ls-files", "--others", "-z"])),
-  ]),
-];
+    gitPaths(deps, root, ["ls-files", "--others", "-z"]),
+  ]);
+
+  return [...new Set([...tracked, ...others])];
+};
 
 /** The staged paths that `source` does not already hold as one of its `delivered` paths. */
 export const strayStaged = async (
