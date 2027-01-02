@@ -439,6 +439,7 @@ export const renderVerifierBrief = async (ctx: HandlerContext) => {
   const recheck = await recheckTestFiles(ctx, fold, plan, covered);
   const run = nextRun(cycleDir);
   const level = recordedLevel(fold);
+  const boundPath = binding(fold)?.plan;
 
   const { role, launch, ...audienceSlots } = audienceOf(
     ctx,
@@ -458,6 +459,10 @@ export const renderVerifierBrief = async (ctx: HandlerContext) => {
     },
     slots: {
       ...values,
+      planPath:
+        boundPath === undefined
+          ? ""
+          : toPosixPath(path.resolve(ctx.manifest.repositoryRoot, boundPath)),
       constraints: constraints ?? "",
       level,
       friction: frictionRequest(ctx, "; and "),

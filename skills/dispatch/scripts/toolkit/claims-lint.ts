@@ -86,6 +86,13 @@ const proofWarnings = ({ rows }: ClaimDocument) => {
       (requirementRefs(row.req).length > 0 || isScenarioRow(row))
   );
 
+  const bare = rows.filter(
+    (row) =>
+      row.grade === "not proved" &&
+      (row.block === "attempt" || row.block === "tool") &&
+      (row.evidence ?? []).length === 0
+  );
+
   const onlyRead = rows.filter(
     (row) => row.grade === "inspected" && isScenarioRow(row)
   );
@@ -96,6 +103,11 @@ const proofWarnings = ({ rows }: ClaimDocument) => {
     ...(noBlock.length > 0
       ? [
           `no block: ${named(noBlock)}; prove each by a run or a credited check, or set block to attempt, approval or tool`,
+        ]
+      : []),
+    ...(bare.length > 0
+      ? [
+          `block without evidence: ${named(bare)}; run each, or cite evidence of its block`,
         ]
       : []),
     ...(onlyRead.length > 0

@@ -1115,6 +1115,14 @@ describe("lint run claims files", () => {
       { ...open, id: "B4", req: "AGENTS.md: prose" },
       { ...read, id: "B5", req: "runtime scenario, REQ-1", claim: "read" },
       { ...TESTED, id: "B6", req: "Runtime scenario" },
+      {
+        ...open,
+        id: "B7",
+        req: "REQ-2",
+        block: "tool",
+        evidence: ["verification/1/test.log"],
+      },
+      { ...open, id: "B8", req: "REQ-2", block: "approval" },
     ];
 
     const warningsOf = async (file: string) => {
@@ -1129,7 +1137,21 @@ describe("lint run claims files", () => {
 
     assert.deepEqual(
       await warningsOf(write("verification/1/claims.json", { rows })),
-      ["no block: B1, B2", "scenario only read: B5"]
+      [
+        "no block: B1, B2",
+        "block without evidence: B3",
+        "scenario only read: B5",
+      ]
+    );
+    assert.deepEqual(
+      await warningsOf(
+        write("verification/1/claims.json", {
+          rows: [
+            { ...open, id: "B9", req: "AGENTS.md: prose", block: "attempt" },
+          ],
+        })
+      ),
+      ["block without evidence: B9"]
     );
     assert.deepEqual(
       await warningsOf(

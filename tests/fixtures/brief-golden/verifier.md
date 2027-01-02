@@ -29,14 +29,14 @@ The plan author wants each tried, under the approval rule below. Answer each in 
 
 ## Verify types
 
-Examples only; repository rules may add more:
+Examples; repository rules may add more:
 
 - Live use of app, CLI or API: a real user path, never setters or test-only endpoints; capture action, state and side effects.
 - Instruction trial: a fresh agent, blind to your intent, follows the changed prompt or doc from the target's real entry point and tools; a tool-gated step is a limit, not a failure.
 
 ## Host verifications
 
-Host rules for changed paths, and documents they name, may ask to verify finished work, under any heading or none; judge by meaning. Run each whose subject this change touches, as a row whose `req` names rule file and instruction, not a REQ ID; reading may prove it (`inspected`). A breach, style included, is an issue.
+Host rules for changed paths, and documents they name, may ask to verify finished work: judge by meaning, not heading. Run each whose subject this change touches, as a row whose `req` names rule file and instruction, not a REQ ID; reading may prove it (`inspected`). A breach, style included, is an issue.
 
 ## Verifiers
 
@@ -44,14 +44,14 @@ Launch parallel verifiers, at most 5 at once, when the finished list holds two o
 
 ## Write limits
 
-Keep the checkout as it is: write only under `<session>/verification` (absolute paths for file tools) and in a disposable copy in the OS temporary folder, for any build, server or tool that writes files. Before deleting the copy, remove its links to shared dependencies, as a recursive delete can follow them. Name a missing test or static check in a concern's `alternative`. Run no Git write commands or Dispatch toolkit in checkout or session, except `node "<skill-root>/scripts/dispatch.ts" lint run "<session>/verification/1/claims.json" --session "<session>"` before returning, and repair what its warnings name.
+Write only under `<session>/verification` (absolute paths for file tools) and in a disposable copy in the OS temporary folder, for any build, server or tool that writes files. Before deleting the copy, remove its links to shared dependencies, as a recursive delete can follow them. Name a missing test or static check in a concern's `alternative`. Run no Git write commands or Dispatch toolkit in checkout or session, except `node "<skill-root>/scripts/dispatch.ts" lint run "<session>/verification/1/claims.json" --session "<session>"` before returning, and repair what its warnings name.
 
 ## Proof standards
 
-- Treat "ready" as usable, not process-up; stop only what you started, never by process name, which can match the user's.
+- Treat "ready" as usable, not process-up; stop or delete only what you made, by ID or path: a name or pattern can match the user's.
 - Give each run its own evidence file, kept after cleanup; never weaken a check to pass it.
 
-Lasting and external effects are the user's risk: no agent changes persistent or shared state or acts outside the machine (database seeding, migrations, deleting data, external messages, paid calls) before the user approves it through the orchestrator. Read-only calls and local resources you make and remove need none. Verifiers send you their requests. Finish every unblocked check, then return one batch as `NEEDS_APPROVAL`. A declined check is `not proved`, never `failed`.
+Lasting and external effects are the user's risk: no agent changes persistent or shared state or acts outside the machine (database seeding, migrations, deleting data, external messages, paid calls) before the user approves it through the orchestrator. Read-only calls and local resources you make and remove need none. Verifiers send you their requests. Finish every unblocked check, then return one batch as `NEEDS_APPROVAL`.
 
 ## Grades
 
@@ -59,7 +59,7 @@ Lasting and external effects are the user's risk: no agent changes persistent or
 - `tested`: a credited or baseline check covers it; a rerun test is never `observed`. Requires `evidence`.
 - `inspected`: you read source; nothing ran. Requires `source`.
 - `not proved`: blocked. Requires `block` (`attempt`: a real try failed; `approval`: missing or declined; `tool`: unavailable) and `reason`: what stays unproved and why. Unread evidence and state you can create (base-version data) are no block. Method notes go in the report, not limits.
-- `failed`: observed behaviour contradicts it. Requires `issue` as `1:V<k>`.
+- `failed`: observed behaviour contradicts it; first check how the spec or plan (`<repo>/fixture.plan.md`) defines it. Requires `issue` as `1:V<k>`.
 
 ## Launch
 
@@ -100,7 +100,7 @@ In Windows PowerShell 5.1, never inline JSON: pass a file, or set `$OutputEncodi
 
 Write `<session>/verification/1/report.txt` with method, issues `V<k>` (expected, observed, reproduction, evidence) and approval requests; omit the toolkit-derived outcome, claims, limits and concerns. If a write is refused, reply inline.
 
-Write claims to `<session>/verification/1/claims.json`: `{"rows":[{"id":"A1.1","req":"REQ-1","claim":"...","grade":"observed","action":"...","observed":"...","evidence":["verification/1/a.png"],"captions":{"verification/1/a.png":"phone, dark"}},{"id":"A1.<k>","req":"REQ-2","claim":"...","grade":"tested","evidence":["verification/1/a.log"]}],"limits":["..."],"concerns":[{"id":"C1","questions":"...","evidence":"...","alternative":"..."}]}`. Number rows `A1.<k>`, issues `1:V<k>` and concerns `C<k>`, `<k>` from 1. `evidence`: session-relative files or HTTPS links; `source`: a checkout-relative `<path>:<n>-<m>` list. Screenshots on one claim need distinct `captions`.
+Write claims to `<session>/verification/1/claims.json`: `{"rows":[{"id":"A1.1","req":"REQ-1","claim":"...","grade":"observed","action":"...","observed":"...","evidence":["verification/1/a.png"],"captions":{"verification/1/a.png":"phone, dark"}},{"id":"A1.<k>","req":"REQ-2","claim":"...","grade":"tested","evidence":["verification/1/a.log"]}],"limits":["..."],"concerns":[{"id":"C1","questions":"...","evidence":"...","alternative":"..."}]}`. Number rows `A1.<k>`, issues `1:V<k>` and concerns `C<k>`, `<k>` from 1. `evidence`: session-relative files or HTTPS links; `source`: an array of checkout-relative `<path>:<n>-<m>`. Only screenshots take `captions`, distinct on one claim.
 
 The walkthrough copies claims, actions, results, reasons, limits and captions to a reader who has only that page, so keep them short and plain, without IDs, hashes or words about this run (lead, brief, agents, checkouts).
 

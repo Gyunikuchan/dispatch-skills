@@ -4,6 +4,7 @@ import path from "node:path";
 import { test } from "node:test";
 
 import type { JsonObject } from "../../../skills/dispatch/scripts/lib/json.ts";
+import { canonicalRepositoryRoot } from "../../../skills/dispatch/scripts/lib/session.ts";
 import { storedTable } from "../../../skills/dispatch/scripts/toolkit/claim-table.ts";
 import { appendRecords } from "../../../skills/dispatch/scripts/toolkit/ledger-append.ts";
 import { foldLedger } from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
@@ -689,6 +690,29 @@ test("a failing tree read credits nothing and warns without refusing", async () 
   assert.equal(exit, 0, out.summary);
   assert.equal(creditedOf(brief), undefined);
   assert.match(warned, /checks not credited: /u);
+});
+
+// SECTION: Bound plan path
+
+test("the brief names a bound plan's absolute path, also one that cannot be parsed, and only the spec without a plan", async () => {
+  for (const plan of [PLAN, "# Plan"]) {
+    const f = sessionFixture({ memory: true });
+
+    await bindPlan(f, plan);
+
+    const { exit, brief, out } = await render(f, values(f));
+
+    assert.equal(exit, 0, out.summary);
+    const file = path.join(canonicalRepositoryRoot(f.root), "work.plan.md");
+
+    assert.ok(brief.includes(`or plan (\`${slash(file)}\`)`));
+  }
+
+  const unbound = sessionFixture({ memory: true });
+  const { exit, brief, out } = await render(unbound, values(unbound));
+
+  assert.equal(exit, 0, out.summary);
+  assert.match(brief, /check how the spec defines it/u);
 });
 
 // SECTION: Runtime scenarios
