@@ -4,7 +4,7 @@ On-demand guide for re-entry into `implement` or `implement-finish` after interr
 
 ## Re-entry
 
-Follow the [resume rules](../SKILL.md#invocation). Then read any session-relative evidence that the result names and the changes in each retained worktree, and execute its `action` at the matching workflow stage.
+Follow the [resume rules](../SKILL.md#invocation). Then read any session-relative evidence that the result names and the changes in each retained worktree, and execute its `action` at the matching workflow stage. Add the user's words that a `quote:<n>` note still holds to the spec when the [revision protocol](spec-stage.md#revision-protocol) allows.
 
 ## Single-word actions
 

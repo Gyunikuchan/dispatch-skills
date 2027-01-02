@@ -28,7 +28,7 @@ _A short plain paraphrase of the problem, who has it and the intended outcome; a
 <details>
 <summary>User's words</summary>
 
-- "<ask, reason and limits>"
+- "<words worth keeping>" <(context), only if unclear alone>
 
 </details>
 

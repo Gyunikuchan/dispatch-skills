@@ -36,7 +36,9 @@ Authors and reviewers read the whole governing spec; writers read what their bri
 
 ## Revision protocol
 
-An intent edit is a [user gate](decision-frame.md#user-gate-boundaries): record the change in the spec by [whose words](spec-authoring.md#resolve-and-author), a new `confirm` and, where applicable, a new approval tuple. For a revision before the first bind, see `help edit`.
+Until delivery, add the user's later [words worth keeping](spec-authoring.md#resolve-and-author) to the spec as they arrive. Words alone are a `non-intent` edit. An intent edit is a [user gate](decision-frame.md#user-gate-boundaries): it also needs a new `confirm` and, where applicable, a new approval tuple. For a revision before the first bind, see `help edit`.
+
+While a review or verifier reads the spec, hold words that change no intent in a `note` keyed `quote:<n>`, because an edit restarts the round. Add them once its findings are ruled and fixed, also after a compaction (`ledger query --kind note`).
 
 - A revision of a reviewed plan or design, a user-requested one included, gets the [edit checks](review-rules.md#fix) first.
 - Bind the spec or design before you record design revisions; when a plan exists, bind the complete spec, plan and design set.
