@@ -38,7 +38,7 @@ const launchRecord = (...folders: string[]) =>
     })),
   });
 
-const fixture = (override: Partial<Ports> = {}) => {
+const fixture = (override: Partial<Ports> = {}, page = PAGE) => {
   const base = fs.realpathSync.native(
     fs.mkdtempSync(path.join(os.tmpdir(), "check-walkthrough-test-"))
   );
@@ -106,7 +106,7 @@ const fixture = (override: Partial<Ports> = {}) => {
         fs.readFileSync(path.join(clone, CONFIG), "utf-8"),
         "prices"
       );
-      fs.writeFileSync(path.join(copy, "run.walkthrough.html"), PAGE);
+      fs.writeFileSync(path.join(copy, "run.walkthrough.html"), page);
 
       return ok(
         JSON.stringify({
@@ -182,6 +182,18 @@ test("renders in a copy, prints the figures and leaves the live session alone", 
     assert.ok(fs.existsSync(path.join(run.output, "run.walkthrough.html")));
     assert.deepEqual(snapshot(run.session), before);
     assert.deepEqual(fs.readdirSync(run.tmpRoot), []);
+  } finally {
+    run.remove();
+  }
+});
+
+test("names the working time where the page holds that figure", async () => {
+  const run = fixture({}, PAGE.replace("Total time", "Working time"));
+
+  try {
+    assert.equal(await main(["abc", run.session, run.output], run.ports), 0);
+    assert.ok(run.text().includes("Working time: 15m 2s"));
+    assert.ok(!run.text().includes("Total time"));
   } finally {
     run.remove();
   }

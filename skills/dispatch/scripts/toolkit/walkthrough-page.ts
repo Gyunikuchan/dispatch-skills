@@ -1477,6 +1477,26 @@ const UNCHECKED: ReadonlySet<Label> = new Set([
   "Waived by the user",
 ]);
 
+/** The parts of the proof bar, strongest first. */
+const PROOF_PARTS: readonly (readonly [string, ReadonlySet<Label>])[] = [
+  ["live", new Set<Label>(["Tried live", "Confirmed by the user"])],
+  ["test", new Set<Label>(["Automated test"])],
+  ["read", new Set<Label>(["Read, not run"])],
+  ["unproved", UNCHECKED],
+];
+
+/** Each part is as wide as its share of the labels; the words beside it say the same. */
+const proofBar = (labels: readonly Label[]) =>
+  el(
+    "span",
+    { class: "proofbar", "aria-hidden": "true" },
+    ...PROOF_PARTS.flatMap(([css, members]) => {
+      const count = labels.filter((label) => members.has(label)).length;
+
+      return count > 0 ? [el("i", { class: css, style: `flex:${count}` })] : [];
+    })
+  );
+
 /** The space keeps the two apart in the plain text of the cold read. */
 const cell = (title: HtmlNode, ...line: HtmlNode[]) =>
   el("div", {}, el("b", {}, title), " ", el("span", {}, ...line));
@@ -1510,15 +1530,25 @@ const checkedCell = (view: WalkthroughView, detailed: boolean) => {
   const all = plural(labels.length, unit);
   const live = claims.some((row) => row.grade === "observed");
 
-  return cell(
-    toEvidence(
-      checked === labels.length
-        ? `${all} ${done}`
-        : `${checked} of ${all} ${done}`,
-      CLAIMS_ANCHOR,
-      detailed
-    ),
-    `${labelCounts(labels).join(", ")}.${live ? "" : " Nothing was tried live."}`
+  const title = toEvidence(
+    checked === labels.length
+      ? `${all} ${done}`
+      : `${checked} of ${all} ${done}`,
+    CLAIMS_ANCHOR,
+    detailed
+  );
+
+  return el(
+    "div",
+    {},
+    el("b", {}, title),
+    " ",
+    proofBar(labels),
+    el(
+      "span",
+      {},
+      `${labelCounts(labels).join(", ")}.${live ? "" : " Nothing was tried live."}`
+    )
   );
 };
 

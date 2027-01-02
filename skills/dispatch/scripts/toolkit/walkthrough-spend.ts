@@ -129,6 +129,29 @@ const stageName = (stage: string) => {
   return `${name.charAt(0).toUpperCase()}${name.slice(1)}`;
 };
 
+/** The time less a wait that was measured in full; any other wait stays inside it. */
+const lessWait = (time: CountValue, wait: CountValue): CountValue =>
+  "value" in time && wait.state === "exact"
+    ? { ...time, value: Math.max(0, time.value - wait.value) }
+    : time;
+
+/** A stage's time with its overlaps, as the page states and ranks it. */
+const shownTimeOf = ({ elapsedMs, userWaitMs }: StageValues) =>
+  lessWait(elapsedMs, userWaitMs);
+
+/** The time of the whole section. The span of several runs also holds the time between them, so no wait comes off it. */
+const runTimeOf = (
+  runs: readonly RunFacts[],
+  { captureSpanMs, userWaitMs }: Summary
+) => {
+  const working = runs.length === 1 && userWaitMs.state === "exact";
+
+  return {
+    working,
+    time: working ? lessWait(captureSpanMs, userWaitMs) : captureSpanMs,
+  };
+};
+
 // SECTION: gaps
 
 const gapNotes = (
@@ -154,8 +177,16 @@ const gapNotes = (
     notes.push("Time is a lower bound: a toolkit call has no recorded end.");
   }
 
+  if (runs.length > 1 && "value" in captureSpanMs) {
+    notes.push("Total time also counts the time between the runs.");
+  }
+
   if (!("value" in userWaitMs)) {
     notes.push(`Waiting time was not measured: ${hostReasonOf(runs)}.`);
+  } else if (userWaitMs.state === "lowerBound") {
+    notes.push(
+      `Waiting time was measured only in part: ${hostReasonOf(runs)}.`
+    );
   }
 
   if (!("value" in agents)) {
@@ -217,9 +248,11 @@ const agentsStarted = ({ summaryValues, cover }: ReportData): CountValue => {
 
 const figures = (
   runs: readonly RunFacts[],
-  { cost, costPartial, captureSpanMs, userWaitMs }: Summary,
+  summary: Summary,
   agents: CountValue
 ) => {
+  const { cost, costPartial, userWaitMs } = summary;
+  const { working, time } = runTimeOf(runs, summary);
   const partial = hasPartialCaptures(runs);
 
   return el(
@@ -227,9 +260,9 @@ const figures = (
     { class: "kpi" },
     figure("Estimated cost", costText(cost), costPartial),
     figure(
-      "Total time",
-      countText(captureSpanMs, formatDuration),
-      partial && "value" in captureSpanMs
+      working ? "Working time" : "Total time",
+      countText(time, formatDuration),
+      partial && "value" in time
     ),
     figure(
       "Waiting for you",
@@ -249,10 +282,14 @@ const rankStages = ({ stageRows }: ReportData) =>
       ({ value: a }, { value: b }) =>
         Number(isUnattributed(a.stage)) - Number(isUnattributed(b.stage)) ||
         byCostValue(a, b) ||
-        (numberOf(b.elapsedMs) ?? -1) - (numberOf(a.elapsedMs) ?? -1)
+        (numberOf(shownTimeOf(b)) ?? -1) - (numberOf(shownTimeOf(a)) ?? -1)
     );
 
-const takeaway = (top: StageValues | undefined, summary: Summary) => {
+const takeaway = (
+  top: StageValues | undefined,
+  runs: readonly RunFacts[],
+  summary: Summary
+) => {
   if (top === undefined) {
     return [];
   }
@@ -265,11 +302,14 @@ const takeaway = (top: StageValues | undefined, summary: Summary) => {
     shares.push(`${percent(top.share.value)} of the ${measured}cost`);
   }
 
-  const time = numberOf(top.elapsedMs);
-  const total = numberOf(summary.captureSpanMs);
+  const { working, time: runTime } = runTimeOf(runs, summary);
+  const time = numberOf(shownTimeOf(top));
+  const total = runs.length === 1 ? numberOf(runTime) : undefined;
 
   if (time !== undefined && total !== undefined && total > 0) {
-    shares.push(`${percent((100 * time) / total)} of the time`);
+    shares.push(
+      `${percent((100 * time) / total)} of the ${working ? "working " : ""}time`
+    );
   }
 
   return shares.length > 0
@@ -371,11 +411,22 @@ const stageCost = (row: StageRow, max: number) => {
   );
 };
 
+/** The bar of a stage with a clock time: its own time, then what ran alongside another stage. */
+const timeParts = (row: StageValues) => {
+  const own = numberOf(lessWait(row.timeMs, row.userWaitMs));
+  const total = numberOf(shownTimeOf(row));
+
+  return own === undefined || total === undefined
+    ? []
+    : [
+        { css: row.userWaitMs.state === "exact" ? "t" : "nw", ms: own },
+        { css: "lap", ms: total - own },
+      ];
+};
+
 /** The time cell, then the notes of the stage on a line of their own. */
 const stageTime = (row: StageValues, max: number, totalMeasured: boolean) => {
-  const time = numberOf(row.timeMs);
-
-  if (time === undefined) {
+  if (!("value" in row.timeMs)) {
     return [
       el(
         "span",
@@ -405,23 +456,25 @@ const stageTime = (row: StageValues, max: number, totalMeasured: boolean) => {
     );
   }
 
-  if (wait === undefined) {
+  if (wait === undefined || (wait === 0 && row.userWaitMs.state !== "exact")) {
     notes.push(`wait ${UNMEASURED}`);
   } else if (wait > 0) {
-    notes.push(`${countText(row.userWaitMs, formatDuration)} waiting`);
+    notes.push(
+      row.userWaitMs.state === "exact"
+        ? `plus ${formatDuration(wait)} waiting for you`
+        : `${countText(row.userWaitMs, formatDuration)} of it waiting for you`
+    );
   }
 
   return [
     el(
       "span",
       { class: "right" },
-      bar("bar", [
-        ...(wait === undefined
-          ? segment("nw", time, max)
-          : [...segment("t", time - wait, max), ...segment("wait", wait, max)]),
-        ...segment("lap", (numberOf(row.elapsedMs) ?? time) - time, max),
-      ]),
-      el("em", {}, countText(row.elapsedMs, formatDuration))
+      bar(
+        "bar",
+        timeParts(row).flatMap(({ css, ms }) => segment(css, ms, max))
+      ),
+      el("em", {}, countText(shownTimeOf(row), formatDuration))
     ),
     ...(notes.length > 0
       ? [el("small", { class: "note" }, notes.join(" · "))]
@@ -429,26 +482,21 @@ const stageTime = (row: StageValues, max: number, totalMeasured: boolean) => {
   ];
 };
 
-/** The legend names only the bars that a row shows. */
+const TIME_STYLES = [
+  ["t", "Working"],
+  ["nw", "Wait not measured"],
+  ["lap", "Alongside another stage"],
+] as const;
+
+/** The legend names only the styles that a bar shows. */
 const legend = (rows: readonly StageValues[]) => {
-  const waits = rows.flatMap((row) =>
-    "value" in row.timeMs ? [numberOf(row.userWaitMs)] : []
+  const drawn = new Set(
+    rows.flatMap(timeParts).flatMap(({ css, ms }) => (ms > 0 ? [css] : []))
   );
 
-  const keys = [
-    ...(waits.some((wait) => wait !== undefined)
-      ? [legendKey("t", "Working")]
-      : []),
-    ...(waits.some((wait) => wait !== undefined && wait > 0)
-      ? [legendKey("wait", "Waiting for you")]
-      : []),
-    ...(waits.includes(undefined)
-      ? [legendKey("nw", "Wait not measured")]
-      : []),
-    ...(rows.some((row) => row.overlaps.length > 0)
-      ? [legendKey("lap", "Alongside another stage")]
-      : []),
-  ];
+  const keys = TIME_STYLES.flatMap(([css, label]) =>
+    drawn.has(css) ? [legendKey(css, label)] : []
+  );
 
   return keys.length > 0 ? [el("p", { class: "legend" }, ...keys)] : [];
 };
@@ -459,7 +507,7 @@ const stageList = (stageRows: ReportData["stageRows"], summary: Summary) => {
 
   const maxTime = Math.max(
     0,
-    ...rows.map((row) => numberOf(row.elapsedMs) ?? 0)
+    ...rows.map((row) => numberOf(shownTimeOf(row)) ?? 0)
   );
 
   const totalMeasured = "value" in summary.captureSpanMs;
@@ -469,7 +517,11 @@ const stageList = (stageRows: ReportData["stageRows"], summary: Summary) => {
       "div",
       { class: "fly hd", "aria-hidden": "true" },
       el("span", { class: "left" }, "Cost"),
-      el("span", { class: "right" }, "Time")
+      el(
+        "span",
+        { class: "right" },
+        summary.userWaitMs.state === "exact" ? "Working time" : "Time"
+      )
     ),
     el(
       "ul",
@@ -657,7 +709,7 @@ export const spendSection = (data: ReportData) => {
 
   return measuredSection(TITLE, [
     figures(runs, summary, agents),
-    ...takeaway(stages[0]?.value, summary),
+    ...takeaway(stages[0]?.value, runs, summary),
     el(
       "div",
       { class: "views", role: "group", "aria-label": "Who spent it" },

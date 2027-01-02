@@ -15,7 +15,10 @@ import {
   visibleText,
 } from "../../../skills/dispatch/scripts/toolkit/domain/html.ts";
 import { yieldRowOf } from "../../../skills/dispatch/scripts/toolkit/domain/launch-facts.ts";
-import { costValueText } from "../../../skills/dispatch/scripts/toolkit/domain/report-values.ts";
+import {
+  costValueText,
+  sumCostValues,
+} from "../../../skills/dispatch/scripts/toolkit/domain/report-values.ts";
 import {
   reviewsSection,
   unmeasuredReviews,
@@ -145,34 +148,49 @@ const paragraphs = (facts: RunFacts) => htmlOf(facts).match(/<p/gu)?.length;
 
 const ok = { ruling: "accepted" } as const;
 
+/** The table row of each reviewer, in page order. */
 const reviewerItems = (facts: RunFacts) =>
   htmlOf(facts)
-    .split("Who found it</h3>")[1]
-    ?.match(/<li class="br">.*?<\/li>/gu) ?? [];
+    .split("<tbody>")[1]
+    ?.split("</tbody>")[0]
+    ?.match(/<tr>.*?<\/tr>/gu) ?? [];
 
-/** The plain text of the parts of each reviewer row above its counts line, in page order. */
+/** The plain text of each part of a piece of markup. */
+const wordsOf = (html: string) =>
+  html
+    .replaceAll(/<[^>]+>/gu, "|")
+    .split("|")
+    .map((word) => word.trim())
+    .filter(Boolean);
+
+/** The text parts of the name, issues, time and cost cells of each reviewer row, without the counts line. */
 const reviewerRows = (facts: RunFacts) =>
-  reviewerItems(facts).map((li) =>
-    li
-      .replace(/<span class="sv">.*(?=<\/li>)/u, "")
-      .replaceAll(/<[^>]+>/gu, "|")
-      .split("|")
-      .filter(Boolean)
+  reviewerItems(facts).map((tr) =>
+    [
+      ...tr
+        .replace(/<span class="sv">.*?<\/span><\/td>/u, "</td>")
+        .matchAll(/<(?<tag>th|td)[^>]*>(?<cell>.*?)<\/\k<tag>>/gu),
+    ].map(({ groups }) => wordsOf(groups?.["cell"] ?? ""))
   );
+
+const namesOfRows = (facts: RunFacts) =>
+  reviewerRows(facts).map((cells) => cells[0]?.[0]);
+
+const rowOf = (facts: RunFacts, name: string) =>
+  defined(reviewerRows(facts).find((cells) => cells[0]?.[0] === name));
 
 /** The visible words of the counts line of each reviewer row, by reviewer name. */
 const countsOfRows = (facts: RunFacts) =>
   Object.fromEntries(
-    reviewerItems(facts).map((li) => [
-      String(/<b>(?<name>[^<]+)/u.exec(li)?.groups?.["name"]),
-      li
+    reviewerItems(facts).map((tr, n) => [
+      String(namesOfRows(facts)[n]),
+      tr
         .split('<span class="sv">')[1]
+        ?.split("</td>")[0]
         ?.replaceAll(/<\/span><span[^>]*>/gu, ", ")
         .replaceAll(/<[^>]+>/gu, ""),
     ])
   );
-
-const namesOfRows = (facts: RunFacts) => reviewerRows(facts).map(([n]) => n);
 
 const mixed = () =>
   run(
@@ -201,9 +219,17 @@ test("the figures and costs are those of the report model, each issue counted on
 
   assert.equal(unique, 6);
   assert.match(page, new RegExp(`Issues raised\\s*${unique}`, "u"));
-  assert.match(page, new RegExp(`Accepted\\s*${accepted}`, "u"));
-  assert.match(page, /1 rejected, 1 open or deferred, 1 replaced/u);
-  assert.match(page, /Found by only one\s*1/u);
+  assert.match(
+    page,
+    new RegExp(
+      `${accepted} accepted, 1 rejected, 1 open or deferred, 1 replaced`,
+      "u"
+    )
+  );
+  assert.match(
+    page,
+    new RegExp(`Found by only one\\s*1\\s*of ${accepted} accepted`, "u")
+  );
   assert.ok(page.includes(costValueText(cost)), page);
 
   for (const name of ["alpha", "beta", "gamma"]) {
@@ -211,10 +237,11 @@ test("the figures and costs are those of the report model, each issue counted on
       yields.find((y) => y.model.endsWith(name))
     );
 
-    const card = defined(reviewerRows(facts).find(([n]) => n === name));
-
     assert.ok("low" in costPerAccepted);
-    assert.equal(card.at(-1), `${costValueText(costPerAccepted)} each`);
+    assert.equal(
+      rowOf(facts, name)[3]?.at(-1),
+      `${costValueText(costPerAccepted)} per accepted`
+    );
   }
 });
 
@@ -306,20 +333,7 @@ test("a split bar tells the three parts apart, also as text", () => {
   assert.match(page, /class="vh">1 others found it too, 1 not accepted</u);
 });
 
-test("the sentence claims no winner on a tie or, for several issues, with one replying reviewer", () => {
-  const tied = textOf(
-    run(
-      [row("beta"), row("beta", { platform: "codex" })],
-      [
-        { rows: [0], ...ok },
-        { rows: [1], ...ok },
-      ]
-    )
-  );
-
-  assert.ok(!tied.includes("found the most"));
-  assert.ok(!tied.includes("cost the least"));
-
+test("with one reviewer no figure or bar part tells reviewers apart", () => {
   const alone = textOf(
     run(
       [row("beta")],
@@ -330,29 +344,9 @@ test("the sentence claims no winner on a tie or, for several issues, with one re
     )
   );
 
-  assert.ok(!alone.includes("found the most"));
-  assert.ok(!alone.includes("found the only"));
   assert.ok(!alone.includes("Found by only one"));
   assert.ok(!alone.includes("Only this reviewer"));
-});
-
-test("one accepted issue names its only finder, without counts", () => {
-  const amongSeveral = run(
-    [row("beta"), row("gamma")],
-    [{ rows: [1], ...ok }, { rows: [0] }]
-  );
-
-  assert.match(textOf(amongSeveral), /gamma found the only accepted issue\./u);
-  assert.ok(!textOf(amongSeveral).includes("found the most"));
-  assert.match(
-    textOf(run([row("beta")], [{ rows: [0], ...ok }])),
-    /beta found the only accepted issue\./u
-  );
-  assert.ok(
-    !textOf(
-      run([row("beta"), row("gamma")], [{ rows: [0, 1], ...ok }])
-    ).includes("found the")
-  );
+  assert.match(alone, /Issues raised\s*2\s*all accepted/u);
 });
 
 const three = (over: Partial<RunFacts> = {}) =>
@@ -460,32 +454,36 @@ test("the Reviews caption identifies configured pricing overrides", () => {
   );
 });
 
-test("the sentence names the cheapest only among reviewers with a complete cost", () => {
-  assert.match(textOf(three()), /alpha found the most: 2 of the 4/u);
-  assert.match(textOf(three()), /beta cost the least/u);
-
+test("an unmeasured time or cost says so, a partial one is marked, and neither reads 0", () => {
   const facts = three();
 
   const unmeasured = {
     ...facts,
-    invocations: facts.invocations.map(({ usage, ...i }) =>
-      i.model === "beta" ? i : { ...i, ...(usage && { usage }) }
+    invocations: [
+      ...facts.invocations.map(({ usage, ...i }) =>
+        i.model === "beta"
+          ? { ...i, startMs: 0, endMs: 61_000 }
+          : { ...i, ...(usage && { usage }) }
+      ),
+      // A second launch of alpha without usage or times.
+      reply("alpha"),
+    ].map(({ usage, ...i }, n) =>
+      n === 3 ? i : { ...i, ...(usage && { usage }) }
     ),
   };
 
-  const page = textOf(unmeasured);
-
-  assert.match(page, /Of the reviewers with a complete cost, gamma cost/u);
-  assert.match(page, /not measured/u);
-  assert.ok(!/~?\$0(?:\.00)?\b/u.test(page), page);
-  assert.match(page, /Cost is an estimate at list price\./u);
-  assert.match(page, /incomplete/u);
+  assert.deepEqual(rowOf(unmeasured, "beta").slice(2), [
+    ["1m 1s"],
+    ["not measured"],
+  ]);
+  assert.equal(rowOf(unmeasured, "alpha")[3]?.[1], "incomplete");
+  assert.deepEqual(rowOf(unmeasured, "gamma")[2], ["not measured"]);
+  assert.ok(!/~?\$0(?:\.00)?\b/u.test(textOf(unmeasured)));
 
   const lost = textOf(
     three({ collection: { ...EMPTY_RUN.collection, partial: 1 } })
   );
 
-  assert.ok(!lost.includes("cost the least"));
   assert.match(lost, /incomplete/u);
 });
 
@@ -500,7 +498,7 @@ test("rounds join the effort only when the reviewers differ in them", () => {
   );
 
   assert.deepEqual(
-    reviewerRows(differ).map(([name, details]) => [name, details]),
+    reviewerRows(differ).map(([name]) => name),
     [
       ["beta", "medium effort · 3 rounds"],
       ["gamma", "1 round"],
@@ -509,8 +507,8 @@ test("rounds join the effort only when the reviewers differ in them", () => {
 });
 
 const labelsOf = (facts: RunFacts) =>
-  reviewerItems(facts)
-    .map((li) => /<b>(?<label>.*?)<\/b>/u.exec(li)?.groups?.["label"])
+  reviewerRows(facts)
+    .map((cells) => cells[0]?.join(" / "))
     .toSorted((a, b) => String(a).localeCompare(String(b)));
 
 test("a row names its model, then its effort, and the platform only on a tie of both", () => {
@@ -529,40 +527,24 @@ test("a row names its model, then its effort, and the platform only on a tie of 
 
   assert.deepEqual(labelsOf(facts), [
     "alpha",
-    "beta<small>high effort</small>",
-    "beta<small>low effort</small>",
-    "delta<small>claude</small>",
-    "delta<small>codex</small>",
-    "gamma<small>medium effort · claude</small>",
-    "gamma<small>medium effort · codex</small>",
+    "beta / high effort",
+    "beta / low effort",
+    "delta / claude",
+    "delta / codex",
+    "gamma / medium effort · claude",
+    "gamma / medium effort · codex",
   ]);
 });
 
-test("reviewers that raised nothing have no row and are named in one sentence with effort and cost", () => {
-  const facts = run(
-    [row("beta"), row("gamma"), row("alpha", { effort: null })],
-    [{ rows: [0], ...ok }]
-  );
+test("a reviewer that raised nothing has a row with its time and cost and no cost per issue", () => {
+  const facts = run([row("beta"), row("gamma")], [{ rows: [0], ...ok }]);
+  const gamma = rowOf(facts, "gamma");
 
-  const unpriced = {
-    ...facts,
-    invocations: [
-      ...facts.invocations.map(({ usage, ...i }) =>
-        i.model === "alpha" ? i : { ...i, ...(usage && { usage }) }
-      ),
-      refused("delta"),
-    ],
-  };
-
-  assert.deepEqual(namesOfRows(unpriced), ["beta"]);
-
-  const page = textOf(unpriced);
-
-  assert.match(
-    page,
-    /Found nothing: alpha \(not measured\), gamma \(medium effort, ~?\$[\d.]+\)\./u
-  );
-  assert.match(page, /No reply from: delta\./u);
+  assert.deepEqual(gamma.slice(1), [
+    ["Found nothing"],
+    ["not measured"],
+    ["~$4.00"],
+  ]);
 });
 
 test("a reviewer that never replied is named apart, also after a quota or capacity refusal", () => {
@@ -656,8 +638,7 @@ test("replies without an issue name the reviewers without a chart; no reply at a
 
   assert.match(quiet, /raised no issue/u);
   assert.ok(!quiet.includes("What was raised"));
-  assert.ok(!quiet.includes("Who found it"));
-  assert.match(quiet, /Found nothing: beta \(medium effort, /u);
+  assert.match(quiet, /Found nothing/u);
 
   const silent = textOf({ ...EMPTY_RUN, invocations: [reply("beta")] });
 
@@ -716,4 +697,153 @@ test("each finding is named by its own reviewers, not those of the issue", () =>
 
   assert.deepEqual(reviewers.get(keyOf(3)), ["gamma"]);
   assert.deepEqual(reviewers.get(keyOf(2)), ["beta"]);
+});
+
+const FREE = "vendor/beta-free";
+const PAID = "paid/beta";
+
+/** One free and one paid version of a model, beside another reviewer. */
+const versions = (over: Partial<RunFacts> = {}) => {
+  const facts = run(
+    [row(FREE), row(PAID, { rounds: 2 }), row("gamma")],
+    [
+      { rows: [0], ...ok },
+      { rows: [1], of: 0 },
+      { rows: [1], ...ok },
+      { rows: [2], ...ok },
+    ]
+  );
+
+  return {
+    ...facts,
+    invocations: facts.invocations.map((launch, n) => ({
+      ...launch,
+      startMs: 0,
+      endMs: [60_000, 30_000, 90_000][n] ?? 0,
+    })),
+    ...over,
+  };
+};
+
+test("the free and paid version of a model share one row, each issue counted once", () => {
+  const facts = versions();
+  const { yieldEntries } = reportData([facts], pricer).sections;
+
+  const cost = sumCostValues(
+    yieldEntries.flatMap(({ row: own, value }) =>
+      own.model === "gamma" ? [] : [value.cost]
+    )
+  );
+
+  assert.ok("low" in cost);
+  assert.deepEqual(namesOfRows(facts), ["beta", "gamma"]);
+  assert.deepEqual(rowOf(facts, "beta"), [
+    ["beta", "medium effort · 3 rounds"],
+    ["2 only this reviewer", "2"],
+    ["1m 30s"],
+    [
+      costValueText(cost),
+      `${costValueText({ low: cost.low / 2, high: cost.high / 2 })} per accepted`,
+    ],
+  ]);
+  assert.match(textOf(facts), /Found by only one\s*3\s*Time in review/u);
+  assert.match(textOf(facts), /Free versions are priced as paid ones\./u);
+  assert.deepEqual(reviewsOf(facts).reviewers.get(keyOf(0)), ["beta"]);
+  assert.deepEqual(reviewsOf(facts).reviewers.get(keyOf(1)), ["beta"]);
+});
+
+test("a free version without a reply adds its time and cost to the paid row", () => {
+  const facts = run(
+    [row(FREE, { rounds: 0 }), row(PAID)],
+    [{ rows: [1], ...ok }],
+    {
+      invocations: [
+        reply(FREE, { outcome: "quota", startMs: 0, endMs: 60_000 }),
+        reply(PAID, { startMs: 0, endMs: 30_000 }),
+      ],
+    }
+  );
+
+  assert.deepEqual(rowOf(facts, "beta").slice(2), [
+    ["1m 30s"],
+    ["~$4.00", "~$4.00 per accepted"],
+  ]);
+});
+
+test("models that differ in version or date, and a free one without a paid one, stay apart", () => {
+  const facts = run(
+    [row("beta-1.2-free"), row("beta-1.1"), row("beta-1.1-2026-01-01")],
+    []
+  );
+
+  assert.deepEqual(namesOfRows(facts), [
+    "beta-1.1",
+    "beta-1.1-2026-01-01",
+    "beta-1.2-free",
+  ]);
+});
+
+test("the quota note needs a refused free version and a paid one that replied", () => {
+  const note =
+    /The free version of beta ran out of quota, so its paid version took over\./u;
+
+  const paidOnly = run([row(PAID)], []);
+
+  const asked = (launches: InvocationFacts[]) => ({
+    ...paidOnly,
+    invocations: [...paidOnly.invocations, ...launches],
+  });
+
+  for (const refusal of [
+    refused(FREE),
+    unlaunched(FREE, { outcome: "quota" }),
+  ]) {
+    const page = textOf(asked([refusal]));
+
+    assert.match(page, note);
+    assert.ok(!page.includes("No reply from"), page);
+  }
+
+  assert.doesNotMatch(
+    textOf(asked([refused(FREE, { outcome: "capacity" })])),
+    /quota/u
+  );
+
+  const neither = textOf({
+    ...EMPTY_RUN,
+    invocations: [refused(FREE), refused(PAID)],
+  });
+
+  assert.match(neither, /No reply from: beta\./u);
+  assert.doesNotMatch(neither, /quota/u);
+});
+
+const slot = (n: number, endMs: number) => ({
+  slot: `claude[${n}]`,
+  model: "beta",
+  attempts: [{ surface: "cli" as const, startMs: 0, endMs }],
+});
+
+test("the time in review is the length of each round, not the sum of its launches", () => {
+  const facts = run([row("beta"), row("gamma")], [], {
+    roundTiming: [
+      {
+        review: "review-0123456789abcdef",
+        round: 1,
+        slots: [slot(0, 60_000), slot(1, 90_000)],
+      },
+    ],
+  });
+
+  assert.match(textOf(facts), /Time in review\s*1m 30s/u);
+
+  const unknownRound = {
+    ...facts,
+    roundTiming: [
+      ...defined(facts.roundTiming),
+      { review: "review-0123456789abcdef", round: 2, slots: [] },
+    ],
+  };
+
+  assert.match(textOf(unknownRound), /Time in review\s*at least 1m 30s/u);
 });

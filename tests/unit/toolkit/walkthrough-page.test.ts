@@ -712,7 +712,7 @@ test("a proof line takes its label from the records, the weakest one first", () 
 const statusCells = (overrides: Overrides) =>
   [
     ...html(overrides).matchAll(
-      /<div(?: class="ask")?><b>(?<title>.*?)<\/b> <span>(?<line>.*?)<\/span><\/div>/gu
+      /<div(?: class="ask")?><b>(?<title>.*?)<\/b> (?:<span class="proofbar" aria-hidden="true">(?:<i [^>]*><\/i>)+<\/span>)?<span>(?<line>.*?)<\/span><\/div>/gu
     ),
   ].map(({ groups }) => [
     groups?.["title"]?.replaceAll(/<[^>]*>/gu, ""),
@@ -924,6 +924,45 @@ for (const [name, overrides, at, title, line] of boxCases) {
     assert.deepEqual(cells[at], [title, line]);
   });
 }
+
+/** The class and share of each part of the proof bar. */
+const barParts = (overrides: Overrides) =>
+  [
+    ...(
+      /<span class="proofbar" aria-hidden="true">(?<parts>.*?)<\/span>/u.exec(
+        html(overrides)
+      )?.groups?.["parts"] ?? ""
+    ).matchAll(/<i class="(?<css>\w+)" style="flex:(?<share>\d+)">/gu),
+  ].map(({ groups }) => `${groups?.["css"]} ${groups?.["share"]}`);
+
+test("the proof bar splits the claims or checks by the strength of their proof", () => {
+  assert.deepEqual(
+    barParts({
+      proof: proof({
+        rows: [
+          claim("A1", "failed"),
+          claim("A2", "inspected"),
+          claim("A3", "tested"),
+          claim("A4", "observed"),
+          claim("A5", "not proved"),
+        ],
+      }),
+    }),
+    ["live 1", "test 1", "read 1", "unproved 2"]
+  );
+  assert.deepEqual(
+    barParts({
+      proof: proof({ rows: [] }),
+      criteria: [
+        { criterion: "SC1", state: "manual", title: "a" },
+        { criterion: "SC2", state: "waived", title: "b" },
+        { criterion: "SC3", state: "missing", title: "c" },
+      ],
+    }),
+    ["live 1", "unproved 2"]
+  );
+  assert.ok(!html({ proof: proof({ rows: [] }) }).includes('class="proofbar"'));
+});
 
 test("AI agents are named only for a review that ran", () => {
   assert.equal(seen().split("AI agents").length, 2);
@@ -1657,6 +1696,13 @@ test("one checkbox switches the theme away from the system theme, with intact ic
 
   assert.match(WALKTHROUGH_CSS, /\.theme:has\(:focus-visible\)\{outline:/u);
   assert.doesNotMatch(WALKTHROUGH_CSS, /content:"(?:Enlarge|Close)"/u);
+});
+
+test("print keeps the colours of bars and labels", () => {
+  assert.match(
+    WALKTHROUGH_CSS,
+    /@media print\{:root\{[^}]*print-color-adjust:exact/u
+  );
 });
 
 /** The relative luminance of the light and the dark value of a palette colour. */

@@ -95,7 +95,7 @@ const overviewPhase = (run: RunFacts, p: PhaseFacts) => {
     : `${p.name} · ${p.key}`;
 };
 
-const costPerAcceptedValueOf = (
+export const costPerAcceptedValueOf = (
   accepted: number,
   totalCost: Cost
 ): CostValue | { state: "notApplicable" } => {

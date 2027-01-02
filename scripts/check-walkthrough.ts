@@ -286,9 +286,11 @@ const pageLines = (html: string) => {
     )?.groups?.["total"];
 
   return [
-    ...["Estimated cost", "Total time", "Waiting for you"].map(
-      (label) => `${label}: ${figureOf(html, label)}`
-    ),
+    ...[
+      "Estimated cost",
+      html.includes("<dt>Working time</dt>") ? "Working time" : "Total time",
+      "Waiting for you",
+    ].map((label) => `${label}: ${figureOf(html, label)}`),
     `Changes after delivery: ${items.length === 0 ? "none" : items.length}`,
     ...items,
     `Findings: ${findings ?? "none"}`,

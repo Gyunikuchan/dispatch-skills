@@ -1,12 +1,22 @@
+import { sumCost } from "../lib/cost.ts";
 import { hasPartialCaptures } from "./domain/cost-coverage.ts";
+import { defined } from "./domain/defined.ts";
 import { UNRECORDED_NAME } from "./domain/diagnostic-events.ts";
 import type { InvocationFacts } from "./domain/diagnostics-facts.ts";
 import type { ReportData } from "./domain/diagnostics-model.ts";
-import { DASH } from "./domain/format.ts";
+import { DASH, formatDuration } from "./domain/format.ts";
 import { el } from "./domain/html.ts";
 import type { HtmlElement, HtmlNode } from "./domain/html.ts";
 import { yieldIdentityOf, yieldRowKey } from "./domain/launch-facts.ts";
-import { costValueText, midOrNone, numberOf } from "./domain/report-values.ts";
+import { costPerAcceptedValueOf } from "./domain/report-sections.ts";
+import {
+  costValueOf,
+  costValueText,
+  midOrNone,
+  numberOf,
+  sumCountValues,
+} from "./domain/report-values.ts";
+import type { CostValue, CountValue } from "./domain/report-values.ts";
 import { plural } from "./domain/sanitize.ts";
 import { SEVERITIES } from "./domain/severity.ts";
 import {
@@ -18,13 +28,13 @@ import {
 import {
   bar,
   costText,
+  countText,
   figure,
-  gapMark,
   hidden,
   legendKey,
+  markedCost,
   measuredSection,
   segment,
-  UNMEASURED,
 } from "./walkthrough-parts.ts";
 
 // The `Reviews` section of the walkthrough page.
@@ -53,54 +63,66 @@ type Part = ReturnType<typeof severityParts>[number];
 
 // SECTION: rows
 
-/** One bar per row, each as wide as its share of the longest one or of the scale floor. */
-const chart = (
-  title: string,
-  rows: readonly {
-    label: HtmlNode[];
-    parts: readonly Part[];
-    cells: HtmlNode[];
-    counts?: HtmlElement;
-  }[],
-  list: Readonly<Record<string, string>> = {}
-) => {
-  const max = Math.max(
+interface Stack {
+  parts: readonly Part[];
+}
+
+/** The longest bar, no shorter than the scale floor. */
+const scaleOf = (rows: readonly Stack[]) =>
+  Math.max(
     SCALE_FLOOR,
     ...rows.map(({ parts }) => parts.reduce((n, { count }) => n + count, 0))
   );
 
-  // Every row has the same parts in the same order; the legend names those that a row shows, in that order.
+/** A bar and its parts in words. */
+const stackedBar = (parts: readonly Part[], max: number) => [
+  bar(
+    "bar",
+    parts.flatMap(({ css, count }) => segment(css, count, max))
+  ),
+  hidden(
+    parts
+      .flatMap(({ label, count }) =>
+        count > 0 ? [`${count} ${label.toLowerCase()}`] : []
+      )
+      .join(", ")
+  ),
+];
+
+/** Every row has the same parts in the same order; the legend names those that a row shows, in that order. */
+const legendOf = (rows: readonly Stack[]) => {
   const keys = (rows[0]?.parts ?? []).flatMap(({ css, label }, index) =>
     rows.some(({ parts }) => (parts[index]?.count ?? 0) > 0)
       ? [legendKey(css, label)]
       : []
   );
 
+  return keys.length > 0 ? [el("p", { class: "legend" }, ...keys)] : [];
+};
+
+/** One bar per row, each as wide as its share of the longest one or of the scale floor. */
+const chart = (
+  title: string,
+  rows: readonly (Stack & { label: string; count: number })[]
+) => {
+  const max = scaleOf(rows);
+
   return [
     el("h3", {}, title),
     el(
       "ul",
-      list,
-      ...rows.map(({ label, parts, cells, counts }) => {
-        const words = parts.flatMap(({ label: word, count }) =>
-          count > 0 ? [`${count} ${word.toLowerCase()}`] : []
-        );
-
-        return el(
+      {},
+      ...rows.map(({ label, parts, count }) =>
+        el(
           "li",
           { class: "br" },
-          el("b", {}, ...label),
-          bar(
-            "bar",
-            parts.flatMap(({ css, count }) => segment(css, count, max))
-          ),
-          hidden(words.join(", ")),
-          ...cells,
-          ...(counts ? [counts] : [])
-        );
-      })
+          el("b", {}, label),
+          ...stackedBar(parts, max),
+          el("em", {}, String(count))
+        )
+      )
     ),
-    ...(keys.length > 0 ? [el("p", { class: "legend" }, ...keys)] : []),
+    ...legendOf(rows),
   ];
 };
 
@@ -129,9 +151,9 @@ const kindSection = (issues: readonly Issue[]) => {
       ...listed,
       ...(rest.length > 0 ? [["Other kinds", rest] as const] : []),
     ].map(([name, own]) => ({
-      label: [name],
+      label: name,
       parts: severityParts(own),
-      cells: [el("em", {}, String(own.length))],
+      count: own.length,
     }))
   );
 };
@@ -211,69 +233,85 @@ const namesOf = (reviewers: readonly Identity[]) => {
 
 const roundsOf = ({ value }: Entry) => numberOf(value.rounds) ?? 0;
 
-/** `only` counts the accepted issues that this reviewer alone reported. */
-type Reviewer = Entry & { name: string; only: number };
+// SECTION: free and paid versions
 
-const claims = (
-  reviewers: readonly Reviewer[],
-  accepted: number,
-  partly: boolean
+const FREE_SUFFIX = /[-:]free$/u;
+
+const isFree = ({ model }: Identity) => FREE_SUFFIX.test(model);
+
+const baseOf = ({ model }: Identity) =>
+  model.slice(model.lastIndexOf("/") + 1).replace(FREE_SUFFIX, "");
+
+/** The identity under which a reviewer is listed: a free version is listed under its paid one. */
+const joinerOf = (
+  identities: readonly Identity[],
+  replied: ReadonlySet<string>
 ) => {
-  const parts: HtmlNode[] = [];
-  const [first, second] = reviewers;
+  const paid = identities.filter((row) => !isFree(row));
 
-  const credited = reviewers.filter(({ value }) => value.accepted > 0);
-  const [sole] = credited;
+  return (row: Identity): Identity => {
+    if (!isFree(row)) {
+      return row;
+    }
 
-  if (accepted === 1 && sole && credited.length === 1) {
-    parts.push(el("b", {}, sole.name), " found the only accepted issue.");
-  } else if (first && second && first.value.accepted > second.value.accepted) {
-    parts.push(
-      el("b", {}, first.name),
-      ` found the most: ${first.value.accepted} of the ${plural(accepted, "accepted issue")}, ${first.only} of them reported by no other reviewer.`
+    // A free launch that never replied may record no effort.
+    const anyEffort = row.effort === null && !replied.has(yieldRowKey(row));
+
+    return (
+      paid.find(
+        (other) =>
+          other.kind === row.kind &&
+          other.platform === row.platform &&
+          (anyEffort || other.effort === row.effort) &&
+          baseOf(other) === baseOf(row)
+      ) ?? row
     );
-  }
-
-  const priced = credited
-    .flatMap(({ value, name }) =>
-      value.costPartial || !("low" in value.costPerAccepted)
-        ? []
-        : { name, cost: value.costPerAccepted }
-    )
-    .toSorted((a, b) => (midOrNone(a.cost) ?? 0) - (midOrNone(b.cost) ?? 0));
-
-  const [cheapest, next] = priced;
-
-  // The costs are in order, so an equal one can only be the next.
-  if (
-    !partly &&
-    cheapest &&
-    next &&
-    costValueText(next.cost) !== costValueText(cheapest.cost)
-  ) {
-    parts.push(
-      parts.length > 0 ? " " : "",
-      priced.length < credited.length
-        ? "Of the reviewers with a complete cost, "
-        : "",
-      el("b", {}, cheapest.name),
-      ` cost the least, ${costValueText(cheapest.cost)} per accepted issue.`
-    );
-  }
-
-  return parts.length > 0 ? [el("p", { class: "say" }, ...parts)] : [];
+  };
 };
 
-const costCell = ({ value }: Entry) => {
-  const total = value.accepted === 0;
-  const cost = total ? value.cost : value.costPerAccepted;
+interface Reviewer {
+  row: Identity;
+  name: string;
+  rounds: number;
+  time: CountValue;
+  cost: CostValue;
+  costPartial: boolean;
+  costPerAccepted: ReturnType<typeof costPerAcceptedValueOf>;
+  issues: readonly Issue[];
+  accepted: number;
+  /** The accepted issues that this reviewer alone reported. */
+  only: number;
+}
 
-  return "low" in cost
-    ? [
-        `${costValueText(cost)} ${total ? "total" : "each"}`,
-        ...gapMark(value.costPartial),
-      ]
-    : [UNMEASURED];
+/** One reviewer from its entries, and from the distinct issues that name it. */
+const reviewerOf = (
+  row: Identity,
+  name: string,
+  entries: readonly Entry[],
+  issues: readonly Issue[]
+): Reviewer => {
+  const key = yieldRowKey(row);
+  const own = issues.filter((issue) => issue.reviewers.includes(key));
+  const accepted = own.filter((issue) => issue.ruling === "accepted");
+
+  const totalCost = sumCost(
+    entries.flatMap(({ units }) => units.flatMap((u) => u.cost ?? []))
+  );
+
+  return {
+    row,
+    name,
+    rounds: entries.reduce((n, entry) => n + roundsOf(entry), 0),
+    time: sumCountValues(entries.map(({ value }) => value.runtimeMs)),
+    cost: costValueOf(totalCost),
+    costPartial:
+      totalCost.priced &&
+      entries.some(({ value }) => value.costPartial || !("low" in value.cost)),
+    costPerAccepted: costPerAcceptedValueOf(accepted.length, totalCost),
+    issues: own,
+    accepted: accepted.length,
+    only: accepted.filter((issue) => issue.reviewers.length === 1).length,
+  };
 };
 
 /** The issues of one reviewer by severity, then how many of them were rejected. */
@@ -306,44 +344,33 @@ const countsLine = (issues: readonly Issue[], rejected: number) =>
       : [])
   );
 
-/** The reviewers that raised something as a chart, then those that found nothing in one sentence. */
-const reviewerSection = (
-  reviewers: readonly Reviewer[],
-  issues: readonly Issue[]
-) => {
+/** One table row per reviewer, with the legend of its bars under the table. */
+const reviewerSection = (reviewers: readonly Reviewer[]) => {
   const alone = reviewers.length === 1;
-  const differ = new Set(reviewers.map(roundsOf)).size > 1;
+  const differ = new Set(reviewers.map(({ rounds }) => rounds)).size > 1;
 
   // The platform tells apart only the reviewers whose model and effort are the same.
-  const detailsOf = (reviewer: Reviewer) => {
-    const { effort } = reviewer.row;
-    const model = modelOf(reviewer.row);
+  const detailsOf = ({ row, rounds }: Reviewer) => {
+    const { effort } = row;
+    const model = modelOf(row);
 
     const tied =
       reviewers.filter(
-        ({ row }) => modelOf(row) === model && row.effort === effort
+        (other) => modelOf(other.row) === model && other.row.effort === effort
       ).length > 1;
 
     return [
       ...(effort === null ? [] : [`${effort} effort`]),
-      ...(differ ? [plural(roundsOf(reviewer), "round")] : []),
-      ...(tied ? [platformOf(reviewer.row)] : []),
+      ...(differ ? [plural(rounds, "round")] : []),
+      ...(tied ? [platformOf(row)] : []),
     ];
   };
 
-  const found = reviewers.filter(({ value }) => value.unique > 0);
-
-  const rows = found.map((reviewer) => {
-    const { only, value } = reviewer;
-    const { accepted, rejected, unique } = value;
-    const key = yieldRowKey(reviewer.row);
-    const details = detailsOf(reviewer);
+  const rows = reviewers.map((reviewer) => {
+    const { issues, accepted, only } = reviewer;
 
     return {
-      label: [
-        modelOf(reviewer.row),
-        ...(details.length > 0 ? [el("small", {}, details.join(" · "))] : []),
-      ],
+      reviewer,
       parts: [
         {
           css: "so",
@@ -355,72 +382,155 @@ const reviewerSection = (
           label: "Others found it too",
           count: alone ? 0 : accepted - only,
         },
-        { css: "nw", label: "Not accepted", count: unique - accepted },
+        {
+          css: "nw",
+          label: "Not accepted",
+          count: issues.length - accepted,
+        },
       ],
-      cells: [
-        el("em", {}, String(unique), hidden(" found")),
-        el("em", {}, ...costCell(reviewer)),
-      ],
-      counts: countsLine(
-        issues.filter((issue) => issue.reviewers.includes(key)),
-        rejected
-      ),
     };
   });
 
-  const nothing = reviewers
-    .filter(({ value }) => value.unique === 0)
-    .flatMap((reviewer, index) => {
-      const { cost, costPartial } = reviewer.value;
-
-      const facts = [
-        ...detailsOf(reviewer),
-        "low" in cost ? costValueText(cost) : UNMEASURED,
-      ];
-
-      return [
-        `${index > 0 ? ", " : ""}${modelOf(reviewer.row)} (${facts.join(", ")}`,
-        ...gapMark(costPartial),
-        ")",
-      ];
-    });
+  const max = scaleOf(rows);
 
   return [
-    ...(rows.length > 0 ? chart("Who found it", rows, { class: "who" }) : []),
-    ...(nothing.length > 0
-      ? [el("p", { class: "meta" }, "Found nothing: ", ...nothing, ".")]
-      : []),
+    el("h3", {}, "Who found it"),
+    el(
+      "table",
+      { class: "rv" },
+      el(
+        "thead",
+        {},
+        el(
+          "tr",
+          {},
+          ...["Reviewer", "Issues", "Time", "Cost"].map((heading) =>
+            el("th", { scope: "col" }, heading)
+          )
+        )
+      ),
+      el(
+        "tbody",
+        {},
+        ...rows.map(({ reviewer, parts }) => {
+          const { row, issues, accepted, time, cost, costPerAccepted } =
+            reviewer;
+
+          const details = detailsOf(reviewer);
+
+          const rejected = issues.filter(
+            (issue) => issue.ruling === "rejected"
+          ).length;
+
+          return el(
+            "tr",
+            {},
+            el(
+              "th",
+              { scope: "row" },
+              modelOf(row),
+              ...(details.length > 0
+                ? [el("small", {}, details.join(" · "))]
+                : [])
+            ),
+            el(
+              "td",
+              {},
+              ...(issues.length > 0
+                ? [
+                    el(
+                      "div",
+                      { class: "cell" },
+                      ...stackedBar(parts, max),
+                      el("em", {}, String(issues.length))
+                    ),
+                    countsLine(issues, rejected),
+                  ]
+                : ["Found nothing"])
+            ),
+            el("td", {}, countText(time, formatDuration)),
+            el(
+              "td",
+              {},
+              ...markedCost(cost, reviewer.costPartial),
+              ...(accepted > 0 && "low" in costPerAccepted
+                ? [
+                    el(
+                      "small",
+                      {},
+                      `${costValueText(costPerAccepted)} per accepted`
+                    ),
+                  ]
+                : [])
+            )
+          );
+        })
+      )
+    ),
+    ...legendOf(rows),
   ];
 };
 
 // SECTION: section
+
+/** How the raised issues were ruled, as the small line under their number. */
+const rulingsOf = ({ distinctIssues: issues, yieldTotal }: Sections) => {
+  const { accepted, rejected } = yieldTotal;
+
+  if (issues.length === 0) {
+    return "";
+  }
+
+  if (accepted === issues.length) {
+    return "all accepted";
+  }
+
+  const replaced = issues.filter((issue) => issue.replaced).length;
+  const open = issues.length - accepted - rejected - replaced;
+
+  return [
+    accepted && `${accepted} accepted`,
+    rejected && `${rejected} rejected`,
+    open && `${open} open or deferred`,
+    replaced && `${replaced} replaced by a new review`,
+  ]
+    .filter(Boolean)
+    .join(", ");
+};
 
 const figures = (
   sections: Sections,
   partly: boolean,
   solo: number | undefined
 ): HtmlElement => {
-  const { distinctIssues: issues, yieldTotal } = sections;
-  const replaced = issues.filter((issue) => issue.replaced).length;
-  const open = issues.length - yieldTotal.accepted - yieldTotal.rejected;
+  const { distinctIssues: issues, yieldTotal, rows } = sections;
+
+  // Reviewers of one round run side by side, so the rounds are added, not the launches.
+  const inReview = sumCountValues(
+    rows.health.map(({ wallMs, lowerBound }) =>
+      lowerBound && "value" in wallMs
+        ? { state: "lowerBound", value: wallMs.value, unmeasured: 1 }
+        : wallMs
+    )
+  );
 
   return el(
     "dl",
     { class: "kpi" },
-    figure("Issues raised", String(issues.length)),
-    figure(
-      "Accepted",
-      String(yieldTotal.accepted),
-      false,
-      [
-        yieldTotal.rejected && `${yieldTotal.rejected} rejected`,
-        open - replaced && `${open - replaced} open or deferred`,
-        replaced && `${replaced} replaced by a new review`,
-      ]
-        .filter(Boolean)
-        .join(", ")
-    ),
-    ...(solo === undefined ? [] : [figure("Found by only one", String(solo))]),
+    figure("Issues raised", String(issues.length), false, rulingsOf(sections)),
+    ...(solo === undefined
+      ? []
+      : [
+          figure(
+            "Found by only one",
+            String(solo),
+            false,
+            yieldTotal.accepted === issues.length
+              ? ""
+              : `of ${yieldTotal.accepted} accepted`
+          ),
+        ]),
+    figure("Time in review", countText(inReview, formatDuration)),
     figure(
       "Cost of reviews",
       costText(yieldTotal.cost),
@@ -479,6 +589,18 @@ const reviewerCostBasis = (entries: readonly Entry[]) => {
   return sources.length ? `Costs use ${sources.join(" or ")}.` : "";
 };
 
+const quotaNote = (names: readonly string[]) => {
+  if (names.length === 0) {
+    return "";
+  }
+
+  const list = new Intl.ListFormat("en").format(names);
+
+  return names.length === 1
+    ? `The free version of ${list} ran out of quota, so its paid version took over.`
+    : `The free versions of ${list} ran out of quota, so their paid versions took over.`;
+};
+
 /** The section, and the reviewer names of each finding by its issue key. */
 export const reviewsSection = ({ sections, runs }: ReportData) => {
   const { yieldEntries, distinctIssues, findingReviewers } = sections;
@@ -496,9 +618,56 @@ export const reviewsSection = ({ sections, runs }: ReportData) => {
   }
 
   const silent = silentOf(asked, replying);
-  const nameOfKey = namesOf([...yieldEntries.map(({ row }) => row), ...silent]);
+  const replied = new Set(replying.map(({ row }) => yieldRowKey(row)));
 
-  const silentNames = silent.map((row) => nameOfKey(yieldRowKey(row)));
+  const join = joinerOf(
+    [...yieldEntries.map(({ row }) => row), ...silent],
+    replied
+  );
+
+  const joinedKeys = new Map(
+    yieldEntries.map(({ row }) => [yieldRowKey(row), yieldRowKey(join(row))])
+  );
+
+  const joinedKey = (key: string) => joinedKeys.get(key) ?? key;
+
+  const nameOfKey = namesOf(
+    [...yieldEntries.map(({ row }) => row), ...silent].map(join)
+  );
+
+  const issues = distinctIssues.map((issue) => ({
+    ...issue,
+    reviewers: [...new Set(issue.reviewers.map(joinedKey))],
+  }));
+
+  // The versions join before the filter on replies, so a version without one still adds its time and cost.
+  const reviewers = [
+    ...Map.groupBy(yieldEntries, ({ row }) => yieldRowKey(join(row))),
+  ]
+    .flatMap(([key, entries]) =>
+      entries.some((entry) => roundsOf(entry) > 0)
+        ? [
+            reviewerOf(
+              join(defined(entries[0]).row),
+              nameOfKey(key),
+              entries,
+              issues
+            ),
+          ]
+        : []
+    )
+    .toSorted(
+      (a, b) =>
+        b.accepted - a.accepted ||
+        b.only - a.only ||
+        a.name.localeCompare(b.name)
+    );
+
+  const listed = new Set(reviewers.map(({ row }) => yieldRowKey(row)));
+
+  const silentNames = [
+    ...new Set(silent.map((row) => yieldRowKey(join(row)))),
+  ].flatMap((key) => (listed.has(key) ? [] : [nameOfKey(key)]));
 
   const noReply =
     silentNames.length > 0
@@ -515,48 +684,46 @@ export const reviewsSection = ({ sections, runs }: ReportData) => {
     return result([el("p", {}, "No reviewer replied."), ...noReply]);
   }
 
-  // The reviewer of each accepted issue that one reviewer alone reported.
-  const solo = distinctIssues.flatMap((issue) =>
-    issue.ruling === "accepted" && issue.reviewers.length === 1
-      ? issue.reviewers
-      : []
+  const exhausted = asked.flatMap((launch) => {
+    const version = yieldIdentityOf(launch);
+    const paid = join(version);
+
+    return launch.outcome === "quota" &&
+      isFree(version) &&
+      !isFree(paid) &&
+      replied.has(yieldRowKey(paid))
+      ? [nameOfKey(yieldRowKey(paid))]
+      : [];
+  });
+
+  const freeCosts = yieldEntries.some(
+    ({ row, value }) => isFree(row) && (midOrNone(value.cost) ?? 0) > 0
   );
 
-  const reviewers = replying
-    .map((entry): Reviewer => {
-      const key = yieldRowKey(entry.row);
-      const only = solo.filter((reviewer) => reviewer === key).length;
-
-      return { ...entry, name: nameOfKey(key), only };
-    })
-    .toSorted(
-      (a, b) =>
-        b.value.accepted - a.value.accepted ||
-        b.only - a.only ||
-        a.name.localeCompare(b.name)
-    );
+  const solo = issues.filter(
+    (issue) => issue.ruling === "accepted" && issue.reviewers.length === 1
+  ).length;
 
   const partly = hasPartialCaptures(runs);
 
   return result(
     [
-      figures(sections, partly, reviewers[1] && solo.length),
-      ...(distinctIssues.length > 0
-        ? [
-            ...claims(reviewers, sections.yieldTotal.accepted, partly),
-            ...kindSection(distinctIssues),
-          ]
+      figures(sections, partly, reviewers[1] && solo),
+      ...(issues.length > 0
+        ? kindSection(issues)
         : [el("p", { class: "say" }, "The reviewers raised no issue.")]),
-      ...reviewerSection(reviewers, distinctIssues),
+      ...reviewerSection(reviewers),
       ...noReply,
       el(
         "p",
         { class: "meta" },
         [
-          distinctIssues.some((issue) => issue.reviewers.length > 1)
+          issues.some((issue) => issue.reviewers.length > 1)
             ? "An issue that several reviewers reported counts once."
             : "",
+          quotaNote([...new Set(exhausted)].toSorted()),
           reviewerCostBasis(yieldEntries),
+          freeCosts ? "Free versions are priced as paid ones." : "",
           faults
             ? "Some review records could not be read, so the figures may be incomplete."
             : "",
@@ -569,7 +736,10 @@ export const reviewsSection = ({ sections, runs }: ReportData) => {
       ),
     ],
     new Map(
-      [...findingReviewers].map(([issue, keys]) => [issue, keys.map(nameOfKey)])
+      [...findingReviewers].map(([issue, keys]) => [
+        issue,
+        [...new Set(keys.map((key) => nameOfKey(joinedKey(key))))],
+      ])
     )
   );
 };

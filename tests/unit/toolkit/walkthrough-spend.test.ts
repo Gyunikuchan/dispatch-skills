@@ -95,21 +95,21 @@ test("the section gives the totals, the costliest stage and the stages ranked by
     "Cost and time",
     "Estimated cost",
     "~$10.00",
-    "Total time",
-    "40m 0s",
+    "Working time",
+    "35m 0s",
     "Waiting for you",
     "5m 0s",
     "Agents started",
     "2",
-    "Implementation took 80% of the cost and 75% of the time.",
+    "Implementation took 80% of the cost and 71% of the working time.",
     "Everyone ~$10.00",
     "Main agent ~$5.00",
     "Agents it started ~$5.00",
     "Other platforms none",
     "Implementation",
     "~$8.00",
-    "30m 0s",
-    "5m 0s waiting",
+    "25m 0s",
+    "plus 5m 0s waiting for you",
     "Plan",
     "~$2.00",
     "10m 0s",
@@ -138,8 +138,7 @@ test("the filter is radios that switch the amounts and bars of each stage", () =
     '<em class="v3">none</em>',
     '<i class="h" style="width:37.50%">',
     '<i class="a" style="width:62.50%">',
-    '<i class="t" style="width:83.33%">',
-    '<i class="wait" style="width:16.67%">',
+    '<i class="t" style="width:100.00%">',
   ]);
 });
 
@@ -265,7 +264,7 @@ test("a partly recorded session says that its totals are incomplete", () => {
   const text = seen([measuredRun({ collection })]);
 
   assert.match(text, /~\$10\.00 incomplete/u);
-  assert.match(text, /40m 0s incomplete/u);
+  assert.match(text, /35m 0s incomplete/u);
   assert.ok(text.includes("Cost is incomplete"), text);
 });
 
@@ -276,7 +275,7 @@ test("a time with an unrecorded end is a lower bound", () => {
     lowerBound: true as const,
   };
 
-  assert.match(seen([measuredRun({ captureSpan })]), /at least 40m 0s/u);
+  assert.match(seen([measuredRun({ captureSpan })]), /at least 35m 0s/u);
 });
 
 test("without a price the cost is not measured and the longest stage leads", () => {
@@ -286,7 +285,7 @@ test("without a price the cost is not measured and the longest stage leads", () 
   assertOrder(text, [
     "Estimated cost",
     "not measured",
-    "Implementation took 75% of the time.",
+    "Implementation took 71% of the working time.",
     "Cost was not measured: no rate table",
   ]);
 });
@@ -511,9 +510,71 @@ test("an unmeasured wait is drawn apart from working time", () => {
   assert.ok(markup.includes('<i class="nw" style="width:100.00%">'), markup);
   assert.ok(markup.includes("Wait not measured"));
   assert.ok(!markup.includes('<i class="t"'), markup);
-  assert.ok(!markup.includes('<i class="wait"'), markup);
   assert.ok(!html([measuredRun()]).includes("Wait not measured"));
-  assert.ok(!html([measuredRun({ userWaits: {} })]).includes('class="wait"'));
+  assertOrder(seen([notDated]), [
+    "Total time",
+    "40m 0s",
+    "Implementation took 80% of the cost and 75% of the time.",
+    "30m 0s",
+    "wait not measured",
+    "Waiting time was not measured",
+  ]);
+  assert.ok(!seen([notDated]).includes("Working"));
+});
+
+test("waiting comes off the times, their ranking and their common scale, and no bar or legend shows it", () => {
+  const runs = [measuredRun({ userWaits: { implementation: 25 * MINUTE } })];
+
+  const markup = html(runs, null);
+
+  assertOrder(seen(runs, null), [
+    "Working time",
+    "15m 0s",
+    "Plan took 67% of the working time.",
+    "Working time",
+    "Plan",
+    "10m 0s",
+    "Implementation",
+    "5m 0s",
+    "plus 25m 0s waiting for you",
+  ]);
+  assertOrder(markup, [
+    '<i class="t" style="width:100.00%">',
+    '<i class="t" style="width:50.00%">',
+  ]);
+  assert.ok(!markup.includes('class="wait"'), markup);
+  assert.ok(!markup.includes("</i>Waiting for you"), markup);
+  assert.ok(!markup.includes("Alongside another stage"), markup);
+});
+
+test("several runs show the total time, say why and give no share of it", () => {
+  const runs = [measuredRun(), measuredRun()];
+  const text = seen(runs);
+
+  assertOrder(text, [
+    "Total time",
+    "40m 0s",
+    "Implementation took 80% of the cost.",
+    "Working time",
+    "50m 0s",
+    "plus 10m 0s waiting for you",
+    "Total time also counts the time between the runs.",
+  ]);
+  assert.ok(!text.includes("of the time."), text);
+});
+
+test("a wait measured in part stays in the time and is stated as a lower bound", () => {
+  const runs = [measuredRun(), notDated];
+  const markup = html(runs);
+
+  assertOrder(seen(runs), [
+    "Time",
+    "1h 0m",
+    "at least 5m 0s of it waiting for you",
+    "Waiting time was measured only in part: the host's records do not date",
+  ]);
+  assert.ok(markup.includes('<i class="nw"'), markup);
+  assert.ok(!markup.includes('<i class="t"'), markup);
 });
 
 /** Verification holds 1 s of the clock, ran 20 more minutes beside implementation and 1 beside the plan. */
@@ -551,15 +612,28 @@ test("an overlapped stage shows its elapsed time, the stages beside it and where
   );
 });
 
+test("waiting comes off an overlapped stage and leaves the part alongside", () => {
+  const markup = html([overlappedRun({ userWaits: { verification: 1000 } })]);
+
+  assertOrder(markup, [
+    "<b>Verification</b>",
+    '<i class="lap" style="width:',
+    "<em>21m 0s</em>",
+    "plus 1s waiting for you",
+  ]);
+  assert.ok(markup.includes("</i>Alongside another stage"), markup);
+});
+
 test("the takeaway gives the elapsed time's share of an overlapped stage", () => {
   const costly = overlappedRun({
     stageTimes: { implementation: 1000 },
     stageOverlaps: { implementation: { plan: 20 * MINUTE - 1000 } },
+    userWaits: {},
   });
 
   assert.ok(
     seen([costly]).includes(
-      "Implementation took 80% of the cost and 50% of the time."
+      "Implementation took 80% of the cost and 50% of the working time."
     )
   );
 });

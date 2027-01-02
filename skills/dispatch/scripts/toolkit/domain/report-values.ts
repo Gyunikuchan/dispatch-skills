@@ -54,6 +54,16 @@ export const countOf = (
   return countFrom(value, unmeasured);
 };
 
+/** The sum of the measured counts; a lower bound when one is a lower bound or was not measured. */
+export const sumCountValues = (values: readonly CountValue[]) =>
+  countOf(
+    values.map((count) => ("value" in count ? count.value : undefined)),
+    values.reduce(
+      (n, count) => n + (count.state === "lowerBound" ? count.unmeasured : 0),
+      0
+    )
+  );
+
 /** Reviewer turns over rounds: each round's measured launches are one unit, and each unmeasured launch adds one. */
 export const reviewerCountOf = (
   rounds: readonly {

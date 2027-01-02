@@ -672,7 +672,7 @@ test("report render names a finding's reviewer as the chart does when the platfo
   const result = await invoke(f, "report", "render");
   assert.equal(result.exit, 0, result.output.summary);
 
-  assert.match(reviewsOf(f), /<b>model-a<\/b>/u);
+  assert.match(reviewsOf(f), /<th scope="row">model-a</u);
   assert.match(pageOf(f), /Found by model-a</u);
 });
 
