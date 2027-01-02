@@ -10,7 +10,7 @@ Kind block for `review-prompt.md`.
 
 ## opener
 
-Review this unimplemented plan rigorously and in proportion: verify that it is needed and delivers the user's intent or design increment through concrete files and symbols, error behavior, prerequisite evidence and exact checks. Over-specification and speculative guards are defects.
+Review this unimplemented plan: verify it is needed and delivers intent/design through concrete files, symbols, error behaviour, prerequisites and checks. Over-specification and speculative guards are defects.
 
 ## context
 
@@ -20,16 +20,16 @@ Review this unimplemented plan rigorously and in proportion: verify that it is n
 
 ## against
 
-- Governing targets: every spec REQ and DEC for a standalone plan, or inherited acceptance criteria and applicable REQs for an increment plan (using the approved design's increment mapping for remaining coverage), plus the plan summary, success criteria and task graph.
-- Prioritize `intent` and `spec` (locus `§ Spec: <heading>`) over other tags.
+- Standalone: every spec REQ/DEC. Increment: inherited acceptance criteria and applicable REQs (design mapping covers the rest), plus summary, criteria and task graph.
+- Prioritize `intent` and `spec` (locus `§ Spec: <heading>`).
 
 ## inspection
 
-Read the plan, its named files and tests needed to verify a claim. Report needless work (`intent`): source evidence unweighed in the spec shows existing code or rules covering it, or no real need. Check task constraints (with rationale for non-obvious prerequisites), nested file ownership and the plan's checks, and judge the plan against its Plan standard. Report a missing decision that prevents safe implementation, and a routine writer choice only with a concrete consequence (failed criterion, broken invariant or ownership conflict).
+Read the plan, named files and needed tests. Flag needless work (`intent`) when existing code/rules cover it or need is absent. Check task constraints (with rationale for non-obvious prerequisites), nested ownership, checks and the Plan standard. Flag missing decisions blocking safe implementation; flag routine writer choices only with concrete consequence.
 
 ## severity
 
-A gap that a plan check would surface deterministically (a fixture update) is `degrades`.
+Gaps a plan check catches deterministically (e.g. fixture updates) are `degrades`.
 
 ## locus
 
@@ -37,4 +37,4 @@ A gap that a plan check would surface deterministically (a fixture update) is `d
 
 ## closing
 
-Cite existing code as `path/to/file:L<line>` inside `defect`; an adjacent finding uses the nearest plan heading as locus.
+Cite existing code as `path/to/file:L<line>` in `defect`; adjacent findings use the nearest plan heading.

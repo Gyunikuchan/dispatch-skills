@@ -36,9 +36,9 @@ const dispatchRulesBytes = (role: DispatchRulesRole) =>
 
 const readSkill = (file: string) => readOverlay(`skills/dispatch/${file}`);
 
-// Each limit sits at most about 2% above the size when set, so a small fix passes and growth fails.
+// Each limit sits 3 to 5% above the size when set, so a small fix passes and growth fails.
 const CUT_FIRST =
-  "First cut or merge in the text that the change touches, without squashing or stripping comments; when that is not enough, raise the limit to 1 to 2% above the new size rather than reword a sentence that the change does not touch. Duplicates never justify a raise. After a large cut, lower the limit.";
+  "First cut or merge in the text that the change touches, without squashing or stripping comments; when that is not enough, raise the limit to 3 to 5% above the new size rather than reword a sentence that the change does not touch. Duplicates never justify a raise. After a large cut, lower the limit.";
 
 test("toolkit stays within the structural size limits", () => {
   const lines = scanTree("skills/dispatch/scripts")
@@ -48,9 +48,9 @@ test("toolkit stays within the structural size limits", () => {
   const sizes: [string, number, number][] = [
     ["toolkit source lines", lines, 82_915],
     ["ledger kinds", KINDS.length, 14],
-    ["SKILL.md bytes", Buffer.byteLength(readSkill("SKILL.md")), 6852],
+    ["SKILL.md bytes", Buffer.byteLength(readSkill("SKILL.md")), 6542],
     // Every run reads `hostRules` at its start.
-    ["hostRules bytes", dispatchRulesBytes("host"), 3960],
+    ["hostRules bytes", dispatchRulesBytes("host"), 3397],
   ];
 
   assert.deepEqual(
@@ -62,8 +62,8 @@ test("toolkit stays within the structural size limits", () => {
   );
 });
 
-// About 1% above the largest pair when set.
-const GUIDE_LIMIT = 14_967;
+// 3 to 5% above the largest pair when set.
+const GUIDE_LIMIT = 13_158;
 
 test("SKILL.md plus any one verb guide file stays within the guide limit", () => {
   const skillBytes = Buffer.byteLength(readSkill("SKILL.md"));

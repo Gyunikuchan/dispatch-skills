@@ -90,10 +90,10 @@ _No reviews conducted yet._
 
 ## Field notes
 
-- Parent: the `sha256:` value is the `hash` that `lint run` returns for the spec.
-- Orientation: show existing structure and proposed boundaries under the [visual-aid guide](../artifact-readability.md). Group each component under its own heading in Architecture & Boundaries (outcome, interface, ownership), state shared constraints once, and keep exceptions beside affected contracts.
-- Increment Dependency Graph: row order sets scheduling; write `Paths` as concise module or area prefixes (`src/billing/`), not file lists.
-- Increment Details: visible behaviour bullets are the single home for each increment's outcome and behaviour. Increment plan reviewers see `Affected contracts` and `Rollback boundary` verbatim, so name each contract in backticks and let the plan summarize it; `Rollback boundary` may be `none`.
-- Grounding leads: phrase hints as questions or leads; omit unverified `path:line` citations.
-- Final Integration: list the cross-increment commands to run at HEAD after the last increment lands.
-- Review Findings & Resolutions: machine-managed under [review rules](../review-rules.md#rounds-and-convergence), excluded from governed content; one summary line and fold per round, open while a finding awaits a ruling.
+- `Parent`: use the spec's `lint run` hash for `sha256:`.
+- `Architecture & Boundaries`: group components under their own headings (outcome, interface, ownership) so boundaries stay easy to review; judge visuals under the [visual-aid guide](../artifact-readability.md).
+- `Increment Dependency Graph`: row order sets scheduling; write `Paths` as concise module prefixes (`src/billing/`).
+- `Increment Details`: keep `Affected contracts` and `Rollback boundary` exact with backticked names because increment plan reviewers see them verbatim (`Rollback boundary` may be `none`).
+- `Grounding leads`: phrase as questions or leads; omit unverified `path:line` citations.
+- `Final Integration`: list cross-increment commands to run at HEAD after the last increment lands.
+- `Review Findings & Resolutions`: machine-managed under [review rules](../review-rules.md#rounds-and-convergence); never edit.

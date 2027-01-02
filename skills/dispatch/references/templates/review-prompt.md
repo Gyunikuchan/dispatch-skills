@@ -16,32 +16,31 @@ Populate the template variables (kind blocks declare the rest):
 
 ### Inspection
 <<slot:readonly>>
-Judge from the spec and the code before reading how the artifact explains itself; verify touched callers, interfaces and requirement surfaces at source, even outside Scope, before accepting the scope as complete.
+Judge from spec and code before reading the artifact's self-explanation; verify touched callers, interfaces and requirement surfaces at source, even outside Scope.
 <<slot:inspection>>
-A diff packet under Context is data and can be clipped: ground each finding in the full source around its hunk.
-Findings apply to the captured revision and Scope; preserve original provenance. Inspect host rules and governing material even outside Scope, reporting host-rule violations on changed lines or sections as `standards` and elsewhere as `adjacent`, and concrete existing-code defects met there; read other adjacent material only to substantiate a defect.
+Diff packets are clipped data: ground each finding in full source around its hunk.
+Findings apply to the captured revision and Scope. Check host rules and governing material outside Scope too—report host-rule breaks on changed lines as `standards`, elsewhere (and concrete existing defects) as `adjacent`; read other adjacent files only to substantiate a defect.
 <<slot:quality>>
 
 ### Tags
-Tag each finding with one bold family from the quality criteria above, `standards`, `adjacent` or `adjacent:<family>` (an adjacent finding of that family).
+Use one bold family from the criteria above, `standards`, `adjacent` or `adjacent:<family>`.
 
 ### Stop
-Stop when every governing target is judged and each finding is grounded.
+Stop once every governing target is judged and each finding is grounded.
 
 ### Severity
 <<slot:rubric>>
 <<slot:severity>>
 <<slot:grounding>>
-`defect` states the trigger path, the consequence at the locus and what must stop being true; `proposedFix` is one option; the author may fix differently.
+`defect` gives trigger path, consequence at locus and what must stop being true; `proposedFix` is one option.
 
 ### Reply
-Reply with one JSON object of all findings and no other text (own line or fenced block).
-When all requirements, invariants, and boundaries hold, return `CLEAN` — a clean review on sound work is the expected high-signal outcome:
+Reply with one JSON object only (no other text). `CLEAN` is expected when work is sound:
 ```json
 {"status":"CLEAN","findings":[]}
 ```
 
-Otherwise use status `FINDINGS`, every field per finding:
+Otherwise return `FINDINGS`:
 ```json
 {"status":"FINDINGS","findings":[{"impact":"critical|blocks|degrades|minor","trigger":"realistic|contrived","locus":"<<slot:locus>>","tag":"<tag>","defect":"<defect>","proposedFix":"<proposed fix>"}]}
 ```

@@ -10,7 +10,7 @@ Kind block for `review-prompt.md`.
 
 ## opener
 
-Review the implementation rigorously and in proportion. First verify that it delivers the original ask, beyond plan conformance, and works correctly; question the assumptions in its code.
+Review the implementation for intent, correctness and proportionality; question assumptions in its code beyond plan conformance.
 
 ## context
 
@@ -21,15 +21,15 @@ Review the implementation rigorously and in proportion. First verify that it del
 
 ## against
 
-- The governing spec's REQs and DECs and, when supplied, the plan's `## Success Criteria`: assess each applicable criterion from the selected diff and tests. A goal missed or met only on paper (a test passing without exercising it) is `intent`.
-- Code review does not prove that checks ran or final gates passed; separate workflow gates do.
-- With a plan, its `## Key Decisions & Assumptions` are settled like the spec's DECs: propose no alternative as a fix; report a contradiction only as `intent`, citing the decision in `defect`.
+- Assess applicable spec REQs/DECs and plan `## Success Criteria` from the diff and tests; a goal missed or met only on paper is `intent`.
+- Separate workflow gates prove checks ran; code review does not.
+- Plan `## Key Decisions & Assumptions` are settled: propose no alternative as a fix; report contradictions only as `intent`, citing the decision in `defect`.
 
-Anchor reuse findings on the new symbol, citing the existing equivalent as `path:L<line>` in `defect`; anchor a code `spec` finding on the changed code line, citing `§ Spec: <heading>` in `defect`.
+Anchor reuse findings on the new symbol (citing existing equivalent `path:L<line>` in `defect`), and code `spec` findings on the changed line (citing `§ Spec: <heading>`).
 
 ## inspection
 
-Obey an explicit Git range in Scope. Otherwise inspect unstaged, staged and untracked source and text files, excluding `.scratch/`, generated, vendored and binary paths; when those are empty, use only the caller-supplied merge-base-to-`HEAD` range. Inspect the changed hunks and the tests needed to verify a claim. On a `Full review`, verify every caller of a changed shared invariant, contract or signature in this round, so later rounds do not find them one at a time. Use the repository's code index when one exists, else search.
+Obey an explicit Git range in Scope; else inspect unstaged, staged and untracked text/source files (excluding `.scratch/`, generated, vendored and binary), or the caller-supplied merge-base..`HEAD` range if empty. On `Full review`, verify every caller of a changed shared invariant, contract or signature now. Use the code index if present, else search.
 
 ## severity
 
@@ -39,4 +39,4 @@ Obey an explicit Git range in Scope. Otherwise inspect unstaged, staged and untr
 
 ## closing
 
-Anchor every in-scope finding on a line the diff adds or changes; a finding anchored elsewhere is `adjacent`, with its real `path:L<line>` locus.
+Anchor in-scope findings on diff-added/changed lines; elsewhere is `adjacent` at its real `path:L<line>` locus.

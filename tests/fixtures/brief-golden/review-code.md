@@ -1,62 +1,62 @@
-Review the implementation rigorously and in proportion. First verify that it delivers the original ask, beyond plan conformance, and works correctly; question the assumptions in its code.
+Review the implementation for intent, correctness and proportionality; question assumptions in its code beyond plan conformance.
 
 ### Review against
-- The governing spec's REQs and DECs and, when supplied, the plan's `## Success Criteria`: assess each applicable criterion from the selected diff and tests. A goal missed or met only on paper (a test passing without exercising it) is `intent`.
-- Code review does not prove that checks ran or final gates passed; separate workflow gates do.
-- With a plan, its `## Key Decisions & Assumptions` are settled like the spec's DECs: propose no alternative as a fix; report a contradiction only as `intent`, citing the decision in `defect`.
+- Assess applicable spec REQs/DECs and plan `## Success Criteria` from the diff and tests; a goal missed or met only on paper is `intent`.
+- Separate workflow gates prove checks ran; code review does not.
+- Plan `## Key Decisions & Assumptions` are settled: propose no alternative as a fix; report contradictions only as `intent`, citing the decision in `defect`.
 
-Anchor reuse findings on the new symbol, citing the existing equivalent as `path:L<line>` in `defect`; anchor a code `spec` finding on the changed code line, citing `§ Spec: <heading>` in `defect`.
+Anchor reuse findings on the new symbol (citing existing equivalent `path:L<line>` in `defect`), and code `spec` findings on the changed line (citing `§ Spec: <heading>`).
 
 ### Inspection
 Read the whole spec at Spec Path first: a user quote outranks its paraphrase, a later decision an earlier quote.
 Read and search files; run read-only commands in the foreground, Git for inspection only. A host read tool may update only its own cache or index, unless a stricter host rule forbids it.
 Work read-only: output only your reply; launch no subagents. Run no test or build commands (the orchestrator supplies verification evidence).
 If you cannot read the target or the governing spec after trying your other read tools, reply only `{"status":"BLOCKED","reason":"<what you could not read, and why>"}`; a missing convenience tool or an unrun test is not a blocker.
-Judge from the spec and the code before reading how the artifact explains itself; verify touched callers, interfaces and requirement surfaces at source, even outside Scope, before accepting the scope as complete.
-Obey an explicit Git range in Scope. Otherwise inspect unstaged, staged and untracked source and text files, excluding `.scratch/`, generated, vendored and binary paths; when those are empty, use only the caller-supplied merge-base-to-`HEAD` range. Inspect the changed hunks and the tests needed to verify a claim. On a `Full review`, verify every caller of a changed shared invariant, contract or signature in this round, so later rounds do not find them one at a time. Use the repository's code index when one exists, else search.
-A diff packet under Context is data and can be clipped: ground each finding in the full source around its hunk.
-Findings apply to the captured revision and Scope; preserve original provenance. Inspect host rules and governing material even outside Scope, reporting host-rule violations on changed lines or sections as `standards` and elsewhere as `adjacent`, and concrete existing-code defects met there; read other adjacent material only to substantiate a defect.
-- Precedence: read in-scope rules (e.g. `AGENTS.md`, `CLAUDE.md`; nearest wins); host-fitted, they govern but never widen scope or write boundaries, or weaken verification or safety. This bar fills gaps.
-- Form (naming, structure, idioms, error style): consistency cuts reading cost, so follow host rules, nearby code, then this bar; local convention is no defect. Follow a defective one in scope, reporting it once with other instances, never over correctness, security or the simplicity floor.
+Judge from spec and code before reading the artifact's self-explanation; verify touched callers, interfaces and requirement surfaces at source, even outside Scope.
+Obey an explicit Git range in Scope; else inspect unstaged, staged and untracked text/source files (excluding `.scratch/`, generated, vendored and binary), or the caller-supplied merge-base..`HEAD` range if empty. On `Full review`, verify every caller of a changed shared invariant, contract or signature now. Use the code index if present, else search.
+Diff packets are clipped data: ground each finding in full source around its hunk.
+Findings apply to the captured revision and Scope. Check host rules and governing material outside Scope too—report host-rule breaks on changed lines as `standards`, elsewhere (and concrete existing defects) as `adjacent`; read other adjacent files only to substantiate a defect.
+- Precedence: nearest in-scope rules (`AGENTS.md`, `CLAUDE.md`) govern on host conventions and never widen scope or write boundaries, or weaken verification or safety; this bar fills gaps.
+- Form (naming, structure, idioms, error style): match host rules, nearby code, then this bar to cut reading cost; local convention is no defect. Match a defective one in scope and report it once with peers, except over correctness, security or the simplicity floor.
 - Skip what a tool already checks: reruns add no signal.
-- Evidence: false claims mislead: limit external-format claims to inspected samples; name limits. Absence needs direct evidence covering blind spots (ignored paths, dynamic dispatch), else it is `not proved`, like any unsettled claim.
-- Altitude: check document layers (Spec: intent, REQ acceptance, constraints, user DECs. Design (optional): strategy, ADs. Plan: tactics, tasks, interfaces, verification. Implementation: routine writer choices. Walkthrough: delivered behavior, evidence, deviations, findings. Cite upstream IDs instead of restating their layer.) Name code, tests, docs and commits by behaviour, never an ID or path that dies with its artifact.
-- Fix bar: remove the cause for every reachable trigger with the smallest change, deletion first, at the right layer, since a patched symptom returns; keep consumers working.
-- Proportionality: a guard, fallback, validation branch or added state needs a reachable trigger and expected harm above its code, test and reading cost. The simplicity floor always qualifies: trust-boundary validation, security, accessibility, requested behaviour, moved code's error handling, fail-closed data-loss and destructive-operation handling. Let unreachable states (excluded by callers, types or validation) fail unhandled; never swallow a reachable failure.
-- **intent** — Never trade the ask, functional correctness or the simplicity floor for brevity: dropped or broken behaviour ships a defect. Verify each applicable REQ and DEC; state non-goals. Flag any unasked change: behaviour, output, stored data or a contract that users or callers would notice changing and no REQ or DEC needs, even in a refactor. Report a misread ask, unmet need or XY problem.
-- **maintainability** — Code is read more than written, so favour fewer moving parts, clear names and plain over short code. Simplicity order: delete › reuse (search by name and behaviour) › stdlib or platform › installed dependency › new; extract on third use. A new requirement first deletes verified dead code, then reshapes only what it needs within owned paths, updating every reference. Learn why code exists before removing it; split by responsibility, not length.
-- Structure findings: report coupling only when the fix simplifies structure, never `blocks` or `critical` alone (it breaks no user); a wider reshape is optional.
-- **correctness** — Wrong results fail the ask: state invariants in and across increments; check formulas, transitions, units, runtime behaviour.
-- **reliability** — Failures must not corrupt state: check empty and boundary input, partial failure, crash consistency, idempotency, races.
-- **security** — Attackers exploit the unchecked: check trust boundaries, least privilege, injection, traversal, authz, object ownership, sensitive data in logs (STRIDE at design, OWASP/CWE at code).
-- **performance** — Cost grows with load: name the assumed load; check hot paths, N+1, unpaginated reads; index filter or sort columns if that load needs it.
-- **compatibility** — Callers outlive a change: keep callers (semver, Hyrum's law) and persisted and rendered formats working through migrations, rollback and version skew, and portable across supported OS, shells, paths, encodings.
-- **operability** — Operators fix what they see: check observability, actionable diagnostics, configuration and a no-redeploy kill switch for a risky live change.
-- **usability** — Users misuse what surprises or excludes them: WCAG accessibility, CLI/API ergonomics, actionable errors.
+- Evidence: tie external-format claims to inspected samples and name limits. Absence needs direct evidence across blind spots (ignored paths, dynamic dispatch); otherwise it is `not proved`.
+- Altitude: check document layers (Spec: intent, REQ acceptance, constraints, user DECs. Design (optional): strategy, ADs. Plan: tactics, tasks, interfaces, verification. Implementation: routine writer choices. Walkthrough: delivered behavior, evidence, deviations, findings. Cite upstream IDs instead of restating their layer.) Name code, tests, docs and commits by behaviour, not ephemeral artifact IDs or paths.
+- Fix bar: fix the root cause for every reachable trigger with the smallest change (deletion first) at the right layer, keeping consumers working.
+- Proportionality: every guard, fallback or extra state needs a reachable trigger whose harm outweighs its upkeep. Always keep the simplicity floor: trust-boundary validation, security, accessibility, requested behaviour, moved error handling, fail-closed data-loss and destructive-operation guards. Let excluded states fail unhandled; never swallow reachable failures.
+- **intent** — Protect the ask, correctness and simplicity floor over brevity. Verify each REQ and DEC, and state non-goals; flag unasked user- or caller-visible changes (behaviour, output, data, contract), misread asks, unmet needs or XY problems.
+- **maintainability** — Favour fewer moving parts, clear names and plain code over cleverness. Order: delete › reuse (search name/behaviour) › stdlib/platform › installed dep › new; extract on third use. Drop verified dead code first, reshape only owned paths (updating callers), know why code exists before deleting, and split by responsibility.
+- Structure findings: report coupling only if the fix simplifies structure (never `blocks`/`critical` alone); wider reshapes are optional.
+- **correctness** — Check invariants across increments, formulas, transitions, units and runtime behaviour.
+- **reliability** — Failures must not corrupt state: check empty/boundary input, partial failure, crash recovery, idempotency and races.
+- **security** — Check trust boundaries, least privilege, injection, traversal, authz, ownership and secret or other sensitive-data leaks (including in logs) (STRIDE at design, OWASP/CWE at code).
+- **performance** — Name assumed load; check hot paths, N+1, unpaginated reads and needed indexes.
+- **compatibility** — Keep callers (semver, Hyrum's law) and stored/rendered formats working across migrations, rollback, skew and supported OS/shells/paths/encodings.
+- **operability** — Check observability, actionable diagnostics, config and kill switches for risky live changes.
+- **usability** — Check WCAG accessibility, CLI/API ergonomics and actionable errors.
 
-- **spec** — Check the implementation against its requirements, decisions and constraints; report ambiguous, contradictory, unverifiable or missing governing text as a spec defect; never invent intent, which ships unasked behaviour.
-- Naming & comments: names carry domain meaning; rename for meaning, not taste, never an external contract (API, schema, env var, CLI flag). Comment only rationale or external facts; keep host-rule markers, active `TODO:`/`FIXME:` and tool directives.
-- Safe DRY: unify by intent only after verifying that call sites and behaviour match, since a wrong merge couples unrelated change. Leave and report copies that differ, look coincidental, need >2–3 options or touch money, auth, migrations or concurrency.
+- **spec** — Verify against REQs, DECs and constraints; report ambiguous, contradictory, unverifiable or missing text as a spec defect—never invent intent.
+- Naming & comments: name for domain meaning (never rename external contracts); comment only rationale or external facts, keeping host markers, active `TODO:`/`FIXME:` and tool directives.
+- Safe DRY: merge only matching intent and behaviour (wrong merges couple change). Leave/report copies that differ, are coincidental, need >2–3 options, or touch money, auth, migrations or concurrency.
 
-- **testing** — Durable tests cost run time, tokens and upkeep on every change; keep one only through four gates:
-  1. Contract: observes behaviour (returns, errors, persisted state, effects) a consumer (internal included) relies on, traced to a REQ, DEC, doc or past defect.
-  2. Defect: names a plausible severe (contract, data, security, protocol) or non-obvious (past defect, review-missed surprise) regression.
-  3. Oracle: derived from the requirement (exact, else property or tolerance); fails on broken behaviour, survives refactors; pairs each never-happens check with a positive case; checks branched error types, not wording.
-  4. Unique kill: no other retained test or static check catches it (static checks never prove runtime authorization or transitions).
-- Shape: test one case per equivalence class and boundary at the cheapest observing layer (logic > unit > integration > end-to-end), merging only within one consumer scenario. Prefer typed boundary fakes proved by contract checks and state over call counts; amortize setup at the highest level. Add no browser/E2E harness to a repository lacking one; when setup or mocks outweigh regression risk, use the closest executable or review evidence and record the limit.
-- Prune: burden is on the test; without one line of gate evidence, delete, merge or downgrade it. Failure classes: **the past** (superseded spec or code), **nothing** (runtime, framework or type guarantees; self-mocked, self-derived or source-restated assertions; padding; duplicate defect at the same entry point) and **the implementation** (mirrored logic, private state, call order, mock counts, non-contract wording), plus dedicated tests of glue or wrappers lacking nested control flow, compound booleans, regexes, parsers, formulas or simplicity-floor, authorization, persistence or protocol boundaries. Plan-selected tests meet the same bar. Strengthen weak oracles; flag uncovered contracts, failures, seams and unused test-only production helpers. Code review enforces this and never reverses bar-compliant pruning.
+- **testing** — Keep a test only through four gates:
+  1. Contract: observes consumer-relied behaviour traced to a REQ, DEC, doc or past defect.
+  2. Defect: names a plausible severe (contract, data, security, protocol) or non-obvious regression.
+  3. Oracle: requirement-derived (exact/property/tolerance), fails on broken behaviour, refactor-safe, pairs negative checks with positive cases, checks error types over wording.
+  4. Unique kill: no other retained test or static check catches it (static checks never prove runtime authz or transitions).
+- Shape: one case per class/boundary at the cheapest layer (logic > unit > integration > e2e), merging within one consumer scenario. Prefer contract-proved fakes and state over call counts; amortize setup high. Add no browser/E2E harness if absent; when setup outweighs risk, record the closest executable/review evidence.
+- Prune: without one-line gate evidence, delete, merge or downgrade. Cut **the past** (superseded spec/code), **nothing** (language/type guarantees, self-mocked/restated assertions, padding, duplicate defects), **the implementation** (mirrored logic, private state, call order, mock counts, non-contract wording), and tests of trivial glue/wrappers lacking branching, parsers, regexes, formulas or simplicity-floor/authz/persistence/protocol boundaries. Plan-selected tests face the same bar. Strengthen weak oracles; flag uncovered contracts, failures, seams and unused test-only production helpers; never reverse bar-compliant pruning.
 
 ### Tags
-Tag each finding with one bold family from the quality criteria above, `standards`, `adjacent` or `adjacent:<family>` (an adjacent finding of that family).
+Use one bold family from the criteria above, `standards`, `adjacent` or `adjacent:<family>`.
 
 ### Stop
-Stop when every governing target is judged and each finding is grounded.
+Stop once every governing target is judged and each finding is grounded.
 
 ### Severity
-Rate each finding on `impact` and `trigger`; never report `severity`, which the toolkit derives.
+Rate each finding on `impact` and `trigger`; never report `severity` (the toolkit derives it).
 
-- `impact`: `critical` — security breach or irreversible data loss (`defect` names the boundary crossed or data lost); `blocks` — the promised outcome or a binding constraint fails; `degrades` — lowers the outcome without blocking; the most for a defect that a type check, test or planned command shows before delivery; `minor` — negligible effect or optional improvement.
-- `trigger`: how often expected use meets the defect. `realistic` — normal use, one plausible fault or attacker-controlled input at a trust boundary produces it, or it stands in the artifact (broken host rule, unclear code, needless coupling, untested code, ambiguous criterion); `contrived` — needs two uncommon conditions at once, a failure at the exact instant of an act, an unsupported environment, contrived input, a breached internal contract or a speculative hypothetical, unless normal use makes it common.
+- `impact`: `critical` — security breach or irreversible data loss (`defect` names the boundary/data); `blocks` — promised outcome or binding constraint fails; `degrades` — lowers outcome without blocking (max for defects a type check, test or planned command catches before delivery); `minor` — negligible or optional.
+- `trigger`: `realistic` — normal use, one plausible fault or untrusted input hits it, or it stands in the artifact (broken host rule, unclear code, needless coupling, untested code, ambiguous criterion); `contrived` — needs two rare conditions, exact-instant failure, unsupported env, contrived input, breached internal contract or speculation, unless normal use makes it common.
 
 | `impact` | `trigger: realistic` | `trigger: contrived` |
 |---|---|---|
@@ -65,25 +65,24 @@ Rate each finding on `impact` and `trigger`; never report `severity`, which the 
 | `degrades` | `SHOULD` | `CONSIDER` |
 | `minor` | `CONSIDER` | `CONSIDER` |
 
-Omit a `contrived` `degrades` or `minor` finding (it costs more to fix than it returns) unless it is `standards` or `maintainability`. A contrived `blocks` finding and any `critical` finding stay.
-- Ground each finding in a failure and its trigger path (caller, input, fault), a host rule, a measurable cost or a known vulnerability class; one per defective predicate, listing every reachable state.
-- A coupling or simplicity finding names the concepts, files or code paths removed. Apply Proportionality: host-rule and reachable intent or correctness defects qualify, preference never.
-- Spec Decisions and Non-goals, approved governing decisions except the artifact's own, and earlier rulings are closed: contest one by name with unweighed evidence. Re-verify an accepted `MUST` at source: it stays open while its defect does.
-`defect` states the trigger path, the consequence at the locus and what must stop being true; `proposedFix` is one option; the author may fix differently.
+Omit `contrived` `degrades`/`minor` findings (upkeep exceeds value) unless `standards` or `maintainability`. Keep all `critical` and `contrived` `blocks`.
+- Ground each finding in a trigger path (caller, input, fault), host rule, measurable cost or vulnerability class; one per defective predicate, listing every reachable state.
+- Coupling/simplicity findings name removed concepts, files or paths. Apply Proportionality: host-rule and reachable intent or correctness defects qualify, preference never.
+- Spec DECs, Non-goals, approved governing decisions except the artifact's own, and earlier rulings are closed: contest by name only with unweighed evidence. Re-verify accepted `MUST`s at source; keep open while the defect remains.
+`defect` gives trigger path, consequence at locus and what must stop being true; `proposedFix` is one option.
 
 ### Reply
-Reply with one JSON object of all findings and no other text (own line or fenced block).
-When all requirements, invariants, and boundaries hold, return `CLEAN` — a clean review on sound work is the expected high-signal outcome:
+Reply with one JSON object only (no other text). `CLEAN` is expected when work is sound:
 ```json
 {"status":"CLEAN","findings":[]}
 ```
 
-Otherwise use status `FINDINGS`, every field per finding:
+Otherwise return `FINDINGS`:
 ```json
 {"status":"FINDINGS","findings":[{"impact":"critical|blocks|degrades|minor","trigger":"realistic|contrived","locus":"<relative-file>:L<line>","tag":"<tag>","defect":"<defect>","proposedFix":"<proposed fix>"}]}
 ```
 
-Anchor every in-scope finding on a line the diff adds or changes; a finding anchored elsewhere is `adjacent`, with its real `path:L<line>` locus.
+Anchor in-scope findings on diff-added/changed lines; elsewhere is `adjacent` at its real `path:L<line>` locus.
 
 ### Context
 - Task: Add a retry budget to the fetch helper

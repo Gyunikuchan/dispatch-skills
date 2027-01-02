@@ -30,31 +30,31 @@ interface PackRow {
   limit?: number | undefined;
 }
 
-/** Every actor pack: `--report` renders each row for the Claude host on win32 with diagnostics off and fails above a limit. A limit sits 1 to 2% above the size when set, so a small fix passes and growth fails. First cut or merge in the text that the change touches; when that is not enough, raise the limit to 1 to 2% above the new size rather than reword a sentence that the change does not touch; after a large cut, lower the limit. The host brief has none here, because `structural-targets.test.ts` limits its largest render over every host. */
+/** Every actor pack: `--report` renders each row for the Claude host on win32 with diagnostics off and fails above a limit. A limit sits 3 to 5% above the size when set, so a small fix passes and growth fails. First cut or merge in the text that the change touches; when that is not enough, raise the limit to 3 to 5% above the new size rather than reword a sentence that the change does not touch; after a large cut, lower the limit. The host brief has none here, because `structural-targets.test.ts` limits its largest render over every host. */
 export const PACK_CEILINGS: readonly Pack[] = [
   { label: "host brief", render: "host" },
-  { label: "writer brief", limit: 9230, render: "writer" },
+  { label: "writer brief", limit: 7759, render: "writer" },
   {
     label: "explorer brief (pre-spec map)",
-    limit: 7736,
+    limit: 7098,
     render: "explorer-pre-spec",
   },
-  { label: "explorer brief (scope map)", limit: 8416, render: "explorer-map" },
+  { label: "explorer brief (scope map)", limit: 7788, render: "explorer-map" },
   {
     label: "explorer brief (research)",
-    limit: 3380,
+    limit: 2978,
     render: "explorer-research",
   },
   {
     label: "explorer brief (solo research)",
-    limit: 1530,
+    limit: 1286,
     render: "explorer-research-solo",
   },
-  { label: "verifier brief", limit: 9600, render: "verifier" },
-  { label: "fix-review-lite brief", limit: 3810, render: "fix-review-lite" },
-  { label: "review prompt (code)", limit: 13_550, render: "review-code" },
-  { label: "review prompt (plan)", limit: 13_240, render: "review-plan" },
-  { label: "review prompt (design)", limit: 11_560, render: "review-design" },
+  { label: "verifier brief", limit: 9301, render: "verifier" },
+  { label: "fix-review-lite brief", limit: 3652, render: "fix-review-lite" },
+  { label: "review prompt (code)", limit: 11_084, render: "review-code" },
+  { label: "review prompt (plan)", limit: 10_722, render: "review-plan" },
+  { label: "review prompt (design)", limit: 9679, render: "review-design" },
   { label: "cold-read brief", limit: 535, render: "cold-read" },
   { label: "delegate prompt", render: "delegate" },
 ];

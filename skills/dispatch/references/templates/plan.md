@@ -56,20 +56,20 @@ _Optional: current behaviour a fresh reader needs, with `file:line` pointers._
 - Overlap: <path> — <why this unordered task also writes the path>
 - Tier: <optional: utility for a well-specified, self-contained task, else coding>
 
-- #### [NEW] <relative-path>
-  - Purpose: Public interface and rationale.
-  - Reuse: <existing equivalents searched and why not reused, or none found>
+#### [NEW] <relative-path>
+- Purpose: Public interface and rationale.
+- Reuse: <existing equivalents searched and why not reused, or none found>
 
-- #### [MODIFY] <relative-path>
-  - Changes: Concrete symbol/signature and behavior changes.
-  - Invariants: <non-obvious pre/post-condition or exception; omit for routine edits>.
+#### [MODIFY] <relative-path>
+- Changes: Concrete symbol/signature and behavior changes.
+- Invariants: <non-obvious pre/post-condition or exception; omit for routine edits>.
 
-- #### [DELETE] <relative-path>
-  - Changes: Deleted symbols and cleanup.
+#### [DELETE] <relative-path>
+- Changes: Deleted symbols and cleanup.
 
-- #### [GENERATED] <relative-path>
-  - Command: `<generator command>`
-  - Inputs: <relative-path>[, <relative-path>...]
+#### [GENERATED] <relative-path>
+- Command: `<generator command>`
+- Inputs: <relative-path>[, <relative-path>...]
 
 </details>
 
@@ -125,30 +125,23 @@ _No reviews conducted yet._
 
 ## Field notes
 
-Codes in backticks are lint codes; each is a warning unless called a defect.
+Codes in backticks are lint warnings unless followed by `defect`.
 
-- Location & Parent: `<session>/<slug>.plan.md`, beside the spec; `Parent` `sha256:` is the spec's or design's `lint run` `hash`.
-- Layout: follow [authoring rules](../quality-bar.md#spec). Omit empty optional sections, write one plan for humans and writers with no word limit, and place `<details>` tags on their own lines.
-- Task Map: escape literal pipes as `\|` (inline code too), keep paths in task details; map edits change the governed plan hash (except Review Findings & Resolutions).
-- Shared range: a [writer brief](writer-brief.md) embeds verbatim `## At a Glance`, `## Key Interfaces & Data`, `### Constraints`, the Task Map rows of the task and its direct prerequisites and dependents, its `### T<n>` section, criteria and the command list. Background, Key Decisions & Assumptions and Out of Scope stay out, so put shared context in the embedded range and binding decisions in `### Constraints` or `Invariants:`. Writers read the whole plan only when `Constraints:`, `Overlap:` or `Invariants:` references another task or a shared interface outside the slice. A task names each reference path its writer reads first, with the source range when known.
-- Tasks & Tier: under `## Proposed Changes`, every H3 parses as a task, so use H3 only for `### T<n> — <title>`. Declare `- Tier: utility` by the [tier rule](../verbs/plan.md); the host config then needs a `utility` entry.
-- Overlap: tasks with no transitive prerequisite path that write one path are `overlap` (case variants are one path; references never count). Order them, or justify each shared path with `Overlap:`.
-- File headings: `[DELETE]` and `[MODIFY]` may group comma-separated paths taking one change (`#### [MODIFY] a.ts, b.ts`); `[NEW]` and `[GENERATED]` use one heading per path. Backtick any path holding a space or comma, as a bare path ends there. A generated Input's producer task is a (transitive) prerequisite, and a task owns each generated output it alters. Run the generator before verification.
-- Reuse and Invariants: add only when non-obvious, as routine lines tell writers nothing. `Reuse:` fits `[NEW]` entries and `[MODIFY]` entries that add an exported or shared symbol, helper, module or type: apply the [quality bar's](../quality-bar.md#shared) reuse order and record only names searched and why none fits, or `none found`. `Invariants:` names a condition a writer would break unaware. A binding decision goes in `Changes:` or `Purpose:`.
-- Visuals & format changes: judge visuals under the [visual-aid guide](../artifact-readability.md) (unchanged components shown are context, not owned paths). Format changes show the exact new (or before/after) shapes and producer/consumer contracts. Label unexecuted verification planned.
-- Triggers: a cost, size or scope trigger names an orchestrator ruling and report, as only a [user-gate class](../decision-frame.md#user-gate-boundaries) stops for the user.
-- Success Criteria & evidence classes (one line per criterion, unfolded so readers see every outcome):
+- Writer briefs embed verbatim: `## At a Glance`, `## Key Interfaces & Data`, `### Constraints`, relevant `Task Map` rows, the task's `### T<n>` section, criteria and command list. Put shared context there (not in Background, Key Decisions & Assumptions or Out of Scope), and binding decisions in `### Constraints` or `Invariants:`.
+- `Parent` `sha256:` is the spec's or design's `lint run` hash. Save as `<session>/<slug>.plan.md`.
+- Task headings: under `## Proposed Changes`, use H3 only for `### T<n> — <title>`. Use plain `#### [ACTION]` headings (backtick paths with spaces/commas; `[NEW]`/`[GENERATED]` take one path each). Unordered tasks writing one path emit `overlap`; order them or add `Overlap:`. Declare `- Tier: utility` per the [tier rule](../verbs/plan.md).
+- `Reuse:` fits `[NEW]` and shared-symbol `[MODIFY]` entries (searched names or `none found`). `Invariants:` captures non-obvious conditions writers could break unaware.
+- Triggers name an orchestrator ruling; only a [user-gate class](../decision-frame.md#user-gate-boundaries) stops for the user.
+- Success Criteria evidence classes (one line per criterion):
 
   | Class | Proved by | Fields beneath, besides `Integration:` |
   | --- | --- | --- |
-  | `check` | The plan's commands | None |
-  | `inspect` | The orchestrator, which reads the named artifacts and appends an `inspection:SC<n>` ruling; a later repair makes it stale | `Review:` |
-  | `review` | Human judgement only, which the user records with `manual-complete` | `Review:`; `Enforcement infeasibility:` when critical (`criterion-critical-review`) |
+  | `check` | Plan commands | None |
+  | `inspect` | Orchestrator ruling (`inspection:SC<n>`) | `Review:` |
+  | `review` | Human judgement (`manual-complete`) | `Review:`; `Enforcement infeasibility:` when critical (`criterion-critical-review`) |
 
-  Write `  - Review: artifact: <path>; scenario: <bounded inspection>; pass: <observable condition>`, one per artifact (`criterion-review`). For an artifact to produce first, the scenario states how and its output path under `<session>/verification/`; a utility worker produces it, and the orchestrator reads and rules. `  - Integration: <why this criterion spans tasks>` goes beneath any spanning criterion. Ownership names who changes the outcome, not who runs the evidence: a criterion whose `Review:` runs after integration stays with its task.
-- Runtime Scenarios: the verifier runs them on the finished work. List unusual cases that checks and criteria miss, such as data saved before the change. One that must hold before delivery is an `inspect` criterion: an unproved scenario does not stop delivery.
-- Inspection paths: name each file an inspection reads by its full repository path, in the criterion or its `Review:` lines, as a clean sync keeps the ruling only while named paths are unchanged: outside `artifact:`, a bare name of a non-root file goes unseen; a glob or unsettled path forces a new inspection.
-- Setup command: a worktree can load the repo's own packages from the parent checkout through ignored installed or built files, so a check can pass against undelivered code. Then record it under `### Constraints`: writers (task worktrees) and the orchestrator (integration worktree) run it before the first command needing it. It leaves tracked files, such as a lockfile, unchanged (e.g. `npm ci`). Other repos record nothing.
-- Checks & Seams: list each command once, alone in its bullet; `- None: <reason>` only for plans without `check` criteria. End a command needing every task with `(integration-only)`, as in ``- `npm test` (integration-only)``: the writer brief names it as the host's, and `check run` still proves it, so adding the marker after approval is a non-intent edit. Optional `Test paths:` lists safe relative directories or files that standard test patterns miss, treated as tests at landing, in the walkthrough and in re-checks (`recheckTests`).
-- Design Traceability: increment plans only; summarize the inherited contract in your own words, as the review prompt already shows the design's `Affected contracts` and `Rollback boundary`.
-- Review Findings & Resolutions: generated under [review rules](../review-rules.md#rounds-and-convergence), one summary line and fold per round; never edit.
+  Format `  - Review: artifact: <path>; scenario: <bounded inspection>; pass: <observable condition>`, one per artifact (`criterion-review`). For a produced `inspect` artifact, the scenario states how and its output path under `<session>/verification/` (a utility worker produces it; the orchestrator reads and rules). Name inspected files by full repo path so clean syncs keep rulings valid. Add `  - Integration: <reason>` beneath spanning criteria. Ownership stays with the task that changes the outcome, not whoever runs the evidence.
+- Runtime Scenarios: list unusual cases that checks and criteria miss (e.g. data saved before the change); verifier runs these on finished work and unproved scenarios do not block delivery (promote must-hold cases to `inspect`).
+- Checks & Seams: one command per bullet; append `(integration-only)` to commands needing every task. Optional `Test paths:` names non-standard test locations (`recheckTests`). If a worktree could load stale parent packages, record a lockfile-safe setup command in `### Constraints`; writers (task worktrees) and the orchestrator (integration) run it before the first command needing it, leaving tracked files unchanged.
+- Design Traceability: increment plans only; summarize inherited contract in your own words (`Affected contracts` and `Rollback boundary` already reach reviewers verbatim).
+- Review Findings & Resolutions: machine-managed under [review rules](../review-rules.md#rounds-and-convergence); never edit.

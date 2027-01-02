@@ -1,20 +1,20 @@
 # Decision Frame
 
-Investigate before consulting the user: verified facts leave the user only the decision. A user question or [ruling report](#ruling-report) has four parts: the **conflict or blocker**, **verified facts**, a **recommendation** or ruling with technical rationale, and **consequences**.
+Investigate before asking so verified facts leave the user only the decision. Each user question or [ruling report](#ruling-report) has four parts: **conflict or blocker**, **verified facts**, **recommendation** or ruling with rationale, and **consequences**.
 
 ## User Gate Boundaries
 
-- **Implementation approval:** where the level's `plan-review` targets are not `0`, one approval tuple of spec, plan and optional design, given by the user with a verbatim quote or, under `allIncrements`, a `delegatedFrom` record (`help approval` when no reply returns the approval `record`).
-- **Quotes:** waivers, manual completion and xhigh or max selection need a user quote. Ask one waiver per plan command, showing its failure and reason, because a waiver binds to no tree and so excuses every later failure. A `manual-complete` needs criterion evidence on the current tree.
-- **Choices only the user can make:** changed intent or settled decisions, a suspected user mistake that changes the outcome, a new external dependency or runtime prerequisite, discarded accepted work, and lifting a verification issue that the verifier lead upholds against the orchestrator's rejection, since the orchestrator cannot judge its own build alone. After approval, making a criterion `inspect` or adding an `inspect` one changes a settled decision.
-- **Not a gate:** a REQ deviation that keeps the REQ's stated outcome, is the smallest measured fix and is reversible is an orchestrator ruling: append a `ruling` with subject `deviation:REQ-<n>` and edit no spec text.
-- **Edits:** a gate that implies a spec or plan edit shows its summary and new hash, so that one quote covers the decision, `confirm` and `approval`. An edit that follows from stated intent, with no unweighed trade-off and no gate above applying, is a cited, reported `non-intent` edit, since their words decided it. An edit that trades one user ask against another, or where intent reads more than one way, goes to the user.
+- **Implementation approval:** when the level's `plan-review` targets are nonzero, one approval tuple (spec, plan, optional design) with a user verbatim quote, or `delegatedFrom` under `allIncrements` (`help approval` if no reply returns `record`).
+- **Quotes:** waivers, manual completion, and `xhigh`/`max` selection need a user quote. Ask one waiver per plan command, showing failure and reason, since a waiver binds to no tree and excuses later failures. `manual-complete` needs criterion evidence on the current tree.
+- **User-only choices:** changed intent or settled decisions, suspected user mistakes altering outcome, new external dependencies or runtime prerequisites, discarded accepted work, and lifting a verification issue the verifier lead upholds against the orchestrator's rejection (the orchestrator cannot judge its own build alone). Post-approval, making or adding an `inspect` criterion alters a settled decision.
+- **Not a gate:** a reversible, smallest measured REQ deviation keeping the REQ's stated outcome is an orchestrator ruling: append `ruling` with subject `deviation:REQ-<n>` and leave spec text unchanged.
+- **Edits:** a gate implying a spec or plan edit shows summary and new hash so one quote covers decision, `confirm`, and `approval`. An edit following stated intent with no unweighed trade-off or gate above is a cited, reported `non-intent` edit. Edits trading one ask against another, or with ambiguous intent, go to the user.
 
 ## Templates by trigger
 
-Review ceiling, coverage, step-back `user` and rejection escalations follow [review escalation](review-coverage.md#review-escalation).
+Review ceiling, coverage, step-back `user`, and rejection escalations follow [review escalation](review-coverage.md#review-escalation).
 
-Keep a line marked `<...only>` when its condition holds, else drop it. [Run level](spec-stage.md#run-level) gives the level reason.
+Keep a `<...only>` line when its condition holds, else drop it. [Run level](spec-stage.md#run-level) gives the level reason.
 
 ### Spec confirmation
 
@@ -54,17 +54,17 @@ Verification: <commands>
 
 | Trigger | Present | Recommend and rule |
 | --- | --- | --- |
-| Intent finding | Claim, governing REQs/DECs, inspected source | Settled-evidence rejection, specific intent change, or keep or undo an unasked change; explain scope and verification effects; follow [intent rulings](review-rules.md#adjudicate) |
-| Writer scope request | Paths, rationale, verified ownership, interface impact | Approve routine additive scope: edit the plan, notify affected writers; at a user gate, escalate with a bounded alternative |
-| Red baseline | Failed commands, logs, root cause | Repair, retained known failure or stop, with confidence limits; a known failure is not a pass or a waiver |
-| Failed task | Failed behavior, retained candidate, logs, verified cause | Bounded repair, clarified scope, retry or stop; preserve completed independent work |
-| Optional findings | Bounded options, paths, benefits | Which to select, with cost or risk; record the rest as follow-up; user selection authorizes adjacent work |
-| Concerns | Evidence and impact; limitations apart from claims needing investigation | Repair, a bounded limitation or stop; escalate only material intent decisions |
-| Verify: `NEEDS_APPROVAL` batch, or accepted issue open after three fix rounds | The risky actions, or the issue with its evidence and tried fixes | Approval limits, a bounded alternative or stop |
+| Intent finding | Claim, REQs/DECs, inspected source | Evidence rejection, intent change, or keep/undo unasked change; note scope and verification effects ([adjudicate](review-rules.md#adjudicate)) |
+| Writer scope request | Paths, rationale, ownership, interface impact | Approve routine additive scope (edit plan, notify writers); escalate user gates with a bounded alternative |
+| Red baseline | Failed commands, logs, root cause | Repair, retained known failure, or stop with confidence limits (known failures are neither passes nor waivers) |
+| Failed task | Failed behavior, candidate, logs, cause | Bounded repair, clarified scope, retry, or stop; keep completed independent work |
+| Optional findings | Bounded options, paths, benefits | Select with cost/risk; record the rest as follow-ups (selection authorizes adjacent work) |
+| Concerns | Evidence, impact; limits vs open claims | Repair, bounded limit, or stop; escalate only material intent decisions |
+| Verify: `NEEDS_APPROVAL` batch, or accepted issue open after three fix rounds | Risky actions, or issue with evidence and tried fixes | Approval limits, bounded alternative, or stop |
 
 ### Ruling report
 
-Send it in your next user update, without waiting for a reply.
+Send in your next user update without waiting for a reply.
 
 ```markdown
 Ruled: <decision>

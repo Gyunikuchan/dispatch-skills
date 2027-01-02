@@ -10,7 +10,7 @@ Kind block for `review-prompt.md`.
 
 ## opener
 
-Review the design rigorously and in proportion: verify its premise and that its architecture and increments feasibly serve intent; bloat is a defect.
+Review the design: verify its premise, architecture and increment feasibility serve intent; bloat is a defect.
 
 ## context
 
@@ -20,16 +20,16 @@ Review the design rigorously and in proportion: verify its premise and that its 
 
 ## against
 
-- Governing targets: every spec REQ and DEC, the design, and its per-increment acceptance criteria.
-- Prioritize `intent` and `spec` (locus `§ Spec: <heading>`) over other tags.
+- Every spec REQ/DEC, the design and its per-increment acceptance criteria.
+- Prioritize `intent` and `spec` (locus `§ Spec: <heading>`).
 
 ## inspection
 
-Read the design and the repository contracts needed to verify claims. Increment `Grounding leads:` are advisory: flag leads only if they conflict with a binding `REQ`, `DEC` or invariant, or are known dead ends; leave investigation to increment grounding.
+Read the design and repository contracts needed to verify claims. `Grounding leads:` are advisory: flag only conflicts with binding REQs, DECs or invariants, or known dead ends.
 
 ## severity
 
-Feasibility and architectural contract defects are `blocks`. Plan-level mechanics safely decidable during increment planning are out of altitude.
+Feasibility and architectural contract defects are `blocks`. Plan-level mechanics decidable during increment planning are out of altitude.
 
 ## locus
 
@@ -37,4 +37,4 @@ Feasibility and architectural contract defects are `blocks`. Plan-level mechanic
 
 ## closing
 
-Cite existing code as `path/to/file:L<line>` inside `defect`; an adjacent finding uses the nearest design heading as locus.
+Cite existing code as `path/to/file:L<line>` in `defect`; adjacent findings use the nearest design heading.

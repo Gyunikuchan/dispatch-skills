@@ -59,15 +59,10 @@ The reader has not seen the task, the repository or this session, and decides fr
 | `undo` | What else must I know to take the change back? |
 | `checks` | What can I try to see it work? |
 
-- Shape: at least one idea and one risk, 1 to 3 checks. A check takes `run` (a command), `path` (a file to read) or neither. Unknown keys are refused.
-- Ideas: the first three show in full, each later one as a title that expands.
-- Diagram: add one only where it explains faster than the text, and never repeat one. It takes 1 to 4 rows `{name, steps}`, `name` optional; a row takes 1 to 5 steps in order; a step is one short label or a list of 1 to 3 labels side by side. Start a label with `+ ` when it is new or changed, and with `- ` when it is the problem or removed.
-- Word target: at most 500 visible words, split on whitespace; `detail.text`, `updates` and the folded part of an idea do not count. `report render` reports an excess, and nothing refuses it.
-- Detail: `why`, an idea, a risk, `undo` and a check take `detail: {label, text}`. Use it to explain a visible point, never as the only sign of a problem.
-- Undo: point at no list, command or number of commits: a squash changes them, and the page adds its own revert command.
-- IDs: name no requirement, decision, criterion, task, finding, claim, issue or concern ID outside `refs`, `ref` and delivered file paths. Say what the thing is instead.
-- Citations: every idea cites at least one file of the delivered diff. `lines` is `"n"` or `"n-m"` on the new side: at most 25 diff lines inside one hunk, removed lines included, with at least one changed line. `note` says what to look for.
-- Proof: `refs` are claim IDs of the verification, else criterion IDs; a `missing` criterion proves nothing. The page prints each cited record and its screenshot, so cite the claims that show the idea best. Add `text`, which replaces the recorded words, only where a record is unclear.
+- Shape & detail: >= 1 idea and risk, 1–3 checks (`run`, `path` or neither). The first three ideas show in full, later ones fold to titles; `detail: {label, text}` explains a visible point, never the only sign of a problem. `report render` reports validation problems, and reports an excess over 500 visible words (`detail.text`, `updates` and the folded part of ideas excluded; titles still count) without refusing it.
+- Diagrams: add only when clearer than text (1–4 rows, 1–5 steps, `+ ` new/changed, `- ` problem/removed).
+- Plain language for an outside reader: omit internal IDs (REQ, DEC, SC, T, findings, claims, issues, concerns) outside `refs`, `ref` and delivered paths. Point at no commit count or command in `undo` because squashing changes them.
+- Citations & proof: cite >= 1 diff file per idea (`lines`: <= 25 diff lines, >= 1 changed). `refs` cites verification claims (else criteria); the page prints their text and screenshots, so add `text` only when unclear.
 
 ## After a follow-up
 

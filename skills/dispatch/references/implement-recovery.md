@@ -1,31 +1,31 @@
 # Implement interruption recovery
 
-On-demand guide for re-entry into `implement` or `implement-finish` after interruption or compaction.
+On-demand re-entry guide for `implement` or `implement-finish` after interruption or compaction.
 
 ## Re-entry
 
-Follow the [resume rules](../SKILL.md#invocation). Then read any session-relative evidence that the result names and the changes in each retained worktree, and execute its `action` at the matching workflow stage. Add the user's words that a `quote:<n>` note still holds to the spec when the [revision protocol](spec-stage.md#revision-protocol) allows.
+Follow [resume rules](../SKILL.md#invocation), read session-relative evidence named in the result and retained worktree changes, and run the returned `action` at the matching stage. Fold words still held in a `quote:<n>` note into the spec when the [revision protocol](spec-stage.md#revision-protocol) allows.
 
 ## Single-word actions
 
 - `plan`, `approval`: resume grounding and approval in [implement build](verbs/implement.md).
-- `writer`: reconcile the active host handle for `writer-open`; never land a writer that is still running.
-- `adjudicate`: inspect `evidence` and resolve findings under [adjudication](review-rules.md#adjudicate) and [fix routing](review-rules.md#fix) (plan review during build; code review during finish).
+- `writer`: reconcile the active handle for `writer-open`; keep running writers from landing.
+- `adjudicate`: inspect `evidence` and resolve under [adjudication](review-rules.md#adjudicate) and [fix routing](review-rules.md#fix) (plan review in build; code review in finish).
 - `re-check`: resume verification sign-off in [implement finish](verbs/implement-finish.md).
-- `brief verifier`: belongs to verification sign-off once a code review round exists; otherwise belongs to the full-check step, which launches code review 1 alongside it. Reconcile any retained verifier lead handle first.
+- `brief verifier`: verification sign-off once a code review round exists, else the full-check step (with code review 1 alongside). Reconcile any retained verifier lead handle first.
 
 ## States requiring host reconciliation
 
-`status show --resume` cannot observe live host subagent handles or uncommitted conflict intent:
+`status show --resume` cannot observe live subagent handles or uncommitted conflict intent:
 
-- `integration-conflict`: inspect both tasks' intents, resolve within both tasks' changes, their undeclared tests included, run the returned `action`, then rerun `worktree land` with the original task list and `--no-check`.
-- `writer-open` with `untouched: true` (clean checkout at base, no report): an active writer looks identical, so check host handles first. Only when no handle is alive for that launch, rerun `worktree create` without `--relaunch` (no prior writer needs stopping) and launch on the returned brief; with an active or unknown handle, launch nothing.
-- `review-pending`: check whether a verifier lead is still running before making any checkout edit.
-- `inspection-pending`, `manual-complete-pending`: resume final inspection in [implement finish](verbs/implement-finish.md); note that any repair invalidates prior inspection rulings.
-- `native-pending`: match each live handle or saved reply before consuming or reporting it failed.
-- `complete`: finish any remaining [worktree cleanup](worktree-cleanup.md) and stop. Rerun `report complete` only after a squash, chained before that cleanup. Route a new change request, or one to finalise the walkthrough, through [follow-up](follow-up.md).
+- `integration-conflict`: inspect both tasks' intent, resolve within both changes (undeclared tests included), run the returned `action`, then rerun `worktree land` with the original task list and `--no-check`.
+- `writer-open` with `untouched: true` (clean checkout, no report): check host handles first since an active writer looks identical. Rerun `worktree create` without `--relaunch` and launch only when no handle is alive; with an active or unknown handle, launch nothing.
+- `review-pending`: confirm no verifier lead is running before editing the checkout.
+- `inspection-pending`, `manual-complete-pending`: resume final inspection in [implement finish](verbs/implement-finish.md); repairs invalidate prior inspection rulings.
+- `native-pending`: match live handles and saved replies before consuming or marking failed.
+- `complete`: finish [worktree cleanup](worktree-cleanup.md) and stop. Rerun `report complete` only after a squash, chained before cleanup. Route new changes or walkthrough finalisation to [follow-up](follow-up.md).
 
 ## Resuming reviews and handles
 
-- **Reviews and native slots:** read `round` for the saved level and pins. Supply pins as one `--pins` value (omit the flag when null) and pass any status `resumeRef` via `--resume-ref`.
-- **Relaunches:** verify every live subagent handle against recorded launches before starting a replacement; relaunching marks the earlier writer stopped, and the two-writer rule in `hostRules` still holds.
+- **Reviews and native slots:** read `round` for saved level and pins. Pass pins as one `--pins` value (omit if null) and any `resumeRef` via `--resume-ref`.
+- **Relaunches:** verify live handles against recorded launches before replacing; relaunching marks the earlier writer stopped, and `hostRules`' two-writer limit still holds.

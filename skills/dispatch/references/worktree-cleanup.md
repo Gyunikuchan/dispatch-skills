@@ -1,13 +1,13 @@
 # Worktree cleanup
 
-Deleted work cannot be recovered, so cleanup keeps whatever it cannot show is merged or preserved. Merged worktrees go with any uncommitted edits and ignored files in them. So before you chain `report complete` and cleanup, confirm that agents on the paths have stopped, and copy out what you need. Cleanup releases a candidate ref or the integration branch only once no retained path needs it. It always keeps the refs `refs/dispatch/<id>/dropped/<n>` (a dropped follow-up) and `squashed/<n>` (the commits that a squash replaced).
+Deleted work cannot be recovered, so cleanup retains anything unproved as merged or preserved. Merged worktrees are deleted with their uncommitted edits and ignored files—confirm agents on those paths have stopped and copy out needed outputs before chaining `report complete` and cleanup. Candidate refs and the integration branch clear only once no retained path needs them; `refs/dispatch/<id>/dropped/<n>` and `squashed/<n>` are always kept.
 
-Run `worktree cleanup` only after `report complete` succeeds, and read its result; exit 2 is a partial cleanup, not a failed delivery (`help worktree cleanup` for that or a kept path). Cleanup stops no process or service and releases no external lock; stop no unrelated one yourself.
+Run `worktree cleanup` only after `report complete` succeeds. Exit 2 is partial cleanup, not a failed delivery (`help worktree cleanup`). Cleanup stops no process/service and releases no external lock; stop no unrelated ones yourself.
 
-- **`cleanup-incomplete`:** keep the session and recovery refs, resolve the reported blocker, inspect the path and its Git registration, then retry; each retry checks preservation again, and removal retries are bounded. A missing path does not prove removal: read `kept.recoveryPath`, where a failed removal can leave the directory.
-- **Kept paths:** inspect and report each reason. Resolve owned paths before handoff, or record the user's decision to keep them. Never delete or move a kept path or its recovery sibling by hand to pass a check.
-- **Partial deletion:** report the needed recovery, and do not infer which files cleanup deleted, because no journal or backup exists.
+- **`cleanup-incomplete`:** keep the session and recovery refs, clear the reported blocker, inspect the path and Git registration, then retry (bounded retries re-check preservation). A missing path does not prove removal: check `kept.recoveryPath`.
+- **Kept paths:** inspect and report each reason; resolve owned paths before handoff or record the user's decision to keep them. Never delete or move a kept path or recovery sibling manually.
+- **Partial deletion:** report needed recovery without guessing what was deleted (no journal or backup exists).
 
-For host-managed worktrees, record ownership, archive them through the host lifecycle after preserving work, and verify removal with host artifacts or Git's worktree list.
+For host-managed worktrees, record ownership, archive through the host lifecycle after preserving work, and verify removal via host artifacts or Git's worktree list.
 
-Preserve the session, result files and required evidence. Cleanup never implies that failed verification passed.
+Preserve the session, result files, and required evidence; cleanup never turns failed verification into a pass.
