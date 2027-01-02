@@ -12,7 +12,7 @@
   "outputStyle": "Concise",
   "disableBundledSkills": true,
   "disableClaudeAiConnectors": true,
-  "disableArtifact": true,
+  "enableArtifact": false,
   "disableWorkflows": true,
   "autoCompactWindow": 400000,
   "env": {
